@@ -1032,10 +1032,24 @@ const LEGACY_DURABLE_TABLES = [
   'document_revisions',
 ] as const
 
-const dropDurableLogMigration = (schema: PostgresSchema): readonly string[] =>
-  LEGACY_DURABLE_TABLES.map(
+/**
+ * Cake's own rows that name a conversation go with the log: a thread whose entries are gone opens to nothing and cannot
+ * be continued. Children before parents, although `subagent_callers` would also cascade from `chat_threads`.
+ */
+const conversationRowTables = (schema: PostgresSchema): readonly string[] => [
+  schema.tables.subagentCallers,
+  schema.tables.delegations,
+  schema.tables.conversationAgentPrompts,
+  schema.tables.conversationPrompts,
+  schema.tables.chatThreads,
+]
+
+const dropDurableLogMigration = (schema: PostgresSchema): readonly string[] => [
+  ...LEGACY_DURABLE_TABLES.map(
     (name) => `DROP TABLE IF EXISTS ${quote(`${schema.prefix}durable_${name}`)} CASCADE`,
-  )
+  ),
+  ...conversationRowTables(schema).map((table) => `DELETE FROM ${table}`),
+]
 
 /** Ordered schema history: a released version is never edited, a change appends one. */
 export const MIGRATIONS: readonly { version: number; statements: (schema: PostgresSchema) => readonly string[] }[] = [
