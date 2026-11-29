@@ -1,7 +1,7 @@
 import { defineExtension, defineSignal, defineTool } from '@earendil-works/pi-durable'
 import type { JsonValue } from '@earendil-works/chord/json'
 import type { Context } from '@earendil-works/chord/context'
-import type { SignalState, WakeReason } from '@earendil-works/pi-durable'
+import type { SignalState, ToolExecutionResult, ToolPark, WakeReason } from '@earendil-works/pi-durable'
 
 export interface AskUserInput {
   readonly question: string
@@ -72,7 +72,7 @@ export const executeAskUser = async (
   args: AskUserInput,
   api: AskUserApi,
   context: Context,
-) => {
+): Promise<ToolExecutionResult | ToolPark<AskUserQuestion>> => {
   const question = args.question.trim()
   const options = args.options ?? []
   const allowFreeText = args.allowFreeText ?? true
@@ -85,7 +85,7 @@ export const executeAskUser = async (
 
   const key = api.callId
   const signal = await api.readSignal(ASK_USER_ANSWER, key, context)
-  if (signal !== undefined && 'value' in signal) {
+  if (signal?.kind === 'value') {
     if (typeof signal.value !== 'string') throw new Error('the ask_user answer signal was not text')
 
     return { output: [{ type: 'text' as const, text: `The user answered: ${signal.value}` }] }
@@ -100,10 +100,9 @@ export const executeAskUser = async (
   await api.details(details, context)
 
   return {
-    sleep: {
-      signals: [ASK_USER_ANSWER.key(key)],
-      checkpoint: details,
-    },
+    kind: 'sleep',
+    signals: [ASK_USER_ANSWER.key(key)],
+    checkpoint: details,
   }
 }
 

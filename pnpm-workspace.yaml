@@ -10,3 +10,6 @@ allowBuilds:
   # over SSH, so the two native addons behind it are blocked and the pure-JS fallback is what actually runs.
   ssh2: false
   cpu-features: false
+
+minimumReleaseAgeExclude:
+  - chord-postgres@0.1.0

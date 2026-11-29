@@ -1,16 +1,16 @@
 import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { createSchema, openPostgresStorage } from '../storage/postgres/index.js'
+import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { DEFAULT_AGENT_ID, DEFAULT_WORKSPACE_ID } from '../workspaces/defaults.js'
 import { ensureLocalUser } from './local-user.js'
 import { ThreadRepository } from './thread-repository.js'
 import type { ThreadTarget } from './thread-repository.js'
 
 /**
- * Runs against a real server like the storage suite: `DATABASE_URL` must point at a disposable database, and each case
- * gets its own table prefix. Without the variable the file reports nothing instead of failing, because the gates must
- * pass on a machine with no Postgres.
+ * Runs against a real server like the repository suites: `DATABASE_URL` must point at a disposable database, and each
+ * case gets its own table prefix. Without the variable the file reports nothing instead of failing, because the gates
+ * must pass on a machine with no Postgres.
  */
 const url = process.env['DATABASE_URL']
 
@@ -30,15 +30,15 @@ if (url === undefined) {
     use: (threads: ThreadRepository, ownerId: string) => Promise<void>,
   ): Promise<void> => {
     const prefix = `t${run}_${caseIndex++}_`
-    // Opening the storage migrates both sets of tables, so the case needs no DDL of its own.
-    const storage = await openPostgresStorage(url, { prefix })
-    const { schema } = storage
+    // Opening the database applies the migrations, so the case needs no DDL of its own.
+    const database = await openCakeDatabase(url, { prefix })
+    const { schema } = database
     created.push(...Object.values(createSchema(prefix).tables))
     try {
-      const ownerId = await ensureLocalUser(storage.pool, schema)
-      await use(new ThreadRepository(storage.pool, schema), ownerId)
+      const ownerId = await ensureLocalUser(database.pool, schema)
+      await use(new ThreadRepository(database.pool, schema), ownerId)
     } finally {
-      await storage.close({} as never)
+      await database.close()
     }
   }
 

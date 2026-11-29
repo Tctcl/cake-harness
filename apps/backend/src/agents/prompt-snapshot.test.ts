@@ -2,7 +2,7 @@ import { Client } from 'pg'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
 import { AgentRepository } from '../agents/agent-repository.js'
-import { createSchema, openPostgresStorage } from '../storage/postgres/index.js'
+import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
 import { PromptSnapshotRepository } from './prompt-snapshot.js'
@@ -31,19 +31,19 @@ if (url === undefined) {
 
   const withSnapshots = async (use: (repos: Repos) => Promise<void>): Promise<void> => {
     const prefix = `p${run}_${caseIndex++}_`
-    const storage = await openPostgresStorage(url, { prefix })
-    const { schema } = storage
+    const database = await openCakeDatabase(url, { prefix })
+    const { schema } = database
     created.push(...Object.values(createSchema(prefix).tables))
     try {
-      const ownerId = await ensureLocalUser(storage.pool, schema)
+      const ownerId = await ensureLocalUser(database.pool, schema)
       await use({
-        snapshots: new PromptSnapshotRepository(storage.pool, schema),
-        agents: new AgentRepository(storage.pool, schema),
-        workspaces: new WorkspaceRepository(storage.pool, schema),
+        snapshots: new PromptSnapshotRepository(database.pool, schema),
+        agents: new AgentRepository(database.pool, schema),
+        workspaces: new WorkspaceRepository(database.pool, schema),
         ownerId,
       })
     } finally {
-      await storage.close({} as never)
+      await database.close()
     }
   }
 

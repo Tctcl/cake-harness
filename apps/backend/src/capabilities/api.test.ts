@@ -1,7 +1,7 @@
 import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { createSchema, openPostgresStorage } from '../storage/postgres/index.js'
+import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { AgentRepository } from '../agents/agent-repository.js'
 import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
@@ -35,20 +35,20 @@ if (url === undefined) {
     }) => Promise<void>,
   ): Promise<void> => {
     const prefix = `a${run}_${caseIndex++}_`
-    const storage = await openPostgresStorage(url, { prefix })
+    const database = await openCakeDatabase(url, { prefix })
     created.push(...Object.values(createSchema(prefix).tables))
     try {
-      const ownerId = await ensureLocalUser(storage.pool, storage.schema)
-      const schema = storage.schema
-      const tools = new ToolRepository(storage.pool, schema)
-      const workspaces = new WorkspaceRepository(storage.pool, schema)
-      const agents = new AgentRepository(storage.pool, schema)
+      const ownerId = await ensureLocalUser(database.pool, database.schema)
+      const schema = database.schema
+      const tools = new ToolRepository(database.pool, schema)
+      const workspaces = new WorkspaceRepository(database.pool, schema)
+      const agents = new AgentRepository(database.pool, schema)
       const api = createCapabilityApi({
         ownerId,
         tools,
-        skills: new SkillRepository(storage.pool, schema),
-        servers: new WorkspaceMcpServerRepository(storage.pool, schema),
-        links: new CapabilityLinks(storage.pool, schema),
+        skills: new SkillRepository(database.pool, schema),
+        servers: new WorkspaceMcpServerRepository(database.pool, schema),
+        links: new CapabilityLinks(database.pool, schema),
         readWorkspace: async (id) => {
           const workspace = await workspaces.find(id)
           return workspace === undefined
@@ -77,7 +77,7 @@ if (url === undefined) {
         },
       })
     } finally {
-      await storage.close({} as never)
+      await database.close()
     }
   }
 

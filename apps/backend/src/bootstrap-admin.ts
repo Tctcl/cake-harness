@@ -9,8 +9,8 @@ import { createSchema, migrate } from './storage/postgres/schema.js'
  * Gives a fresh install its first sign-in: `node dist/bootstrap-admin.js <username>`, with the password on stdin so it
  * never appears in a process list or an environment. `install.sh` runs it once inside the app container.
  *
- * It opens a plain pool, not the durable storage: opening storage claims the log's single writer, which would fence off
- * the server that is already running. The migrations take their own advisory lock, so running them here is safe.
+ * It opens a plain pool rather than the backend itself: the migrations take their own advisory lock, so running them
+ * here while the server is already up is safe, and nothing else about the agent is needed to write one user row.
  *
  * Prints `created`, or `exists` when the owner already has a password, and exits 0 either way.
  */

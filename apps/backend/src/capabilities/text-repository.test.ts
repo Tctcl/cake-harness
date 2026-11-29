@@ -1,7 +1,7 @@
 import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { createSchema, openPostgresStorage } from '../storage/postgres/index.js'
+import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { SkillRepository } from './text-repository.js'
 
@@ -19,13 +19,13 @@ if (url === undefined) {
 
   const withOwner = async (use: (skills: SkillRepository, ownerId: string) => Promise<void>): Promise<void> => {
     const prefix = `c${run}_${caseIndex++}_`
-    const storage = await openPostgresStorage(url, { prefix })
+    const database = await openCakeDatabase(url, { prefix })
     created.push(...Object.values(createSchema(prefix).tables))
     try {
-      const ownerId = await ensureLocalUser(storage.pool, storage.schema)
-      await use(new SkillRepository(storage.pool, storage.schema), ownerId)
+      const ownerId = await ensureLocalUser(database.pool, database.schema)
+      await use(new SkillRepository(database.pool, database.schema), ownerId)
     } finally {
-      await storage.close({} as never)
+      await database.close()
     }
   }
 

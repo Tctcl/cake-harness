@@ -249,7 +249,7 @@ export const createDelegationTask = (options: DelegateExtensionOptions) =>
 
           await runtime.commit(async (tx) => {
             await configure(tx, conversationId, change)
-            await child.submit(tx, {
+            await child.admit(tx, {
               ...turnSubmission(task.input.task, reminder),
               notify: { taskId: runtime.taskId, key: task.input.id },
             })
@@ -270,7 +270,7 @@ export const createDelegationTask = (options: DelegateExtensionOptions) =>
         const checkpoint = task.state.checkpoint
         try {
           const settled = await runtime.readSignal(SubmissionSettled, task.input.id, context)
-          if (settled === undefined || !('value' in settled)) {
+          if (settled?.kind !== 'value') {
             if (runtime.now() < task.input.deadlineAt) {
               await runtime.sleepUntil(task.input.deadlineAt, checkpoint, context)
               return
@@ -401,7 +401,7 @@ export const executeDelegate = async (
 
   const settled = api.wake === undefined ? undefined : await api.getTask(taskId, context)
   if (settled?.state.status !== 'terminal') {
-    return { wait: { on: [taskId], policy: 'allSettled', checkpoint } }
+    return { kind: 'wait', on: [taskId], policy: 'allSettled', checkpoint }
   }
 
   const outcome = settled.state.outcome

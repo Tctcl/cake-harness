@@ -4,9 +4,11 @@ Research notes and the architecture decision for running agents in Cake.
 Written so an agent (human or AI) can pick this up without re-reading upstream.
 
 Status: **chat and container tools over Postgres.** `apps/backend` runs a durable
-`Harness` over the Postgres adapter
-([`docs/postgres-adapter.md`](./postgres-adapter.md)) and keeps one conversation
-per row of `chat_threads`. The agent profile chooses the model, thinking level,
+`Harness` over [`chord-postgres`](https://github.com/Tctcl/chord-postgres)'s pi-durable
+storage (`postgresStorage()`, tables in the `cake_durable` schema) and keeps one
+conversation per row of `chat_threads`. The adapter Cake used to own is gone; see
+[`docs/postgres-adapter.md`](./postgres-adapter.md) for what it was.
+The agent profile chooses the model, thinking level,
 system prompt append, instructions and granted tools. Application settings supply
 the shared base system prompt. Reads are paged (`GET /threads/:threadId/messages`,
 an opaque cursor). A run streams as server-sent events
@@ -14,6 +16,10 @@ an opaque cursor). A run streams as server-sent events
 transcript plus the live run (reasoning, partial text, tool slots) and the usage
 totals. `apps/agent` runs the workspace bootstrap, not the harness. MCP servers and
 skills are stored but are not wired into runs.
+
+Upgrades: the pi-durable release line moves by hand, and each move records the
+contract changes and where Cake met them — currently
+[`docs/port-pi-durable-1.6.0-to-1.7.0.md`](./port-pi-durable-1.6.0-to-1.7.0.md).
 
 ## Prompt context in the transcript
 
@@ -199,8 +205,10 @@ JSON and other text are returned unchanged.
   cover webhooks and human input, `api.memo` / `requestId` give idempotency.
 - **Single writer per storage, no cross-process locking.** SQLite (WAL) or JSONL,
   one file per session. Two backend processes must never point at the same storage.
-  The Postgres backend enforces this: the newest open becomes the only writer and an
-  older process's commits fail with `WriterReplacedError` (`docs/postgres-adapter.md`).
+  `chord-postgres` serialises writers with a transaction-scoped advisory lock on the
+  schema instead of fencing one process out, so two stores over one schema cannot
+  interleave a check-then-write — but the in-memory id allocator is still each
+  store's own, so the rule is one store per schema (`docs/postgres-adapter.md`).
 
 ## What we still write
 

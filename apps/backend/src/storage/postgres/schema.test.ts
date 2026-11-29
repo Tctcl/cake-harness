@@ -1,7 +1,7 @@
 import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { createSchema, openPostgresStorage } from './index.js'
+import { createSchema, openCakeDatabase } from './index.js'
 import { CURRENT_SCHEMA_VERSION, LEGACY_DEFAULT_SYSTEM_PROMPT, MIGRATIONS } from './schema.js'
 import {
   DEFAULT_WORKSPACE_DESCRIPTION,
@@ -18,27 +18,50 @@ if (url === undefined) {
   const created: string[] = []
 
   describe('Postgres migrations', () => {
-    it('applies every migration and drops the prompt catalog and grant tables', async () => {
+    it('applies every migration and drops the prompt catalog, grant tables and the old durable log', async () => {
       const prefix = `migration_${Math.random().toString(36).slice(2, 8)}_`
-      const storage = await openPostgresStorage(url, { prefix })
+      const database = await openCakeDatabase(url, { prefix })
       const schema = createSchema(prefix)
       created.push(...Object.values(schema.tables))
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBe(28)
-        const versions = await storage.pool.query<{ version: number }>(
-          `SELECT version FROM ${schema.tables.durableSchema} ORDER BY version`,
+        expect(CURRENT_SCHEMA_VERSION).toBe(29)
+        const versions = await database.pool.query<{ version: number }>(
+          `SELECT version FROM ${schema.tables.migrations} ORDER BY version`,
         )
-        expect(versions.rows.at(-1)?.version).toBe(28)
+        expect(versions.rows.at(-1)?.version).toBe(29)
 
         for (const table of [schema.tables.prompts, schema.tables.workspacePrompts, schema.tables.agentPrompts]) {
-          const result = await storage.pool.query<{ table_name: string | null }>(
+          const result = await database.pool.query<{ table_name: string | null }>(
             'SELECT to_regclass($1) AS table_name',
             [table],
           )
           expect(result.rows[0]?.table_name).toBeNull()
         }
+        // The log moved to a Postgres schema of its own; nothing of the old layout may survive in this one.
+        for (const name of [
+          'metadata',
+          'record_ids',
+          'conversations',
+          'entries',
+          'tasks',
+          'submissions',
+          'documents',
+          'document_revisions',
+        ]) {
+          const result = await database.pool.query<{ table_name: string | null }>(
+            'SELECT to_regclass($1) AS table_name',
+            [`${prefix}durable_${name}`],
+          )
+          expect(result.rows[0]?.table_name).toBeNull()
+        }
+        // And the tables Cake still keeps are there.
+        const present = await database.pool.query<{ table_name: string | null }>(
+          'SELECT to_regclass($1) AS table_name',
+          [schema.tables.chatThreads],
+        )
+        expect(present.rows[0]?.table_name).not.toBeNull()
       } finally {
-        await storage.close({} as never)
+        await database.close()
       }
     })
 

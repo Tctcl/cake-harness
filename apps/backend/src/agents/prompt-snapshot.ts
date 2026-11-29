@@ -25,7 +25,7 @@ interface TextRow {
   readonly text: string
 }
 
-/** Reads and writes the two snapshot tables over the pool the durable storage already owns. */
+/** Reads and writes the two snapshot tables over the pool Cake's tables share. */
 export class PromptSnapshotRepository implements PromptSnapshots {
   readonly #pool: Pool
   readonly #schema: PostgresSchema

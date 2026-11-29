@@ -2,7 +2,7 @@ import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { createSecretBox } from '../auth/secret-box.js'
-import { createSchema, openPostgresStorage } from '../storage/postgres/index.js'
+import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
 import { createCredentialApi } from '../credentials/api.js'
@@ -59,20 +59,20 @@ if (url === undefined) {
     overrides: Partial<Upstream> = {},
   ): Promise<void> => {
     const prefix = `p${run}_${caseIndex++}_`
-    const storage = await openPostgresStorage(url, { prefix })
+    const database = await openCakeDatabase(url, { prefix })
     created.push(...Object.values(createSchema(prefix).tables))
     try {
-      const ownerId = await ensureLocalUser(storage.pool, storage.schema)
-      const schema = storage.schema
-      const workspaces = new WorkspaceRepository(storage.pool, schema)
+      const ownerId = await ensureLocalUser(database.pool, database.schema)
+      const schema = database.schema
+      const workspaces = new WorkspaceRepository(database.pool, schema)
       const secrets = createSecretBox('provider-test-key')
-      const providers = new ProviderRepository(storage.pool, schema, secrets)
+      const providers = new ProviderRepository(database.pool, schema, secrets)
       const api = createProviderApi({ ownerId, providers })
       // Keys arrive through the credentials page, with the same upstream hooks the app wires in agent.ts.
       const upstream = client(overrides)
       const credentials = createCredentialApi({
         ownerId,
-        credentials: new CredentialRepository(storage.pool, schema, secrets),
+        credentials: new CredentialRepository(database.pool, schema, secrets),
         providerKeys: {
           check: upstream.checkKey,
           stored: async (_id, key) => {
@@ -86,7 +86,7 @@ if (url === undefined) {
 
       await use({ api, addKey, providers, workspaces, ownerId })
     } finally {
-      await storage.close({} as never)
+      await database.close()
     }
   }
 

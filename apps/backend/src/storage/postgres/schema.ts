@@ -24,21 +24,17 @@ import type { Queryable } from './db.js'
 import { withTransaction } from './db.js'
 
 /**
- * Immutable table and index names. Two prefixes apply: `DURABLE_PREFIX` marks the durable log's tables, and the
- * caller's prefix isolates a whole set, so one database can hold several independent copies of the schema.
+ * Immutable table and index names. The caller's prefix isolates a whole set, so one database can hold several
+ * independent copies of the schema.
+ *
+ * These are Cake's tables only: pi-durable's log lives in a Postgres schema of its own (`openDurableStorage()` in
+ * `agent.ts`), so nothing here names a table of its.
  */
 export type PostgresSchema = {
   readonly prefix: string
   readonly tables: {
-    readonly durableSchema: string
-    readonly durableMetadata: string
-    readonly recordIds: string
-    readonly conversations: string
-    readonly entries: string
-    readonly tasks: string
-    readonly submissions: string
-    readonly documents: string
-    readonly documentRevisions: string
+    /** The migration ledger; see `PLATFORM_TABLE_NAMES` for why it keeps its old name. */
+    readonly migrations: string
     readonly users: string
     readonly chatThreads: string
     /** The prompt text a conversation started with, frozen so its request prefix never moves under the cache. */
@@ -80,20 +76,6 @@ export type PostgresSchema = {
     readonly workspaceProviderModels: string
   }
   readonly indexes: {
-    readonly conversationsByOwnerConversation: string
-    readonly conversationsByOwnerTask: string
-    readonly entriesByConversation: string
-    readonly entryHeadsByConversation: string
-    readonly tasksByStatus: string
-    readonly tasksByConversation: string
-    readonly tasksByKind: string
-    readonly submissionsByRequest: string
-    readonly submissionsByConversation: string
-    readonly submissionsByStatus: string
-    readonly documentsByAddress: string
-    readonly documentsByScope: string
-    readonly documentsByScopeKind: string
-    readonly documentRevisionsByKind: string
     readonly chatThreadsByOwner: string
     readonly chatThreadsByWorkspace: string
     readonly workspacesByOwner: string
@@ -122,26 +104,11 @@ export type PostgresSchema = {
   }
 }
 
-/**
- * The durable log's namespace. `apps/backend` owns these tables too, but they hold durable's internal state while the
- * bare names are Cake's own, so the two never collide in one database.
- */
-export const DURABLE_PREFIX = 'durable_'
-
-// Names are written without any prefix; `createSchema` adds `DURABLE_PREFIX` to the log and the caller's prefix to both.
-const DURABLE_TABLE_NAMES = {
-  durableSchema: 'schema',
-  durableMetadata: 'metadata',
-  recordIds: 'record_ids',
-  conversations: 'conversations',
-  entries: 'entries',
-  tasks: 'tasks',
-  submissions: 'submissions',
-  documents: 'documents',
-  documentRevisions: 'document_revisions',
-} as const
-
+// Names are written without any prefix; `createSchema` adds the caller's prefix.
 const PLATFORM_TABLE_NAMES = {
+  // `durable_schema` is the migration ledger, which predates the log moving to a Postgres schema of its own. Renaming
+  // it is what would strand every applied version on an existing database, so the name stays and the key does not.
+  migrations: 'durable_schema',
   users: 'users',
   chatThreads: 'chat_threads',
   conversationPrompts: 'conversation_prompts',
@@ -180,23 +147,6 @@ const PLATFORM_TABLE_NAMES = {
   providerModels: 'provider_models',
   workspaceProviderLogins: 'workspace_provider_logins',
   workspaceProviderModels: 'workspace_provider_models',
-} as const
-
-const DURABLE_INDEX_NAMES = {
-  conversationsByOwnerConversation: 'conversations_by_owner_conversation',
-  conversationsByOwnerTask: 'conversations_by_owner_task',
-  entriesByConversation: 'entries_by_conversation',
-  entryHeadsByConversation: 'entry_heads_by_conversation',
-  tasksByStatus: 'tasks_by_status',
-  tasksByConversation: 'tasks_by_conversation',
-  tasksByKind: 'tasks_by_kind',
-  submissionsByRequest: 'submissions_by_request',
-  submissionsByConversation: 'submissions_by_conversation',
-  submissionsByStatus: 'submissions_by_status',
-  documentsByAddress: 'documents_by_address',
-  documentsByScope: 'documents_by_scope',
-  documentsByScopeKind: 'documents_by_scope_kind',
-  documentRevisionsByKind: 'document_revisions_by_kind',
 } as const
 
 const PLATFORM_INDEX_NAMES = {
@@ -240,138 +190,24 @@ const prefixed = <Names extends Record<string, string>>(names: Names, prefix: st
   Object.fromEntries(Object.entries(names).map(([key, name]) => [key, quote(`${prefix}${name}`)])) as Names
 
 /**
- * Build immutable identifiers for a set of tables. The caller's prefix isolates the whole set — the durable log included
- * — so a test can create and drop one set per case, while `DURABLE_PREFIX` only names the log within that set.
+ * Build immutable identifiers for a set of tables. The caller's prefix isolates the whole set, so a test can create and
+ * drop one set per case.
  */
 export const createSchema = (prefix = ''): PostgresSchema => {
   if (!PREFIX.test(prefix)) throw new Error(`Invalid schema prefix: ${prefix}`)
   return {
     prefix,
-    tables: {
-      ...prefixed(DURABLE_TABLE_NAMES, `${DURABLE_PREFIX}${prefix}`),
-      ...prefixed(PLATFORM_TABLE_NAMES, prefix),
-    },
-    indexes: {
-      ...prefixed(DURABLE_INDEX_NAMES, `${DURABLE_PREFIX}${prefix}`),
-      ...prefixed(PLATFORM_INDEX_NAMES, prefix),
-    },
+    tables: prefixed(PLATFORM_TABLE_NAMES, prefix),
+    indexes: prefixed(PLATFORM_INDEX_NAMES, prefix),
   }
 }
 
 export const DEFAULT_SCHEMA = createSchema()
 
 /**
- * A record's `json` column keeps the JSON text Durable wrote, while the columns beside it carry the values scans and
- * checks query, which is the layout the SQLite backend uses.
- */
-const migration = (schema: PostgresSchema): readonly string[] => {
-  const { tables } = schema
-  const { indexes } = schema
-  return [
-    `CREATE TABLE ${tables.durableMetadata} (
-      singleton smallint PRIMARY KEY CHECK (singleton = 1),
-      next_id bigint NOT NULL,
-      next_seq bigint NOT NULL
-    )`,
-    `INSERT INTO ${tables.durableMetadata} (singleton, next_id, next_seq) VALUES (1, 2, 1)`,
-    `CREATE TABLE ${tables.recordIds} (
-      id bigint PRIMARY KEY,
-      record_type text NOT NULL CHECK (record_type IN ('conversation', 'entry', 'task', 'submission', 'document'))
-    )`,
-    `CREATE TABLE ${tables.conversations} (
-      id bigint PRIMARY KEY,
-      owner_conversation_id bigint,
-      owner_task_id bigint,
-      record json NOT NULL
-    )`,
-    `CREATE INDEX ${indexes.conversationsByOwnerConversation} ON ${tables.conversations} (owner_conversation_id, id)`,
-    `CREATE INDEX ${indexes.conversationsByOwnerTask} ON ${tables.conversations} (owner_task_id, id)`,
-    `CREATE TABLE ${tables.entries} (
-      id bigint PRIMARY KEY,
-      conversation_id bigint NOT NULL,
-      head bigint,
-      commit_seq bigint NOT NULL,
-      record json NOT NULL
-    )`,
-    `CREATE INDEX ${indexes.entriesByConversation} ON ${tables.entries} (conversation_id, id DESC)`,
-    `CREATE INDEX ${indexes.entryHeadsByConversation} ON ${tables.entries} (conversation_id, id DESC) WHERE head IS NOT NULL`,
-    `CREATE TABLE ${tables.tasks} (
-      id bigint PRIMARY KEY,
-      conversation_id bigint NOT NULL,
-      kind text NOT NULL,
-      status text NOT NULL CHECK (status IN ('pending', 'running', 'waiting', 'sleeping', 'completing', 'terminal')),
-      abort_requested boolean NOT NULL,
-      background boolean NOT NULL,
-      record json NOT NULL
-    )`,
-    `CREATE INDEX ${indexes.tasksByStatus} ON ${tables.tasks} (status, id)`,
-    `CREATE INDEX ${indexes.tasksByConversation} ON ${tables.tasks} (conversation_id, id)`,
-    `CREATE INDEX ${indexes.tasksByKind} ON ${tables.tasks} (kind, id)`,
-    `CREATE TABLE ${tables.submissions} (
-      id bigint PRIMARY KEY,
-      conversation_id bigint NOT NULL,
-      request_id text,
-      status text NOT NULL CHECK (status IN ('queued', 'placed', 'done', 'unanswered')),
-      record json NOT NULL
-    )`,
-    `CREATE INDEX ${indexes.submissionsByRequest} ON ${tables.submissions} (conversation_id, request_id)`,
-    `CREATE INDEX ${indexes.submissionsByConversation} ON ${tables.submissions} (conversation_id, id)`,
-    `CREATE INDEX ${indexes.submissionsByStatus} ON ${tables.submissions} (status, id)`,
-    `CREATE TABLE ${tables.documents} (
-      id bigint PRIMARY KEY,
-      kind text NOT NULL,
-      family smallint NOT NULL CHECK (family IN (0, 1)),
-      key_value text NOT NULL,
-      scope_kind text NOT NULL CHECK (scope_kind IN ('session', 'conversation', 'task')),
-      owner_id bigint NOT NULL,
-      created_at bigint NOT NULL,
-      retired_at bigint,
-      record json NOT NULL
-    )`,
-    `CREATE INDEX ${indexes.documentsByAddress}
-      ON ${tables.documents} (kind, scope_kind, owner_id, family, key_value, created_at DESC, retired_at)`,
-    `CREATE INDEX ${indexes.documentsByScope} ON ${tables.documents} (scope_kind, owner_id, id)`,
-    `CREATE INDEX ${indexes.documentsByScopeKind} ON ${tables.documents} (scope_kind, owner_id, kind, id)`,
-    `CREATE TABLE ${tables.documentRevisions} (
-      document_id bigint NOT NULL,
-      seq bigint NOT NULL,
-      kind text NOT NULL CHECK (kind IN ('base', 'delta')),
-      version integer NOT NULL,
-      content json NOT NULL,
-      PRIMARY KEY (document_id, seq)
-    )`,
-    `CREATE INDEX ${indexes.documentRevisionsByKind} ON ${tables.documentRevisions} (document_id, kind, seq DESC)`,
-  ]
-}
-
-/** `Object.keys` widens to `string[]`; these are the maps' own key lists. */
-const TABLE_KEYS = Object.keys(DURABLE_TABLE_NAMES) as readonly (keyof typeof DURABLE_TABLE_NAMES)[]
-const INDEX_KEYS = Object.keys(DURABLE_INDEX_NAMES) as readonly (keyof typeof DURABLE_INDEX_NAMES)[]
-
-/**
- * Repairs databases written before the log was namespaced: that layout created the log's tables and indexes
- * unprefixed (`conversations`, `tasks_by_status`, ...) while recording version 1, so a corrected version 1 never
- * reached them. Every statement is conditional, so a database that already has the prefixed names — every fresh one —
- * skips all of them.
- *
- * Constraint names are left as they are: `RENAME CONSTRAINT` has no `IF EXISTS`, Postgres scopes the names to their
- * table, and nothing outside `pg_constraint` refers to them.
- */
-const legacyNameRepair = (schema: PostgresSchema): readonly string[] => [
-  ...TABLE_KEYS.map(
-    (key) =>
-      `ALTER TABLE IF EXISTS ${quote(`${schema.prefix}${DURABLE_TABLE_NAMES[key]}`)} RENAME TO ${schema.tables[key]}`,
-  ),
-  ...INDEX_KEYS.map(
-    (key) =>
-      `ALTER INDEX IF EXISTS ${quote(`${schema.prefix}${DURABLE_INDEX_NAMES[key]}`)} RENAME TO ${schema.indexes[key]}`,
-  ),
-]
-
-/**
- * Users and chat threads. A thread holds only what the durable log cannot: its owner, its title and which durable
- * conversation carries its transcript — the messages stay in `entries`. There are no identity columns yet; multi-user
- * mode adds a separate identities table rather than rewriting these rows.
+ * Users and chat threads. A thread holds only what the log cannot: its owner, its title and which conversation carries
+ * its transcript — the messages stay in pi-durable's own tables. There are no identity columns yet; multi-user mode
+ * adds a separate identities table rather than rewriting these rows.
  */
 const platformMigration = (schema: PostgresSchema): readonly string[] => {
   const { tables, indexes } = schema
@@ -1006,15 +842,6 @@ const providerMigration = (schema: PostgresSchema): readonly string[] => {
 }
 
 /**
- * Records which open of the storage may write. Durable assumes one writer, and the storage keeps its next ID in memory,
- * so a second process committing to the same log would mint the same IDs. Each open stamps a fresh token here and every
- * commit checks it, so the older process fails loudly instead of interleaving. Null until the first open stamps it.
- */
-const writerMigration = (schema: PostgresSchema): readonly string[] => [
-  `ALTER TABLE ${schema.tables.durableMetadata} ADD COLUMN writer uuid`,
-]
-
-/**
  * What an agent runs with: the stored key that pays for it, the model and how hard it thinks. The key and the model are
  * optional on the row; `agents/run-settings.ts` fills the gaps (the workspace's linked key, the default model) when a
  * run starts. Deleting a key leaves the agent without one rather than deleting the agent.
@@ -1186,16 +1013,39 @@ const promptSnapshotMigration = (schema: PostgresSchema): readonly string[] => {
   ]
 }
 
+/**
+ * The tables Cake used to keep pi-durable's log in. `chord-postgres` now owns that state in a Postgres schema of its own,
+ * so these are dropped rather than migrated: the owner decided the existing durable data is disposable. `IF EXISTS`
+ * because a database created after the switch never had them.
+ *
+ * The names are literals because the code that generated them is gone; this migration is the only place that still
+ * needs to know them. `durable_schema` is not among them: it is the migration ledger, still in use.
+ */
+const LEGACY_DURABLE_TABLES = [
+  'metadata',
+  'record_ids',
+  'conversations',
+  'entries',
+  'tasks',
+  'submissions',
+  'documents',
+  'document_revisions',
+] as const
+
+const dropDurableLogMigration = (schema: PostgresSchema): readonly string[] =>
+  LEGACY_DURABLE_TABLES.map(
+    (name) => `DROP TABLE IF EXISTS ${quote(`${schema.prefix}durable_${name}`)} CASCADE`,
+  )
+
 /** Ordered schema history: a released version is never edited, a change appends one. */
 export const MIGRATIONS: readonly { version: number; statements: (schema: PostgresSchema) => readonly string[] }[] = [
-  { version: 1, statements: migration },
+  // Versions 1, 3 and 8 created and repaired the durable log's tables, which no longer exist. They are gone from the list
+  // rather than edited: a database that applied them keeps its ledger row, and a new one has nothing to create.
   { version: 2, statements: platformMigration },
-  { version: 3, statements: legacyNameRepair },
   { version: 4, statements: workspaceMigration },
   { version: 5, statements: archiveMigration },
   { version: 6, statements: capabilityMigration },
   { version: 7, statements: capabilityLinkMigration },
-  { version: 8, statements: writerMigration },
   { version: 9, statements: environmentMigration },
   { version: 10, statements: reportedStateMigration },
   { version: 11, statements: authMigration },
@@ -1216,6 +1066,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 26, statements: subagentModelsMigration },
   { version: 27, statements: automaticTitlesMigration },
   { version: 28, statements: promptSnapshotMigration },
+  { version: 29, statements: dropDurableLogMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0
@@ -1223,12 +1074,12 @@ export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0
 /** The versions already applied to `schema`'s database. */
 const appliedVersions = async (client: Queryable, schema: PostgresSchema): Promise<Set<number>> => {
   // Identifiers are this module's constants, vetted by `createSchema`; every value is bound.
-  const create = `CREATE TABLE IF NOT EXISTS ${schema.tables.durableSchema} (
+  const create = `CREATE TABLE IF NOT EXISTS ${schema.tables.migrations} (
     version integer PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now()
   )`
   await client.query(create)
-  const select = `SELECT version FROM ${schema.tables.durableSchema}`
+  const select = `SELECT version FROM ${schema.tables.migrations}`
   const rows = await client.query<{ version: number }>(select)
   return new Set(rows.rows.map((row) => row.version))
 }
@@ -1238,15 +1089,16 @@ const appliedVersions = async (client: Queryable, schema: PostgresSchema): Promi
  * same database at once, so one of them finds the schema already applied instead of racing it.
  */
 export const applyMigrations = async (client: Queryable, schema: PostgresSchema): Promise<void> => {
-  // One lock for the whole database: the durable log and Cake's tables share a schema and a runner. It is taken
-  // before the first statement because even `CREATE TABLE IF NOT EXISTS` fails with a duplicate-type error when two
-  // processes run it against a fresh database at once.
+  // One lock for the whole database, under a name that must not change: two processes on different Cake versions
+  // migrate the same ledger, and renaming the lock would let them run it at the same time. It is taken before the
+  // first statement because even `CREATE TABLE IF NOT EXISTS` fails with a duplicate-type error when two processes run
+  // it against a fresh database at once.
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`durable-schema:${schema.prefix}`])
   const applied = await appliedVersions(client, schema)
   for (const entry of MIGRATIONS) {
     if (applied.has(entry.version)) continue
     for (const statement of entry.statements(schema)) await client.query(statement)
-    const record = `INSERT INTO ${schema.tables.durableSchema} (version) VALUES ($1)`
+    const record = `INSERT INTO ${schema.tables.migrations} (version) VALUES ($1)`
     await client.query(record, [entry.version])
   }
 }

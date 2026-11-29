@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 
 import { createSecretBox } from '../auth/secret-box.js'
 import { ProviderRepository } from '../providers/provider-repository.js'
-import { createSchema, openPostgresStorage } from '../storage/postgres/index.js'
+import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { CredentialRepository } from './credential-repository.js'
 
@@ -30,19 +30,19 @@ if (url === undefined) {
     ) => Promise<void>,
   ): Promise<void> => {
     const prefix = `k${run}_${caseIndex++}_`
-    const storage = await openPostgresStorage(url, { prefix })
-    const { schema } = storage
+    const database = await openCakeDatabase(url, { prefix })
+    const { schema } = database
     created.push(...Object.values(createSchema(prefix).tables))
     try {
-      const ownerId = await ensureLocalUser(storage.pool, schema)
+      const ownerId = await ensureLocalUser(database.pool, schema)
       await use(
-        new CredentialRepository(storage.pool, schema, secrets),
+        new CredentialRepository(database.pool, schema, secrets),
         ownerId,
-        new ProviderRepository(storage.pool, schema, secrets),
-        async (sql) => (await storage.pool.query(sql.replaceAll('{credentials}', schema.tables.userCredentials))).rows,
+        new ProviderRepository(database.pool, schema, secrets),
+        async (sql) => (await database.pool.query(sql.replaceAll('{credentials}', schema.tables.userCredentials))).rows,
       )
     } finally {
-      await storage.close({} as never)
+      await database.close()
     }
   }
 

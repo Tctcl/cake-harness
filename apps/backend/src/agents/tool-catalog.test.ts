@@ -9,7 +9,7 @@ import { createAskUserExtension } from '../capabilities/ask-user.js'
 import { createWebExtension } from '../capabilities/web.js'
 import { createReadonlyToolsExtension } from '../capabilities/readonly-tools.js'
 import { ToolRepository } from '../capabilities/tool-repository.js'
-import { createSchema, openPostgresStorage } from '../storage/postgres/index.js'
+import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { syncToolCatalog } from './tool-catalog.js'
 
@@ -25,10 +25,10 @@ if (url === undefined) {
   describe('startup tool catalog sync', () => {
     it('creates a catalog row for every registry tool without a manual request', async () => {
       const prefix = `tools_${Math.random().toString(36).slice(2, 8)}_`
-      const storage = await openPostgresStorage(url, { prefix })
+      const database = await openCakeDatabase(url, { prefix })
       created.push(...Object.values(createSchema(prefix).tables))
       try {
-        const ownerId = await ensureLocalUser(storage.pool, storage.schema)
+        const ownerId = await ensureLocalUser(database.pool, database.schema)
         const registry = createRegistry()
         const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 })
         registry.install(createCodingTools())
@@ -36,7 +36,7 @@ if (url === undefined) {
         registry.install(createWebExtension())
         registry.install(createCodemodeExtension({ sandbox, models: false }))
         registry.install(createAskUserExtension())
-        const tools = new ToolRepository(storage.pool, storage.schema)
+        const tools = new ToolRepository(database.pool, database.schema)
 
         try {
           expect(registry.snapshot().tools().map(({ tool }) => tool.name)).toContain('codemode')
@@ -59,7 +59,7 @@ if (url === undefined) {
           await sandbox.close()
         }
       } finally {
-        await storage.close({} as never)
+        await database.close()
       }
     })
   })

@@ -1,7 +1,7 @@
 import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { createSchema, openPostgresStorage } from '../storage/postgres/index.js'
+import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import { CapabilityLinks } from '../capabilities/capability-links.js'
@@ -40,21 +40,21 @@ if (url === undefined) {
 
   const withAgents = async (use: (repos: Repos) => Promise<void>): Promise<void> => {
     const prefix = `a${run}_${caseIndex++}_`
-    const storage = await openPostgresStorage(url, { prefix })
-    const { schema } = storage
+    const database = await openCakeDatabase(url, { prefix })
+    const { schema } = database
     created.push(...Object.values(createSchema(prefix).tables))
     try {
-      const ownerId = await ensureLocalUser(storage.pool, schema)
+      const ownerId = await ensureLocalUser(database.pool, schema)
       await use({
-        agents: new AgentRepository(storage.pool, schema),
-        workspaces: new WorkspaceRepository(storage.pool, schema),
-        threads: new ThreadRepository(storage.pool, schema),
-        links: new CapabilityLinks(storage.pool, schema),
-        tools: new ToolRepository(storage.pool, schema),
+        agents: new AgentRepository(database.pool, schema),
+        workspaces: new WorkspaceRepository(database.pool, schema),
+        threads: new ThreadRepository(database.pool, schema),
+        links: new CapabilityLinks(database.pool, schema),
+        tools: new ToolRepository(database.pool, schema),
         ownerId,
       })
     } finally {
-      await storage.close({} as never)
+      await database.close()
     }
   }
 

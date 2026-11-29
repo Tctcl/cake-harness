@@ -14,8 +14,9 @@ change.
 **Missing:** a conversation cannot carry a file, image or pasted payload at all.
 
 **Where it stands:** there is no table, no route and nowhere to put bytes.
-`apps/backend/src/storage/postgres/schema.ts` defines `durable_entries`, `users`,
-`chat_threads`, `workspaces` and `agents`; none of them is about files.
+`apps/backend/src/storage/postgres/schema.ts` defines Cake's tables (`users`,
+`chat_threads`, `workspaces`, `agents`) and pi-durable's log lives in the `cake_durable`
+Postgres schema; none of them is about files.
 `apps/backend/src/routes/threads.ts` accepts `{ text }` only, and the backend has
 no multipart handling (`fastify` alone, no `@fastify/multipart`, no object-store
 client). The durable entry stores the message text inside `record json`, so a
