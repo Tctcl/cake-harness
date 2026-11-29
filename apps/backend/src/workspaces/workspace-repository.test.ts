@@ -2,7 +2,7 @@ import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { EnvironmentRepository } from '../environments/environment-repository.js'
-import { createSchema, openPostgresStorage } from '../storage/postgres/index.js'
+import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import {
@@ -40,19 +40,19 @@ if (url === undefined) {
     ) => Promise<void>,
   ): Promise<void> => {
     const prefix = `w${run}_${caseIndex++}_`
-    const storage = await openPostgresStorage(url, { prefix })
-    const { schema } = storage
+    const database = await openCakeDatabase(url, { prefix })
+    const { schema } = database
     created.push(...Object.values(createSchema(prefix).tables))
     try {
-      const ownerId = await ensureLocalUser(storage.pool, schema)
+      const ownerId = await ensureLocalUser(database.pool, schema)
       await use(
-        new WorkspaceRepository(storage.pool, schema),
-        new ThreadRepository(storage.pool, schema),
+        new WorkspaceRepository(database.pool, schema),
+        new ThreadRepository(database.pool, schema),
         ownerId,
-        new EnvironmentRepository(storage.pool, schema),
+        new EnvironmentRepository(database.pool, schema),
       )
     } finally {
-      await storage.close({} as never)
+      await database.close()
     }
   }
 

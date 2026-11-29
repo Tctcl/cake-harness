@@ -58,7 +58,7 @@ const toEntry = (row: TextRow): TextEntry => ({
 /** The unique index on (owner_id, name) is the only constraint a writer can trip, and it deserves a stable code. */
 const NAME_TAKEN = '23505'
 
-/** Reads and writes one of the text catalogs over the pool the durable storage already owns. */
+/** Reads and writes one of the text catalogs over the pool Cake's tables share. */
 export class TextRepository {
   readonly #pool: Pool
   readonly #store: TextTable

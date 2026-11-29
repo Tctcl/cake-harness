@@ -67,13 +67,13 @@ export interface PoolOptions {
   readonly max?: number
 }
 
-/** Creates the pool this storage owns. */
+/** Creates a pool and returns it. The caller closes it. */
 export const createPool = (connectionString: string, options: PoolOptions = {}): Pool => {
   const pool = new PostgresPool({ connectionString, ...options })
 
   // `pg` re-emits an idle connection's death on the pool, and Node treats an unhandled 'error' event as fatal. There is
-  // no caller to fail here: the pool discards the dead client, and the next statement either runs on a fresh connection
-  // or fails into the retry policy in `resilient.ts`, which is where a failure belongs.
+  // no caller to fail here: the pool drops the dead client and the next statement gets a fresh connection, so a failure
+  // belongs to whoever issued that statement.
   pool.on('error', () => undefined)
 
   return pool

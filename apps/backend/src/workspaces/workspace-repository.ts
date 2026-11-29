@@ -91,7 +91,7 @@ const notArchived = (): AppError =>
     code: 'WORKSPACE_NOT_ARCHIVED',
   })
 
-/** Reads and writes `workspaces` over the pool the durable storage already owns. */
+/** Reads and writes `workspaces` over the pool Cake's tables share. */
 export class WorkspaceRepository {
   readonly #pool: Pool
   readonly #schema: PostgresSchema

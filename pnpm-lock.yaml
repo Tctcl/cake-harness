@@ -226,6 +226,9 @@ importers:
       '@fastify/websocket':
         specifier: ^11.3.7
         version: 11.3.7
+      chord-postgres:
+        specifier: 0.1.0
+        version: 0.1.0(@earendil-works/chord@1.7.0(esbuild@0.28.2)(react@19.3.1)(ws@8.23.0))(@earendil-works/pi-durable@1.7.0(@smithy/signature-v4@5.7.5)(esbuild@0.28.2)(google-auth-library@10.9.1)(react@19.3.1)(undici@8.13.1)(ws@8.23.0)(zod@4.6.7))
       dockerode:
         specifier: ^5.0.1
         version: 5.0.1
@@ -3355,6 +3358,16 @@ packages:
   chokidar@5.0.0:
     resolution: {integrity: sha512-TQMmc3w+5AxjpL8iIiwebF73dRDF4fBIieAqGn9RGCWaEVwQ6Fb2cGe31Yns0RRIzii5goJ1Y7xbMwo1TxMplw==}
     engines: {node: '>= 20.19.0'}
+
+  chord-postgres@0.1.0:
+    resolution: {integrity: sha512-xak80j2j1nGdPRFsjdzTdfT40M6OW0gKiJ5iy1qTyQjGgahfNcG4l4GsQD137iEKmgGrXaF4n0vJAN7/cek01A==}
+    engines: {node: '>=22.19.0'}
+    peerDependencies:
+      '@earendil-works/chord': ~1.7.0
+      '@earendil-works/pi-durable': ~1.7.0
+    peerDependenciesMeta:
+      '@earendil-works/pi-durable':
+        optional: true
 
   chownr@1.1.4:
     resolution: {integrity: sha512-jJ0bqzaylmJtVnNgzTeSOs8DPavpbYgEr/b0YL8/2GO3xJEhInFmhKMUnEJQjZumK7KXGFhUy89PrsJWlakBVg==}
@@ -8322,6 +8335,15 @@ snapshots:
   chokidar@5.0.0:
     dependencies:
       readdirp: 5.1.1
+
+  chord-postgres@0.1.0(@earendil-works/chord@1.7.0(esbuild@0.28.2)(react@19.3.1)(ws@8.23.0))(@earendil-works/pi-durable@1.7.0(@smithy/signature-v4@5.7.5)(esbuild@0.28.2)(google-auth-library@10.9.1)(react@19.3.1)(undici@8.13.1)(ws@8.23.0)(zod@4.6.7)):
+    dependencies:
+      '@earendil-works/chord': 1.7.0(esbuild@0.28.2)(react@19.3.1)(ws@8.23.0)
+      pg: 8.23.1
+    optionalDependencies:
+      '@earendil-works/pi-durable': 1.7.0(@smithy/signature-v4@5.7.5)(esbuild@0.28.2)(google-auth-library@10.9.1)(react@19.3.1)(undici@8.13.1)(ws@8.23.0)(zod@4.6.7)
+    transitivePeerDependencies:
+      - pg-native
 
   chownr@1.1.4: {}
 

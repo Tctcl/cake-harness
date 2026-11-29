@@ -85,7 +85,7 @@ export interface ThreadTarget {
   readonly agentId: string
 }
 
-/** Reads and writes `chat_threads` over the pool the durable storage already owns. */
+/** Reads and writes `chat_threads` over the pool Cake's tables share. */
 export class ThreadRepository {
   readonly #pool: Pool
   readonly #schema: PostgresSchema

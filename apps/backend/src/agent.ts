@@ -20,9 +20,10 @@ import type {
   ConversationId,
   Cursor,
   EntryRecord,
-  Storage,
   UsageState,
 } from '@earendil-works/pi-durable'
+import { postgresStorage } from 'chord-postgres/pi-durable'
+import type { PostgresStorage } from 'chord-postgres/pi-durable'
 
 import type { Config } from './config.js'
 import { AppError } from './errors.js'
@@ -97,9 +98,7 @@ import { createWebExtension } from './capabilities/web.js'
 import { ASK_USER_ANSWER, createAskUserExtension } from './capabilities/ask-user.js'
 import { TOOL_TEXT_LIMIT } from './live-activity.js'
 import { idFromNumber } from './storage/postgres/ids.js'
-import { openPostgresStorage } from './storage/postgres/index.js'
-import { retryingStorage } from './storage/postgres/resilient.js'
-import { sharedStorage } from './storage/postgres/shared.js'
+import { openCakeDatabase } from './storage/postgres/index.js'
 import { isConnectFailure, withRetryUntil } from './storage/postgres/retry.js'
 import { ensureLocalUser } from './threads/local-user.js'
 import { createUpdateChecker } from './updates/checker.js'
@@ -125,6 +124,13 @@ const CONTEXT = BACKGROUND_CONTEXT
  */
 const REOPEN_WINDOW_MS = 10_000
 const REOPEN_RETRY = { baseDelayMs: 100, maxDelayMs: 1000 }
+
+/**
+ * Where pi-durable's tables live: a Postgres schema of its own, on the same database as Cake's. `owner` prefixes them
+ * as `cake:<table>`, which keeps every name chord declares inside Postgres' 63-byte identifier limit.
+ */
+const DURABLE_SCHEMA = 'cake_durable'
+const DURABLE_OWNER = 'cake'
 
 /** How many entries a stream's window holds, as the minimum; it doubles that before dropping its oldest. */
 const STREAM_WINDOW = 40
@@ -706,6 +712,10 @@ const threadNotFound = (): AppError =>
  * Owns the harness and reopens it when its Session fails. Durable is explicit that this is the recovery: a `SessionFailed`
  * says "Reopen the Session; reopening recovers from what was committed", and nothing above storage retries.
  *
+ * A reopen builds a new Storage too, not just a new harness: `chord-postgres` fails closed, so the storage that lost its
+ * connection never speaks to the database again. Each harness owns the storage it was opened with, and closing one
+ * closes that storage and its pool.
+ *
  * One harness serves every thread. A harness is a Session over the whole log, not one conversation, so per-thread
  * conversations are looked up by id from the same instance.
  */
@@ -838,28 +848,44 @@ export const resolveThreadTarget = async (
 }
 
 /**
- * Postgres holds both the durable log and Cake's tables, so there is no in-process storage to fall back to: a
- * missing or unreachable database is a startup failure, not a degraded mode.
+ * Two Postgres halves of one database: Cake's tables in the default schema, and pi-durable's log in a schema of its own
+ * (see {@link openDurableStorage}). Neither falls back to in-process storage, so a missing or unreachable database is a
+ * startup failure, not a degraded mode.
  */
 export async function createAgent(config: Config): Promise<Agent> {
   // Waiting at boot too: a database that is restarting deserves the same window as one that went away later.
-  const postgres = await withRetryUntil(REOPEN_WINDOW_MS, REOPEN_RETRY, isConnectFailure, () =>
-    openPostgresStorage(config.databaseUrl, { max: config.databasePoolSize }),
+  const database = await withRetryUntil(REOPEN_WINDOW_MS, REOPEN_RETRY, isConnectFailure, () =>
+    openCakeDatabase(config.databaseUrl, { max: config.databasePoolSize }),
   )
 
-  // The thread rows share the storage's pool: one connection ceiling, and they sit beside the log they point into.
-  const threads = new ThreadRepository(postgres.pool, postgres.schema)
-  const workspaces = new WorkspaceRepository(postgres.pool, postgres.schema, config.sshPortRange)
-  const agents = new AgentRepository(postgres.pool, postgres.schema)
-  const subagents = new SubagentRepository(postgres.pool, postgres.schema, agents)
-  const delegations = new DelegationRepository(postgres.pool, postgres.schema)
-  const tools = new ToolRepository(postgres.pool, postgres.schema)
-  const skills = new SkillRepository(postgres.pool, postgres.schema)
-  const servers = new WorkspaceMcpServerRepository(postgres.pool, postgres.schema)
-  const links = new CapabilityLinks(postgres.pool, postgres.schema)
-  const ownerId = await ensureLocalUser(postgres.pool, postgres.schema)
+  /**
+   * pi-durable's `Storage` on `cake_durable`, opened fresh every time the harness is: chord-postgres latches a lost
+   * connection, and closing this one closes the store and the pool it created. `cake` names its tables
+   * `cake:<table>`, so nothing it declares can collide with Cake's.
+   */
+  const openDurableStorage = (): Promise<PostgresStorage> =>
+    postgresStorage(
+      { connection: config.databaseUrl, schema: DURABLE_SCHEMA, owner: DURABLE_OWNER },
+      CONTEXT,
+    )
+
+  // The log's schema is created at boot rather than with the first thread, so a database that cannot hold it fails
+  // startup like one that is not there. Nothing is kept from this open: the first harness brings its own storage.
+  await (await openDurableStorage()).close(CONTEXT)
+
+  // Cake's tables take their own pool; the repositories share it below.
+  const threads = new ThreadRepository(database.pool, database.schema)
+  const workspaces = new WorkspaceRepository(database.pool, database.schema, config.sshPortRange)
+  const agents = new AgentRepository(database.pool, database.schema)
+  const subagents = new SubagentRepository(database.pool, database.schema, agents)
+  const delegations = new DelegationRepository(database.pool, database.schema)
+  const tools = new ToolRepository(database.pool, database.schema)
+  const skills = new SkillRepository(database.pool, database.schema)
+  const servers = new WorkspaceMcpServerRepository(database.pool, database.schema)
+  const links = new CapabilityLinks(database.pool, database.schema)
+  const ownerId = await ensureLocalUser(database.pool, database.schema)
   // Provider keys are credentials of one kind, so they live in the same table and are read through their own api.
-  const providerRepository = new ProviderRepository(postgres.pool, postgres.schema, config.secrets)
+  const providerRepository = new ProviderRepository(database.pool, database.schema, config.secrets)
   const chatModels = new Set(opencodeGoProvider().getModels().map((model) => model.id))
   const providers = createProviderApi({
     ownerId,
@@ -873,7 +899,7 @@ export async function createAgent(config: Config): Promise<Agent> {
   for (const login of await providerRepository.logins(ownerId)) registerKeyProvider(models, login.id)
   // The user's own keys, apart from the MCP credentials a server definition carries: a key outlives the server it serves.
   // A provider key is checked upstream before it is stored, and its models are loaded from it.
-  const credentialRepository = new CredentialRepository(postgres.pool, postgres.schema, config.secrets)
+  const credentialRepository = new CredentialRepository(database.pool, database.schema, config.secrets)
   const userCredentials = createCredentialApi({
     ownerId,
     credentials: credentialRepository,
@@ -926,13 +952,13 @@ export async function createAgent(config: Config): Promise<Agent> {
     const [reach, keys] = await Promise.all([reachOf(workspaceId), keyCatalog()])
     validateSubagentRunSettings(settings, reach, keys)
   }
-  const auth = new AuthService({ pool: postgres.pool, schema: postgres.schema, secrets: config.secrets })
+  const auth = new AuthService({ pool: database.pool, schema: database.schema, secrets: config.secrets })
   // One registry for the process, so startup and every session agree about which tools exist.
   const codemodeSandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 })
   const registry = createRegistry()
   // The prompts are frozen per conversation by its first request: the provider caches the longest identical prefix, so
   // an edit to either setting applies to new conversations rather than rewriting the start of every running one.
-  const prompts = new PromptSnapshotRepository(postgres.pool, postgres.schema)
+  const prompts = new PromptSnapshotRepository(database.pool, database.schema)
   registry.install(createCakeExtension((conversationId) =>
     prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt)))
   registry.install(createSubagentCakeExtension((conversationId) =>
@@ -961,10 +987,10 @@ export async function createAgent(config: Config): Promise<Agent> {
   await workspaces.ensureEnvironments(ownerId, config.workspaceImage)
   await workspaces.ensureDefaultAgents(ownerId)
 
-  const environmentRepository = new EnvironmentRepository(postgres.pool, postgres.schema, config.sshPortRange)
+  const environmentRepository = new EnvironmentRepository(database.pool, database.schema, config.sshPortRange)
   await environmentRepository.ensureSshPorts()
   const containers = new DockerContainers(config.docker)
-  const sshKeyRepository = new SshKeyRepository(postgres.pool, postgres.schema)
+  const sshKeyRepository = new SshKeyRepository(database.pool, database.schema)
   const sshKeys = createSshKeyApi({
     ownerId,
     keys: sshKeyRepository,
@@ -975,9 +1001,6 @@ export async function createAgent(config: Config): Promise<Agent> {
       containers,
     }),
   })
-
-  // Harnesses come and go as Sessions fail; the storage outlives them and only the process closes it.
-  const storage: Storage = sharedStorage(retryingStorage(postgres))
 
   const environments = createEnvironmentApi({
     ownerId,
@@ -1009,13 +1032,20 @@ export async function createAgent(config: Config): Promise<Agent> {
     environments,
     installer: new DockerDaemonInstaller(config.docker),
   })
-  const supervisor = new Supervisor(() =>
-    Harness.open(
-      storage,
-      { models, registry, env: (target, context) => executionEnvironment.open(target, context) },
-      CONTEXT,
-    ),
-  )
+  const supervisor = new Supervisor(async () => {
+    const storage = await openDurableStorage()
+    try {
+      return await Harness.open(
+        storage,
+        { models, registry, env: (target, context) => executionEnvironment.open(target, context) },
+        CONTEXT,
+      )
+    } catch (error) {
+      // `Harness.open` failed, so no Session holds this storage and nothing else will close its pool.
+      await storage.close(CONTEXT).catch(() => undefined)
+      throw error
+    }
+  })
   const autoTitles = new AutoTitles({
     threads,
     settings: auth,
@@ -1601,7 +1631,7 @@ export async function createAgent(config: Config): Promise<Agent> {
           try {
             await codemodeSandbox.close()
           } finally {
-            await postgres.close(CONTEXT)
+            await database.close()
           }
         }
       }

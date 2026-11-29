@@ -4,12 +4,27 @@ Design note for replacing `MemoryStorage` with a Postgres-backed `Storage` in
 `apps/backend`. Written after reading `pi-durable@1.6.0`'s shipped backends, so the
 next reader does not have to.
 
-Status: **shape B shipped.** `apps/backend/src/storage/postgres/` implements `Storage`
-as a relational store mirroring `sqlite/`, gated by `registerStorageConformance`
-(33 cases, all green against container `cake-pg`, and re-run green on pi-durable
-1.7.0 — see [`docs/port-pi-durable-1.6.0-to-1.7.0.md`](./port-pi-durable-1.6.0-to-1.7.0.md)).
-`DATABASE_URL` selects it in
-`src/agent.ts`; without the variable the backend still runs `MemoryStorage`.
+Status: **superseded.** `apps/backend` no longer implements `Storage` itself: it uses
+[`chord-postgres`](https://github.com/Tctcl/chord-postgres), whose `chord-postgres/pi-durable`
+entry is pi-durable's own `StoreStorage` over a Postgres chord store — the same adapter
+shape, without Cake maintaining a fork of it. The log's tables now live in a Postgres
+schema of their own (`cake_durable`); Cake keeps only its own tables and their migration
+history. The old tables are dropped by migration 29, and the data in them was declared
+disposable rather than migrated.
+
+This note is kept as the record of what was built here and what it cost: `apps/backend`
+carried ~1,900 lines of storage code, a `commit` implementation with the document engine
+and copy resolution, and a writer-fencing column, all of which `chord-postgres` now owns.
+Its *Why* sections are still the best description of what a `Storage` on Postgres has to
+get right, and the *Limits* below still hold for `chord-postgres` — with two departures:
+a lost connection is now permanent for the storage object (fail closed, not per-call
+retries), so the supervisor reopens *storage and harness* together; and single-writer
+fencing is gone, replaced by one store per schema and an advisory lock per transaction.
+
+The paragraphs below describing `src/storage/postgres/storage.ts`, `resilient.ts`,
+`shared.ts`, `commit.ts`, `rows.ts`, `scan.ts` and `statements.ts` are history: those files
+are deleted. `schema.ts`, `db.ts`, `retry.ts` and a `database.ts` that opens Cake's pool
+remain.
 
 Shape A below is kept because it was the first recommendation and the reason it lost
 is worth not rediscovering: A delegates reads to `MemoryStorage`, so nothing is
@@ -165,7 +180,8 @@ surface over transcripts, or multiple backend processes reading one session.
 
 ## What shipped
 
-`apps/backend/src/storage/postgres/`, ~1,000 lines, one concept per file:
+Historical. `apps/backend/src/storage/postgres/` once held these, ~1,000 lines, one concept
+per file; every row of the table below is now `chord-postgres`'s code, not Cake's.
 
 | File | Contents |
 | --- | --- |
@@ -215,11 +231,13 @@ What the porting analysis predicted and the tests confirmed:
 
 ## Testing
 
-The suite is registered from `src/storage/postgres/storage.test.ts`, which skips when
-`DATABASE_URL` is unset so the gates pass with no database:
+Historical. The suite was registered from `src/storage/postgres/storage.test.ts`; it is
+now `src/storage/postgres/chord-postgres.test.ts`, and it runs pi-durable's conformance
+against `postgresStorage()` — one Postgres schema per case instead of one table prefix.
+Both skip when `DATABASE_URL` is unset so the gates pass with no database:
 
 ```ts
-registerStorageConformance({ describe, expect, it }, 'PostgresStorage', (use) => …)
+registerStorageConformance({ describe, expect, it }, 'chord-postgres', (use) => …)
 ```
 
 Each case opens storage with a fresh table prefix, runs, closes, and the file drops every

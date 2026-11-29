@@ -1,14 +1,14 @@
 /**
- * Which failures may be retried inside a `Storage` method, and how often.
+ * Which failures are worth another attempt, and how long to wait between them.
  *
- * Durable's contract (`types.d.ts`, `Storage`): "An error a method throws is final: it fails the Session, which nothing
- * retries, so retry transient failures inside". This module is that "inside".
+ * There are two callers, both outside a `Storage` method: a pooled client that died is destroyed rather than parked
+ * (`db.ts`), and a log that lost its connection is reopened over a short window (`agent.ts`). `chord-postgres` latches a
+ * lost connection for good, so nothing retries inside the storage itself.
  */
 
-/** How long to keep trying. `attempts` counts total tries, so `attempts: 3` means at most two retries. */
-export interface RetryOptions {
-  readonly attempts: number
-  /** First backoff; doubles per attempt, capped at `maxDelayMs`. */
+/** The backoff between attempts. */
+export interface Backoff {
+  /** First delay; doubles per attempt, capped at `maxDelayMs`. */
   readonly baseDelayMs: number
   readonly maxDelayMs: number
 }
@@ -62,36 +62,17 @@ const delay = async (ms: number): Promise<void> =>
   })
 
 /** 100, 200, 400, … capped, so a long outage does not turn into one request per second forever. */
-const backoffFor = (attempt: number, options: RetryOptions): number =>
-  Math.min(options.baseDelayMs * 2 ** (attempt - 1), options.maxDelayMs)
-
-/**
- * Run `operation`, retrying only failures `retryable` accepts. Anything else propagates immediately: a definitive error
- * must not be repeated, because the Session treats it as final either way.
- */
-export const withRetry = async <T>(
-  options: RetryOptions,
-  retryable: (error: unknown) => boolean,
-  operation: () => Promise<T>,
-): Promise<T> => {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await operation()
-    } catch (error) {
-      if (attempt >= options.attempts || !retryable(error)) throw error
-      await delay(backoffFor(attempt, options))
-    }
-  }
-}
+const backoffFor = (attempt: number, backoff: Backoff): number =>
+  Math.min(backoff.baseDelayMs * 2 ** (attempt - 1), backoff.maxDelayMs)
 
 /**
  * Run `operation` until it succeeds or `deadlineMs` has passed, for a caller that would rather wait out a restart than
- * answer. Unlike `withRetry` the bound is time, not attempts: a database that takes eight seconds to come back needs
- * roughly nine attempts, and one that takes 200 ms needs two.
+ * answer. The bound is time, not attempts: a database that takes eight seconds to come back needs roughly nine
+ * attempts, and one that takes 200 ms needs two.
  */
 export const withRetryUntil = async <T>(
   deadlineMs: number,
-  options: Omit<RetryOptions, 'attempts'>,
+  backoff: Backoff,
   retryable: (error: unknown) => boolean,
   operation: () => Promise<T>,
 ): Promise<T> => {
@@ -102,7 +83,7 @@ export const withRetryUntil = async <T>(
     } catch (error) {
       const remaining = deadline - Date.now()
       if (remaining <= 0 || !retryable(error)) throw error
-      await delay(Math.min(backoffFor(attempt, { ...options, attempts: 1 }), remaining))
+      await delay(Math.min(backoffFor(attempt, backoff), remaining))
     }
   }
 }

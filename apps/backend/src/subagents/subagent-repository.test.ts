@@ -2,7 +2,7 @@ import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { AgentRepository } from '../agents/agent-repository.js'
-import { createSchema, openPostgresStorage } from '../storage/postgres/index.js'
+import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
 import { SubagentRepository } from './subagent-repository.js'
@@ -28,20 +28,20 @@ if (url === undefined) {
     }) => Promise<void>,
   ): Promise<void> => {
     const prefix = `sub${run}_${caseIndex++}_`
-    const storage = await openPostgresStorage(url, { prefix })
-    const { schema } = storage
+    const database = await openCakeDatabase(url, { prefix })
+    const { schema } = database
     created.push(...Object.values(createSchema(prefix).tables))
     try {
-      const ownerId = await ensureLocalUser(storage.pool, schema)
-      const agents = new AgentRepository(storage.pool, schema)
+      const ownerId = await ensureLocalUser(database.pool, schema)
+      const agents = new AgentRepository(database.pool, schema)
       await use({
-        subagents: new SubagentRepository(storage.pool, schema, agents),
+        subagents: new SubagentRepository(database.pool, schema, agents),
         agents,
-        workspaces: new WorkspaceRepository(storage.pool, schema),
+        workspaces: new WorkspaceRepository(database.pool, schema),
         ownerId,
       })
     } finally {
-      await storage.close({} as never)
+      await database.close()
     }
   }
 

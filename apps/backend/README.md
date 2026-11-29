@@ -49,7 +49,7 @@ src/providers/        the OpenCode Go client, the model cache and the keys a wor
 src/environments/     dev environment rows, Docker runtime, pi-env daemon delivery and stdio bridge
 src/workspaces/       workspaces rows and the seeded defaults (fixed ids, `allow_all`, no container)
 src/agents/           agents rows, the container ceiling no longer lives here
-src/storage/postgres/ durable's `Storage` over Postgres, plus the schema history
+src/storage/postgres/ Cake's own tables, their migration history and the pool they share
 ```
 
 ### Capability storage
@@ -197,7 +197,8 @@ thread:
 - one harness serves every thread: a harness is a Session over the whole log, not
   one conversation, so a thread's conversation is looked up by id
 - a `SessionFailed` discards the harness and the next request reopens it, which is
-  durable's documented recovery; what was committed stays
+  durable's documented recovery; what was committed stays. The storage goes with it:
+  `chord-postgres` fails closed, so the reopen builds a new one
 
 ### Storage
 
@@ -205,39 +206,49 @@ Postgres holds both the durable log and Cake's own tables, so
 `DATABASE_URL` has no fallback: an unset or unreachable database is a startup
 failure, not a degraded mode.
 
-`src/storage/postgres/` mirrors durable's own SQLite backend table for table. It is
-checked by durable's conformance suite in `src/storage/postgres/storage.test.ts`,
-which skips when `DATABASE_URL` is unset:
+The log is not Cake's code. `chord-postgres/pi-durable` supplies pi-durable's
+`Storage` on Postgres (`postgresStorage()`), and `src/agent.ts` opens one storage
+per harness — `chord-postgres` fails closed, so a lost connection retires the
+storage with the Session and the next request builds both again. Its tables live
+in a Postgres schema of their own, `cake_durable`, named `cake:<table>`.
+
+`src/storage/postgres/` is what is left: Cake's tables, the pool they share and the
+migration history in `schema.ts`. The conformance suite runs against the storage
+Cake actually uses, in `src/storage/postgres/chord-postgres.test.ts`, and skips when
+`DATABASE_URL` is unset. `src/agent-durable.test.ts` boots `createAgent` to prove
+the wiring:
 
 ```bash
 DATABASE_URL='postgres://postgres:postgres@127.0.0.1:55432/cake' \
   pnpm --filter backend test
 ```
 
-Each case runs under its own table prefix, so one case never sees another's rows.
-Design notes: [`docs/postgres-adapter.md`](../../docs/postgres-adapter.md).
+Each repository case runs under its own table prefix, so one case never sees
+another's rows. Design notes: [`docs/postgres-adapter.md`](../../docs/postgres-adapter.md)
+(history) and [`docs/durable.md`](../../docs/durable.md).
 
 ### Tables
 
-Two sets share the database, told apart by prefix:
+One set of tables, all Cake's, in the database's default schema:
 
-| Prefix | Tables | Owner |
-| --- | --- | --- |
-| `durable_` | `conversations`, `entries`, `tasks`, `submissions`, `record_ids`, `documents`, `document_revisions`, `schema`, `metadata` | durable's log |
-| none | `users`, `chat_threads`, `workspaces`, `agents` | Cake |
+| Tables | Owner |
+| --- | --- |
+| `users`, `chat_threads`, `workspaces`, `agents`, the capability catalogs and their links, `dev_environments`, `sessions`, `app_settings`, the credential and provider tables | Cake |
+| `cake_durable.*`, named `cake:conversations`, `cake:entries`, `cake:tasks`, … | pi-durable, through `chord-postgres` |
 
-`MIGRATIONS` in `src/storage/postgres/schema.ts` is the ordered history: version 1
-creates the log, version 2 Cake's tables, version 3 repairs the legacy table
-layout, version 4 adds workspaces and agents and files every existing thread under
-the default pair, version 5 adds `archived_at` to workspaces, agents and threads, and
-version 11 adds `workspaces.position` — the list order the user drags into place,
-backfilled newest-first. A release appends a version and never edits one.
-`createSchema(prefix)` applies the caller's prefix to both sets
-(the tests use it to isolate cases) and `DURABLE_PREFIX` to the log alone.
+The log's schema is created by `chord-postgres` on first use, so nothing in
+`schema.ts` names one of its tables. `MIGRATIONS` there is the ordered history of
+Cake's own tables: version 2 creates them, version 4 adds workspaces and agents and
+files every existing thread under the default pair, version 5 adds `archived_at` to
+workspaces, agents and threads, version 11 adds `workspaces.position` — the list
+order the user drags into place, backfilled newest-first — and version 29 drops the
+tables Cake used to keep the log in, whose data is disposable. A release appends a
+version and never edits one; the ledger is `durable_schema`, which keeps its old
+name because renaming it would strand every applied version.
 
 `chat_threads` holds only what the log cannot: `owner_id`, `workspace_id`,
 `agent_id`, `title`, `durable_conversation_id` (`bigint`, unique), `archived_at` and
-timestamps. Messages stay in `entries`. `users` has one row — `ensureLocalUser()` seeds
+timestamps. Messages stay in the log's `entries`. `users` has one row — `ensureLocalUser()` seeds
 a fixed id, so a restart finds it instead of adding a second.
 
 `workspaces` and `agents` are one-to-many: a workspace declares the ceiling through
