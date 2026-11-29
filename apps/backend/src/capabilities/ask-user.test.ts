@@ -23,13 +23,12 @@ describe('ask_user', () => {
     )
 
     expect(parked).toEqual({
-      sleep: {
-        signals: [ASK_USER_ANSWER.key('call-1')],
-        checkpoint: {
-          text: 'Choose a release channel',
-          options: ['Stable', 'Preview'],
-          allowFreeText: false,
-        },
+      kind: 'sleep',
+      signals: [ASK_USER_ANSWER.key('call-1')],
+      checkpoint: {
+        text: 'Choose a release channel',
+        options: ['Stable', 'Preview'],
+        allowFreeText: false,
       },
     })
     expect(details).toHaveBeenCalledWith(
@@ -42,7 +41,7 @@ describe('ask_user', () => {
       {
         ...api,
         wake: { reason: 'signal', signal: ASK_USER_ANSWER.name, key: 'call-1' },
-        readSignal: async () => ({ value: 'Preview' }),
+        readSignal: async () => ({ kind: 'value', value: 'Preview' }),
       },
       BACKGROUND_CONTEXT,
     )

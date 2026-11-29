@@ -13,11 +13,11 @@
     "typecheck": "tsc -p tsconfig.test.json"
   },
   "dependencies": {
-    "@earendil-works/chord": "^1.6.0",
-    "@earendil-works/pi-ai": "^1.6.0",
-    "@earendil-works/pi-codemode": "1.6.0",
-    "@earendil-works/pi-durable": "^1.6.0",
-    "@earendil-works/pi-env": "1.6.0",
+    "@earendil-works/chord": "1.7.0",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-codemode": "1.7.0",
+    "@earendil-works/pi-durable": "1.7.0",
+    "@earendil-works/pi-env": "1.7.0",
     "@fastify/static": "^10.1.12",
     "@fastify/websocket": "^11.3.7",
     "dockerode": "^5.0.1",

@@ -48,7 +48,10 @@ if (url === undefined) {
       const older = await openPostgresStorage(url, { prefix })
       try {
         const first = await conversation(older)
-        await expect(older.commit([first], () => {}, BACKGROUND_CONTEXT)).resolves.toEqual({ stored: 1 })
+        await expect(older.commit([first], () => {}, BACKGROUND_CONTEXT)).resolves.toEqual({
+          kind: 'stored',
+          stored: 1,
+        })
 
         const newer = await openPostgresStorage(url, { prefix })
         try {
@@ -57,7 +60,10 @@ if (url === undefined) {
           )
 
           const next = await conversation(newer)
-          await expect(newer.commit([next], () => {}, BACKGROUND_CONTEXT)).resolves.toEqual({ stored: 1 })
+          await expect(newer.commit([next], () => {}, BACKGROUND_CONTEXT)).resolves.toEqual({
+            kind: 'stored',
+            stored: 1,
+          })
           const [firstWrite] = first
           const [nextWrite] = next
           if (firstWrite?.type !== 'conversation' || nextWrite?.type !== 'conversation') {

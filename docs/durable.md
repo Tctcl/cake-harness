@@ -15,6 +15,10 @@ transcript plus the live run (reasoning, partial text, tool slots) and the usage
 totals. `apps/agent` runs the workspace bootstrap, not the harness. MCP servers and
 skills are stored but are not wired into runs.
 
+Upgrades: the pi-durable release line moves by hand, and each move records the
+contract changes and where Cake met them — currently
+[`docs/port-pi-durable-1.6.0-to-1.7.0.md`](./port-pi-durable-1.6.0-to-1.7.0.md).
+
 ## Prompt context in the transcript
 
 The app's System prompt setting is rendered by the process-wide `cake` extension

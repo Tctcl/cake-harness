@@ -6,7 +6,9 @@ next reader does not have to.
 
 Status: **shape B shipped.** `apps/backend/src/storage/postgres/` implements `Storage`
 as a relational store mirroring `sqlite/`, gated by `registerStorageConformance`
-(33 cases, all green against container `cake-pg`). `DATABASE_URL` selects it in
+(33 cases, all green against container `cake-pg`, and re-run green on pi-durable
+1.7.0 — see [`docs/port-pi-durable-1.6.0-to-1.7.0.md`](./port-pi-durable-1.6.0-to-1.7.0.md)).
+`DATABASE_URL` selects it in
 `src/agent.ts`; without the variable the backend still runs `MemoryStorage`.
 
 Shape A below is kept because it was the first recommendation and the reason it lost

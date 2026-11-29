@@ -60,11 +60,11 @@ describe('retryingStorage', () => {
     const commit = vi
       .fn<Storage['commit']>()
       .mockRejectedValueOnce(refused())
-      .mockResolvedValue({ stored: 1 })
+      .mockResolvedValue({ kind: 'stored', stored: 1 })
 
     await expect(
       retryingStorage(stub({ commit }), fast).commit([], () => undefined, CONTEXT),
-    ).resolves.toEqual({ stored: 1 })
+    ).resolves.toEqual({ kind: 'stored', stored: 1 })
     expect(commit).toHaveBeenCalledTimes(2)
   })
 

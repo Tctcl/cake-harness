@@ -178,7 +178,9 @@ export class PostgresStorage implements Storage {
     this.#nextId = Math.max(this.#nextId, candidateNextId)
     // `COMMIT` returned: the stored batches are durable.
     for (const [index, seq] of seqs.entries()) receive(index, seqFromNumber(seq))
-    return refused === undefined ? { stored: seqs.length } : { stored: seqs.length, refused }
+    return refused === undefined
+      ? { kind: 'stored', stored: seqs.length }
+      : { kind: 'refused', stored: seqs.length, refused }
   }
 
   /** Durable's own checks of one batch, resolving a copy's source from the database. */
