@@ -338,6 +338,11 @@ export interface Agent {
   switchThreadAgent(id: string, agentId: string): Promise<AgentSwitch | undefined>
   /** Admit one input and return at once: the answer arrives through `watch`. */
   submit(threadId: string, input: string): Promise<string>
+  /**
+   * Stop the run in flight. Resolves once nothing of it is left running, so a caller that gets an answer knows the
+   * conversation is idle; an idle conversation is left as it is.
+   */
+  stopThread(threadId: string): Promise<void>
   /** Follow the thread until the returned function is called; `onChange` gets the whole current window. */
   watch(threadId: string, onChange: (update: ThreadUpdate) => void): Promise<StopWatch>
   close(): Promise<void>
@@ -1507,6 +1512,20 @@ export async function createAgent(config: Config): Promise<Agent> {
         const submission = await submitOrSteer(conversation, input, offer.reminder, CONTEXT)
 
         return String(submission.id)
+      } catch (error) {
+        if (error instanceof SessionFailed) supervisor.discard()
+
+        throw error instanceof AppError ? error : unavailable(error)
+      }
+    },
+
+    async stopThread(threadId) {
+      try {
+        const conversation = await conversationFor(supervisor, threads, threadId)
+        // Abort marks the run's live tasks and waits for them: the partial answer is committed as aborted, and inputs
+        // still queued are withdrawn rather than started. The default scope leaves background work — a compaction the
+        // conversation does not wait for — alone, because stopping the answer is what was asked for.
+        await conversation.abort(CONTEXT)
       } catch (error) {
         if (error instanceof SessionFailed) supervisor.discard()
 

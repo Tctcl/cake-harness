@@ -97,6 +97,20 @@ Tool call arguments and results are clipped to 4,000 characters in stream frames
 When a reader expands a clipped call, `GET /threads/:threadId/tool-calls/:callId`
 loads the complete recorded arguments and result from the conversation entries.
 
+## Stopping a run
+
+`POST /threads/:threadId/stop` interrupts the run in flight and is the only way
+to end one that the person started and the agent has not finished. It calls
+durable's `Conversation.abort()`, so the semantics are durable's, not Cake's:
+queued inputs are withdrawn rather than started, the answer written so far is
+committed as an aborted assistant entry, and the live state records the run as a
+`runFailure` with reason `aborted`, which the transcript renders as **Stopped**
+rather than as a failure of the agent. The route answers when the abort has
+finished, so a `200` means the conversation is idle again; stopping an idle
+conversation is not an error and leaves it as it was. The abort's default scope
+leaves background work alone, so a compaction the conversation does not wait for
+is not cancelled with the answer it was summarizing.
+
 Sources (read 2026-11-22):
 
 - `@earendil-works/pi-durable` README — <https://github.com/earendil-works/pi/blob/main/packages/durable/README.md>
