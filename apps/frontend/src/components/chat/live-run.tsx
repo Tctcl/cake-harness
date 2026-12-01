@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import { answerQuestion } from '../../lib/chat-api.ts'
 import type { ChatLive, ChatLiveBlock, ChatLiveTool, ChatRunFailure } from '../../lib/chat-api.ts'
+import { useNow } from '../../lib/use-now.ts'
 import { Button } from '../ui/button.tsx'
 import { Markdown } from './markdown.tsx'
 import { ThinkingBlock } from './thinking-block.tsx'
@@ -129,7 +130,26 @@ const QuestionCard = ({
   )
 }
 
-const ToolSlot = ({ tool, threadId }: { tool: ChatLiveTool; threadId: string }) => {
+/** How long a call has been working, from the frame that first reported it: `8s`, `2m 5s`. */
+const elapsed = (milliseconds: number): string => {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000))
+  if (seconds < 60) return `${String(seconds)}s`
+
+  return `${String(Math.floor(seconds / 60))}m ${String(seconds % 60)}s`
+}
+
+const ToolSlot = ({
+  tool,
+  threadId,
+  startedAt,
+  now,
+}: {
+  tool: ChatLiveTool
+  threadId: string
+  /** When this slot was first seen working, or undefined for a slot the pane watched arrive already done. */
+  startedAt: number | undefined
+  now: number
+}) => {
   if (
     tool.name === 'ask_user' &&
     tool.question !== null &&
@@ -149,6 +169,10 @@ const ToolSlot = ({ tool, threadId }: { tool: ChatLiveTool; threadId: string }) 
           <WrenchIcon className="size-3 shrink-0" aria-hidden />
         )}
         <span className={running ? 'shimmer' : 'text-foreground'}>{tool.name}</span>
+        {/* A call that has been running for minutes says so itself, so nobody has to guess whether it is stuck. */}
+        {running && startedAt !== undefined ? (
+          <span className="tabular-nums">{elapsed(now - startedAt)}</span>
+        ) : null}
         <span className="ml-auto tabular-nums">{tool.status}</span>
       </summary>
       <pre className="mt-2 overflow-x-auto rounded-sm bg-muted p-2 font-mono whitespace-pre-wrap">
@@ -176,19 +200,23 @@ const SegmentView = ({
   tool,
   threadId,
   compact,
+  startedAt,
+  now,
 }: {
   segment: Segment
   streaming: boolean
   tool: ChatLiveTool | undefined
   threadId: string
   compact: boolean
+  startedAt: number | undefined
+  now: number
 }) => {
   if (segment.kind === 'thinking') {
     return <ThinkingBlock text={segment.text} redacted={segment.redacted} streaming={streaming && !compact} />
   }
 
   if (segment.kind === 'text') return <Markdown text={segment.text} />
-  if (tool !== undefined) return <ToolSlot tool={tool} threadId={threadId} />
+  if (tool !== undefined) return <ToolSlot tool={tool} threadId={threadId} startedAt={startedAt} now={now} />
 
   return <CallLine arguments={segment.call.arguments} name={segment.call.name} />
 }
@@ -223,6 +251,7 @@ export function LiveRun({
   threadId,
   failureShown = false,
   compact = false,
+  toolStartedAt = {},
 }: {
   live: ChatLive
   streaming: boolean
@@ -231,10 +260,14 @@ export function LiveRun({
   failureShown?: boolean
   /** Dense child panes keep reasoning collapsed even while it streams. */
   compact?: boolean
+  /** When each working slot was first seen, by call id: what lets a running call show how long it has been running. */
+  toolStartedAt?: Readonly<Record<string, number>>
 }) {
   const failure = failureShown ? null : live.failure
   const segments = segmentsOf(live.blocks)
   const toolsById = new Map(live.tools.map((tool) => [tool.id, tool]))
+  // Only ticking while something is working: an idle conversation must not re-render once a second for nothing.
+  const now = useNow(live.tools.some((tool) => tool.status !== 'done'))
   const blockCallIds = new Set(
     live.blocks.flatMap((block) => (block.type === 'toolCall' ? [block.callId] : [])),
   )
@@ -262,6 +295,8 @@ export function LiveRun({
           tool={segment.kind === 'toolCall' ? toolsById.get(segment.call.callId) : undefined}
           threadId={threadId}
           compact={compact}
+          startedAt={segment.kind === 'toolCall' ? toolStartedAt[segment.call.callId] : undefined}
+          now={now}
         />
       ))}
 
@@ -270,6 +305,8 @@ export function LiveRun({
           key={`${tool.id}-${tool.status}-${String(tool.output?.length ?? 0)}`}
           tool={tool}
           threadId={threadId}
+          startedAt={toolStartedAt[tool.id]}
+          now={now}
         />
       ))}
 
