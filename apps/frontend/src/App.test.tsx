@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App.tsx'
 
@@ -85,27 +85,31 @@ function stubBackend() {
   })
 }
 
+beforeEach(() => {
+  // Every case starts from the shell a first visit gets: the columns' geometry and the panel tree are stored per browser.
+  localStorage.clear()
+})
+
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
 describe('App', () => {
-  it('puts conversations on the left and the conversation info behind the topbar', async () => {
+  it('puts conversations on the left and keeps the panels behind a corner button', async () => {
     vi.stubGlobal('fetch', stubBackend())
 
     render(<App />)
 
     expect(screen.getByRole('complementary', { name: 'Conversations' })).toBeInTheDocument()
     expect(screen.queryByText('topnav')).not.toBeInTheDocument()
-    // Nothing is shown on the right until the topbar asks for something.
-    expect(
-      screen.queryByRole('complementary', { name: 'Conversation info' }),
-    ).not.toBeInTheDocument()
+    // There is no bar above the chat, and nothing is shown on the right until the corner button asks for it.
+    expect(screen.queryByRole('banner')).not.toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Panels' })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Conversation info' }))
-    expect(
-      screen.getByRole('complementary', { name: 'Conversation info' }),
-    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show panels' }))
+    expect(screen.getByRole('complementary', { name: 'Panels' })).toBeInTheDocument()
+    // The one group opens on the conversation's info.
+    expect(screen.getByRole('tab', { name: 'Info' })).toHaveAttribute('aria-selected', 'true')
 
     expect(await screen.findByText('General chat')).toBeInTheDocument()
     // Both workspaces are headings over their own conversations; there is no separate workspace selector.
@@ -202,14 +206,14 @@ describe('App', () => {
 
     render(<App />)
     fireEvent.click(await screen.findByText('General chat'))
-    fireEvent.click(screen.getByRole('button', { name: 'Conversation info' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show panels' }))
 
-    const panel = screen.getByRole('complementary', { name: 'Conversation info' })
+    const panel = screen.getByRole('complementary', { name: 'Panels' })
     expect(await within(panel).findByText('Generalist')).toBeInTheDocument()
     expect(await within(panel).findByText('2 tools')).toBeInTheDocument()
   })
 
-  it('renames the open conversation from the topbar', async () => {
+  it('renames the open conversation from the info panel and lists the new name', async () => {
     vi.stubGlobal('fetch', stubBackend())
     vi.stubGlobal(
       'EventSource',
@@ -221,52 +225,87 @@ describe('App', () => {
 
     render(<App />)
     fireEvent.click(await screen.findByText('General chat'))
+    fireEvent.click(screen.getByRole('button', { name: 'Show panels' }))
 
-    const topbar = screen.getByRole('banner')
-    fireEvent.click(await within(topbar).findByRole('button', { name: 'Rename conversation' }))
+    const panel = screen.getByRole('complementary', { name: 'Panels' })
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Rename conversation' }))
 
-    const input = within(topbar).getByRole('textbox', { name: 'Conversation title' })
+    const input = within(panel).getByRole('textbox', { name: 'Conversation title' })
     fireEvent.change(input, { target: { value: 'Renamed' } })
     fireEvent.submit(input)
 
-    await waitFor(() => expect(within(topbar).getByText('Renamed')).toBeInTheDocument())
+    const conversations = screen.getByRole('complementary', { name: 'Conversations' })
+    await waitFor(() => expect(within(conversations).getByText('Renamed')).toBeInTheDocument())
   })
 
-  it('keeps one panel at a time and closes it again from the same toggle', async () => {
+  it('hides the conversation column to nothing and brings it back from the corner', async () => {
     vi.stubGlobal('fetch', stubBackend())
 
     render(<App />)
     await screen.findByText('General chat')
 
-    const info = screen.getByRole('button', { name: 'Conversation info' })
-    fireEvent.click(info)
-    expect(
-      screen.getByRole('complementary', { name: 'Conversation info' }),
-    ).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Sub agents' }))
-    expect(screen.queryByRole('complementary', { name: 'Conversation info' })).not.toBeInTheDocument()
-    expect(screen.getByRole('complementary', { name: 'Sub agents' })).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Terminal' }))
-    expect(screen.queryByRole('complementary', { name: 'Sub agents' })).not.toBeInTheDocument()
-    expect(screen.getByRole('complementary', { name: 'Terminal' })).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Terminal' }))
-    expect(screen.queryByRole('complementary', { name: 'Terminal' })).not.toBeInTheDocument()
-  })
-
-  it('collapses a sidebar to a rail and restores it', async () => {
-    vi.stubGlobal('fetch', stubBackend())
-
-    render(<App />)
-    await screen.findByText('General chat')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse Conversations' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hide conversations' }))
+    // No rail, no strip: the column is gone until the floating button asks for it.
     expect(screen.queryByRole('complementary', { name: 'Conversations' })).not.toBeInTheDocument()
+    expect(screen.queryByText('General chat')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Conversations' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show conversations' }))
     expect(screen.getByRole('complementary', { name: 'Conversations' })).toBeInTheDocument()
+  })
+
+  it('remembers which columns were shown, and the panel that was open', async () => {
+    vi.stubGlobal('fetch', stubBackend())
+
+    const first = render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show panels' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hide conversations' }))
+    first.unmount()
+
+    // A reload comes back to the shell that was left: no conversation column, and the panels still open.
+    render(<App />)
+    expect(screen.queryByRole('complementary', { name: 'Conversations' })).not.toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: 'Panels' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Info' })).toBeInTheDocument()
+  })
+
+  it('hides the panels column from its own top-right button', async () => {
+    vi.stubGlobal('fetch', stubBackend())
+
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show panels' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide panels' }))
+    expect(screen.queryByRole('complementary', { name: 'Panels' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show panels' })).toBeInTheDocument()
+  })
+
+  it('adds a tab from the tab bar menu and closes it again', async () => {
+    vi.stubGlobal('fetch', stubBackend())
+
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show panels' }))
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Add a panel' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Provider usage' }))
+    expect(await screen.findByRole('tab', { name: 'Usage' })).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Provider usage' }))
+    expect(screen.queryByRole('tab', { name: 'Usage' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Info' })).toBeInTheDocument()
+  })
+
+  it('shows the launcher when the last tab closes and opens a panel from it', async () => {
+    vi.stubGlobal('fetch', stubBackend())
+
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show panels' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Conversation info' }))
+    expect(screen.queryAllByRole('tab')).toHaveLength(0)
+    expect(screen.getByText('Open a panel')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Conversation info' }))
+    expect(await screen.findByRole('tab', { name: 'Info' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('opens settings as a window over the chat rather than in place of it', async () => {

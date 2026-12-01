@@ -1,0 +1,169 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { ChatDelegation, ChatLive, ChatThread, WorkspaceSummary } from '../../lib/chat-api.ts'
+import { openThread, resetThreads, STREAM_EVENT } from '../../lib/chat-store.ts'
+import { ThreadInfoSidebar } from './thread-info.tsx'
+
+class FakeStream {
+  static readonly opened: FakeStream[] = []
+  readonly listeners = new Map<string, Set<(event: MessageEvent<string>) => void>>()
+
+  constructor(_url: string) {
+    FakeStream.opened.push(this)
+  }
+
+  addEventListener(type: string, listener: (event: MessageEvent<string>) => void): void {
+    const listeners = this.listeners.get(type) ?? new Set()
+    listeners.add(listener)
+    this.listeners.set(type, listeners)
+  }
+
+  close(): void {}
+
+  emit(data: unknown): void {
+    for (const listener of this.listeners.get(STREAM_EVENT) ?? []) {
+      listener({ data: JSON.stringify(data) } as MessageEvent<string>)
+    }
+  }
+}
+
+const workspace: WorkspaceSummary = {
+  id: 'workspace-1',
+  name: 'Platform',
+  description: '',
+  isDefault: false,
+  allowAll: true,
+  position: 0,
+}
+
+const thread: ChatThread = {
+  id: 'thread-1',
+  title: 'Parent',
+  titleSource: 'user',
+  workspaceId: workspace.id,
+  agentId: 'agent-1',
+  overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+}
+
+const NO_LIVE: ChatLive = { blocks: [], tools: [], turns: 0, compacting: 0, failure: null }
+
+const delegation = (id: string, status: ChatDelegation['status']): ChatDelegation => ({
+  id,
+  subagentId: `subagent-${id}`,
+  subagentName: id,
+  status,
+  worktreePath: null,
+  worktreeBranch: null,
+  live: NO_LIVE,
+  messages: [],
+})
+
+const frame = (overrides: Record<string, unknown> = {}) => ({
+  messages: [],
+  tools: [],
+  run: { model: 'deepseek-v4.1-flash', provider: 'opencode-go', thinkingLevel: 'low' },
+  // The ledger's running totals: everything the conversation has ever spent.
+  usage: { input: 120_000, output: 4_000, cacheRead: 7_200_000, cacheWrite: 69_972, total: 7_389_972, cost: 3.5 },
+  live: NO_LIVE,
+  delegations: [],
+  ...overrides,
+})
+
+beforeEach(() => {
+  vi.stubGlobal('EventSource', FakeStream)
+  FakeStream.opened.length = 0
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    let result: unknown = {}
+    if (url.startsWith('/threads/thread-1/messages')) result = { messages: [], nextCursor: null }
+    else if (url.endsWith('/agents')) {
+      result = {
+        agents: [
+          {
+            id: 'agent-1',
+            workspaceId: workspace.id,
+            name: 'Generalist',
+            description: '',
+            isDefault: true,
+            allowAll: true,
+            systemPromptAppend: '',
+            instructions: '',
+            credentialId: null,
+            modelId: null,
+            thinkingLevel: 'low',
+          },
+        ],
+      }
+    } else if (url.endsWith('/environments')) result = { environments: [] }
+    else if (url.endsWith('/environment')) result = { environment: null }
+    else if (url.endsWith('/grants')) result = { tools: [], mcpServers: [], skills: [] }
+    else if (url === '/threads/thread-1' && init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body)) as { title: string | null }
+      result = { ...thread, title: body.title }
+    }
+
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(result) })
+  }))
+})
+
+afterEach(() => {
+  resetThreads()
+  vi.unstubAllGlobals()
+})
+
+describe('ThreadInfoSidebar', () => {
+  it('leaves the context and the spend to the Insights tab', async () => {
+    openThread(thread.id)
+    render(<ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={() => {}} />)
+    await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
+
+    FakeStream.opened[0]?.emit(
+      frame({
+        // The latest model call: 6,000 prompt tokens of which 5,700 came from the cache, against a 64k window.
+        context: { input: 300, cacheRead: 5_700, cacheWrite: 0, window: 64_000 },
+      }),
+    )
+
+    // The surroundings stay here; the figures moved to the tab built for them, so nothing is said twice.
+    expect(await screen.findByText('deepseek-v4.1-flash')).toBeInTheDocument()
+    expect(screen.queryByText('Context')).not.toBeInTheDocument()
+    expect(screen.queryByText('Total cost')).not.toBeInTheDocument()
+    expect(screen.queryByText('6,000 / 64,000 tokens (9%)')).not.toBeInTheDocument()
+  })
+
+  it('counts the sub agents that are running', async () => {
+    openThread(thread.id)
+    render(<ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={() => {}} />)
+    await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
+
+    FakeStream.opened[0]?.emit(
+      frame({ delegations: [delegation('one', 'running'), delegation('two', 'done'), delegation('three', 'running')] }),
+    )
+
+    expect(await screen.findByText('2 of 3 running')).toBeInTheDocument()
+  })
+
+  it('says the model is unknown before the conversation has answered', async () => {
+    openThread(thread.id)
+    render(<ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={() => {}} />)
+    await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
+
+    FakeStream.opened[0]?.emit(frame({ run: null, context: null }))
+
+    expect(await screen.findByText('Not run yet')).toBeInTheDocument()
+  })
+
+  it('renames the conversation from the panel, since nothing sits above the chat to do it', async () => {
+    const onRenamed = vi.fn()
+    openThread(thread.id)
+    render(<ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={onRenamed} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename conversation' }))
+    const input = screen.getByRole('textbox', { name: 'Conversation title' })
+    fireEvent.change(input, { target: { value: 'Renamed thread' } })
+    fireEvent.submit(input)
+
+    await waitFor(() => expect(onRenamed).toHaveBeenCalledWith(expect.objectContaining({ title: 'Renamed thread' })))
+  })
+})

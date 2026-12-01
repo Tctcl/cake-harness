@@ -223,6 +223,165 @@ const contextUsageSchema = {
   required: ['provider', 'modelId', 'contextWindow', 'used', 'remaining', 'categories'],
 } as const
 
+const insightsContextSchema = {
+  type: 'object',
+  properties: {
+    tokens: { type: 'integer' },
+    window: { type: ['integer', 'null'] },
+    share: { type: ['number', 'null'] },
+    compactionThreshold: { type: ['integer', 'null'] },
+    compactionShare: { type: ['number', 'null'] },
+    prompt: {
+      type: 'object',
+      properties: { system: { type: 'integer' }, tools: { type: 'integer' }, reminders: { type: 'integer' } },
+      required: ['system', 'tools', 'reminders'],
+    },
+    contributions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          label: { type: 'string' },
+          tokens: { type: 'integer' },
+          share: { type: 'number' },
+        },
+        required: ['name', 'label', 'tokens', 'share'],
+      },
+    },
+  },
+  required: ['tokens', 'window', 'share', 'compactionThreshold', 'compactionShare', 'prompt', 'contributions'],
+} as const
+
+const insightsCallSchema = {
+  type: 'object',
+  properties: {
+    laneId: { type: 'string' },
+    lane: { type: 'string' },
+    index: { type: 'integer' },
+    at: { type: 'integer' },
+    provider: { type: 'string' },
+    model: { type: 'string' },
+    input: { type: 'integer' },
+    output: { type: 'integer' },
+    cacheRead: { type: 'integer' },
+    cacheWrite: { type: 'integer' },
+    cost: { type: 'number' },
+    contextTokens: { type: 'integer' },
+    window: { type: ['integer', 'null'] },
+    share: { type: ['number', 'null'] },
+  },
+  required: [
+    'laneId',
+    'lane',
+    'index',
+    'at',
+    'provider',
+    'model',
+    'input',
+    'output',
+    'cacheRead',
+    'cacheWrite',
+    'cost',
+    'contextTokens',
+    'window',
+    'share',
+  ],
+} as const
+
+const insightsSegmentSchema = {
+  type: 'object',
+  properties: {
+    kind: { type: 'string', enum: ['model', 'tool'] },
+    category: { type: 'string', enum: ['model', 'shell', 'edit', 'read', 'web', 'mcp', 'other'] },
+    name: { type: 'string' },
+    start: { type: 'integer' },
+    end: { type: 'integer' },
+  },
+  required: ['kind', 'category', 'name', 'start', 'end'],
+} as const
+
+const spendProperties = {
+  calls: { type: 'integer' },
+  input: { type: 'integer' },
+  output: { type: 'integer' },
+  cacheRead: { type: 'integer' },
+  cacheWrite: { type: 'integer' },
+  cost: { type: 'number' },
+} as const
+
+const insightsSchema = {
+  type: 'object',
+  properties: {
+    context: { anyOf: [insightsContextSchema, { type: 'null' }] },
+    totals: {
+      type: 'object',
+      properties: { ...spendProperties, cacheHitRate: { type: ['number', 'null'] } },
+      required: ['calls', 'input', 'output', 'cacheRead', 'cacheWrite', 'cost', 'cacheHitRate'],
+    },
+    calls: { type: 'array', items: insightsCallSchema },
+    compactions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { at: { type: 'integer' }, reason: { type: ['string', 'null'] } },
+        required: ['at', 'reason'],
+      },
+    },
+    lanes: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          kind: { type: 'string', enum: ['main', 'subagent'] },
+          status: { type: ['string', 'null'], enum: ['running', 'done', 'failed', null] },
+          segments: { type: 'array', items: insightsSegmentSchema },
+        },
+        required: ['id', 'name', 'kind', 'status', 'segments'],
+      },
+    },
+    models: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { provider: { type: 'string' }, model: { type: 'string' }, ...spendProperties },
+        required: ['provider', 'model', 'calls', 'input', 'output', 'cacheRead', 'cacheWrite', 'cost'],
+      },
+    },
+    agents: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          kind: { type: 'string', enum: ['main', 'subagent'] },
+          ...spendProperties,
+        },
+        required: ['id', 'name', 'kind', 'calls', 'input', 'output', 'cacheRead', 'cacheWrite', 'cost'],
+      },
+    },
+    tools: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          category: { type: 'string', enum: ['shell', 'edit', 'read', 'web', 'mcp', 'other'] },
+          totalMs: { type: 'integer' },
+          calls: { type: 'integer' },
+          averageMs: { type: 'integer' },
+        },
+        required: ['name', 'category', 'totalMs', 'calls', 'averageMs'],
+      },
+    },
+    truncated: { type: 'boolean' },
+  },
+  required: ['context', 'totals', 'calls', 'compactions', 'lanes', 'models', 'agents', 'tools', 'truncated'],
+} as const
+
 const submissionSchema = {
   type: 'object',
   properties: { submissionId: { type: 'string' } },
@@ -511,6 +670,14 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     '/threads/:threadId/context',
     { schema: { params: threadIdParams, response: { 200: contextUsageSchema } } },
     async (request) => options.agent.contextUsage(request.params.threadId),
+  )
+
+  // The conversation's context and spend over time. Derived from the transcript on every call rather than stored: the
+  // usage each answer carries is the record, and a stored copy would drift from it.
+  server.get<{ Params: ThreadIdParams }>(
+    '/threads/:threadId/insights',
+    { schema: { params: threadIdParams, response: { 200: insightsSchema } } },
+    async (request) => options.agent.insights(request.params.threadId),
   )
 
   // The stream is the transcript: it opens with the current window and then follows every commit, including the answer

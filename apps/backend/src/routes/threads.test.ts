@@ -6,6 +6,8 @@ import { DEFAULT_MODEL_ID } from '../agents/run-settings.js'
 import type { WorkspaceReach } from '../agents/run-settings.js'
 import { AuthService } from '../auth/service.js'
 import { loadConfig } from '../config.js'
+import { AppError } from '../errors.js'
+import type { ThreadInsights } from '../insights.js'
 import { CredentialRepository } from '../credentials/credential-repository.js'
 import { AppError } from '../errors.js'
 import { ProviderRepository } from '../providers/provider-repository.js'
@@ -17,6 +19,80 @@ import { switchThreadAgent as switchAgent } from '../threads/agent-switch.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import { updateThreadRunSettings } from '../threads/thread-run-settings.js'
 import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
+
+/** One conversation's insights, shaped exactly as the durable derivation returns them. */
+const insightsFixture: ThreadInsights = {
+  context: {
+    tokens: 26_000,
+    window: 100_000,
+    share: 0.26,
+    compactionThreshold: 83_616,
+    compactionShare: 0.83616,
+    prompt: { system: 1_200, tools: 900, reminders: 220 },
+    contributions: [{ name: 'bash', label: 'pnpm test', tokens: 2_000, share: 2000 / 26_000 }],
+  },
+  totals: { calls: 1, input: 20_000, output: 500, cacheRead: 5_000, cacheWrite: 1_000, cost: 0.02, cacheHitRate: 0.2 },
+  calls: [
+    {
+      laneId: 'main',
+      lane: 'Main agent',
+      index: 1,
+      at: 1_000,
+      provider: 'opencode-go',
+      model: DEFAULT_MODEL_ID,
+      input: 20_000,
+      output: 500,
+      cacheRead: 5_000,
+      cacheWrite: 1_000,
+      cost: 0.02,
+      contextTokens: 26_000,
+      window: 100_000,
+      share: 0.26,
+    },
+  ],
+  compactions: [{ at: 900, reason: 'threshold' }],
+  lanes: [
+    {
+      id: 'main',
+      name: 'Main agent',
+      kind: 'main',
+      status: null,
+      segments: [
+        { kind: 'model', category: 'model', name: DEFAULT_MODEL_ID, start: 600, end: 1_000 },
+        { kind: 'tool', category: 'shell', name: 'bash', start: 1_000, end: 1_600 },
+      ],
+    },
+    { id: 'delegation-1', name: 'Reviewer', kind: 'subagent', status: 'done', segments: [] },
+  ],
+  models: [
+    {
+      provider: 'opencode-go',
+      model: DEFAULT_MODEL_ID,
+      calls: 1,
+      input: 20_000,
+      output: 500,
+      cacheRead: 5_000,
+      cacheWrite: 1_000,
+      cost: 0.02,
+    },
+  ],
+  agents: [
+    {
+      id: 'main',
+      name: 'Main agent',
+      kind: 'main',
+      calls: 1,
+      input: 20_000,
+      output: 500,
+      cacheRead: 5_000,
+      cacheWrite: 1_000,
+      cost: 0.02,
+    },
+    { id: 'delegation-1', name: 'Reviewer', kind: 'subagent', calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
+  ],
+  tools: [{ name: 'bash', category: 'shell', totalMs: 600, calls: 1, averageMs: 600 }],
+  truncated: false,
+}
 
 /** The real route, repositories and migration over an isolated set of tables for each case. */
 const url = process.env['DATABASE_URL']
@@ -105,6 +181,14 @@ if (url === undefined) {
         id === thread.id && callId === 'call-full'
           ? { arguments: '{"path":"README.md"}', result: 'the complete result' }
           : undefined,
+      // The durable derivation has its own unit tests; this suite checks that the route carries every field through.
+      insights: async (id: string) => {
+        if (id !== thread.id) {
+          throw new AppError('the thread does not exist', { statusCode: 404, code: 'THREAD_NOT_FOUND' })
+        }
+
+        return insightsFixture
+      },
       answerQuestion: async (_id: string, _callId: string, answer: string) => {
         if (answer === 'missing') return 'not-found'
         if (answer === 'duplicate') return 'already-answered'
@@ -315,6 +399,34 @@ if (url === undefined) {
         })
         expect(missing.statusCode).toBe(404)
         expect(missing.json()).toMatchObject({ error: { code: 'THREAD_NOT_FOUND' } })
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('serves conversation insights through the response schema', async () => {
+      const { server, thread } = await serve()
+      try {
+        const response = await server.inject({ method: 'GET', url: `/threads/${thread.id}/insights` })
+
+        expect(response.statusCode).toBe(200)
+        // Equal, not matching: a response schema that forgot a field would silently drop it here.
+        expect(response.json()).toEqual(insightsFixture)
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('refuses insights for a thread that does not exist', async () => {
+      const { server } = await serve()
+      try {
+        const response = await server.inject({
+          method: 'GET',
+          url: '/threads/00000000-0000-4000-8000-000000000000/insights',
+        })
+
+        expect(response.statusCode).toBe(404)
+        expect(response.json()).toMatchObject({ error: { code: 'THREAD_NOT_FOUND' } })
       } finally {
         await server.close()
       }

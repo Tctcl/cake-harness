@@ -3,12 +3,14 @@
 React + Vite web client for Cake.
 
 **Status: chat shell.** Every conversation of every workspace on the left, grouped
-under the workspace it belongs to and folded by clicking that heading, a topbar
-over the chat, the live transcript in the middle, and a right column the topbar
-fills — with the open conversation's workspace, container, agent, model and
-spend, or with a terminal. Nothing shown on the right means no right column at
-all. It exercises the durable chat routes end to end
-(see [`docs/durable.md`](../../docs/durable.md)) against the backend's
+under the workspace it belongs to and folded by clicking that heading, the live
+transcript in the middle, and on the right a column of tabbed panels — the open
+conversation's workspace, container, agent, model and spend, its sub agents, a
+terminal, or what the workspace's providers have cost. Neither column has a bar
+above the chat: each is hidden from a button in its own corner and comes back
+from a button floating over the chat, and the right column splits into groups
+that can be rearranged by dragging tabs. It exercises the durable chat routes
+end to end (see [`docs/durable.md`](../../docs/durable.md)) against the backend's
 `/threads/*`, `/workspaces` and `/agents` endpoints. Prompt input, transcript,
 streaming, tool traces, adding and archiving workspaces in settings and renaming
 a conversation are real; the terminal draws, but no session is attached to it
@@ -174,31 +176,89 @@ The account menu (`src/components/layout/user-menu.tsx`) shows the name from
 `GET /me` behind an initials mark, because there is no avatar upload. Sign out
 ends the session. In single-user mode it is shown disabled, with the reason.
 
-## Topbar and right panel
+## Columns and panels
 
-`src/components/layout/topbar.tsx` is the strip above the chat and the right
-column: the open conversation's name on the left (click it to rename, which is
-where renaming lives now), and on the right three toggles — a list icon for
-conversation info (`thread-info.tsx`), a terminal icon for `terminal-panel.tsx`,
-and a chart icon for what the workspace's providers have cost
-(`provider-usage.tsx`). The panel is one place with changing content rather than
-three fixed columns: clicking the active toggle again empties it, and an empty
-panel is not mounted at all, so the chat takes the full width and no collapsed
-rail is left behind. The panel sits on `bg-background` — the same canvas as the
-chat — and keeps a `border-l`; the separator between columns is that 1px border,
-while the resize strip is an invisible grab area over it.
+There is no top bar. The left column is the conversation list and its footer holds
+the update notice and the account menu; its header holds one button that hides it.
+A hidden column leaves nothing behind: `SidebarToggle` (`sidebar.tsx`) floats over
+the chat in the corner the column came from, and the column has its own button to
+go away again. The right column works the same way, with its button at its own
+top-right corner (`right-panel.tsx`). Both columns' open state, the right column's
+width and the shape of its panels are stored in this browser
+(`lib/panel-layout.ts`), so nothing about the shell's geometry is the server's.
+
+The theme switcher lives in Settings → Application settings
+(`src/components/settings/theme-picker.tsx`), which is the only place it appears.
+The conversation's name is in the info panel, where it can be renamed; the panel
+is also where the running sub agent count is reported.
+
+### The panel tree
+
+The right column is a tree (`src/lib/panel-layout.ts`): leaves are groups with a
+tab bar, inner nodes are splits with one share per child. Every edit — open,
+activate, close, move, resize — is a pure function of the tree, so the shape a
+drag produces is a value that can be asserted in a test (`panel-layout.test.ts`)
+rather than a sequence of component states. The invariants are written at the top
+of that module and re-established by `parseLayout` for anything read back from
+storage: stale or invalid saved data falls back to the one group with the info
+tab.
+
+A tab is one open view: `info`, `insights`, `subagents`, `terminal` or `usage`. Only terminals
+repeat — the others describe the one open conversation, so asking for a second
+`info` tab focuses the existing one. Tabs are dragged with the native HTML5 drag
+API: onto a tab bar to reorder or to move between groups, or onto one of a group's
+four edge zones (highlighted while a tab is in the air) to split that group in
+that direction. A group whose last tab closes is removed, except the last one,
+which shows a launcher list instead. Moving a terminal tab remounts its panel, so
+the emulator reattaches to the same backend session: the session and its
+scrollback are the server's, so nothing is lost.
 
 Conversation info is a column of collapsible sections — `Conversation`,
-`Environment`, `Context`, and `SSH`. The workspace Environment tab holds the
-full SSH setup: generated or uploaded keys are managed in Settings, and a
-workspace-specific config block opens `/home/dev/workspace` through VS Code
-Remote-SSH. Its listening-port list is polled while visible and provides
-copyable SSH forwarding commands; development ports are not published directly.
+`Environment` and `SSH`. It says what surrounds the conversation, not what it has
+spent: the context and the ledger are the Insights tab's, so no figure is said
+twice. The workspace Environment tab holds the full SSH setup: generated or
+uploaded keys are managed in Settings, and a workspace-specific config block
+opens `/home/dev/workspace` through VS Code Remote-SSH. Its listening-port list
+is polled while visible and provides copyable SSH forwarding commands;
+development ports are not published directly.
 
-Every sidebar declares its own resize range and opening width in
-`SIDEBAR_WIDTHS` (`src/App.tsx`): `min`/`max` bound what a drag can produce and
-`open` is the width it is created at. Each right panel remembers the width it was
-dragged to, so switching panels does not reset the one you just left.
+### Insights
+
+`components/layout/insights-panel.tsx` is the conversation's context and budget,
+top to bottom: a summary (context against the window, total cost, model calls,
+cache hit rate), the context chart, activity lanes, the budget, what fills the
+context, and the time each tool took (folded shut until asked for). Everything is
+derived server-side — `GET /threads/:threadId/insights`, typed in
+`lib/insights-api.ts` — and read again when the run the tab was waiting on
+finishes: `chat-store.ts` already streams the live state, so the tab's own
+`useEffect` refetches on the true-to-false edge of "a run is in flight" and never
+polls. A conversation with no model calls gets an empty state instead of zeroes.
+
+The drawings are hand-written (`insights-charts.tsx`), because a chart is a line
+and an area, not a dependency. The context chart plots each call's request as a
+share of its own model's window — 25/50/75/100% gridlines, a dashed line where pi
+compacts (`window - DEFAULT_COMPACTION_POLICY.reserveTokens`), and the cliff a
+compaction left — with the x axis switchable between call number and clock time.
+The dots are HTML buttons positioned over an SVG rather than `<circle>`s: an SVG
+scaled with `preserveAspectRatio="none"` would stretch them into ellipses as the
+column widens, and a button is what a keyboard can reach. Every chart carries an
+`aria-label` and a visually hidden table of the same numbers.
+
+The activity lanes share one time axis — the main agent and one lane per sub
+agent — with a segment per generation and per tool call, coloured by tool family
+(`shell`, `edit`, `read`, `web`, `mcp`, `other`) from the theme's `--chart-*`
+tokens, and zoom buttons anchored at the newest end. Hovering or focusing a
+segment, a dot or a call swaps a fixed-height readout in place, so nothing moves
+under the pointer and nothing is clipped at 360px wide. Token counts with no
+source are estimated at `chars / 4` and printed with an "≈"; the spend figures
+come from the provider's own usage and are exact.
+
+Every sidebar declares its own resize range and opening width: the conversation
+list's is `THREAD_LIST_WIDTHS` (`src/App.tsx`), and the right column's lives with
+the rest of its layout in `lib/panel-layout.ts` (`PANEL_WIDTH`). `min`/`max` bound
+what a drag can produce and `open` is the width it is created at. Inside the right
+column, each split has its own grab strip that redistributes the two shares it
+sits between, and a keyboard drag works too (arrow keys on the strip).
 
 The terminal is `@xterm/xterm` with the fit addon, one emulator per session so
 scrollback survives a tab switch, and a tab strip at the top of the panel for
@@ -224,14 +284,17 @@ components.json                   shadcn/ui preset (style, base colour, aliases)
 docs/ai-elements.md               the AI Elements components, where each is used, what is unused
 src/main.tsx                      React root (StrictMode): the sign-in gate around the shell
 src/components/auth/              auth-gate.tsx: session check, sign-in, second factor, initial password
-src/App.tsx                       the shell: conversations left, topbar + chat + right panel; settings and the
+src/App.tsx                       the shell: conversations left, chat + panels right; settings and the
                                   workspace manager replace it
-src/components/layout/            sidebar.tsx (shell + resize + SidebarWidths), session-list.tsx
-                                  (workspace groups + conversations), topbar.tsx, right-panel.tsx,
+src/components/layout/            sidebar.tsx (columns, resize, split grab strip), session-list.tsx
+                                  (workspace groups + conversations), right-panel.tsx (tab groups and splits),
+                                  panel-body.tsx (what a tab holds + the launcher), panel-kinds.tsx (icons),
                                   thread-info.tsx, info-section.tsx (collapsible section + rule),
+                                  insights-panel.tsx, insights-charts.tsx (the hand-written charts),
                                   environment-card.tsx, ssh-card.tsx, provider-usage.tsx,
-                                  agent-environment.tsx, terminal-panel.tsx, theme-picker.tsx, user-menu.tsx
-src/components/settings/          settings-page.tsx: the full-screen settings sections (app, user)
+                                  agent-environment.tsx, terminal-panel.tsx, user-menu.tsx
+src/components/settings/          settings-page.tsx: the full-screen settings sections (app, user),
+                                  theme-picker.tsx (light, dark or the system's)
 src/components/workspaces/        workspaces-page.tsx (list + detail screen), workspace-detail.tsx (tabs),
                                   workspace-overview.tsx, workspace-environment.tsx,
                                   workspace-capabilities.tsx, workspace-mcp.tsx, workspace-providers.tsx
@@ -243,6 +306,8 @@ src/lib/chat-api.ts               typed fetches: threads, messages, stream path,
 src/lib/capability-api.ts         tools, skill and prompt catalogs, workspace MCP servers, grants
 src/lib/environment-api.ts        environments, the workspace's container and an agent's environment
 src/lib/provider-api.ts           provider logins, their models, what a workspace links and allows
+src/lib/insights-api.ts           the Insights tab's payload and its one read
+src/lib/insights-format.ts        how that payload prints: tokens, money, durations, shares
 src/lib/terminal-api.ts           terminal sessions and the socket protocol
 src/lib/update-api.ts             the update notice
 src/lib/chat-store.ts             thread snapshots, streams, paging, optimistic sends

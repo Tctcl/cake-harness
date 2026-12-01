@@ -1,12 +1,14 @@
+import { PencilIcon } from 'lucide-react'
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 
 import type { ChatAgent, ChatThread, WorkspaceSummary } from '../../lib/chat-api.ts'
-import { listAgents } from '../../lib/chat-api.ts'
+import { listAgents, renameThread } from '../../lib/chat-api.ts'
 import type { ChatAgentGrants } from '../../lib/capability-api.ts'
 import { getAgentGrants } from '../../lib/capability-api.ts'
 import { snapshotOf, subscribeToThread } from '../../lib/chat-store.ts'
 import type { DevEnvironment } from '../../lib/environment-api.ts'
 import { getAgentEnvironment } from '../../lib/environment-api.ts'
+import { Input } from '../ui/input.tsx'
 import { AgentEnvironment } from './agent-environment.tsx'
 import { EnvironmentCard } from './environment-card.tsx'
 import { InfoSection, SectionRule } from './info-section.tsx'
@@ -15,11 +17,9 @@ import { SshCard } from './ssh-card.tsx'
 type ThreadInfoSidebarProps = {
   thread: ChatThread | null
   workspace: WorkspaceSummary | null
+  /** The renamed conversation, so the list beside the chat shows the new name without a reload. */
+  onRenamed: (thread: ChatThread) => void
 }
-
-const count = (value: number) => value.toLocaleString('en-US')
-
-const money = (value: number) => `$${value.toFixed(value < 0.01 && value > 0 ? 4 : 2)}`
 
 /** A labelled line of the info panel; the value is allowed to wrap so a long model id stays readable. */
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -28,6 +28,67 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="text-sm break-words">{children}</dd>
     </div>
+  )
+}
+
+/**
+ * The conversation's name, and the way to change it. It lives here because there is no bar above the chat to hold it:
+ * the panel is where everything about the open conversation is, its name included.
+ */
+function TitleField({ thread, onRenamed }: { thread: ChatThread; onRenamed: (thread: ChatThread) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  function save() {
+    const next = draft.trim()
+    setEditing(false)
+    void renameThread(thread.id, next === '' ? null : next).then(onRenamed, (failure: unknown) => {
+      setError(failure instanceof Error ? failure.message : 'the title could not be saved')
+    })
+  }
+
+  if (editing) {
+    return (
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          save()
+        }}
+      >
+        <Input
+          aria-label="Conversation title"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={save}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setEditing(false)
+          }}
+        />
+      </form>
+    )
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="group flex min-w-0 items-center gap-1 text-left"
+        aria-label="Rename conversation"
+        onClick={() => {
+          setDraft(thread.title ?? '')
+          setEditing(true)
+        }}
+      >
+        <span className="truncate text-sm font-medium">{thread.title ?? 'Untitled conversation'}</span>
+        <PencilIcon className="size-3 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" />
+      </button>
+      {error === null ? null : (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </>
   )
 }
 
@@ -44,11 +105,11 @@ function Counts({ grants }: { grants: ChatAgentGrants | null }) {
 }
 
 /**
- * Everything about the open conversation's surroundings: the workspace, the agent answering it with the capabilities
- * the agent actually carries, the container it works in, the model and spend of the run. The conversation's own name
- * lives in the topbar, so closing this panel never hides what is open.
+ * Everything about the open conversation's surroundings: its name, the workspace, the agent answering it with the
+ * capabilities the agent actually carries, and the container it works in. What the conversation carries in its context
+ * and what it has spent is the Insights tab's, so nothing here repeats a figure.
  */
-export function ThreadInfoSidebar({ thread, workspace }: ThreadInfoSidebarProps) {
+export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSidebarProps) {
   const threadId = thread?.id ?? null
   const subscribe = useCallback(
     (listener: () => void) => (threadId === null ? () => {} : subscribeToThread(threadId, listener)),
@@ -129,10 +190,12 @@ export function ThreadInfoSidebar({ thread, workspace }: ThreadInfoSidebarProps)
   }
 
   const agent = agents.find((candidate) => candidate.id === thread.agentId) ?? null
+  const running = state.delegations.filter((delegation) => delegation.status === 'running').length
 
   return (
     <div className="flex flex-col gap-3">
       <InfoSection title="Conversation">
+        <TitleField thread={thread} onRenamed={onRenamed} />
         <div className="flex flex-col gap-0.5">
           <span className="text-sm font-medium break-words">{workspace?.name ?? 'Workspace'}</span>
           <span className="text-xs text-muted-foreground">Workspace</span>
@@ -156,6 +219,11 @@ export function ThreadInfoSidebar({ thread, workspace }: ThreadInfoSidebarProps)
           <Field label="Model">{state.run?.model ?? 'Not run yet'}</Field>
           <Field label="Provider">{state.run?.provider ?? '—'}</Field>
           <Field label="Thinking">{state.run?.thinkingLevel ?? 'Off'}</Field>
+          <Field label="Sub agents">
+            {state.delegations.length === 0
+              ? 'None yet'
+              : `${running} of ${state.delegations.length} running`}
+          </Field>
         </dl>
       </InfoSection>
 
@@ -168,21 +236,6 @@ export function ThreadInfoSidebar({ thread, workspace }: ThreadInfoSidebarProps)
         ) : (
           <EnvironmentCard environment={environment} onChanged={setEnvironment} />
         )}
-      </InfoSection>
-
-      <SectionRule />
-
-      <InfoSection title="Context">
-        <dl className="flex flex-col gap-3">
-          <Field label="Context">{count(state.usage.total)} tokens</Field>
-          <Field label="Input / output">
-            {count(state.usage.input)} / {count(state.usage.output)}
-          </Field>
-          <Field label="Cache read / write">
-            {count(state.usage.cacheRead)} / {count(state.usage.cacheWrite)}
-          </Field>
-          <Field label="Cost">{money(state.usage.cost)}</Field>
-        </dl>
       </InfoSection>
 
       {environment === null ? null : (

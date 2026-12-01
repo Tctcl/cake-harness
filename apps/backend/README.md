@@ -34,9 +34,10 @@ src/credentials/      user_credentials rows: a name, a kind and a sealed value
 src/secrets/          CipherGate: read a value by name, with a timeout and no fallback
 src/terminal/         PTY sessions: spawn, size, replay, reap
 src/routes/me.ts      GET /me, the identity the sessions belong to
-src/routes/threads.ts /threads, /threads/:threadId/messages, /threads/:threadId/agent and
-                      /threads/:threadId/context
+src/routes/threads.ts /threads, /threads/:threadId/messages, /threads/:threadId/agent,
+                      /threads/:threadId/context and /threads/:threadId/insights
 src/context-usage.ts  what a thread's next request is made of, in estimated tokens
+src/insights.ts       a thread's context and spend over time, derived from its transcript
 src/routes/workspaces.ts /workspaces and /workspaces/:workspaceId/agents
 src/routes/capabilities.ts /tools, /skills, /workspaces/:workspaceId/mcp/servers and the grants of a workspace
                       or an agent
@@ -313,6 +314,7 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `POST /threads/:threadId/restore` | — | the thread, unstamped |
 | `GET /threads/:threadId/messages` | — | `{ "messages": [{ "role", "text" }] }` |
 | `GET /threads/:threadId/context` | — | `{ "provider", "modelId", "contextWindow", "used", "remaining", "categories": [{ "kind", "tokens" }] }`, every number estimated at `chars / 4` |
+| `GET /threads/:threadId/insights` | — | `{ "context", "totals", "calls", "compactions", "lanes", "models", "agents", "tools", "truncated" }`: the context per model call, the spend split by model and by agent, the lanes of work, and what fills the context now |
 | `GET /threads/:threadId/tool-calls/:callId` | — | complete arguments and result text for one recorded call |
 | `GET/PUT /settings` | `{ "systemPrompt"? }` | application settings and the built-in `defaultSystemPrompt` |
 | `POST /threads/:threadId/messages` | `{ "message": "..." }` | `{ "reply": "..." }` |
@@ -409,6 +411,31 @@ instructions have no rendered section yet — `src/agent.ts` keeps them declarat
 the harness" — deferred tools are a harness concept nothing here enables, and the autocompact
 buffer is a pi-durable default the harness does not expose. They join the response when they
 have something true to report, rather than as zeros that suggest they are empty.
+
+### Insights
+
+`GET /threads/:threadId/insights` is everything the Insights tab draws, derived on every call from
+the durable transcript rather than stored: the usage each answer carries *is* the record, and a
+copy would drift from it. `src/insights.ts` is a pure function over entries, so the arithmetic is
+unit-tested (`insights.test.ts`) without a database; `src/agent.ts` only pages the entries in.
+
+The main conversation is read twice. Its whole history gives the calls — one per assistant
+message, with `input + cacheRead + cacheWrite` as the size of the request it was given, against
+the window of *that* call's model, since a conversation can switch models mid-way — and the
+activity lanes, built from the timestamps and durations the messages carry: generation from
+`AssistantMessage`, one segment per tool from `ToolResultMessage.timestamp - durationMs`. The
+history is read newest-first and stops after a ceiling, so a very long conversation keeps its
+recent work and says `truncated: true` instead of quietly showing a partial chart. Its active
+context (`Conversation.context()`) is read separately: it is what the next request carries, and
+so the only honest basis for "what fills the context now" and for the prompt and reminder sizes.
+Compactions are the `pi.compaction` entries; the dashed threshold is the window less
+`DEFAULT_COMPACTION_POLICY.reserveTokens`, the room pi keeps free before it compacts.
+
+Each sub agent delegation is a lane of its own, read from its child conversation by the id the
+delegations table holds. Token counts that have no source — tool result sizes, the system prompt,
+reminders — are estimated at `Math.ceil(chars / 4)` and labelled as estimates; the spend figures
+come from `Usage`, so they are exact. A model that has left the catalog still has its calls and
+its cost, but no share of the window.
 
 Ids are validated as uuids before they reach the driver. A missing thread is
 `404 THREAD_NOT_FOUND`, a submission that settles `unanswered` is

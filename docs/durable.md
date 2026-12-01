@@ -17,6 +17,14 @@ transcript plus the live run (reasoning, partial text, tool slots) and the usage
 totals. `apps/agent` runs the workspace bootstrap, not the harness. MCP servers and
 skills are stored but are not wired into runs.
 
+`GET /threads/:threadId/insights` reads the transcript rather than any stored summary: every
+assistant message carries the usage, model and timestamps of the request that produced it, so
+the context over time and the spend by model and by agent are derived on each call
+(`apps/backend/src/insights.ts`, a pure function over entries). It pages the history
+newest-first up to a ceiling, reads the conversation's active context separately for what the
+next request carries, and walks each delegation's child conversation for the sub agents' lanes
+— see [`apps/backend/README.md`](../apps/backend/README.md#insights).
+
 Upgrades: the pi-durable release line moves by hand, and each move records the
 contract changes and where Cake met them — currently
 [`docs/port-pi-durable-1.6.0-to-1.7.0.md`](./port-pi-durable-1.6.0-to-1.7.0.md).

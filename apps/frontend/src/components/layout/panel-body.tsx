@@ -1,0 +1,103 @@
+import type { ChatThread, WorkspaceSummary } from '../../lib/chat-api.ts'
+import {
+  PANEL_KINDS,
+  PANEL_KIND_LABEL,
+  type PanelKind,
+  type PanelTab,
+} from '../../lib/panel-layout.ts'
+import { DelegationsPanel } from '../chat/delegations-panel.tsx'
+import { InsightsPanel } from './insights-panel.tsx'
+import { ScrollArea } from '../ui/scroll-area.tsx'
+import { PANEL_KIND_ICON } from './panel-kinds.tsx'
+import { ProviderUsagePanel } from './provider-usage.tsx'
+import { TerminalPanel } from './terminal-panel.tsx'
+import { ThreadInfoSidebar } from './thread-info.tsx'
+
+type PanelBodyProps = {
+  tab: PanelTab
+  thread: ChatThread | null
+  workspace: WorkspaceSummary | null
+  /** Reported by the info tab's rename, so the conversation list keeps the new title without a reload. */
+  onRenamed: (thread: ChatThread) => void
+}
+
+/**
+ * What one tab holds. The tab's own kind decides, and a terminal may pin the workspace it was opened for; the others
+ * follow the open conversation, which is why they are singletons and a terminal is not.
+ */
+export function PanelBody({ tab, thread, workspace, onRenamed }: PanelBodyProps) {
+  switch (tab.kind) {
+    case 'info':
+      return (
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="flex flex-col p-3">
+            <ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={onRenamed} />
+          </div>
+        </ScrollArea>
+      )
+    case 'insights':
+      return (
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="flex flex-col p-3">
+            <InsightsPanel thread={thread} />
+          </div>
+        </ScrollArea>
+      )
+    case 'subagents':
+      return <DelegationsPanel thread={thread} workspace={workspace} />
+    case 'usage':
+      return (
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="flex flex-col p-3">
+            {workspace === null ? (
+              <p className="text-xs text-muted-foreground">Open a conversation to see what its workspace spends.</p>
+            ) : (
+              <ProviderUsagePanel workspaceId={workspace.id} />
+            )}
+          </div>
+        </ScrollArea>
+      )
+    case 'terminal': {
+      // A tab that pinned a workspace keeps it; one opened from the tab bar follows the conversation, and a terminal
+      // without either says how to get one, because there is no container to attach to.
+      const workspaceId = tab.workspaceId ?? workspace?.id ?? null
+
+      return workspaceId === null ? (
+        <p className="px-3 py-2 text-xs text-muted-foreground">
+          Open a conversation or a workspace’s Environment tab to use its terminal.
+        </p>
+      ) : (
+        <TerminalPanel workspaceId={workspaceId} />
+      )
+    }
+    default:
+      return null
+  }
+}
+
+/**
+ * What a group with no tabs shows: every kind it can hold, in one list. A group is never removed for being empty when it
+ * is the last one, so this list is also how the sidebar comes back after its last tab is closed.
+ */
+export function PanelLauncher({ onOpen }: { onOpen: (kind: PanelKind) => void }) {
+  return (
+    <div className="flex flex-col gap-1 p-2">
+      <p className="px-2 pb-1 text-xs text-muted-foreground">Open a panel</p>
+      {PANEL_KINDS.map((kind) => {
+        const Icon = PANEL_KIND_ICON[kind]
+
+        return (
+          <button
+            key={kind}
+            type="button"
+            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+            onClick={() => onOpen(kind)}
+          >
+            <Icon className="size-4 shrink-0 text-muted-foreground" />
+            {PANEL_KIND_LABEL[kind]}
+          </button>
+        )
+      })}
+    </div>
+  )
+}

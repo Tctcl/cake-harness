@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { THEME_STORAGE_KEY, setTheme } from '../../lib/theme.ts'
 import { TooltipProvider } from '../ui/tooltip.tsx'
 import { SettingsPage } from './settings-page.tsx'
 
@@ -77,6 +78,30 @@ describe('SettingsPage', () => {
       expect(screen.queryByRole('button', { name: label })).toBeNull()
     }
     expect(screen.getByText('Theme')).toBeDefined()
+  })
+
+  it('switches the palette from the one place the switcher lives', async () => {
+    // The system preference has to be readable here: choosing "System" asks the media query rather than assuming light.
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    renderPage()
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^Theme:/ }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Dark' }))
+
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^Theme:/ }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'System' }))
+
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system')
+
+    setTheme('system')
   })
 
   it('opens on the section it is sent to', () => {
