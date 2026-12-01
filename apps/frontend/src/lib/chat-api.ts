@@ -129,6 +129,13 @@ export interface ChatDelegation {
 export interface ChatUpdate {
   /** Present on current servers; optional so an older stream remains readable during an upgrade. */
   readonly title?: string | null
+  /**
+   * A counter the server bumps for every frame it sends, so a client can see that it is still being talked to even when
+   * the frame carries nothing new. Optional for the same reason as `title`.
+   */
+  readonly sequence?: number
+  /** When the server built this frame, epoch milliseconds. Live time is measured from local receipts, not from this. */
+  readonly emittedAt?: number
   readonly messages: ChatMessage[]
   readonly tools: ChatToolCall[]
   readonly run: ChatRun | null

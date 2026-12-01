@@ -6,6 +6,8 @@ import {
   mergeMessages,
   mergeTools,
   openThread,
+  PING_EVENT,
+  replaceNewestWindow,
   resetThreads,
   retry,
   send,
@@ -77,6 +79,8 @@ beforeEach(() => {
 
 afterEach(() => {
   resetThreads()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -100,8 +104,7 @@ describe('mergeMessages', () => {
   })
 })
 
-describe('mergeTools', () => {
-  it('keeps calls outside the stream window and settles an existing call by id', () => {
+describe('mergeTools', () => {  it('keeps calls outside the stream window and settles an existing call by id', () => {
     const running = {
       id: 'call-1',
       entryId: 8,
@@ -121,6 +124,23 @@ describe('mergeTools', () => {
   })
 })
 
+describe('replaceNewestWindow', () => {
+  it('replaces the window it covers, keeps older pages and keeps a newer line a frame delivered', () => {
+    const older = chatMessage(1, 'user', 'paged in by hand')
+    const stale = chatMessage(9, 'assistant', 'half an ans')
+    const fresh = chatMessage(9, 'assistant', 'the whole answer')
+    const fromFrame = chatMessage(12, 'user', 'arrived after the read')
+
+    expect(replaceNewestWindow([older, stale, fromFrame], [fresh])).toEqual([older, fresh, fromFrame])
+  })
+
+  it('keeps everything when the page came back empty', () => {
+    const messages = [chatMessage(3, 'user', 'kept')]
+
+    expect(replaceNewestWindow(messages, [])).toEqual(messages)
+  })
+})
+
 describe('chat store', () => {
   it('opens one stream per thread and keeps it across selections', () => {
     vi.stubGlobal('fetch', stubBackend({ first: page([]) }))
@@ -129,6 +149,100 @@ describe('chat store', () => {
     openThread(THREAD_ID)
 
     expect(FakeStream.opened).toHaveLength(1)
+  })
+
+  it('reopens a dropped stream, says the transcript is stale meanwhile, and reads the newest page again', async () => {
+    vi.useFakeTimers()
+    let reads = 0
+    const fetchStub = vi.fn(() => {
+      reads += 1
+
+      return reply(page([chatMessage(8 + reads, 'assistant', `answer ${String(reads)}`)]))
+    })
+    vi.stubGlobal('fetch', fetchStub)
+
+    openThread(THREAD_ID)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reads).toBe(1)
+
+    const dropped = FakeStream.opened[0]
+    dropped?.emit('open', {})
+    dropped?.emit('error', {})
+
+    expect(dropped?.closed).toBe(true)
+    expect(snapshotOf(THREAD_ID).status).toBe('error')
+
+    // The backoff is a second at most at this point, and the pane is told history is what it should re-read.
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(FakeStream.opened).toHaveLength(2)
+
+    FakeStream.opened[1]?.emit('open', {})
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(reads).toBe(2)
+    expect(snapshotOf(THREAD_ID).status).toBe('live')
+    expect(snapshotOf(THREAD_ID).messages.map((message) => message.text)).toEqual(['answer 1', 'answer 2'])
+  })
+
+  it('does not duplicate or drop older pages when a reconnect replaces the newest window', async () => {
+    vi.useFakeTimers()
+    const fetchStub = stubBackend({
+      first: page([chatMessage(8, 'assistant', 'newest'), chatMessage(9, 'user', 'later')], 'above'),
+      above: page([chatMessage(4, 'assistant', 'older')], 'start'),
+    })
+    vi.stubGlobal('fetch', fetchStub)
+
+    openThread(THREAD_ID)
+    await vi.advanceTimersByTimeAsync(0)
+    loadOlder(THREAD_ID)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(snapshotOf(THREAD_ID).messages).toHaveLength(3)
+
+    const dropped = FakeStream.opened[0]
+    dropped?.emit('open', {})
+    dropped?.emit('error', {})
+    await vi.advanceTimersByTimeAsync(1000)
+    FakeStream.opened[1]?.emit('open', {})
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(snapshotOf(THREAD_ID).messages.map((message) => message.id)).toEqual([4, 8, 9])
+    // The page above the window was already read, so the cursor that reaches further back stays.
+    expect(snapshotOf(THREAD_ID).nextCursor).toBe('start')
+  })
+
+  it('reopens the stream and re-reads the transcript when the tab becomes visible again', async () => {
+    vi.useFakeTimers()
+    const fetchStub = stubBackend({ first: page([chatMessage(8, 'assistant', 'answer')]) })
+    vi.stubGlobal('fetch', fetchStub)
+
+    openThread(THREAD_ID)
+    await vi.advanceTimersByTimeAsync(0)
+    FakeStream.opened[0]?.emit('open', {})
+
+    FakeStream.opened[0]?.emit('error', {})
+    expect(snapshotOf(THREAD_ID).status).toBe('error')
+
+    // jsdom reports a visible document; the point is that a wake-up does not wait for the backoff timer to fire.
+    document.dispatchEvent(new Event('visibilitychange'))
+
+    expect(FakeStream.opened).toHaveLength(2)
+    expect(fetchStub).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts a ping as a sign of life from a quiet stream', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', stubBackend({ first: page([]) }))
+
+    openThread(THREAD_ID)
+    await vi.advanceTimersByTimeAsync(0)
+    const stream = FakeStream.opened[0]
+    stream?.emit('open', {})
+    const before = snapshotOf(THREAD_ID).lastFrameAt
+
+    await vi.advanceTimersByTimeAsync(16_000)
+    stream?.emit(PING_EVENT, { time: Date.now() })
+
+    expect(snapshotOf(THREAD_ID).lastFrameAt).toBeGreaterThan(before ?? 0)
   })
 
   it('loads the newest page, then the page above it', async () => {

@@ -28,6 +28,8 @@ import type { PostgresStorage } from 'chord-postgres/pi-durable'
 
 import type { Config } from './config.js'
 import { AppError } from './errors.js'
+import { loggerFor } from './logger.js'
+import type { Logger } from './logger.js'
 import type { ContextUsage } from './context-usage.js'
 import { measureContext } from './context-usage.js'
 import type { InsightsLaneInput, ThreadInsights } from './insights.js'
@@ -264,6 +266,13 @@ export interface DelegationUpdate {
 export interface ThreadUpdate {
   /** Current title, including a background rename that did not add a transcript entry. */
   readonly title: string | null
+  /**
+   * Counts every frame this process sends, across threads, so it only ever grows: a client can tell that the stream is
+   * still talking to it even when the frame carries nothing new.
+   */
+  readonly sequence: number
+  /** When this frame was built, epoch milliseconds, so a stalled view can be measured against the server's clock. */
+  readonly emittedAt: number
   readonly messages: ChatMessage[]
   readonly tools: ToolCallView[]
   readonly run: RunInfo | null
@@ -797,9 +806,11 @@ class Supervisor {
   #harness: Harness | undefined
   #opening: Promise<Harness> | undefined
   readonly #open: () => Promise<Harness>
+  readonly #log: Logger
 
-  constructor(open: () => Promise<Harness>) {
+  constructor(open: () => Promise<Harness>, log: Logger) {
     this.#open = open
+    this.#log = log
   }
 
   /** The live harness, reopening first when the previous one was discarded. */
@@ -810,9 +821,22 @@ class Supervisor {
     return this.#reopen()
   }
 
-  /** Drop a failed harness: what it committed stays, and the next request resumes from there. */
-  discard(): void {
+  /**
+   * Drop a failed harness: what it committed stays, and the next request resumes from there. This is the one recovery a
+   * `SessionFailed` has, and until now nothing recorded that it happened, so a run that died mid-turn and one that only
+   * lost its frames looked the same from the outside.
+   */
+  discard(threadId: string | undefined, failure: unknown): void {
     const harness = this.#harness
+    // Logged even when no harness is held: the failure is what matters, and it is the thread id that makes it findable.
+    this.#log.warn(
+      {
+        threadId: threadId ?? null,
+        sessionFailed: failure instanceof SessionFailed,
+        err: failure instanceof Error ? failure.message : String(failure),
+      },
+      'discarded the durable harness; the next request reopens it',
+    )
     if (harness === undefined) return
     this.#harness = undefined
 
@@ -926,7 +950,7 @@ export const resolveThreadTarget = async (
  * (see {@link openDurableStorage}). Neither falls back to in-process storage, so a missing or unreachable database is a
  * startup failure, not a degraded mode.
  */
-export async function createAgent(config: Config): Promise<Agent> {
+export async function createAgent(config: Config, log: Logger = loggerFor(config)): Promise<Agent> {
   // Waiting at boot too: a database that is restarting deserves the same window as one that went away later.
   const database = await withRetryUntil(REOPEN_WINDOW_MS, REOPEN_RETRY, isConnectFailure, () =>
     openCakeDatabase(config.databaseUrl, { max: config.databasePoolSize }),
@@ -1119,7 +1143,7 @@ export async function createAgent(config: Config): Promise<Agent> {
       await storage.close(CONTEXT).catch(() => undefined)
       throw error
     }
-  })
+  }, log)
   const autoTitles = new AutoTitles({
     threads,
     settings: auth,
@@ -1141,6 +1165,11 @@ export async function createAgent(config: Config): Promise<Agent> {
       if (config.nodeEnv !== 'test') console.error('automatic title generation failed', failure)
     },
   })
+  /**
+   * The frame counter. One counter for every thread, so a frame's sequence never goes backwards: a client that receives a
+   * lower number than before is looking at a different server, not at an older frame.
+   */
+  let frameSequence = 0
   const runIsActive = (live: LiveActivity): boolean =>
     live.turns > 0 || live.compacting > 0 || live.blocks.length > 0 || live.tools.length > 0
 
@@ -1416,7 +1445,7 @@ export async function createAgent(config: Config): Promise<Agent> {
           agentId,
         )
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(id, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1450,7 +1479,7 @@ export async function createAgent(config: Config): Promise<Agent> {
 
         return await threads.create(ownerId, conversation.id, target, input.title)
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(undefined, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1486,7 +1515,7 @@ export async function createAgent(config: Config): Promise<Agent> {
 
         return 'not-found'
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1498,7 +1527,7 @@ export async function createAgent(config: Config): Promise<Agent> {
 
         return await readMessages(conversation, query)
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1510,7 +1539,7 @@ export async function createAgent(config: Config): Promise<Agent> {
 
         return await readToolCallDetails(conversation, callId)
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1531,7 +1560,7 @@ export async function createAgent(config: Config): Promise<Agent> {
           contextWindow,
         )
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1574,7 +1603,7 @@ export async function createAgent(config: Config): Promise<Agent> {
           truncated: main.truncated,
         })
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1624,7 +1653,7 @@ export async function createAgent(config: Config): Promise<Agent> {
 
         return String(submission.id)
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1638,7 +1667,7 @@ export async function createAgent(config: Config): Promise<Agent> {
         // conversation does not wait for — alone, because stopping the answer is what was asked for.
         await conversation.abort(CONTEXT)
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1694,8 +1723,11 @@ export async function createAgent(config: Config): Promise<Agent> {
           if (stopped) return
 
           const activity = liveActivity(live)
+          frameSequence += 1
           onChange({
             title: currentThread?.title ?? null,
+            sequence: frameSequence,
+            emittedAt: Date.now(),
             messages: chatMessages(entries),
             tools: toolCalls(entries),
             run: runInfoOf(entries),
@@ -1724,7 +1756,7 @@ export async function createAgent(config: Config): Promise<Agent> {
               await emit()
             } while (pending && !stopped)
           })().catch((error: unknown) => {
-            if (error instanceof SessionFailed) supervisor.discard()
+            if (error instanceof SessionFailed) supervisor.discard(threadId, error)
           }).finally(() => {
             draining = undefined
           })
@@ -1748,7 +1780,7 @@ export async function createAgent(config: Config): Promise<Agent> {
           await draining
         }
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
