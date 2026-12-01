@@ -7,6 +7,7 @@ import type { WorkspaceReach } from '../agents/run-settings.js'
 import { AuthService } from '../auth/service.js'
 import { loadConfig } from '../config.js'
 import { CredentialRepository } from '../credentials/credential-repository.js'
+import { AppError } from '../errors.js'
 import { ProviderRepository } from '../providers/provider-repository.js'
 import { buildServer } from '../server.js'
 import { createPool } from '../storage/postgres/db.js'
@@ -92,6 +93,7 @@ if (url === undefined) {
       }),
     }
     const dividers: string[] = []
+    const stopped: string[] = []
     const auth = new AuthService({ pool, schema, secrets: config.secrets })
     // Registration builds every route, while this suite exercises thread and answer endpoints through inject().
     const agent = {
@@ -126,6 +128,13 @@ if (url === undefined) {
           id,
           agentId,
         ),
+      // The abort itself is durable's; this suite records that the route reached it, and answers 404 like the others.
+      stopThread: async (id: string) => {
+        if (id !== thread.id) {
+          throw new AppError('the thread does not exist', { statusCode: 404, code: 'THREAD_NOT_FOUND' })
+        }
+        stopped.push(id)
+      },
     } as unknown as Agent
 
     return {
@@ -138,6 +147,7 @@ if (url === undefined) {
       reviewer,
       stranger,
       dividers,
+      stopped,
     }
   }
 
@@ -282,6 +292,29 @@ if (url === undefined) {
           overrides: { credentialId: null, modelId: null, thinkingLevel: null },
           clearedOverrides: ['modelId'],
         })
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('stops the run in flight and answers 404 for a thread it does not have', async () => {
+      const { server, thread, stopped } = await serve()
+      try {
+        const halting = await server.inject({
+          method: 'POST',
+          url: `/threads/${thread.id}/stop`,
+          payload: {},
+        })
+        expect(halting.statusCode).toBe(200)
+        expect(halting.json()).toEqual({ stopped: true })
+        expect(stopped).toEqual([thread.id])
+
+        const missing = await server.inject({
+          method: 'POST',
+          url: '/threads/00000000-0000-4000-8000-000000000000/stop',
+        })
+        expect(missing.statusCode).toBe(404)
+        expect(missing.json()).toMatchObject({ error: { code: 'THREAD_NOT_FOUND' } })
       } finally {
         await server.close()
       }

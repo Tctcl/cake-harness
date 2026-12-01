@@ -1,5 +1,5 @@
 import type { ChatDelegation, ChatLive, ChatMessage, ChatRun, ChatToolCall, ChatUpdate, ChatUsage } from './chat-api.ts'
-import { readMessages, sendMessage, streamPath } from './chat-api.ts'
+import { readMessages, sendMessage, stopThread, streamPath } from './chat-api.ts'
 import { HttpError } from './http.ts'
 
 /** The server-sent event a thread's stream carries each frame in; it must match `frame('update', …)` in the backend. */
@@ -320,6 +320,23 @@ export function retry(threadId: string, localId: number): void {
   if (pending === undefined || pending.state !== 'failed') return
 
   deliver(threadId, localId, pending.text)
+}
+
+/**
+ * Ask the backend to stop the run in flight. The button that calls this does not wait for the answer: the stream is what
+ * says the run ended, and a refusal is reported where every other failure is.
+ */
+export function stop(threadId: string): void {
+  void stopThread(threadId).then(
+    () => undefined,
+    (failure: unknown) => {
+      update(threadId, (snapshot) => ({
+        ...snapshot,
+        error: failure instanceof Error ? failure.message : 'the agent could not be stopped',
+        errorCode: failure instanceof HttpError ? (failure.code ?? null) : null,
+      }))
+    },
+  )
 }
 
 /** Test seam: drops every thread and its stream, so one test cannot see another's state. */

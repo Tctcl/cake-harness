@@ -193,19 +193,29 @@ const SegmentView = ({
   return <CallLine arguments={segment.call.arguments} name={segment.call.name} />
 }
 
-const FailureNotice = ({ failure }: { failure: ChatRunFailure }) => (
-  <div className="flex flex-col gap-1 rounded-sm border border-destructive/40 px-3 py-2 text-xs">
-    <span className="flex items-center gap-2 font-medium text-destructive">
-      <AlertTriangleIcon className="size-3" aria-hidden />
-      {failure.reason}
-    </span>
-    {failure.detail === null ? null : (
-      <pre className="overflow-x-auto font-mono whitespace-pre-wrap text-muted-foreground">
-        {failure.detail}
-      </pre>
-    )}
-  </div>
-)
+const FailureNotice = ({ failure }: { failure: ChatRunFailure }) => {
+  // An aborted run is the one the person stopped from the composer, not a fault of the agent: it reads as a note,
+  // because the alarm styling would say something went wrong when the person themselves asked for it.
+  const stopped = failure.reason === 'aborted'
+
+  return (
+    <div
+      className={`flex flex-col gap-1 rounded-sm border px-3 py-2 text-xs ${stopped ? 'border-border' : 'border-destructive/40'}`}
+    >
+      <span
+        className={`flex items-center gap-2 font-medium ${stopped ? 'text-muted-foreground' : 'text-destructive'}`}
+      >
+        {stopped ? null : <AlertTriangleIcon className="size-3" aria-hidden />}
+        {stopped ? 'Stopped' : failure.reason}
+      </span>
+      {failure.detail === null ? null : (
+        <pre className="overflow-x-auto font-mono whitespace-pre-wrap text-muted-foreground">
+          {failure.detail}
+        </pre>
+      )}
+    </div>
+  )
+}
 
 export function LiveRun({
   live,

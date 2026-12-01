@@ -657,6 +657,37 @@ describe('ChatPane', () => {
     expect(await screen.findByText('Thinking…')).toBeInTheDocument()
   })
 
+  it('offers a stop button only while a run is in flight, and posts to the stop route', async () => {
+    const backend = vi.fn((_path: string, _init?: RequestInit) => reply({ messages: [], nextCursor: null }))
+    vi.stubGlobal('fetch', backend)
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => expect(stream()).toBeDefined())
+    // An idle conversation has nothing to interrupt.
+    expect(screen.queryByRole('button', { name: 'Stop the agent' })).not.toBeInTheDocument()
+
+    stream()?.emit(STREAM_EVENT, {
+      messages: [],
+      tools: [],
+      run: null,
+      usage: NO_USAGE,
+      live: { blocks: [], tools: [], turns: 1, compacting: 0, failure: null },
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop the agent' }))
+
+    await waitFor(() =>
+      expect(backend).toHaveBeenCalledWith(
+        `/threads/${THREAD_ID}/stop`,
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    )
+
+    // The stream says the run ended, which is what takes the button away again.
+    stream()?.emit(STREAM_EVENT, frame([]))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop the agent' })).not.toBeInTheDocument())
+  })
+
   it('renders the question at its tool position, answers an option, and waits instead of thinking', async () => {
     const fetcher = vi.fn((_path: string, init?: RequestInit) =>
       init?.method === 'POST' ? reply({ answered: true }) : reply({ messages: [], nextCursor: null }),
