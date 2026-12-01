@@ -78,7 +78,8 @@ import { syncToolCatalog } from './agents/tool-catalog.js'
 import { composeSystemAppend } from './agents/base-prompt.js'
 import { PromptSnapshotRepository } from './agents/prompt-snapshot.js'
 import type { ReminderSkill } from './agents/turn-reminder.js'
-import { reminderOf, renderReminder, turnSubmission } from './agents/turn-reminder.js'
+import { reminderOf, renderReminder } from './agents/turn-reminder.js'
+import { submitOrSteer } from './agents/steering.js'
 import { createCakeExtension, createSubagentCakeExtension } from './agents/cake-extension.js'
 import { SubagentRepository } from './subagents/subagent-repository.js'
 import type {
@@ -1500,9 +1501,10 @@ export async function createAgent(config: Config): Promise<Agent> {
           },
           CONTEXT,
         )
-        // The reminder rides on the input rather than the system message: the model reads it right after the words it
-        // describes, and it is rebuilt from the rows above on every turn instead of being patched into the log.
-        const submission = await conversation.submit(turnSubmission(input, offer.reminder), CONTEXT)
+        // The reminder rides on an ordinary turn rather than the system message: the model reads it right after the words
+        // it describes, and it is rebuilt from the rows above on every turn instead of being patched into the log. A
+        // message that arrives while the agent is working becomes a steer instead, which joins the run as it is.
+        const submission = await submitOrSteer(conversation, input, offer.reminder, CONTEXT)
 
         return String(submission.id)
       } catch (error) {
