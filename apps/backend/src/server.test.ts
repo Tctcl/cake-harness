@@ -278,6 +278,7 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     updateThreadRunSettings: async () => undefined,
     switchThreadAgent: async () => undefined,
     submit: async () => SUBMISSION_ID,
+    stopThread: async () => {},
     watch: async () => async () => {},
     close: async () => {},
     ...overrides,

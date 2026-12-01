@@ -229,6 +229,12 @@ const submissionSchema = {
   required: ['submissionId'],
 } as const
 
+const stopSchema = {
+  type: 'object',
+  properties: { stopped: { type: 'boolean' } },
+  required: ['stopped'],
+} as const
+
 // A page is the newest lines by default; `cursor` is the `nextCursor` a caller got back for the page above it.
 const messageQuery = {
   type: 'object',
@@ -562,6 +568,18 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
       const submissionId = await options.agent.submit(request.params.threadId, request.body.message)
 
       return reply.code(202).send({ submissionId })
+    },
+  )
+
+  server.post<{ Params: ThreadIdParams }>(
+    '/threads/:threadId/stop',
+    { schema: { params: threadIdParams, response: { 200: stopSchema } } },
+    async (request) => {
+      // Answers only once the run has stopped, so the client is not guessing whether the click was heard. Nothing to
+      // stop is not a failure: an idle conversation stays idle.
+      await options.agent.stopThread(request.params.threadId)
+
+      return { stopped: true }
     },
   )
 

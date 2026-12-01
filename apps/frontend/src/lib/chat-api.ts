@@ -326,4 +326,12 @@ export const answerQuestion = async (threadId: string, callId: string, answer: s
   )
 }
 
+/**
+ * Stop the run in flight. The backend answers once the run has actually stopped, so a resolved promise means the
+ * conversation is idle again; the transcript then carries the partial answer as aborted.
+ */
+export const stopThread = async (threadId: string): Promise<void> => {
+  await request(`/threads/${threadId}/stop`, send({}))
+}
+
 export const streamPath = (threadId: string): string => `/threads/${threadId}/stream`
