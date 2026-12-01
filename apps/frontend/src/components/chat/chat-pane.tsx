@@ -16,6 +16,7 @@ import {
   openThread,
   retry,
   send,
+  stop,
 } from '../../lib/chat-store.ts'
 import { Bubble, BubbleContent } from '../ui/bubble.tsx'
 import { Button } from '../ui/button.tsx'
@@ -155,7 +156,12 @@ export function ChatPane({
       )}
 
       <div className="px-4">
-        <PromptInput label="Message" onSend={(text) => send(threadId, text)}>
+        <PromptInput
+          label="Message"
+          running={streaming}
+          onSend={(text) => send(threadId, text)}
+          onStop={() => stop(threadId)}
+        >
           {/* The composer keeps its height before the controls load: growing later would shrink the transcript under the
               reader and leave it scrolled off its newest line, which stops it following the conversation. */}
           {visibleRunControls === null ? (

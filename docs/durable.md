@@ -44,6 +44,26 @@ agent's own frozen append and switching back resumes it rather than today's
 setting. Delegations freeze `subagent_system_prompt` the same way, in the child
 conversation, on the first message it answers.
 
+## Steering a run in flight
+
+A message sent while the agent is working is a **steer**, not a follow-up.
+`src/agents/steering.ts` submits it with `whenBusy: "steer"` and
+`whenIdle: "reject"`, so durable places it at the run's next boundary — after
+the tool round it is waiting on, before the request that follows — and the model
+corrects course inside the same run instead of after an answer it has not given
+yet. Durable decides "is a run working" in the same commit as the admission, so a
+message that arrives just as the run ends is refused with `ConversationIdle` and
+submitted again as an ordinary turn; it cannot be steered into nothing and it
+does not lose the reminder it is owed. A steer therefore carries no reminder of
+its own — the model already has the reminder of the turn being steered — and the
+transcript renders it as a plain user line, with no collapsed **Reminder** row.
+
+On the client the line is optimistic until its entry exists: `chat-store.ts`
+shows it in the transcript under the message it followed and drops it when the
+stream carries the stored entry. A steer waiting for a tool round therefore
+stays in the chat with the rest of the transcript, reading as on its way, rather
+than sitting in the composer as if it had not been sent.
+
 ## Switching the agent
 
 `PATCH /threads/:id/agent` points a conversation at another live agent of the
@@ -76,6 +96,20 @@ Sub agents get the same shape — their instructions and their own tools, never
 Tool call arguments and results are clipped to 4,000 characters in stream frames.
 When a reader expands a clipped call, `GET /threads/:threadId/tool-calls/:callId`
 loads the complete recorded arguments and result from the conversation entries.
+
+## Stopping a run
+
+`POST /threads/:threadId/stop` interrupts the run in flight and is the only way
+to end one that the person started and the agent has not finished. It calls
+durable's `Conversation.abort()`, so the semantics are durable's, not Cake's:
+queued inputs are withdrawn rather than started, the answer written so far is
+committed as an aborted assistant entry, and the live state records the run as a
+`runFailure` with reason `aborted`, which the transcript renders as **Stopped**
+rather than as a failure of the agent. The route answers when the abort has
+finished, so a `200` means the conversation is idle again; stopping an idle
+conversation is not an error and leaves it as it was. The abort's default scope
+leaves background work alone, so a compaction the conversation does not wait for
+is not cancelled with the answer it was summarizing.
 
 Sources (read 2026-11-22):
 
