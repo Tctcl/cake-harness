@@ -5,14 +5,11 @@ import { ChatPane } from './components/chat/chat-pane.tsx'
 import { RightPanel } from './components/layout/right-panel.tsx'
 import { OverlayWindow } from './components/layout/overlay-window.tsx'
 import { SessionList } from './components/layout/session-list.tsx'
-import { ResizeHandle, Sidebar, SidebarRail, type SidebarWidths } from './components/layout/sidebar.tsx'
-import { ThemePicker } from './components/layout/theme-picker.tsx'
-import { Topbar, type PanelKind } from './components/layout/topbar.tsx'
+import { ResizeHandle, Sidebar, SidebarToggle, type SidebarWidths } from './components/layout/sidebar.tsx'
 import { UpdateNotice } from './components/layout/update-notice.tsx'
 import { UserMenu } from './components/layout/user-menu.tsx'
 import { SettingsPage } from './components/settings/settings-page.tsx'
 import type { SectionId } from './components/settings/settings-page.tsx'
-import { Button } from './components/ui/button.tsx'
 import { TooltipProvider } from './components/ui/tooltip.tsx'
 import type { WorkspaceTabId } from './components/workspaces/workspace-detail.tsx'
 import { WorkspacesPage } from './components/workspaces/workspaces-page.tsx'
@@ -20,28 +17,25 @@ import type { ChatAgent, ChatThread, CurrentUser, WorkspaceSummary } from './lib
 import { createThread, getMe, listAgents, listThreads, listWorkspaces, reorderWorkspaces } from './lib/chat-api.ts'
 import { KEY_PROBLEMS, subscribeToTitles } from './lib/chat-store.ts'
 import { HttpError } from './lib/http.ts'
+import type { PanelChrome, PanelKind, PanelNode } from './lib/panel-layout.ts'
+import {
+  PANEL_WIDTH,
+  firstGroupId,
+  makeTab,
+  openTab,
+  readChrome,
+  readLayout,
+  writeChrome,
+  writeLayout,
+} from './lib/panel-layout.ts'
 import { useNarrowScreen } from './lib/use-narrow-screen.ts'
 import { readCollapsed, writeCollapsed } from './lib/workspace-groups.ts'
 
 /**
- * Every sidebar's resize range and the width it opens at. The conversation list is a column of names and stays narrow;
- * the terminal holds a grid of characters and opens wider than the panel that only reports.
+ * The conversation list's resize range and the width it opens at: a column of names, so it stays narrow. The right
+ * column's range lives with the rest of its layout in `lib/panel-layout.ts`, because it is saved there.
  */
-const SIDEBAR_WIDTHS = {
-  threads: { min: 200, max: 420, open: 260 },
-  info: { min: 240, max: 420, open: 280 },
-  subagents: { min: 280, max: 600, open: 380 },
-  terminal: { min: 320, max: 640, open: 460 },
-  usage: { min: 240, max: 460, open: 300 },
-} satisfies Record<string, SidebarWidths>
-
-/** What the full-screen panel is called on a narrow screen, where the topbar icon that opened it is covered. */
-const PANEL_TITLES: Record<PanelKind, string> = {
-  info: 'Conversation info',
-  subagents: 'Sub agents',
-  terminal: 'Terminal',
-  usage: 'Usage',
-}
+const THREAD_LIST_WIDTHS: SidebarWidths = { min: 200, max: 420, open: 260 }
 
 /** A failure the shell shows above the chat, with the backend's code when there is one so it can offer the fix. */
 interface Problem {
@@ -61,13 +55,17 @@ interface WorkspacesTarget {
 }
 
 /**
- * Every conversation on the left, grouped under its workspace and arranged by dragging, a topbar over the chat, and a
- * right column the topbar fills with either the open conversation's surroundings or a terminal — and closes again,
- * giving the chat the whole width. Switching conversations or workspaces never closes a run: the stream belongs to the
- * thread store, not to the pane that happens to be mounted.
+ * The shell: every conversation on the left, grouped under its workspace and arranged by dragging; the chat in the
+ * middle; and on the right a column of tabbed panels that reorder, split and close. Neither column has a bar of its own
+ * above the chat: each carries one button that hides it, and a hidden column leaves a single button floating over the
+ * chat, which is also how it comes back. Which columns are shown, how wide the right one is, and the shape of its panels
+ * are saved in this browser.
  *
- * On a narrow screen there is no room for columns: the conversation list is a drawer the topbar opens, and the right
- * panel covers the chat until it is closed.
+ * Switching conversations or workspaces never closes a run: the stream belongs to the thread store, not to the pane that
+ * happens to be mounted.
+ *
+ * On a narrow screen there is no room for columns: the conversation list is a drawer over the chat, and the panels cover
+ * it until they are hidden. The buttons are the same ones.
  *
  * Settings and the workspace manager are windows over the columns, not screens that replace them: the chat stays where it
  * was, dimmed behind them, and closing one comes back to it unchanged. What belongs to a workspace is edited inside the
@@ -89,21 +87,10 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   // Folded groups are how the list is read, not what it holds: they stay in this browser while the order is the server's.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => readCollapsed())
 
-  const [leftWidth, setLeftWidth] = useState(SIDEBAR_WIDTHS.threads.open)
-  // Each right panel keeps the width it was dragged to: switching between them is not a reason to forget one.
-  const [rightWidths, setRightWidths] = useState<Record<PanelKind, number>>({
-    info: SIDEBAR_WIDTHS.info.open,
-    subagents: SIDEBAR_WIDTHS.subagents.open,
-    terminal: SIDEBAR_WIDTHS.terminal.open,
-    usage: SIDEBAR_WIDTHS.usage.open,
-  })
-  const [leftCollapsed, setLeftCollapsed] = useState(false)
-  // The narrow screen's drawer: closed by default, because the chat is what a phone shows first.
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  // Nothing shown is the default: the right column is a place with content, not a fixture of the layout.
-  const [rightPanel, setRightPanel] = useState<PanelKind | null>(null)
-  // Unlike the conversation-derived panels, a terminal can be opened for a workspace that has no selected thread.
-  const [terminalWorkspaceId, setTerminalWorkspaceId] = useState<string | null>(null)
+  const [leftWidth, setLeftWidth] = useState(THREAD_LIST_WIDTHS.open)
+  // The columns' geometry and the panels' tree are per-browser state, so both are read once and written back on change.
+  const [chrome, setChrome] = useState<PanelChrome>(() => readChrome())
+  const [layout, setLayout] = useState<PanelNode>(() => readLayout())
   // A new conversation in a workspace with several agents waits here for the user to pick one.
   const [picking, setPicking] = useState<{ readonly workspace: WorkspaceSummary; readonly agents: ChatAgent[] } | null>(
     null,
@@ -149,6 +136,15 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     )
   }, [collapsed, workspaces])
 
+  // The shell's geometry is a per-browser choice, like the folded groups above it: it is not the server's to keep.
+  useEffect(() => {
+    writeChrome(chrome)
+  }, [chrome])
+
+  useEffect(() => {
+    writeLayout(layout)
+  }, [layout])
+
   useEffect(() => {
     let cancelled = false
 
@@ -190,9 +186,23 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     setView('settings')
   }
 
+  const showLeft = (open: boolean): void => setChrome((current) => ({ ...current, leftOpen: open }))
+  const showRight = (open: boolean): void => setChrome((current) => ({ ...current, rightOpen: open }))
+
+  /** Open a tab in the first group: a tab asked for from outside the panels has no bar of its own to land in. */
+  const addTab = (kind: PanelKind, workspaceId: string | null = null): void => {
+    const tab = makeTab(kind, workspaceId)
+    setLayout((current) => {
+      const groupId = firstGroupId(current)
+
+      return groupId === null ? current : openTab(current, groupId, tab)
+    })
+    showRight(true)
+  }
+
   const openTerminal = (workspaceId: string): void => {
-    setTerminalWorkspaceId(workspaceId)
-    setRightPanel('terminal')
+    // Opened from a workspace's Environment tab, so it pins that workspace rather than following the open conversation.
+    addTab('terminal', workspaceId)
     setView('chat')
     setError(null)
     // Closing the workspace window by this route has the same refresh semantics as its Close button.
@@ -200,14 +210,8 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     loadThreads()
   }
 
-  const togglePanel = (next: PanelKind): void => {
-    if (rightPanel === next) {
-      setRightPanel(null)
-      return
-    }
-    if (next === 'terminal') setTerminalWorkspaceId(selectedWorkspace?.id ?? null)
-    setRightPanel(next)
-  }
+  const renameInList = (renamed: ChatThread): void =>
+    setThreads((current) => current.map((thread) => (thread.id === renamed.id ? renamed : thread)))
 
   /** The fix for a missing key or a disallowed model lives on the workspace's Providers tab. */
   const setUpKeys = (workspaceId: string | null): void => openWorkspaces({ workspaceId, tab: 'providers' })
@@ -219,7 +223,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       const agents = await listAgents(workspaceId)
       if (agents.length > 1 && workspace !== undefined) {
         setPicking({ workspace, agents })
-        setDrawerOpen(false)
+
         return
       }
     } catch (failure) {
@@ -235,8 +239,6 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       const created = await createThread(workspaceId, agentId)
       setThreads((current) => [created, ...current])
       setThreadId(created.id)
-      setTerminalWorkspaceId(created.workspaceId)
-      setDrawerOpen(false)
       // The + that started it may have been in a folded group; opening it is how the new conversation is reachable.
       setCollapsed((current) => {
         if (!current.has(workspaceId)) return current
@@ -250,7 +252,6 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       setError(problemOf(failure, 'the conversation failed to start'))
       // Remembered so the banner's fix opens the workspace whose agent could not start.
       setWorkspacesTarget({ workspaceId, tab: 'providers' })
-      setDrawerOpen(false)
     }
   }
 
@@ -340,24 +341,19 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       collapsed={collapsed}
       onToggle={toggleWorkspace}
       onCreate={(workspaceId) => void newConversation(workspaceId)}
-      onSelect={(id) => {
-        setThreadId(id)
-        setTerminalWorkspaceId(threads.find((thread) => thread.id === id)?.workspaceId ?? null)
-        setDrawerOpen(false)
-      }}
+      onSelect={setThreadId}
       onReorder={(ids) => void reorder(ids)}
     />
   )
 
-  const topbar = (
-    <Topbar
+  const panels = (
+    <RightPanel
+      layout={layout}
+      onChange={setLayout}
       thread={selectedThread}
-      panel={rightPanel}
-      onToggle={togglePanel}
-      onRenamed={(renamed) =>
-        setThreads((current) => current.map((thread) => (thread.id === renamed.id ? renamed : thread)))
-      }
-      onOpenMenu={narrow ? () => setDrawerOpen(true) : undefined}
+      workspace={selectedWorkspace}
+      onRenamed={renameInList}
+      onHide={() => showRight(false)}
     />
   )
 
@@ -391,7 +387,12 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     )
 
   const chat = (
-    <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+    <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+      {/* A hidden column leaves only this: one button in the corner it came from, over the chat rather than beside it. */}
+      {chrome.leftOpen ? null : (
+        <SidebarToggle side="left" label="conversations" onExpand={() => showLeft(true)} />
+      )}
+      {chrome.rightOpen ? null : <SidebarToggle side="right" label="panels" onExpand={() => showRight(true)} />}
       {picker}
       {banner}
       <div className="min-h-0 flex-1">
@@ -404,20 +405,15 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     return (
       <TooltipProvider>
         <div className="flex h-full min-h-0 flex-col overflow-hidden">
-          {topbar}
           {chat}
 
-          {drawerOpen ? (
+          {chrome.leftOpen ? (
             <div className="fixed inset-0 z-40 flex">
               <Sidebar
                 side="left"
-                title="Conversations"
-                widths={SIDEBAR_WIDTHS.threads}
+                label="Conversations"
                 width={Math.min(340, window.innerWidth - 56)}
-                otherWidth={0}
-                onWidthChange={() => {}}
-                onCollapse={() => setDrawerOpen(false)}
-                action={<ThemePicker />}
+                onCollapse={() => showLeft(false)}
                 footer={sidebarFooter}
               >
                 {sessionList}
@@ -426,30 +422,12 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
                 type="button"
                 aria-label="Close conversations"
                 className="min-w-0 flex-1 bg-black/50"
-                onClick={() => setDrawerOpen(false)}
+                onClick={() => showLeft(false)}
               />
             </div>
           ) : null}
 
-          {rightPanel === null ? null : (
-            <div className="fixed inset-0 z-40 flex flex-col bg-background">
-              <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-                <span className="text-sm font-medium">{PANEL_TITLES[rightPanel]}</span>
-                <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setRightPanel(null)}>
-                  Close
-                </Button>
-              </div>
-              <div className="flex min-h-0 flex-1">
-                <RightPanel
-                  kind={rightPanel}
-                  width={window.innerWidth}
-                  thread={selectedThread}
-                  workspace={selectedWorkspace}
-                  terminalWorkspaceId={terminalWorkspaceId}
-                />
-              </div>
-            </div>
-          )}
+          {chrome.rightOpen ? <div className="fixed inset-0 z-40 flex flex-col bg-background">{panels}</div> : null}
 
           {overlay}
         </div>
@@ -457,70 +435,51 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     )
   }
 
-  const leftSpace = leftCollapsed ? 0 : leftWidth
-  const rightBounds = rightPanel === null ? SIDEBAR_WIDTHS.info : SIDEBAR_WIDTHS[rightPanel]
-  const rightWidth = rightPanel === null ? 0 : rightWidths[rightPanel]
+  const leftSpace = chrome.leftOpen ? leftWidth : 0
 
   return (
     <TooltipProvider>
       <div className="flex h-full min-h-0 overflow-hidden">
-        {leftCollapsed ? (
-          <SidebarRail side="left" title="Conversations" onExpand={() => setLeftCollapsed(false)} />
-        ) : (
+        {chrome.leftOpen ? (
           <>
             <Sidebar
               side="left"
-              title="Conversations"
-              widths={SIDEBAR_WIDTHS.threads}
+              label="Conversations"
               width={leftWidth}
-              otherWidth={rightWidth}
-              onWidthChange={setLeftWidth}
-              onCollapse={() => setLeftCollapsed(true)}
-              action={<ThemePicker />}
+              onCollapse={() => showLeft(false)}
               footer={sidebarFooter}
             >
               {sessionList}
             </Sidebar>
             <ResizeHandle
               side="left"
-              widths={SIDEBAR_WIDTHS.threads}
+              widths={THREAD_LIST_WIDTHS}
               width={leftWidth}
-              otherWidth={rightWidth}
+              otherWidth={chrome.rightOpen ? chrome.rightWidth : 0}
               onWidthChange={setLeftWidth}
-              onCollapse={() => setLeftCollapsed(true)}
+              onCollapse={() => showLeft(false)}
             />
           </>
-        )}
+        ) : null}
 
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {topbar}
+        <div className="flex min-h-0 min-w-0 flex-1">
+          {chat}
 
-          <div className="flex min-h-0 flex-1">
-            {chat}
-
-            {rightPanel === null ? null : (
-              <>
-                <ResizeHandle
-                  side="right"
-                  widths={rightBounds}
-                  width={rightWidth}
-                  otherWidth={leftSpace}
-                  onWidthChange={(width) => {
-                    if (rightPanel === null) return
-                    setRightWidths((current) => ({ ...current, [rightPanel]: width }))
-                  }}
-                  onCollapse={() => setRightPanel(null)}
-                />
-                <RightPanel
-                  kind={rightPanel}
-                  width={rightWidth}
-                  thread={selectedThread}
-                  workspace={selectedWorkspace}
-                  terminalWorkspaceId={terminalWorkspaceId}
-                />
-              </>
-            )}
-          </div>
+          {chrome.rightOpen ? (
+            <>
+              <ResizeHandle
+                side="right"
+                widths={PANEL_WIDTH}
+                width={chrome.rightWidth}
+                otherWidth={leftSpace}
+                onWidthChange={(width) => setChrome((current) => ({ ...current, rightWidth: width }))}
+                onCollapse={() => showRight(false)}
+              />
+              <div className="flex min-h-0 shrink-0" style={{ width: chrome.rightWidth }}>
+                {panels}
+              </div>
+            </>
+          ) : null}
         </div>
 
         {overlay}

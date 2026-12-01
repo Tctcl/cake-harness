@@ -6,6 +6,7 @@ import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode'
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import {
   CompactionEntry,
+  DEFAULT_COMPACTION_POLICY,
   Harness,
   LiveDoc,
   ResetEntry,
@@ -29,6 +30,8 @@ import type { Config } from './config.js'
 import { AppError } from './errors.js'
 import type { ContextUsage } from './context-usage.js'
 import { measureContext } from './context-usage.js'
+import type { InsightsLaneInput, ThreadInsights } from './insights.js'
+import { buildInsights } from './insights.js'
 import { clipped, liveActivity } from './live-activity.js'
 import type { LiveActivity } from './live-activity.js'
 import { AgentRepository } from './agents/agent-repository.js'
@@ -200,6 +203,42 @@ export interface RunInfo {
   readonly thinkingLevel: string | null
 }
 
+/**
+ * The input side of the newest model call: how large the conversation's context was when the model answered. The usage
+ * ledger is a running total, so it can say what the conversation has spent but never how full the context is now.
+ */
+export interface ContextSize {
+  /** Prompt tokens the provider billed as uncached input. */
+  readonly input: number
+  readonly cacheRead: number
+  readonly cacheWrite: number
+  /** The answering model's window, or `null` when it left the catalog and the share is unknown. */
+  readonly window: number | null
+}
+
+/**
+ * The last answer in the window carries the usage of the request that produced it, which is the size of the context as
+ * it stands — the figure a reader wants from "Context", where the ledger's totals only ever grow.
+ */
+export const contextSizeOf = (
+  entries: readonly EntryRecord[],
+  windowOf: (provider: string, model: string) => number | null = () => null,
+): ContextSize | null => {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const message = entries[index]?.model?.find((candidate) => candidate.role === 'assistant')
+    if (message?.role !== 'assistant') continue
+
+    return {
+      input: message.usage.input,
+      cacheRead: message.usage.cacheRead,
+      cacheWrite: message.usage.cacheWrite,
+      window: windowOf(message.provider, message.model),
+    }
+  }
+
+  return null
+}
+
 /** Spend of the conversation so far, summed from its usage ledger. */
 export interface UsageTotals {
   readonly input: number
@@ -229,6 +268,8 @@ export interface ThreadUpdate {
   readonly tools: ToolCallView[]
   readonly run: RunInfo | null
   readonly usage: UsageTotals
+  /** The newest model call's own usage; `null` until the conversation has answered once. */
+  readonly context: ContextSize | null
   readonly live: LiveActivity
   readonly delegations: DelegationUpdate[]
 }
@@ -327,6 +368,8 @@ export interface Agent {
   ): Promise<'answered' | 'already-answered' | 'not-found'>
   /** What the thread's next request would carry, split by where its tokens go. */
   contextUsage(threadId: string): Promise<ContextUsage>
+  /** The conversation's context and spend over time, from its transcript and its sub agents'. */
+  insights(threadId: string): Promise<ThreadInsights>
   /** Set a thread's title, or answer `undefined` when the id is unknown. */
   renameThread(id: string, title: string | null): Promise<ChatThread | undefined>
   /** Override this conversation alone, from its next message on. */
@@ -683,7 +726,6 @@ const decodeCursor = (value: string): Cursor => {
  * entry, so a slice can hold only bookkeeping; walking on keeps an empty page from being a dead end for the pane.
  */
 const MESSAGE_PAGE_ROUNDS = 5
-
 const readMessages = async (
   conversation: Conversation,
   query: MessageQuery,
@@ -702,6 +744,32 @@ const readMessages = async (
   }
 
   return { messages, nextCursor: next === undefined ? null : encodeCursor(next) }
+}
+
+/** Entries per page when a reader wants the whole transcript, and the ceiling on pages: a long conversation reads its tail. */
+const TRANSCRIPT_PAGE = 200
+const TRANSCRIPT_PAGE_LIMIT = 20
+
+/**
+ * A conversation's whole transcript, oldest first, paged newest-first so a conversation past the ceiling keeps the work a
+ * reader is looking at. `truncated` says the oldest entries were left unread rather than implying the list is complete.
+ */
+const readWholeTranscript = async (
+  conversation: Conversation,
+): Promise<{ entries: EntryRecord[]; truncated: boolean }> => {
+  const pages: (readonly EntryRecord[])[] = []
+  let cursor: Cursor | undefined
+
+  for (let round = 0; round < TRANSCRIPT_PAGE_LIMIT; round += 1) {
+    const page = await conversation.entries({ order: 'descending' }, TRANSCRIPT_PAGE, cursor, CONTEXT)
+    pages.push(page.items)
+    if (page.next === undefined) {
+      return { entries: pages.toReversed().flatMap((items) => items.toReversed()), truncated: false }
+    }
+    cursor = page.next
+  }
+
+  return { entries: pages.toReversed().flatMap((items) => items.toReversed()), truncated: true }
 }
 
 const unavailable = (error: unknown): AppError =>
@@ -1469,6 +1537,49 @@ export async function createAgent(config: Config): Promise<Agent> {
       }
     },
 
+    async insights(threadId) {
+      try {
+        const conversation = await conversationFor(supervisor, threads, threadId)
+        const harness = await supervisor.harness()
+        const records = await delegations.listForThread(threadId)
+        // Three reads in parallel: the main history is what the charts walk, the active context is what the next
+        // request carries, and each child is a lane of its own.
+        const [main, active, children] = await Promise.all([
+          readWholeTranscript(conversation),
+          conversation.context(CONTEXT),
+          Promise.all(records.map(async (record): Promise<InsightsLaneInput> => {
+            const child = await harness.conversation(
+              idFromNumber<ConversationId>(record.childConversationId),
+              CONTEXT,
+            )
+            const transcript = child === undefined ? null : await readWholeTranscript(child)
+
+            return {
+              id: record.id,
+              name: record.subagentName,
+              kind: 'subagent',
+              status: record.status,
+              entries: transcript?.entries ?? [],
+            }
+          })),
+        ])
+
+        return buildInsights({
+          main: main.entries,
+          active: active.entries,
+          subagents: children,
+          // A model that left the catalog still has a lane; its calls just cannot show a share of the window.
+          windowOf: (provider, model) => models.getModel(provider, model)?.contextWindow ?? null,
+          reserveTokens: DEFAULT_COMPACTION_POLICY.reserveTokens,
+          truncated: main.truncated,
+        })
+      } catch (error) {
+        if (error instanceof SessionFailed) supervisor.discard()
+
+        throw error instanceof AppError ? error : unavailable(error)
+      }
+    },
+
     async submit(threadId, input) {
       const thread = await threads.find(threadId)
       if (thread === undefined) throw threadNotFound()
@@ -1589,6 +1700,10 @@ export async function createAgent(config: Config): Promise<Agent> {
             tools: toolCalls(entries),
             run: runInfoOf(entries),
             usage: usageTotals(usage),
+            context: contextSizeOf(
+              entries,
+              (provider, model) => models.getModel(provider, model)?.contextWindow ?? null,
+            ),
             live: activity,
             delegations: children,
           })

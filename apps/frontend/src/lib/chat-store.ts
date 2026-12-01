@@ -1,4 +1,13 @@
-import type { ChatDelegation, ChatLive, ChatMessage, ChatRun, ChatToolCall, ChatUpdate, ChatUsage } from './chat-api.ts'
+import type {
+  ChatContext,
+  ChatDelegation,
+  ChatLive,
+  ChatMessage,
+  ChatRun,
+  ChatToolCall,
+  ChatUpdate,
+  ChatUsage,
+} from './chat-api.ts'
 import { readMessages, sendMessage, stopThread, streamPath } from './chat-api.ts'
 import { HttpError } from './http.ts'
 
@@ -42,6 +51,8 @@ export interface ThreadSnapshot {
   /** The model the newest answer ran with, or null until the agent has answered once. */
   readonly run: ChatRun | null
   readonly usage: ChatUsage
+  /** The request the newest answer was given, so the info panel can report the size of the context as it is now. */
+  readonly context: ChatContext | null
   /** What the conversation is doing right now: streaming reasoning and text, running tools, or why a run died. */
   readonly live: ChatLive
   /** Compact child conversations started by this thread, in the server's start order. */
@@ -69,6 +80,7 @@ const EMPTY: ThreadSnapshot = {
   tools: [],
   run: null,
   usage: NO_USAGE,
+  context: null,
   live: NO_LIVE,
   delegations: [],
 }
@@ -200,6 +212,7 @@ function openStream(threadId: string): void {
       tools: mergeTools(snapshot.tools, payload.tools),
       run: payload.run,
       usage: payload.usage,
+      context: payload.context ?? null,
       live: payload.live ?? NO_LIVE,
       delegations: payload.delegations ?? [],
       status: 'live',

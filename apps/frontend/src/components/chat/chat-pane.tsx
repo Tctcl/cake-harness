@@ -397,7 +397,7 @@ function Line({
     return (
       <Message align="end">
         <MessageContent>
-          <Bubble align="end">
+          <Bubble align="end" variant="raised">
             <BubbleContent>{message.text}</BubbleContent>
           </Bubble>
           {/* The reminder is not the person's words: it sits under their line, collapsed, never inside the bubble. */}
@@ -575,7 +575,7 @@ function PendingLine({ threadId, item }: { threadId: string; item: PendingInput 
     <MessageScrollerItem messageId={String(item.localId)}>
       <Message align="end">
         <MessageContent>
-          <Bubble align="end">
+          <Bubble align="end" variant="raised">
             <BubbleContent>{item.text}</BubbleContent>
           </Bubble>
           <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">

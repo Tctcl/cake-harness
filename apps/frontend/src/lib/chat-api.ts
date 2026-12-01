@@ -60,6 +60,19 @@ export interface ChatRun {
   readonly thinkingLevel: string | null
 }
 
+/**
+ * What the newest model call carried: the request the model answered. Its input side is the conversation's *current*
+ * context, unlike `ChatUsage`, which is the sum of every call the conversation has ever made.
+ */
+export interface ChatContext {
+  /** Prompt tokens the provider billed as uncached input. */
+  readonly input: number
+  readonly cacheRead: number
+  readonly cacheWrite: number
+  /** The answering model's window, or `null` when it left the catalog and the share is unknown. */
+  readonly window: number | null
+}
+
 /** The conversation's spend so far, summed from the durable usage ledger. */
 export interface ChatUsage {
   readonly input: number
@@ -120,6 +133,8 @@ export interface ChatUpdate {
   readonly tools: ChatToolCall[]
   readonly run: ChatRun | null
   readonly usage: ChatUsage
+  /** The newest model call's side of the ledger; absent only from a server that predates it. */
+  readonly context?: ChatContext | null
   /** Absent only from a server that predates the live view; the client then treats the run as idle. */
   readonly live?: ChatLive
   readonly delegations: readonly ChatDelegation[]

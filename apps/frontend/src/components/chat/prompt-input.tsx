@@ -35,7 +35,9 @@ export function PromptInput({ onSend, onStop, running = false, label, children }
 
   return (
     <form
-      className="mx-auto flex w-full max-w-3xl flex-col gap-1 rounded-xl border border-input bg-background p-2 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50"
+      // One colour for the whole box: the typing area has no surface of its own, so the field and its controls read as one
+      // object rather than as a textarea sitting on a card.
+      className="mx-auto flex w-full max-w-3xl flex-col gap-1 rounded-xl border border-input bg-card p-2 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50"
       onSubmit={(event) => {
         event.preventDefault()
         submit()
@@ -43,7 +45,7 @@ export function PromptInput({ onSend, onStop, running = false, label, children }
     >
       <Textarea
         aria-label={label}
-        className="max-h-40 min-h-9 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
+        className="max-h-40 min-h-9 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent"
         placeholder="Ask the agent…"
         rows={1}
         value={draft}

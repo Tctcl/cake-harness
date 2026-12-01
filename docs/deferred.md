@@ -84,8 +84,8 @@ Elements model selector in the composer. This is the natural companion to item 9
 nothing generates a title.
 
 **Where it stands:** `PATCH /threads/:threadId` now exists
-(`apps/backend/src/routes/threads.ts`) and the topbar edits the title in
-place (`apps/frontend/src/components/layout/topbar.tsx`), over
+(`apps/backend/src/routes/threads.ts`) and the conversation info panel edits the
+title in place (`apps/frontend/src/components/layout/thread-info.tsx`), over
 `ThreadRepository.rename` (`apps/backend/src/threads/thread-repository.ts:131`).
 `remove` (line 153) is still unrouted: the repository keeps the "archive first,
 or it is not settled" guard, so a live thread can never be removed by one
