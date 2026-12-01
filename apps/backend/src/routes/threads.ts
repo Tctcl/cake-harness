@@ -166,7 +166,7 @@ const messageSchema = {
   type: 'object',
   properties: {
     id: { type: 'number' },
-    role: { type: 'string', enum: ['user', 'assistant', 'compaction', 'reset', 'context', 'switch'] },
+    role: { type: 'string', enum: ['user', 'assistant', 'compaction', 'reset', 'context', 'switch', 'job'] },
     text: { type: 'string' },
     blocks: {
       type: 'array',
@@ -179,6 +179,16 @@ const messageSchema = {
     sections: { type: 'array', items: contextSectionSchema },
     toolsAdded: { type: 'array', items: { type: 'string' } },
     toolsRemoved: { type: 'array', items: { type: 'string' } },
+    job: {
+      type: 'object',
+      properties: {
+        id: { type: 'number' },
+        tool: { type: 'string' },
+        label: { type: 'string' },
+        failed: { type: 'boolean' },
+      },
+      required: ['id', 'tool', 'label', 'failed'],
+    },
   },
   required: ['id', 'role', 'text', 'blocks', 'stopReason', 'errorMessage', 'reason'],
 } as const

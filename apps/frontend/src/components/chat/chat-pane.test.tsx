@@ -300,6 +300,29 @@ describe('ChatPane', () => {
     expect(screen.queryByText('Reviewer')).not.toBeInTheDocument()
   })
 
+  it('shows a finished job as a card, not as words the person typed', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => expect(stream()).toBeDefined())
+
+    stream()?.emit(
+      STREAM_EVENT,
+      frame([
+        chatMessage(5, 'user', 'run the tests'),
+        chatMessage(6, 'job', 'Background job 7 finished: bash: pnpm test\n\nall green', {
+          job: { id: 7, tool: 'bash', label: 'bash: pnpm test', failed: false },
+        }),
+      ]),
+    )
+
+    const summary = await screen.findByText('Background job 7 finished · bash: pnpm test')
+    expect(summary).toBeInTheDocument()
+    // The output is the card's own text, and the line is not a user bubble with it inside.
+    expect(summary.closest('details')?.textContent).toContain('all green')
+    expect(screen.queryByText('run the tests')).toBeInTheDocument()
+  })
+
   it('says which overrides a switch had to clear', async () => {
     vi.stubGlobal(
       'fetch',

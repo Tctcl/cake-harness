@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { fetchWeb, htmlText, isPublicAddress } from './web.js'
-import type { WebFetchDependencies } from './web.js'
+import { fetchWeb, htmlText, isPublicAddress } from './web-fetch.js'
+import type { WebFetchDependencies } from './web-fetch.js'
 
 const dependencies = (overrides: Partial<WebFetchDependencies> = {}): WebFetchDependencies => ({
   fetch: async () => new Response('ok', { status: 200 }),

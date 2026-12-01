@@ -96,6 +96,9 @@ import { AuthService } from './auth/service.js'
 import { ToolRepository } from './capabilities/tool-repository.js'
 import { createReadonlyToolsExtension } from './capabilities/readonly-tools.js'
 import { createWebExtension } from './capabilities/web.js'
+import { bashTool } from './capabilities/bash.js'
+import { createJobExtension } from './jobs/job-task.js'
+import { JobEntry, jobLineOf } from './jobs/job-entry.js'
 import { ASK_USER_ANSWER, createAskUserExtension } from './capabilities/ask-user.js'
 import { TOOL_TEXT_LIMIT } from './live-activity.js'
 import { idFromNumber } from './storage/postgres/ids.js'
@@ -151,8 +154,11 @@ export type ChatBlock =
 export interface ChatMessage {
   /** Entry id, stable within the conversation and the handle a client keys and merges on. */
   readonly id: number
-  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch'
-  /** Concatenated text blocks, kept for callers that only render plain text; a switch line carries the agent's name. */
+  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch' | 'job'
+  /**
+   * Concatenated text blocks, kept for callers that only render plain text; a switch line carries the agent's name and a
+   * job line the result Cake posted back.
+   */
   readonly text: string
   readonly blocks: ChatBlock[]
   readonly stopReason: string | null
@@ -167,6 +173,8 @@ export interface ChatMessage {
   readonly sections?: readonly { readonly key: string; readonly text: string | null }[]
   readonly toolsAdded?: readonly string[]
   readonly toolsRemoved?: readonly string[]
+  /** What a job line reports: which job finished and what it ran. */
+  readonly job?: { readonly id: number; readonly tool: string; readonly label: string; readonly failed: boolean } | undefined
 }
 
 /**
@@ -419,7 +427,7 @@ export const readDelegationUpdate = async (
   }
 }
 
-const textLine = (entry: EntryRecord, role: 'compaction' | 'reset'): ChatMessage => {
+const textLine = (entry: EntryRecord, role: 'compaction' | 'reset' | 'job'): ChatMessage => {
   const message = entry.model?.[0]
   const text = message?.role === 'user' ? messageText(message) : ''
   const blocks = message?.role === 'user' ? chatBlocks(message) : []
@@ -477,6 +485,12 @@ export const chatMessages = (entries: readonly EntryRecord[]): ChatMessage[] =>
         toolsAdded: (message.toolsAdded ?? []).map(({ name }) => name),
         toolsRemoved: (message.toolsRemoved ?? []).map(({ name }) => name),
       }]
+    }
+
+    // A job posts its result back as an input, so the model reads it as one; the transcript shows whose words they are not.
+    const job = entry.kind === JobEntry.kind ? jobLineOf(entry.data) : undefined
+    if (job !== undefined) {
+      return [{ ...textLine(entry, 'job'), job: { id: job.jobId, tool: job.tool, label: job.label, failed: job.failed } }]
     }
 
     if (entry.kind === CompactionEntry.kind) return [textLine(entry, 'compaction')]
@@ -964,7 +978,14 @@ export async function createAgent(config: Config): Promise<Agent> {
     prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt)))
   registry.install(createSubagentCakeExtension((conversationId) =>
     prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).subagentSystemPrompt)))
-  registry.install(createCodingTools())
+  // The coding tools' own `bash` waits for the command; Cake's hands it to a background job instead, so the round does
+  // not sit on a build. `read`, `write` and `edit` stay as they are: their result is what the next step needs.
+  const coding = createCodingTools()
+  registry.install({
+    ...coding,
+    tools: [...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'), bashTool],
+  })
+  registry.install(createJobExtension())
   registry.install(createReadonlyToolsExtension())
   registry.install(createWebExtension())
   registry.install(createCodemodeExtension({ sandbox: codemodeSandbox, models: false }))

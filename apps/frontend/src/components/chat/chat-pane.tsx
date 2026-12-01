@@ -415,6 +415,23 @@ function Line({
     )
   }
 
+  // A job posted its result back into the conversation, so the model read it as an input. It is not the person's words:
+  // it shows as a card naming the job, with the output it brought collapsed under it.
+  if (message.role === 'job') {
+    const job = message.job
+
+    return (
+      <ContextCard>
+        <ContextRow
+          summary={job === undefined
+            ? 'Background job'
+            : `Background job ${String(job.id)} ${job.failed ? 'failed' : 'finished'} · ${job.label}`}
+          text={message.text}
+        />
+      </ContextCard>
+    )
+  }
+
   if (message.role === 'compaction') {
     return (
       <details className="rounded-sm border border-border/60 px-3 py-2 text-sm">
