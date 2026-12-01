@@ -21,7 +21,7 @@ export type ChatBlock =
 /** One line of a thread's transcript, as the backend renders it. `id` is the durable entry id and the merge key. */
 export interface ChatMessage {
   readonly id: number
-  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch'
+  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch' | 'job'
   /** The line's text; on a `switch` line it is the name of the agent the conversation moved to. */
   readonly text: string
   readonly blocks: readonly ChatBlock[]
@@ -33,6 +33,15 @@ export interface ChatMessage {
   readonly sections?: readonly { readonly key: string; readonly text: string | null }[]
   readonly toolsAdded?: readonly string[]
   readonly toolsRemoved?: readonly string[]
+  /** What a `job` line reports: the background job that finished, and the tool call it ran for. */
+  readonly job?:
+    | {
+        readonly id: number
+        readonly tool: string
+        readonly label: string
+        readonly failed: boolean
+      }
+    | undefined
 }
 
 /** One tool call from the run, joined with the result that answered it. */

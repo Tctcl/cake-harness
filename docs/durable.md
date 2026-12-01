@@ -192,10 +192,11 @@ so the workspace image does not contain a pi-env artifact.
 
 ## Tools, grants and the container transport
 
-The process-wide registry installs pi-durable's `coding-tools` extension (`read`,
-`write`, `edit`, `bash`), the backend's `readonly-tools` extension (`grep`,
-`find`, `ls`, `git`), the env-free `web` extension (`web_fetch`), and pi-durable's
-`codemode` extension. At startup the registry syncs into the tool catalog
+The process-wide registry installs pi-durable's `coding-tools` extension with the
+backend's own `bash` in place of durable's, the backend's `readonly-tools`
+extension (`grep`, `find`, `ls`, `git`), the env-free `web` extension
+(`web_fetch`), pi-durable's `codemode` extension, and the tasks a background job
+needs (see [Background jobs](#background-jobs)). At startup the registry syncs into the tool catalog
 automatically. Before conversation creation and every submission,
 `agents/tool-selection.ts` removes every extension in `ENV_EXTENSIONS` when the
 workspace is General or has no environment. General does have a container for
@@ -281,6 +282,34 @@ default or 1 MiB at most. DNS and literal-address checks reject local,
 single-label, loopback, private, link-local, unique-local, CGNAT, unspecified and
 multicast destinations, including IPv4-mapped IPv6. HTML is reduced to text;
 JSON and other text are returned unchanged.
+
+## Background jobs
+
+`bash`, `grep`, `find`, `ls`, `git` and `web_fetch` do not run their work in the
+call: each returns at once with a job id, and the outcome arrives later as a
+message. `src/jobs/` is the whole mechanism. A tool builds a `JobSpec` (which
+tool, its arguments, and the label the transcript shows) and `startJob()` creates
+a durable, conversation-owned, background `cake.background-job` task keyed by the
+tool call's id, so a rerun of that call after a crash finds the job it already
+started instead of starting a second one. The task runs the work through
+`runtime.env(context)` — the same environment the tool would have used — and then
+places the outcome back in its conversation with `submitNotice()`: a steer into a
+run that is still working, or a turn that starts one when the agent is idle. It
+carries the entry kind `cake.job` and never a reminder, so the transcript renders
+it as **Background job N finished/failed · <label>** with the output under it, and
+the model reads the same text as an input.
+
+`read`, `write` and `edit` stay inline: their result is what the next step needs,
+and a round trip through a job would only add latency. `ask_user` and `delegate`
+wait by nature, and `codemode` is unaffected because a program that calls a tool
+through `executeTool()` gets that tool's real result: `calledByTool()` reads the
+call's own task input and runs the work inline for a nested call, since a program
+can do nothing with a job id.
+
+A job is `abandonOnRestart`: re-running a shell command after a crash could
+repeat its side effects, which is the guarantee durable's own `bash` gives. It is
+also `background`, so `Conversation.abort()` — the stop button — does not end it;
+a job keeps running and posts its result when it finishes.
 
 ## What durable is (and is not)
 

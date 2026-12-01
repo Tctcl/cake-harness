@@ -12,8 +12,8 @@ import {
   gitInWorkspace,
   grepInWorkspace,
   resolveWorkspacePath,
-} from './readonly-tools.js'
-import type { GitInput, ReadonlyEnvironment } from './readonly-tools.js'
+} from './workspace-work.js'
+import type { GitInput, ReadonlyEnvironment } from './workspace-work.js'
 
 const ROOT = '/home/dev/workspace'
 
