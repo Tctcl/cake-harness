@@ -62,6 +62,13 @@ export const boundResult = (text: string): string => elideMiddle(collapseRepeats
  *
  * Only one text block, and only a tool that declared no structured output: a program reading the result gets exactly what
  * the tool produced, so eliding here cannot make a nested call disagree with itself.
+ *
+ * It shares `afterTool` on `ToolTask` with durable's `fit-images` hook, which fits a result's images to the model's limits
+ * and records what it changed as a diagnostic. Hooks run in the conversation's extension order, and this extension is
+ * selected first (`tool-selection.ts`), but the order cannot decide an outcome: the two filters are disjoint — this one
+ * rewrites a result that is exactly one text block, `fit-images` only a result carrying an image, which is a different
+ * result — so neither sees something the other would have changed. Cake does not install `fit-images`; the note is here so
+ * that whoever adds it does not have to rediscover that.
  */
 export const createResultLimitsExtension = () =>
   defineExtension({

@@ -4,7 +4,7 @@ import type { EnvironmentCapabilities } from '../environments/capabilities.js'
 import type { CallableSubagent } from '../subagents/subagent-repository.js'
 
 /** The entry kind a user input carrying a reminder is placed as, so the transcript can split the two apart again. */
-const TURN_INPUT_KIND = 'cake.turn'
+export const TURN_INPUT_KIND = 'cake.turn'
 
 /** A tool this turn offers, reduced to the one line the reminder can afford. */
 export interface ReminderTool {
@@ -30,6 +30,18 @@ export interface TurnReminderInput {
   readonly environmentRestored?: boolean | undefined
   /** The block the agent pinned for this conversation; absent when it has pinned nothing. */
   readonly state?: string | undefined
+  /** The clock relative facts are rendered with; the wall clock of the turn when the caller has none of its own. */
+  readonly now?: number | undefined
+}
+
+/** What the turn before this one left behind, as the conversation's log answers it (see `previous-turn.ts`). */
+export interface PreviousTurn {
+  /** When the person last spoke; undefined when the scan never reached their message. */
+  readonly lastUserAt: number | undefined
+  /** The offer that turn was given; undefined when it is no longer in the log the scan read. */
+  readonly basis: string | undefined
+  /** A compaction or a reset landed above it: the model's context no longer holds the account that turn carried. */
+  readonly accountGone: boolean
 }
 
 /** How many tools the environment line names on each side before it stops: a list, not an inventory. */
@@ -40,26 +52,30 @@ const environmentList = (tools: readonly string[]): string =>
     ? tools.join(', ')
     : `${tools.slice(0, ENVIRONMENT_TOOL_LIMIT).join(', ')} and ${String(tools.length - ENVIRONMENT_TOOL_LIMIT)} more`
 
-/**
- * The container's own account of itself. The agent otherwise learns these by failing — an unreachable network, a `sudo`
- * that silently needs a password, a toolchain someone thought was installed — and each wrong guess costs a turn.
- */
 /** "45s", "12m", "3h 05m": how long the container has been up, short enough to sit in a sentence. */
 const uptimeLabel = (seconds: number): string => {
-  if (seconds < 90) return `${String(Math.max(0, Math.round(seconds)))}s`
+  if (seconds < 60) return `${String(Math.max(0, Math.round(seconds)))}s`
   const minutes = Math.round(seconds / 60)
   if (minutes < 60) return `${String(minutes)}m`
 
   return `${String(Math.floor(minutes / 60))}h ${String(minutes % 60).padStart(2, '0')}m`
 }
 
-const environmentSection = (environment: EnvironmentCapabilities, restored: boolean): string => {
+/**
+ * The container's own account of itself. The agent otherwise learns these by failing — an unreachable network, a `sudo`
+ * that silently needs a password, a toolchain someone thought was installed — and each wrong guess costs a turn.
+ *
+ * The boot instant is what keeps the uptime honest: the manifest is cached, so a duration measured at the probe would
+ * already be a minute short when a cached snapshot is rendered.
+ */
+const environmentSection = (environment: EnvironmentCapabilities, restored: boolean, now: number): string => {
+  const uptime = environment.bootedAt === null ? null : (now - environment.bootedAt) / 1000
   const facts = [
     environment.os === null ? null : environment.os,
     `${environment.shell} shell`,
     environment.network === null ? null : environment.network ? 'network reachable' : 'no network',
     environment.sudo === 'unavailable' ? null : `sudo ${environment.sudo}`,
-    environment.uptimeSeconds === null ? null : `up ${uptimeLabel(environment.uptimeSeconds)}`,
+    uptime === null ? null : `up ${uptimeLabel(uptime)}`,
   ].filter((fact): fact is string => fact !== null)
   const lines = [`Environment: ${facts.join(', ')}`]
   if (environment.present.length > 0) lines.push(`Installed: ${environmentList(environment.present)}`)
@@ -110,11 +126,14 @@ const skillLine = (skill: ReminderSkill): string =>
  * `undefined` when there is nothing to say, which is the one case where the model gets the plain user message.
  */
 export const renderReminder = (input: TurnReminderInput): string | undefined => {
-  const sections = [...stableSections(input), ...stateSections(input), ...turnSections(input)]
+  const sections = [...stableSections(input), ...stateSections(input), ...turnSections(input, clockOf(input))]
   if (sections.length === 0) return undefined
 
   return [heading, ...sections].join('\n\n')
 }
+
+/** The clock a reminder is rendered against: the caller's, so a test is not at the mercy of the wall clock. */
+const clockOf = (input: TurnReminderInput): number => input.now ?? Date.now()
 
 /**
  * The account that only changes when the agent's offer does: its instructions, tools, sub agents and skills. It is what a
@@ -141,10 +160,10 @@ const stableSections = (input: TurnReminderInput): string[] => {
  * What is true of this turn and no other: the container's state, and whether it was recreated since the last message.
  * Always sent, because it is the part that moves.
  */
-const turnSections = (input: TurnReminderInput): string[] =>
+const turnSections = (input: TurnReminderInput, now: number): string[] =>
   input.environment === undefined
     ? []
-    : [environmentSection(input.environment, input.environmentRestored === true)]
+    : [environmentSection(input.environment, input.environmentRestored === true, now)]
 
 /**
  * The block the conversation pinned for itself. It belongs to neither half: the agent writes it mid-conversation, so
@@ -164,7 +183,7 @@ export const reminderBasis = (input: TurnReminderInput): string => stableSection
  * compaction, and the compaction is exactly what removes the turn that carried it.
  */
 export const renderUnchangedReminder = (input: TurnReminderInput): string | undefined => {
-  const sections = [...stateSections(input), ...turnSections(input)]
+  const sections = [...stateSections(input), ...turnSections(input, clockOf(input))]
   if (sections.length === 0) return undefined
   const counts = [
     `${String(input.tools.length)} ${input.tools.length === 1 ? 'tool' : 'tools'}`,
@@ -214,3 +233,34 @@ export const reminderOf = (data: unknown): string | undefined => {
 
   return typeof data.reminder === 'string' && data.reminder !== '' ? data.reminder : undefined
 }
+
+/**
+ * The reminder one turn is given, and the offer text the next turn compares against. Everything that decides its shape
+ * is here rather than in `agent.ts`, so the two turns a person actually sees can be replayed in a test.
+ *
+ * A turn whose offer did not change gets one line instead of the whole account again — but only while the account is
+ * still in the context the model reads. A compaction, a reset, or a log the scan never reached means the full reminder
+ * goes out again: a digest that points at a turn the context no longer holds is worse than no digest at all.
+ */
+export const offerReminder = (
+  input: TurnReminderInput,
+  previous: PreviousTurn | undefined,
+): { readonly reminder: string | undefined; readonly basis: string } => {
+  const basis = reminderBasis(input)
+  const restored = restoredSince(input.environment?.bootedAt ?? null, previous?.lastUserAt)
+  const facts = { ...input, environmentRestored: restored }
+  const unchanged = previous !== undefined && previous.basis === basis && !previous.accountGone
+
+  return { basis, reminder: unchanged ? renderUnchangedReminder(facts) : renderReminder(facts) }
+}
+
+/**
+ * Whether the container booted after the person last spoke: only `/home/dev` survives a recreate, so a boot after their
+ * message means everything they installed is gone. Undefined when either side is unknown — saying nothing is the honest
+ * answer, where a guess sends the agent looking for a recreate that did not happen.
+ *
+ * The boot instant is absolute and the message's timestamp is the harness clock, both epoch ms, so this comparison is
+ * the one place the cached manifest's age cannot make it wrong (see `createCapabilityManifests`).
+ */
+export const restoredSince = (bootedAt: number | null, lastUserAt: number | undefined): boolean | undefined =>
+  bootedAt === null || lastUserAt === undefined ? undefined : bootedAt > lastUserAt

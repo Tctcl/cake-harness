@@ -152,6 +152,24 @@ words the person typed. A steer joins the run in flight and carries no reminder.
 Sub agents get the same shape — their instructions and their own tools, never
 `ask_user` or `delegate`.
 
+The reminder also carries what is true of this turn and no other: the container's
+own account of itself (its OS, shell, network, `sudo`, uptime, and which of a
+fixed tool list is on PATH, all validated against that list before the model sees
+them) and, when the container booted after the person's last message, a line
+saying it was recreated so `/usr` is gone. The boot instant is absolute and
+recorded with the cached capability manifest, so a stale manifest dates the boot
+correctly rather than claiming a recreate that did not happen; what it cannot
+promise is being current, so a recreate is noticed at the first probe after it,
+at most one manifest TTL (60 s) late.
+
+When the offer is the one the turn before it was given, the reminder is one line
+saying so plus those facts instead of the whole account. That is only safe while
+the turn carrying the account is still in the context durable sends, so the
+decision (`offerReminder()`, fed by `src/agents/previous-turn.ts`) pages the log
+backwards until it finds both the person's last message and that turn's recorded
+basis; a compaction or a reset above it, or a scan that reaches its ceiling
+without finding it, sends the full reminder again.
+
 Tool call arguments and results are clipped to 4,000 characters in stream frames.
 When a reader expands a clipped call, `GET /threads/:threadId/tool-calls/:callId`
 loads the complete recorded arguments and result from the conversation entries.
@@ -207,20 +225,28 @@ so the workspace image does not contain a pi-env artifact.
 
 ## Tools, grants and the container transport
 
-The process-wide registry installs pi-durable's `coding-tools` extension with the
-backend's own `bash` in place of durable's, the backend's `readonly-tools`
-extension (`grep`, `find`, `ls`, `git`), the backend's container-bound `render`
-extension (see below), the env-free `web` extension
-(`web_fetch`), pi-durable's `codemode` extension, and the tasks a background job
-needs (see [Background jobs](#background-jobs)). At startup the registry syncs into the tool catalog
-automatically. Before conversation creation and every submission,
-`agents/tool-selection.ts` removes every extension in `ENV_EXTENSIONS` when the
-workspace is General or has no environment. General does have a container for
-skills, MCP servers and user terminals; this exclusion keeps its agent's shell
-and file tools off deliberately. Selection then gives an allow-all agent every
-remaining tool or a restricted agent exactly its available grants. The read-only
-tools resolve canonical paths inside `/home/dev/workspace`, use argv-based
-execution, cap output and time out after 30 seconds. `git` exposes only
+The registry is built by one function, `agents/tool-registry.ts`, and installs
+pi-durable's `coding-tools` extension with the backend's own `bash` in place of
+durable's, the backend's `readonly-tools` extension (`grep`, `find`, `ls`,
+`git`), the backend's container-bound `render` extension (see below), the
+env-free `web` extension (`web_fetch`), pi-durable's `codemode` extension, the
+tasks a background job needs (see [Background jobs](#background-jobs)), and
+`capabilities/result-limits.ts`. The last one bounds what a result puts in the
+model's **context**, apart from the view: an `afterTool` hook on any result that
+is exactly one text block above 8 KB collapses runs of three or more identical
+lines to one line with a count and keeps the head and tail 120 lines, saying how
+many went. It is in that one function rather than in the selection, because the
+selection can only name what the process registry installed: a hook nobody
+installs is a hook that never runs, and the test suite builds this registry to
+say so. At startup the registry syncs into the tool catalog automatically.
+Before conversation creation and every submission, `agents/tool-selection.ts`
+removes every extension in `ENV_EXTENSIONS` when the workspace is General or has
+no environment. General does have a container for skills, MCP servers and user
+terminals; this exclusion keeps its agent's shell and file tools off
+deliberately. Selection then gives an allow-all agent every remaining tool or a
+restricted agent exactly its available grants. The read-only tools resolve
+canonical paths inside `/home/dev/workspace`, use argv-based execution, cap
+output and time out after 30 seconds. `git` exposes only
 `status`, `log`, `diff`, `show`, `blame`, `branch`, and `remote`, and rejects
 write/command-execution options; branch and remote arguments are restricted to
 read-only operations, and git pathspecs are canonicalized. `web_fetch` and

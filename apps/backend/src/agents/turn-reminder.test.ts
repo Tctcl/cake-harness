@@ -9,12 +9,15 @@ import { describe, expect, it } from 'vitest'
 import { chatMessages } from '../agent.js'
 import type { CallableSubagent } from '../subagents/subagent-repository.js'
 import { createCakeExtension } from './cake-extension.js'
+import { readPreviousTurn } from './previous-turn.js'
 import {
   basisOf,
+  offerReminder,
   reminderBasis,
   reminderOf,
   renderReminder,
   renderUnchangedReminder,
+  restoredSince,
   toolPurpose,
   turnSubmission,
 } from './turn-reminder.js'
@@ -46,6 +49,9 @@ const auditor: CallableSubagent = {
 }
 
 const plain = { instructions: '', tools: [], subagents: [], skills: [] } as const
+
+/** The clock the suite renders against: an uptime is a difference of instants, not of wall clocks. */
+const NOW = 1_700_000_000_000
 
 describe('renderReminder', () => {
   it('carries the instructions first, then tools, sub agents and skills', () => {
@@ -81,12 +87,13 @@ describe('renderReminder', () => {
     const reminder = renderReminder({
       ...plain,
       tools: [READ],
+      now: NOW,
       environment: {
         os: 'Debian GNU/Linux 12 (bookworm)',
         shell: 'bash',
         network: true,
         sudo: 'without password',
-        uptimeSeconds: 5_400,
+        bootedAt: NOW - 5_400_000,
         present: ['git', 'node', 'pnpm'],
         absent: ['kicad', 'pdftotext'],
       },
@@ -95,7 +102,27 @@ describe('renderReminder', () => {
     expect(reminder).toContain('Environment: Debian GNU/Linux 12 (bookworm), bash shell, network reachable, sudo without password')
     expect(reminder).toContain('Installed: git, node, pnpm')
     expect(reminder).toContain('Not installed: kicad, pdftotext')
+    expect(reminder).toContain('up 1h 30m')
     expect(reminder).toContain('Persistence: /home/dev survives a container recreate')
+  })
+
+  it('reads the uptime from the boot instant, so a cached manifest does not under-report it', () => {
+    const environment = {
+      os: null,
+      shell: 'bash',
+      network: null,
+      sudo: 'unavailable' as const,
+      bootedAt: NOW - 90_000,
+      present: [],
+      absent: [],
+    }
+
+    // A minute after the probe the same manifest says a minute more, because the fact is when it booted.
+    expect(renderReminder({ ...plain, environment, now: NOW })).toContain('up 2m')
+    expect(renderReminder({ ...plain, environment, now: NOW + 60_000 })).toContain('up 3m')
+    // The boundary a reader expects: under a minute is seconds, from a minute on it is minutes.
+    expect(renderReminder({ ...plain, environment, now: NOW - 31_000 })).toContain('up 59s')
+    expect(renderReminder({ ...plain, environment, now: NOW - 30_000 })).toContain('up 1m')
   })
 
   it('says the container was recreated when it booted after the last message', () => {
@@ -104,18 +131,18 @@ describe('renderReminder', () => {
       shell: 'bash',
       network: true,
       sudo: 'without password' as const,
-      uptimeSeconds: 90,
+      bootedAt: NOW - 90_000,
       present: ['git'],
       absent: ['kicad'],
     }
 
-    const reminder = renderReminder({ ...plain, tools: [READ], environment, environmentRestored: true })
+    const reminder = renderReminder({ ...plain, tools: [READ], environment, environmentRestored: true, now: NOW })
 
     expect(reminder).toContain('up 2m')
     expect(reminder).toContain('Restored since your last message')
     expect(reminder).toContain('everything installed in /usr is gone')
     // The same container, not a new one: no alarm.
-    expect(renderReminder({ ...plain, tools: [READ], environment, environmentRestored: false }))
+    expect(renderReminder({ ...plain, tools: [READ], environment, environmentRestored: false, now: NOW }))
       .not.toContain('Restored since your last message')
   })
 
@@ -123,7 +150,7 @@ describe('renderReminder', () => {
     const reminder = renderReminder({
       ...plain,
       tools: [READ],
-      environment: { os: null, shell: 'sh', network: null, sudo: 'unavailable', uptimeSeconds: null, present: [], absent: [] },
+      environment: { os: null, shell: 'sh', network: null, sudo: 'unavailable', bootedAt: null, present: [], absent: [] },
     })
 
     expect(reminder).toContain('Environment: sh shell')
@@ -144,7 +171,7 @@ describe('renderReminder', () => {
         shell: 'bash',
         network: false,
         sudo: 'needs a password',
-        uptimeSeconds: null,
+        bootedAt: null,
         present: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'],
         absent: [],
       },
@@ -223,7 +250,7 @@ describe('a reminder that has not changed', () => {
     shell: 'bash',
     network: true,
     sudo: 'without password' as const,
-    uptimeSeconds: 90,
+    bootedAt: NOW - 90_000,
     present: ['git'],
     absent: [],
   }
@@ -242,7 +269,7 @@ describe('a reminder that has not changed', () => {
   it('is the same offer the previous turn was given, and the basis changes when the offer does', () => {
     const given = reminderBasis(offer)
 
-    expect(reminderBasis({ ...offer, environment: { ...environment, uptimeSeconds: 5_000 } })).toBe(given)
+    expect(reminderBasis({ ...offer, environment: { ...environment, bootedAt: NOW - 5_000 } })).toBe(given)
     expect(reminderBasis({ ...offer, tools: [READ] })).not.toBe(given)
     expect(reminderBasis({ ...offer, subagents: [] })).not.toBe(given)
     expect(reminderBasis({ ...offer, instructions: 'Be brief.' })).not.toBe(given)
@@ -275,6 +302,148 @@ describe('a reminder that has not changed', () => {
 
     expect(reminderBasis({ ...offer, state: 'Rail: 51 V.' })).toBe(given)
   })
+})
+
+describe('restoredSince', () => {
+  it('answers only when both the boot and the message are known, and only for a boot after it', () => {
+    expect(restoredSince(NOW, NOW - 1_000)).toBe(true)
+    expect(restoredSince(NOW - 60_000, NOW - 1_000)).toBe(false)
+    // An unreadable /proc/uptime, or a log that never reached the message, is unknown — not a recreate and not "no".
+    expect(restoredSince(null, NOW - 1_000)).toBeUndefined()
+    expect(restoredSince(NOW, undefined)).toBeUndefined()
+  })
+})
+
+describe('offerReminder', () => {
+  const environment = {
+    os: null,
+    shell: 'bash',
+    network: true,
+    sudo: 'without password' as const,
+    bootedAt: NOW,
+    present: [],
+    absent: [],
+  }
+  const offer = { ...plain, tools: [READ], subagents: [], now: NOW, environment }
+
+  it('sends the full account on the turn that has no turn before it', () => {
+    const { reminder, basis } = offerReminder(offer, undefined)
+
+    expect(reminder).toContain('Tools: read (Read the contents of a file.)')
+    expect(reminder).not.toContain('Unchanged since your last turn')
+    expect(basis).toBe(reminderBasis(offer))
+  })
+
+  it('sends the digest when the offer is the one the turn before it was given', () => {
+    const previous = { lastUserAt: NOW - 60_000, basis: reminderBasis(offer), accountGone: false }
+
+    const { reminder } = offerReminder(offer, previous)
+
+    expect(reminder).toContain('Unchanged since your last turn: 1 tool.')
+    expect(reminder).not.toContain('read (Read the contents')
+  })
+
+  it('sends the full account again when the offer changed', () => {
+    const previous = { lastUserAt: NOW - 60_000, basis: reminderBasis({ ...offer, tools: [READ, BASH] }), accountGone: false }
+
+    expect(offerReminder(offer, previous).reminder).toContain('Tools: read (Read the contents of a file.)')
+  })
+
+  it('sends the full account again when the turn that carried it is no longer in the context', () => {
+    const basis = reminderBasis(offer)
+
+    // A compaction or a reset above that turn summarized it away: the digest would point at nothing.
+    expect(offerReminder(offer, { lastUserAt: NOW - 60_000, basis, accountGone: true }).reminder)
+      .toContain('Tools: read (Read the contents of a file.)')
+    // And a scan that never reached the turn carrying it answers the same way.
+    expect(offerReminder(offer, { lastUserAt: NOW - 60_000, basis: undefined, accountGone: false }).reminder)
+      .toContain('Tools: read (Read the contents of a file.)')
+  })
+
+  it('says the container was recreated only when it booted after the person last spoke', () => {
+    const boot = (bootedAt: number | null, lastUserAt: number | undefined): string | undefined =>
+      offerReminder({ ...offer, environment: { ...environment, bootedAt } }, {
+        lastUserAt,
+        basis: 'another turn',
+        accountGone: false,
+      }).reminder
+
+    expect(boot(NOW, NOW - 1_000)).toContain('Restored since your last message')
+    expect(boot(NOW - 60_000, NOW - 1_000)).not.toContain('Restored since your last message')
+    // Unknown on either side is not a recreate: an unreadable /proc/uptime must not accuse the container of one.
+    expect(boot(null, NOW - 1_000)).not.toContain('Restored since your last message')
+    expect(boot(NOW, undefined)).not.toContain('Restored since your last message')
+  })
+})
+
+describe('two turns of the real thing', () => {
+  it('sends the digest on the second turn, and the account again when the offer changed', async () => {
+    const faux = fauxProvider({ provider: 'faux', models: [{ id: 'parent' }] })
+    const models = createModels()
+    models.setProvider(faux.provider)
+    const memory = new MemoryStorage()
+    const harness = await Harness.open(memory, { models, registry: createRegistry() }, CONTEXT)
+    try {
+      const conversation = await harness.createConversation(
+        {
+          ownership: { kind: 'ownerless' },
+          agent: { model: { provider: 'faux', modelId: 'parent' }, thinkingLevel: 'low' },
+        },
+        CONTEXT,
+      )
+      const userTexts: string[] = []
+      const capture = (context: Parameters<FauxResponseFactory>[0]) => {
+        // The request's own input is the last user message; earlier turns are history.
+        const last = context.messages.findLast((message) => message.role === 'user')
+        if (last?.role === 'user') {
+          userTexts.push(typeof last.content === 'string'
+            ? last.content
+            : last.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n'))
+        }
+
+        return fauxAssistantMessage('done')
+      }
+      faux.setResponses([capture, capture, capture])
+      // What `agent.ts` does per submission: resolve the offer, ask the log what the turn before left behind, submit.
+      const turn = async (text: string, tools: readonly ReminderTool[]): Promise<void> => {
+        const input = {
+          instructions: '',
+          tools,
+          subagents: [],
+          skills: [],
+          // A workspace conversation: the container's facts are what the digest has to keep saying.
+          environment: {
+            os: null,
+            shell: 'bash',
+            network: true,
+            sudo: 'without password' as const,
+            bootedAt: Date.now(),
+            present: [],
+            absent: [],
+          },
+        }
+        const previous = await readPreviousTurn((limit, cursor) =>
+          conversation.entries({ order: 'descending' }, limit, cursor, CONTEXT))
+        const offer = offerReminder(input, previous)
+        await (await conversation.submit(turnSubmission(text, offer.reminder, offer.basis), CONTEXT)).wait(CONTEXT)
+      }
+
+      await turn('first', [READ])
+      await turn('second', [READ])
+      await turn('third', [READ, BASH])
+
+      expect(userTexts).toHaveLength(3)
+      expect(userTexts[0]).toContain('Tools: read (Read the contents of a file.)')
+      // The offer did not change, so the second turn pays for one line instead of the whole account again.
+      expect(userTexts[1]).toContain('Unchanged since your last turn: 1 tool.')
+      expect(userTexts[1]).not.toContain('read (Read the contents')
+      // A grant that arrived between two turns changes the offer, so the account goes out again.
+      expect(userTexts[2]).toContain('Tools: read (Read the contents of a file.), bash')
+    } finally {
+      await harness.close(CONTEXT)
+      await memory.close(CONTEXT)
+    }
+  }, 30_000)
 })
 
 describe('reminderOf', () => {

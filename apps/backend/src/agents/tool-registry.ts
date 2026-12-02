@@ -1,0 +1,67 @@
+import type { CodemodeSandbox } from '@earendil-works/pi-codemode'
+import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode'
+import { createCodingTools } from '@earendil-works/pi-durable/tools'
+import { createRegistry } from '@earendil-works/pi-durable'
+import type { Registry } from '@earendil-works/pi-durable'
+
+import { createCakeExtension, createSubagentCakeExtension } from './cake-extension.js'
+import { bashTool } from '../capabilities/bash.js'
+import { createAskUserExtension } from '../capabilities/ask-user.js'
+import { createReadonlyToolsExtension } from '../capabilities/readonly-tools.js'
+import { createRenderExtension } from '../capabilities/render.js'
+import { createResultLimitsExtension } from '../capabilities/result-limits.js'
+import { createStateExtension } from '../capabilities/state.js'
+import { createWebExtension } from '../capabilities/web.js'
+import { createDelegateExtension } from '../delegations/delegate.js'
+import type { DelegateExtensionOptions } from '../delegations/delegate.js'
+import { createJobExtension } from '../jobs/job-task.js'
+import type { ConversationStateRepository } from '../threads/conversation-state.js'
+
+export interface ToolRegistryOptions {
+  /** The frozen system prompt append of one conversation, for the `cake` extension. */
+  readonly systemPrompt: (conversationId: number) => Promise<string>
+  /** The same for a sub agent, whose append is its own setting. */
+  readonly subagentSystemPrompt: (conversationId: number) => Promise<string>
+  /** The pinned block the `state` tool writes. */
+  readonly states: Pick<ConversationStateRepository, 'write'>
+  /** The sandbox `codemode` runs a script in, shared by every conversation of the process. */
+  readonly sandbox: CodemodeSandbox
+  readonly delegate: DelegateExtensionOptions
+}
+
+/**
+ * The process-wide registry: every extension Cake can offer a conversation, installed once at startup. Tool selection is
+ * a view of this snapshot, so an extension missing here is missing from every turn — including the result bound, which no
+ * grant names and which therefore has to be installed deliberately (see `tool-selection.ts`).
+ *
+ * One function rather than a list in the middle of `createAgent`, so the registry the tests build is the registry the
+ * process runs instead of a hand-kept copy of it that can drift.
+ */
+export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
+  const registry = createRegistry()
+  // The prompts are frozen per conversation by its first request: the provider caches the longest identical prefix, so
+  // an edit to either setting applies to new conversations rather than rewriting the start of every running one.
+  registry.install(createCakeExtension(options.systemPrompt))
+  registry.install(createSubagentCakeExtension(options.subagentSystemPrompt))
+  // Cake's `bash` in place of the coding tools' own: it waits for the command like that one, and hands it to a background
+  // job only when the model asks it to, so the round sits on a build only when the model chose to keep working instead.
+  // `read`, `write` and `edit` stay as they are: their result is what the next step needs.
+  const coding = createCodingTools()
+  registry.install({
+    ...coding,
+    tools: [...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'), bashTool],
+  })
+  registry.install(createJobExtension())
+  registry.install(createReadonlyToolsExtension())
+  registry.install(createWebExtension())
+  registry.install(createRenderExtension())
+  registry.install(createCodemodeExtension({ sandbox: options.sandbox, models: false }))
+  registry.install(createStateExtension({ states: options.states }))
+  registry.install(createAskUserExtension())
+  registry.install(createDelegateExtension(options.delegate))
+  // Bounds what a tool result puts in the model's context. It rides on every turn's selection rather than on a grant, so
+  // installing it here is the whole of making it real: nothing else names it.
+  registry.install(createResultLimitsExtension())
+
+  return registry
+}
