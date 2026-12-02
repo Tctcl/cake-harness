@@ -123,6 +123,54 @@ a block nobody prunes stops being a memory aid. A sub agent's conversation has
 its own block, and switching agents keeps the conversation's, because it is the
 conversation being carried on.
 
+## Todos
+
+The agent keeps a task list of its own per conversation. It is a Cake table,
+`conversation_todo_items`, one row per item, and it belongs to the conversation for
+the same reason the pinned block does: compaction summarizes entries rather than
+rows, and switching agents is one `chat_threads.agent_id` write, so neither loses the
+list. A sub agent's conversation has its own list, because a child conversation has
+its own id.
+
+Two tools own it. `todo_update` writes the whole ordered list atomically: omitted
+items are deleted, at most 40 exist, at most one is `in_progress` — parallel work goes
+through sub agents, which have their own lists — and `done` is refused with a message
+naming `todo_complete`. `todo_complete` is the only path to `done`: for an item with
+checks the harness runs them, sequentially and in the workspace container, and marks
+the item done only when every one passes; a failing run leaves it `in_progress` with
+the evidence, and the tool result is an error so the model cannot read it as success.
+An item with no checks is completed at the agent's word, which the result says
+plainly. Caps: 40 items, 8 checks each, a 4 KiB clipped output per check, 60 s per
+check by default (600 s at most) and 10 minutes for one `todo_complete` call.
+
+Checks run inline, in the tool call, through the same environment a shell tool uses:
+the answer is the model's next step, and a background job could not say whether the
+item is done — the thing being asked. A check's `expect` is an exit code, a substring
+or a regular expression, evaluated against the clipped output plus the real exit code,
+so a tool that exits 0 while printing `0 violations` and one that exits 0 alone are
+both expressible. A timeout, an unreachable container and exit 127 are recorded as
+failed checks rather than thrown away.
+
+The evidence is a `cake.todo-check` entry, written as a notice so the model reads it
+at its next boundary and the transcript shows it as a check line rather than as
+something the person typed. It is written only when checks actually ran and the
+outcome differs from the last recorded run for that item: one entry per tick would
+bury the transcript. A completion without checks writes no entry, and the tool result
+says so.
+
+The stream frame carries the list with status, times and exit codes but no output —
+40 items at 4 KiB each would ride every frame. The tab fetches the output on demand
+from `GET /threads/:threadId/todos` and `GET /threads/:threadId/todos/:itemId`. The
+reminder states the list in its turn half, never in the basis, so an edit does not
+re-buy the tools and sub-agent account; the shortened "unchanged" reminder repeats it
+because a compaction removes the turn that carried it. A delegation started with
+`todoId` links a sub agent to one of the caller's items; the parent's reminder and tab
+show it as counts (`sub agent Build: 2/5 done`), never as the child's items.
+
+Staleness is not built in this version: a passed check stays evidence after the
+workspace moves on. Detecting that needs a tree identity per item, which is deferred
+until workspace snapshots are the normal way a turn starts.
+
 ## Switching the agent
 
 `PATCH /threads/:id/agent` points a conversation at another live agent of the

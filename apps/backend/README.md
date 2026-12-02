@@ -35,10 +35,14 @@ src/secrets/          CipherGate: read a value by name, with a timeout and no fa
 src/terminal/         PTY sessions: spawn, size, replay, reap
 src/routes/me.ts      GET /me, the identity the sessions belong to
 src/routes/threads.ts /threads, /threads/:threadId/messages, /threads/:threadId/agent,
-                      /threads/:threadId/context, /threads/:threadId/insights and
-                      /threads/:threadId/snapshots
+                      /threads/:threadId/context, /threads/:threadId/insights,
+                      /threads/:threadId/snapshots and /threads/:threadId/todos
 src/snapshots/        the shadow git store: one commit per turn, the reminder's change line, restore
 src/capabilities/snapshots.ts the `snapshots` tool: list a turn or put one back
+src/threads/conversation-todos.ts the per-conversation task list and its checks
+src/capabilities/todos.ts the `todo_update` and `todo_complete` tools
+src/capabilities/todo-checks.ts the harness-side check runner
+src/capabilities/todo-entry.ts the `cake.todo-check` entry and its transcript text
 src/context-usage.ts  what a thread's next request is made of, in estimated tokens
 src/insights.ts       a thread's context and spend over time, derived from its transcript
 src/routes/workspaces.ts /workspaces and /workspaces/:workspaceId/agents
@@ -248,7 +252,9 @@ workspaces, agents and threads, version 11 adds `workspaces.position` — the li
 order the user drags into place, backfilled newest-first — and version 29 drops the
 tables Cake used to keep the log in, whose data is disposable. A release appends a
 version and never edits one; the ledger is `durable_schema`, which keeps its old
-name because renaming it would strand every applied version.
+name because renaming it would strand every applied version. Version 30 adds the
+pinned block, and version 31 adds `conversation_todo_items` and
+`delegations.todo_item_id`.
 
 `chat_threads` holds only what the log cannot: `owner_id`, `workspace_id`,
 `agent_id`, `title`, `durable_conversation_id` (`bigint`, unique), `archived_at` and
@@ -319,6 +325,8 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `GET /threads/:threadId/context` | — | `{ "provider", "modelId", "contextWindow", "used", "remaining", "categories": [{ "kind", "tokens" }] }`, every number estimated at `chars / 4` |
 | `GET /threads/:threadId/insights` | — | `{ "context", "totals", "calls", "compactions", "lanes", "models", "agents", "tools", "truncated" }`: the context per model call, the spend split by model and by agent, the lanes of work, and what fills the context now |
 | `GET /threads/:threadId/tool-calls/:callId` | — | complete arguments and result text for one recorded call |
+| `GET /threads/:threadId/todos` | — | `{ "items", "done", "total", "failingChecks" }`: the conversation's task list, each check's output clipped to 4 KiB |
+| `GET /threads/:threadId/todos/:itemId` | — | one item of that list, with its checks, results and output; `404 THREAD_NOT_FOUND` |
 | `GET /threads/:threadId/snapshots` | — | `{ "snapshots": [{ "sha", "turn", "at", "diff": { "changed", "added", "deleted" } }] }`, newest first; empty without a container |
 | `POST /threads/:threadId/snapshots/:turn/restore` | `{ "paths"?: [workspacePath] }` | `{ "files", "sha", "undo" }`: what was put back, and the turn the pre-restore state was stored as (`null` when nothing changed); `400 SNAPSHOT_PATH_INVALID`, `404 SNAPSHOT_NOT_FOUND`, `409 SNAPSHOT_NO_CONTAINER` / `SNAPSHOT_RESTORE_FAILED` |
 | `GET/PUT /settings` | `{ "systemPrompt"? }` | application settings and the built-in `defaultSystemPrompt` |
