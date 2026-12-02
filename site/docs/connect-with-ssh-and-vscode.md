@@ -1,6 +1,9 @@
 ---
 title: Connect with SSH and VS Code
 description: Configure SSH access to a Cake workspace and open it with VS Code Remote-SSH.
+sidebar:
+  order: 6
+  label: Connect with SSH and VS Code
 ---
 
 Cake gives each workspace container a stable SSH port and a persistent host identity. SSH uses public-key authentication only. Your private key stays on your computer; Cake stores only public keys.

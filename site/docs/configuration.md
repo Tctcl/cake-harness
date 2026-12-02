@@ -1,6 +1,9 @@
 ---
 title: Configuration
 description: Reference Cake's installation file and every backend environment variable.
+sidebar:
+  order: 10
+  label: Configuration
 ---
 
 Cake has two layers of environment configuration:

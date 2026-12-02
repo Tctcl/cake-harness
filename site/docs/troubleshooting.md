@@ -1,6 +1,9 @@
 ---
 title: Troubleshooting
 description: Diagnose Cake startup, certificates, providers, tools, terminals, secrets, and upgrades.
+sidebar:
+  order: 13
+  label: Troubleshooting
 ---
 
 Most checks use the same Compose invocation. These first two are read-only:
@@ -98,7 +101,7 @@ Provider keys and TOTP enrolments becoming unreadable after a configuration chan
 
 ## Updates and Docker errors
 
-A staging install has no fixed version, so a newest-release comparison is not meaningful. On production, check `CAKE_VERSION`, `CAKE_CHANNEL`, and `UPDATE_CHECK_INTERVAL_MS`. A release notice does not apply an update; use [Upgrading](/docs/upgrading).
+A staging install has no fixed version, so a newest-release comparison is not meaningful. On production, check `CAKE_VERSION`, `CAKE_CHANNEL`, and `UPDATE_CHECK_INTERVAL_MS`. A release notice does not apply an update; use [Upgrading](../upgrading/).
 
 For host update-socket diagnostics:
 

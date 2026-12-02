@@ -1,6 +1,9 @@
 ---
 title: Install Cake
 description: Install Cake from a release or follow the staging channel with one installer script.
+sidebar:
+  order: 3
+  label: Install
 ---
 
 The same script installs and upgrades Cake. A production install resolves and pins a release. A staging install follows the moving image tag built from every push to `main`.
@@ -82,4 +85,4 @@ Back up `/var/lib/cake-harness/ciphergate/gateway.key` separately from its datab
 
 ## Finish the network setup
 
-Point the domain's A/AAAA record at the server and allow `80/tcp` and `443/tcp` (plus `22/tcp` if needed). Once Traefik obtains the certificate, open `https://your-domain` and continue with [First steps](/docs/first-steps).
+Point the domain's A/AAAA record at the server and allow `80/tcp` and `443/tcp` (plus `22/tcp` if needed). Once Traefik obtains the certificate, open `https://your-domain` and continue with [First steps](../first-steps/).

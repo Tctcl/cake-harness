@@ -1,6 +1,9 @@
 ---
 title: Accounts and security
 description: Operate Cake's single-owner sign-in, sessions, TOTP, encrypted credentials, and Docker access.
+sidebar:
+  order: 11
+  label: Accounts and security
 ---
 
 Cake installs as a single-owner system. The installer creates the owner account, enables password sign-in, and writes the generated credentials to the root-only first-run file. Multi-user and an admin page are planned; they are not available today.

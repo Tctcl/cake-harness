@@ -1,6 +1,9 @@
 ---
 title: Architecture
 description: Reference Cake's Compose services, Docker networks, workspace tool path, images, and on-disk state.
+sidebar:
+  order: 14
+  label: Architecture
 ---
 
 One Cake install is one host, one domain, and one Compose project. Traefik terminates TLS; the Cake app serves the browser interface and API from the same origin. Workspace containers are created dynamically by the backend rather than declared as Compose services.
@@ -48,7 +51,7 @@ Postgres stores platform state and pi-durable conversations. The app uses the re
 | `ciphergate` | `${CAKE_CIPHERGATE_IMAGE}` | Encrypted secrets store on an internal network |
 | `app` | `${CAKE_IMAGE}` | Fastify and the compiled product browser interface on one origin |
 
-The app has no CORS or second route table to maintain because its browser interface and API share an origin. The marketing/documentation website is deployed separately and is not part of this Compose stack or product image.
+The app has no CORS or second route table to maintain because its browser interface and API share an origin. The documentation lives in the repository's `site/` directory and is rendered by tctcl.de; it is not part of this Compose stack or product image.
 
 ## Networks
 

@@ -1,6 +1,9 @@
 ---
 title: Agents
 description: Configure Cake agent profiles and build a read-only Plan agent with its own prompt append and tool grants.
+sidebar:
+  order: 7
+  label: Agents
 ---
 
 An agent is a reusable profile inside a workspace. Profiles let the same Pi harness act as a builder, reviewer, researcher, or planner. Every agent receives Cake's application-wide base system prompt first; edit it in **Settings → Application settings**.

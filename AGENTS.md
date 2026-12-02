@@ -62,12 +62,12 @@ not describe these as features anywhere, and do not assume an API here is stable
 apps/agent        @cake-harness/agent        Node ESM process, emits dist/ via tsc
 apps/backend      backend            Fastify service, tsx in dev, tsc build
 apps/frontend     frontend           React 19 + Vite 8, vite build
-apps/website      website            Astro + Starlight marketing and documentation site
 packages/typescript-config           shared tsconfig presets (JSON only)
 packages/oxlint-config               shared oxlint presets (JSON only)
 packages/vitest-config               shared Vitest presets (base + react)
 deploy/                              production compose stack and installer
 docs/                                cross-cutting notes (architecture, ADRs)
+site/                                project pages published on tctcl.de (see below)
 Dockerfile                           product image: Fastify + the compiled SPA
 infrastructure/                      host-side systemd units for the update socket
 .github/workflows/                   gates, commits (PR title), release, images, bundle
@@ -80,6 +80,13 @@ release-please-config.json           version bumps + changelog automation
 .release-please-manifest.json        last released version per package
 commitlint.config.mjs                local Conventional Commit validation
 ```
+
+The pages on tctcl.de/apps/cake come from `site/` (contract:
+https://github.com/Tctcl/tctcl.de/blob/main/docs/project-contract.md). `site/` is
+content only: Markdown, `project.json`, and assets. tctcl.de owns the layout,
+styling and build; do not add Astro files, CSS or build tooling here, and keep
+links between those pages relative (`./install/`) because the project is mounted
+under `/apps/cake/`.
 
 Runtime: Node `26.13.1`, pnpm `12.16.1`. Both are pinned; do not bump one without
 the other.

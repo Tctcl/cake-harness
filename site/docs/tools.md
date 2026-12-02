@@ -1,6 +1,9 @@
 ---
 title: Tools
 description: Learn where Cake tools execute and how agent grants work.
+sidebar:
+  order: 9
+  label: Tools
 ---
 
 Each agent either receives every tool available in its workspace or exactly its selected grants. Container-backed tools require a workspace container; environment-free tools can also run in General.
