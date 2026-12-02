@@ -178,3 +178,46 @@ describe('htmlText', () => {
     )
   })
 })
+
+describe('fetchWeb and what it will not decode', () => {
+  const respond = (body: string | Uint8Array, contentType: string) =>
+    dependencies({
+      fetch: async () => new Response(body, { status: 200, headers: { 'content-type': contentType } }),
+    })
+
+  it('reads HTML and plain text as before', async () => {
+    await expect(fetchWeb({ url: 'https://example.com/' }, respond('<p>hello</p>', 'text/html; charset=utf-8')))
+      .resolves.toBe('hello')
+    await expect(fetchWeb({ url: 'https://example.com/a.txt' }, respond('plain words', 'text/plain')))
+      .resolves.toBe('plain words')
+  })
+
+  it('refuses a PDF by content type, and says how to read it instead', async () => {
+    const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a])
+
+    await expect(fetchWeb({ url: 'https://example.com/d.pdf' }, respond(pdf, 'application/pdf')))
+      .rejects.toThrow(/cannot read application\/pdf .*pdftotext/)
+  })
+
+  it('refuses a PDF that lied about its content type', async () => {
+    const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
+
+    await expect(fetchWeb({ url: 'https://example.com/lit/ds.pdf' }, respond(pdf, 'text/html')))
+      .rejects.toThrow(/cannot read application\/pdf/)
+  })
+
+  it('refuses images and archives by their own types', async () => {
+    await expect(fetchWeb({ url: 'https://example.com/a.png' }, respond('binary', 'image/png')))
+      .rejects.toThrow(/cannot read image\/png/)
+    await expect(fetchWeb({ url: 'https://example.com/a.zip' }, respond('binary', 'application/zip')))
+      .rejects.toThrow(/cannot read application\/zip/)
+  })
+
+  it('reads a mislabelled body that is really text, and refuses one that is really binary', async () => {
+    await expect(fetchWeb({ url: 'https://example.com/a' }, respond('still words', 'application/octet-stream')))
+      .resolves.toBe('still words')
+    await expect(
+      fetchWeb({ url: 'https://example.com/b' }, respond(new Uint8Array([0x00, 0x01, 0x02, 0x03]), 'application/octet-stream')),
+    ).rejects.toThrow(/cannot read unknown\/binary/)
+  })
+})
