@@ -3,6 +3,11 @@
   "name": "Cake",
   "kind": "app",
   "tagline": "A web interface for coding agents built on Pi, where each workspace runs in its own Docker container and holds several agent profiles.",
+  "i18n": {
+    "de": {
+      "tagline": "Eine Weboberfläche für Coding-Agents auf Basis von Pi, in der jeder Workspace in einem eigenen Docker-Container läuft und mehrere Agent-Profile enthält."
+    }
+  },
   "repo": "Tctcl/cake-harness",
   "license": "MIT",
   "status": "early",
