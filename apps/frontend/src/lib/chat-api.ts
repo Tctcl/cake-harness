@@ -21,7 +21,7 @@ export type ChatBlock =
 /** One line of a thread's transcript, as the backend renders it. `id` is the durable entry id and the merge key. */
 export interface ChatMessage {
   readonly id: number
-  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch'
+  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch' | 'job'
   /** The line's text; on a `switch` line it is the name of the agent the conversation moved to. */
   readonly text: string
   readonly blocks: readonly ChatBlock[]
@@ -33,6 +33,15 @@ export interface ChatMessage {
   readonly sections?: readonly { readonly key: string; readonly text: string | null }[]
   readonly toolsAdded?: readonly string[]
   readonly toolsRemoved?: readonly string[]
+  /** What a `job` line reports: the background job that finished, and the tool call it ran for. */
+  readonly job?:
+    | {
+        readonly id: number
+        readonly tool: string
+        readonly label: string
+        readonly failed: boolean
+      }
+    | undefined
 }
 
 /** One tool call from the run, joined with the result that answered it. */
@@ -58,6 +67,19 @@ export interface ChatRun {
   readonly model: string
   readonly provider: string
   readonly thinkingLevel: string | null
+}
+
+/**
+ * What the newest model call carried: the request the model answered. Its input side is the conversation's *current*
+ * context, unlike `ChatUsage`, which is the sum of every call the conversation has ever made.
+ */
+export interface ChatContext {
+  /** Prompt tokens the provider billed as uncached input. */
+  readonly input: number
+  readonly cacheRead: number
+  readonly cacheWrite: number
+  /** The answering model's window, or `null` when it left the catalog and the share is unknown. */
+  readonly window: number | null
 }
 
 /** The conversation's spend so far, summed from the durable usage ledger. */
@@ -116,10 +138,19 @@ export interface ChatDelegation {
 export interface ChatUpdate {
   /** Present on current servers; optional so an older stream remains readable during an upgrade. */
   readonly title?: string | null
+  /**
+   * A counter the server bumps for every frame it sends, so a client can see that it is still being talked to even when
+   * the frame carries nothing new. Optional for the same reason as `title`.
+   */
+  readonly sequence?: number
+  /** When the server built this frame, epoch milliseconds. Live time is measured from local receipts, not from this. */
+  readonly emittedAt?: number
   readonly messages: ChatMessage[]
   readonly tools: ChatToolCall[]
   readonly run: ChatRun | null
   readonly usage: ChatUsage
+  /** The newest model call's side of the ledger; absent only from a server that predates it. */
+  readonly context?: ChatContext | null
   /** Absent only from a server that predates the live view; the client then treats the run as idle. */
   readonly live?: ChatLive
   readonly delegations: readonly ChatDelegation[]
@@ -324,6 +355,14 @@ export const answerQuestion = async (threadId: string, callId: string, answer: s
     `/threads/${threadId}/questions/${encodeURIComponent(callId)}/answer`,
     send({ answer }),
   )
+}
+
+/**
+ * Stop the run in flight. The backend answers once the run has actually stopped, so a resolved promise means the
+ * conversation is idle again; the transcript then carries the partial answer as aborted.
+ */
+export const stopThread = async (threadId: string): Promise<void> => {
+  await request(`/threads/${threadId}/stop`, send({}))
 }
 
 export const streamPath = (threadId: string): string => `/threads/${threadId}/stream`

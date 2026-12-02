@@ -3,7 +3,7 @@ import { CompactionEntry, ResetEntry, SystemEntry } from '@earendil-works/pi-dur
 import type { AssistantMessage, Message } from '@earendil-works/pi-ai'
 import { describe, expect, it } from 'vitest'
 
-import { chatMessages, resolveThreadTarget, toolCalls } from './agent.js'
+import { chatMessages, contextSizeOf, resolveThreadTarget, toolCalls } from './agent.js'
 
 const USAGE = {
   input: 1,
@@ -44,6 +44,38 @@ describe('resolveThreadTarget', () => {
       'owner',
       { title: null, workspaceId: 'workspace', agentId: 'subagent' },
     )).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND', statusCode: 404 })
+  })
+})
+
+describe('contextSizeOf', () => {
+  it('reports the input side of the newest model call rather than the running ledger', () => {
+    const context = contextSizeOf(
+      [
+        entry(1, 'pi.assistant', { model: [assistant([{ type: 'text', text: 'first' }])] }),
+        entry(2, 'pi.user', { model: [user('and again')] }),
+        entry(3, 'pi.assistant', {
+          model: [
+            {
+              ...assistant([{ type: 'text', text: 'second' }]),
+              usage: { ...USAGE, input: 1200, cacheRead: 3000, cacheWrite: 40, totalTokens: 4240 },
+            },
+          ],
+        }),
+      ],
+      () => 64_000,
+    )
+
+    expect(context).toEqual({ input: 1200, cacheRead: 3000, cacheWrite: 40, window: 64_000 })
+  })
+
+  it('answers null before the conversation has answered and keeps a window it cannot know', () => {
+    expect(contextSizeOf([entry(1, 'pi.user', { model: [user('hello')] })])).toBeNull()
+
+    const context = contextSizeOf([
+      entry(2, 'pi.assistant', { model: [assistant([{ type: 'text', text: 'hi' }])] }),
+    ])
+
+    expect(context).toEqual({ input: 1, cacheRead: 0, cacheWrite: 0, window: null })
   })
 })
 

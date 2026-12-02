@@ -3,6 +3,8 @@ import { useState } from 'react'
 
 import { answerQuestion } from '../../lib/chat-api.ts'
 import type { ChatLive, ChatLiveBlock, ChatLiveTool, ChatRunFailure } from '../../lib/chat-api.ts'
+import { elapsedLabel } from '../../lib/elapsed.ts'
+import { useNow } from '../../lib/use-now.ts'
 import { Button } from '../ui/button.tsx'
 import { Markdown } from './markdown.tsx'
 import { ThinkingBlock } from './thinking-block.tsx'
@@ -129,7 +131,23 @@ const QuestionCard = ({
   )
 }
 
-const ToolSlot = ({ tool, threadId }: { tool: ChatLiveTool; threadId: string }) => {
+/** How long a call has been working, from the frame that first reported it: `8s`, `2m 05s`. */
+const ToolClock = ({ startedAt, now }: { startedAt: number; now: number }) => (
+  <span className="tabular-nums">{elapsedLabel(now - startedAt)}</span>
+)
+
+const ToolSlot = ({
+  tool,
+  threadId,
+  startedAt,
+  now,
+}: {
+  tool: ChatLiveTool
+  threadId: string
+  /** When this slot was first seen working, or undefined for a slot the pane watched arrive already done. */
+  startedAt: number | undefined
+  now: number
+}) => {
   if (
     tool.name === 'ask_user' &&
     tool.question !== null &&
@@ -149,6 +167,10 @@ const ToolSlot = ({ tool, threadId }: { tool: ChatLiveTool; threadId: string }) 
           <WrenchIcon className="size-3 shrink-0" aria-hidden />
         )}
         <span className={running ? 'shimmer' : 'text-foreground'}>{tool.name}</span>
+        {/* A call that has been running for minutes says so itself, so nobody has to guess whether it is stuck. */}
+        {running && startedAt !== undefined ? (
+          <ToolClock startedAt={startedAt} now={now} />
+        ) : null}
         <span className="ml-auto tabular-nums">{tool.status}</span>
       </summary>
       <pre className="mt-2 overflow-x-auto rounded-sm bg-muted p-2 font-mono whitespace-pre-wrap">
@@ -176,55 +198,78 @@ const SegmentView = ({
   tool,
   threadId,
   compact,
+  startedAt,
+  now,
 }: {
   segment: Segment
   streaming: boolean
   tool: ChatLiveTool | undefined
   threadId: string
   compact: boolean
+  startedAt: number | undefined
+  now: number
 }) => {
   if (segment.kind === 'thinking') {
     return <ThinkingBlock text={segment.text} redacted={segment.redacted} streaming={streaming && !compact} />
   }
 
   if (segment.kind === 'text') return <Markdown text={segment.text} />
-  if (tool !== undefined) return <ToolSlot tool={tool} threadId={threadId} />
+  if (tool !== undefined) return <ToolSlot tool={tool} threadId={threadId} startedAt={startedAt} now={now} />
 
   return <CallLine arguments={segment.call.arguments} name={segment.call.name} />
 }
 
-const FailureNotice = ({ failure }: { failure: ChatRunFailure }) => (
-  <div className="flex flex-col gap-1 rounded-sm border border-destructive/40 px-3 py-2 text-xs">
-    <span className="flex items-center gap-2 font-medium text-destructive">
-      <AlertTriangleIcon className="size-3" aria-hidden />
-      {failure.reason}
-    </span>
-    {failure.detail === null ? null : (
-      <pre className="overflow-x-auto font-mono whitespace-pre-wrap text-muted-foreground">
-        {failure.detail}
-      </pre>
-    )}
-  </div>
-)
+const FailureNotice = ({ failure }: { failure: ChatRunFailure }) => {
+  // An aborted run is the one the person stopped from the composer, not a fault of the agent: it reads as a note,
+  // because the alarm styling would say something went wrong when the person themselves asked for it.
+  const stopped = failure.reason === 'aborted'
+
+  return (
+    <div
+      className={`flex flex-col gap-1 rounded-sm border px-3 py-2 text-xs ${stopped ? 'border-border' : 'border-destructive/40'}`}
+    >
+      <span
+        className={`flex items-center gap-2 font-medium ${stopped ? 'text-muted-foreground' : 'text-destructive'}`}
+      >
+        {stopped ? null : <AlertTriangleIcon className="size-3" aria-hidden />}
+        {stopped ? 'Stopped' : failure.reason}
+      </span>
+      {failure.detail === null ? null : (
+        <pre className="overflow-x-auto font-mono whitespace-pre-wrap text-muted-foreground">
+          {failure.detail}
+        </pre>
+      )}
+    </div>
+  )
+}
 
 export function LiveRun({
   live,
   streaming,
   threadId,
+  startedAt = null,
   failureShown = false,
   compact = false,
+  toolStartedAt = {},
 }: {
   live: ChatLive
   streaming: boolean
   threadId: string
+  /** When this client first saw the run work, for the clock it shows while nothing else moves. */
+  startedAt?: number | null
   /** The newest transcript line already carries this run's error, so a second notice would only repeat it. */
   failureShown?: boolean
   /** Dense child panes keep reasoning collapsed even while it streams. */
   compact?: boolean
+  /** When each working slot was first seen, by call id: what lets a running call show how long it has been running. */
+  toolStartedAt?: Readonly<Record<string, number>>
 }) {
   const failure = failureShown ? null : live.failure
   const segments = segmentsOf(live.blocks)
   const toolsById = new Map(live.tools.map((tool) => [tool.id, tool]))
+  // Only ticking while something is working or the run's own clock is shown: an idle conversation must not re-render
+  // once a second for nothing, and the two clocks share this one timer rather than starting a second one.
+  const now = useNow(live.tools.some((tool) => tool.status !== 'done') || startedAt !== null)
   const blockCallIds = new Set(
     live.blocks.flatMap((block) => (block.type === 'toolCall' ? [block.callId] : [])),
   )
@@ -237,8 +282,9 @@ export function LiveRun({
       (tool.status === 'sleeping' || tool.status === 'waiting'),
   )
 
-  // Nothing is in flight and nothing failed: the view has nothing to say, and the transcript speaks for itself.
-  const busy = live.blocks.length > 0 || live.tools.length > 0 || failure !== null || working
+  // Nothing is in flight and nothing failed: the view has nothing to say, and the transcript speaks for itself. A run
+  // that has started but published nothing yet still counts: that is the case the clock exists for.
+  const busy = live.blocks.length > 0 || live.tools.length > 0 || failure !== null || working || startedAt !== null
 
   if (!busy) return null
 
@@ -252,6 +298,8 @@ export function LiveRun({
           tool={segment.kind === 'toolCall' ? toolsById.get(segment.call.callId) : undefined}
           threadId={threadId}
           compact={compact}
+          startedAt={segment.kind === 'toolCall' ? toolStartedAt[segment.call.callId] : undefined}
+          now={now}
         />
       ))}
 
@@ -260,6 +308,8 @@ export function LiveRun({
           key={`${tool.id}-${tool.status}-${String(tool.output?.length ?? 0)}`}
           tool={tool}
           threadId={threadId}
+          startedAt={toolStartedAt[tool.id]}
+          now={now}
         />
       ))}
 
@@ -276,6 +326,14 @@ export function LiveRun({
           <span className="shimmer">Thinking…</span>
         </p>
       ) : null}
+
+      {/*
+       * The run's own clock: a tool that prints nothing commits nothing, so nothing moves on the stream while it works.
+       * Only this line's job is to say how long the run has been going, so it never repeats the waiting line above.
+       */}
+      {startedAt === null || waitingForAnswer ? null : (
+        <p className="text-xs text-muted-foreground">Working for {elapsedLabel(now - startedAt)}</p>
+      )}
 
       {failure === null ? null : <FailureNotice failure={failure} />}
     </div>

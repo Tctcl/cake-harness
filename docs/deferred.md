@@ -84,8 +84,8 @@ Elements model selector in the composer. This is the natural companion to item 9
 nothing generates a title.
 
 **Where it stands:** `PATCH /threads/:threadId` now exists
-(`apps/backend/src/routes/threads.ts`) and the topbar edits the title in
-place (`apps/frontend/src/components/layout/topbar.tsx`), over
+(`apps/backend/src/routes/threads.ts`) and the conversation info panel edits the
+title in place (`apps/frontend/src/components/layout/thread-info.tsx`), over
 `ThreadRepository.rename` (`apps/backend/src/threads/thread-repository.ts:131`).
 `remove` (line 153) is still unrouted: the repository keeps the "archive first,
 or it is not settled" guard, so a live thread can never be removed by one
@@ -223,20 +223,21 @@ obscures a real diff. Until then the `.editorconfig` is the contract.
 
 ## 14. The backend cannot update its own host
 
-**Missing:** the update socket works and nothing calls it.
+**Missing:** applying an update is still something a human does.
 
-**Where it stands:** `infrastructure/systemd/cake-updater.socket` and
-`cake-updater@.service` are installed by `install.sh`, and
-`infrastructure/cake-updater.sh` implements the one-line protocol (`UPDATE 1.2.3`
-in, `START`/progress/`OK`/`ERR` out) documented in `docs/deployment.md`. No
-backend code opens `/run/cake/updater.sock`: there is no route, no progress
-stream and no container that mounts the directory.
+**Where it stands:** the update check (`apps/backend/src/updates/checker.ts`) only
+notifies. `CAKE_DEPLOYMENT` makes the answer say how the operator applies it —
+`docker compose pull && docker compose up -d` on the host for a Compose install,
+a redeploy in Coolify for a Coolify install — and `docs/deployment.md` has the
+full procedure, including the backup it starts with. The host-side update socket
+that used to exist is gone: it was a privileged helper nothing called, it had a
+host group/gid contract the image had to carry, and it has no meaning in Coolify
+mode.
 
-**What it would take:** the application container mounts `/run/cake` and runs
-with gid 1001; a backend client that writes one line and streams the reply; a
-route behind whatever authentication item 7 ends up with, since triggering an
-update is a privileged action; and a UI that shows the installer's output instead
-of a spinner.
+**What it would take:** a privileged component on the host (or the Coolify API in
+that mode), a route behind whatever authentication item 7 ends up with, since
+triggering an update is privileged, and a UI that streams the installer's output
+instead of showing a sentence.
 
 ## 15. No backups, no restore
 

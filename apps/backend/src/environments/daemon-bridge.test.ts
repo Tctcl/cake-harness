@@ -69,6 +69,32 @@ describe('runDaemonBridge', () => {
     expect(demux).toHaveBeenCalledOnce()
   })
 
+  it('gives up on an exec that never reports an exit once the daemon\u2019s stdin closed', async () => {
+    const transport = new PassThrough()
+    const input = new PassThrough()
+    const exec = {
+      start: async () => transport,
+      inspect: async () => ({ Running: true, ExitCode: 0 }),
+    }
+    const docker = {
+      getContainer: () => ({ exec: async () => exec }),
+      modem: { demuxStream: () => undefined },
+    } as unknown as Docker
+
+    const bridge = runDaemonBridge({
+      argv: ['container-1', '/home/dev/.local/share/cake/pi-env-1.6.0', 'serve', '--token', '0123456789abcdef0123456789abcdef'],
+      docker,
+      input,
+      output: sink(),
+      error: sink(),
+      pollIntervalMs: 5,
+      exitGraceMs: 40,
+    })
+    input.end()
+
+    await expect(bridge).rejects.toThrow('did not exit after its stdin closed')
+  })
+
   it('refuses an argv without Connection token handshake before touching Docker', async () => {
     await expect(runDaemonBridge({
       argv: ['container-1', '/daemon'],

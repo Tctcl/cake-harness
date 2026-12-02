@@ -205,6 +205,63 @@ describe('ChatPane', () => {
     expect(await screen.findByText('a question')).toBeInTheDocument()
   })
 
+  it('says the transcript may be out of date while the stream is down', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => expect(stream()).toBeDefined())
+    stream()?.emit('error', {})
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Reconnecting')
+  })
+
+  it('shows how long a tool that is still running has been running', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => expect(stream()).toBeDefined())
+
+    stream()?.emit(STREAM_EVENT, {
+      ...frame([]),
+      live: {
+        blocks: [],
+        tools: [
+          {
+            id: 'call_1',
+            name: 'bash',
+            status: 'running',
+            output: 'npm install',
+            droppedBytes: 0,
+            droppedLines: 0,
+            diagnostics: [],
+            question: null,
+          },
+        ],
+        turns: 1,
+        compacting: 0,
+        failure: null,
+      },
+    })
+
+    expect(await screen.findByText('bash')).toBeInTheDocument()
+    expect(screen.getByText('0s')).toBeInTheDocument()
+  })
+
+  it('says how long a connected stream has been silent once it passes three pings', async () => {
+    // Only the clock is faked: the pane's own tick is a real interval, so it re-renders while the test waits.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => expect(stream()).toBeDefined())
+    stream()?.emit('open', {})
+
+    vi.setSystemTime(Date.now() + 60_000)
+
+    expect(await screen.findByRole('status', {}, { timeout: 3000 })).toHaveTextContent('No update for')
+    vi.useRealTimers()
+  })
+
   it('shows the run tool calls under the reply', async () => {
     vi.stubGlobal(
       'fetch',
@@ -298,6 +355,29 @@ describe('ChatPane', () => {
     expect(await screen.findByText('Switched to Reviewer')).toBeInTheDocument()
     // The divider is its own line: no bubble, and nothing the transcript shows as typed or answered.
     expect(screen.queryByText('Reviewer')).not.toBeInTheDocument()
+  })
+
+  it('shows a finished job as a card, not as words the person typed', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => expect(stream()).toBeDefined())
+
+    stream()?.emit(
+      STREAM_EVENT,
+      frame([
+        chatMessage(5, 'user', 'run the tests'),
+        chatMessage(6, 'job', 'Background job 7 finished: bash: pnpm test\n\nall green', {
+          job: { id: 7, tool: 'bash', label: 'bash: pnpm test', failed: false },
+        }),
+      ]),
+    )
+
+    const summary = await screen.findByText('Background job 7 finished · bash: pnpm test')
+    expect(summary).toBeInTheDocument()
+    // The output is the card's own text, and the line is not a user bubble with it inside.
+    expect(summary.closest('details')?.textContent).toContain('all green')
+    expect(screen.queryByText('run the tests')).toBeInTheDocument()
   })
 
   it('says which overrides a switch had to clear', async () => {
@@ -655,6 +735,93 @@ describe('ChatPane', () => {
     })
 
     expect(await screen.findByText('Thinking…')).toBeInTheDocument()
+  })
+
+  it('offers a stop button only while a run is in flight, and posts to the stop route', async () => {
+    const backend = vi.fn((_path: string, _init?: RequestInit) => reply({ messages: [], nextCursor: null }))
+    vi.stubGlobal('fetch', backend)
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => expect(stream()).toBeDefined())
+    // An idle conversation has nothing to interrupt.
+    expect(screen.queryByRole('button', { name: 'Stop the agent' })).not.toBeInTheDocument()
+
+    stream()?.emit(STREAM_EVENT, {
+      messages: [],
+      tools: [],
+      run: null,
+      usage: NO_USAGE,
+      live: { blocks: [], tools: [], turns: 1, compacting: 0, failure: null },
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop the agent' }))
+
+    await waitFor(() =>
+      expect(backend).toHaveBeenCalledWith(
+        `/threads/${THREAD_ID}/stop`,
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    )
+
+    // The stream says the run ended, which is what takes the button away again.
+    stream()?.emit(STREAM_EVENT, frame([]))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop the agent' })).not.toBeInTheDocument())
+  })
+
+  it('shows a clock while a run is in flight, even when the tool publishes nothing', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => expect(stream()).toBeDefined())
+
+    // A run whose only commit so far is the tool slot: a silent command, which is exactly when the chat looked dead.
+    stream()?.emit(STREAM_EVENT, {
+      messages: [],
+      tools: [],
+      run: null,
+      usage: NO_USAGE,
+      live: {
+        blocks: [],
+        tools: [
+          {
+            id: 'call_sleep',
+            name: 'bash',
+            status: 'running',
+            output: null,
+            droppedBytes: 0,
+            droppedLines: 0,
+            diagnostics: [],
+            question: null,
+          },
+        ],
+        turns: 1,
+        compacting: 0,
+        failure: null,
+      },
+    })
+
+    expect(await screen.findByText(/Working for/)).toBeInTheDocument()
+  })
+
+  it('stops the clock when the stream that was feeding it goes down', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => expect(stream()).toBeDefined())
+
+    stream()?.emit(STREAM_EVENT, {
+      messages: [],
+      tools: [],
+      run: null,
+      usage: NO_USAGE,
+      live: { blocks: [], tools: [], turns: 1, compacting: 0, failure: null },
+    })
+    expect(await screen.findByText(/Working for/)).toBeInTheDocument()
+
+    // The frame that said the run is in flight may be minutes old once the socket is gone, so the clock stops with it.
+    stream()?.emit('error', {})
+
+    await waitFor(() => expect(screen.queryByText(/Working for/)).not.toBeInTheDocument())
   })
 
   it('renders the question at its tool position, answers an option, and waits instead of thinking', async () => {

@@ -26,9 +26,9 @@ holds the workspace development image and its bootstrap
 one (`docs/terminals.md`), the LLM providers a workspace may spend
 (`docs/providers.md`), and the durable chat itself (`docs/durable.md`).
 `apps/frontend` renders the chat, the workspace settings and the terminal over
-those routes. `deploy/` holds the production stack and the installer
-(`docs/deployment.md`), and `infrastructure/` holds the host-side systemd units
-for the update socket. The root `Dockerfile` builds the product image — Fastify
+those routes. `deploy/` holds the two documented stacks — `compose.yaml` for a
+Docker host, `coolify/compose.yaml` for a Coolify resource — and the installer
+(`docs/deployment.md`). The root `Dockerfile` builds the product image — Fastify
 serving the compiled SPA — and `.github/workflows/images.yml` publishes it on two
 channels, `latest` from a release tag and `staging` from every push to `main`. Do
 not describe these as features anywhere, and do not assume an API here is stable.
@@ -62,14 +62,13 @@ not describe these as features anywhere, and do not assume an API here is stable
 apps/agent        @cake-harness/agent        Node ESM process, emits dist/ via tsc
 apps/backend      backend            Fastify service, tsx in dev, tsc build
 apps/frontend     frontend           React 19 + Vite 8, vite build
-apps/website      website            Astro + Starlight marketing and documentation site
 packages/typescript-config           shared tsconfig presets (JSON only)
 packages/oxlint-config               shared oxlint presets (JSON only)
 packages/vitest-config               shared Vitest presets (base + react)
-deploy/                              production compose stack and installer
+deploy/                              the Compose stack, the Coolify variant and the installer
 docs/                                cross-cutting notes (architecture, ADRs)
+site/                                project pages published on tctcl.de (see below)
 Dockerfile                           product image: Fastify + the compiled SPA
-infrastructure/                      host-side systemd units for the update socket
 .github/workflows/                   gates, commits (PR title), release, images, bundle
 .github/ISSUE_TEMPLATE/, PULL_REQUEST_TEMPLATE.md, dependabot.yml
 renovate.json                        npm/pnpm update PRs (Dependabot cannot run Node 26)
@@ -80,6 +79,13 @@ release-please-config.json           version bumps + changelog automation
 .release-please-manifest.json        last released version per package
 commitlint.config.mjs                local Conventional Commit validation
 ```
+
+The pages on tctcl.de/apps/cake come from `site/` (contract:
+https://github.com/Tctcl/tctcl.de/blob/main/docs/project-contract.md). `site/` is
+content only: Markdown, `project.json`, and assets. tctcl.de owns the layout,
+styling and build; do not add Astro files, CSS or build tooling here, and keep
+links between those pages relative (`./install/`) because the project is mounted
+under `/apps/cake/`.
 
 Runtime: Node `26.13.1`, pnpm `12.16.1`. Both are pinned; do not bump one without
 the other.

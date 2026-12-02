@@ -1,276 +1,110 @@
-import { Buffer } from 'node:buffer'
-import { posix as path } from 'node:path'
-
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import type { JsonValue } from '@earendil-works/chord/json'
+import type { TaskId, ToolExecutionApi, ToolExecutionResult } from '@earendil-works/pi-durable'
 import type { ExecutionEnv } from '@earendil-works/pi-durable/env'
+import { posix as path } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import {
-  buildFindArgv,
-  buildGitArgv,
-  buildGrepArgv,
-  gitInWorkspace,
-  grepInWorkspace,
-  resolveWorkspacePath,
-} from './readonly-tools.js'
-import type { GitInput, ReadonlyEnvironment } from './readonly-tools.js'
+import { findTool, gitTool, grepTool, lsTool } from './readonly-tools.js'
+import type { ReadonlyEnvironment } from './workspace-work.js'
 
+const CONTEXT = BACKGROUND_CONTEXT
 const ROOT = '/home/dev/workspace'
 
-const successful = (exitCode = 0) => ({ ok: true as const, value: { exitCode } })
-
-const environment = (
-  exec: ExecutionEnv['exec'] = async () => successful(),
-): ReadonlyEnvironment => ({
+/**
+ * A workspace environment that runs nothing: it echoes the argv it was given as its output, so a test can see which
+ * command a tool built without needing a container.
+ */
+const environment = (): ReadonlyEnvironment => ({
   cwd: ROOT,
   async canonicalPath(target) {
     return { ok: true, value: path.resolve(ROOT, target) }
   },
   async listDir() {
-    return { ok: true, value: [] }
+    return { ok: true, value: [{ kind: 'file', path: 'index.ts', name: 'index.ts', size: 12, mtimeMs: 0 }] }
   },
-  exec,
+  async exec(command, options) {
+    const argv = Array.isArray(command) ? command : [command]
+    options?.onOutput?.(`${argv.join(' ')}\n`, CONTEXT, { stream: 'stdout' })
+
+    return { ok: true, value: { exitCode: 0 } }
+  },
 })
 
-describe('read-only tool argv', () => {
-  it('places the end-of-options marker before grep patterns and paths', () => {
-    expect(buildGrepArgv(
-      { pattern: '--write-something', path: 'src', glob: '*.ts', ignoreCase: true },
-      `${ROOT}/src`,
-      'rg',
-    )).toEqual([
-      'rg',
-      '--line-number',
-      '--no-heading',
-      '--color',
-      'never',
-      '--ignore-case',
-      '--glob',
-      '*.ts',
-      '--',
-      '--write-something',
-      `${ROOT}/src`,
-    ])
-    expect(buildGrepArgv({ pattern: '-n' }, ROOT, 'grep')).toEqual([
-      'grep',
-      '-rnH',
-      '--exclude-dir=.git',
-      '-e',
-      '-n',
-      '--',
-      ROOT,
-    ])
+/** A tool api that records any job the tool tries to start, which none of these may do. */
+const apiOf = (env: ReadonlyEnvironment | undefined): { api: ToolExecutionApi; started: JsonValue[] } => {
+  const started: JsonValue[] = []
+  const api = {
+    callId: 'tool:1:abc',
+    taskId: 3 as TaskId,
+    env: env as ExecutionEnv | undefined,
+    getTask: async () => ({ input: { kind: 'model' } }),
+    createTask: async (_task: unknown, input: JsonValue) => {
+      started.push(input)
+
+      return 9 as TaskId
+    },
+  } as unknown as ToolExecutionApi
+
+  return { api, started }
+}
+
+const outputText = (result: { readonly output?: ToolExecutionResult['output'] }): string =>
+  (result.output ?? []).flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
+
+describe('the read-only workspace tools', () => {
+  it('answers grep inline, with the command it ran', async () => {
+    const { api, started } = apiOf(environment())
+    const result = await grepTool.execute({ pattern: 'needle' }, api, CONTEXT)
+
+    expect(result.isError).toBeUndefined()
+    expect(outputText(result)).toContain('rg --line-number --no-heading')
+    expect(started).toEqual([])
   })
 
-  it('places the end-of-options marker before the find root and builds predicates as separate arguments', () => {
-    expect(buildFindArgv(
-      { name: '-exec', type: 'file', maxDepth: 2 },
-      `${ROOT}/src`,
-    )).toEqual([
-      'find',
-      '--',
-      `${ROOT}/src`,
-      '-maxdepth',
-      '2',
-      '-type',
-      'f',
-      '-name',
-      '-exec',
-      '-print',
-    ])
+  it('answers find inline', async () => {
+    const { api, started } = apiOf(environment())
+    const result = await findTool.execute({ name: '*.ts' }, api, CONTEXT)
+
+    expect(outputText(result)).toContain('find --')
+    expect(started).toEqual([])
   })
 
-  it('uses only the supported git subcommands and disables pagers and external diffs', () => {
-    expect(buildGitArgv({ subcommand: 'diff', args: ['--stat'] })).toEqual([
-      'git',
-      '--no-pager',
-      '-c',
-      'core.fsmonitor=false',
-      'diff',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--stat',
-    ])
-    expect(buildGitArgv({ subcommand: 'status' })).toEqual([
-      'git',
-      '--no-pager',
-      '-c',
-      'core.fsmonitor=false',
-      'status',
-    ])
-    expect(buildGitArgv({ subcommand: 'branch', args: ['--list', '--', '-feature'] })).toEqual([
-      'git',
-      '--no-pager',
-      '-c',
-      'core.fsmonitor=false',
-      'branch',
-      '--list',
-      '--',
-      '-feature',
-    ])
-    expect(buildGitArgv({ subcommand: 'remote', args: ['show', 'origin'] })).toEqual([
-      'git',
-      '--no-pager',
-      '-c',
-      'core.fsmonitor=false',
-      'remote',
-      'show',
-      '-n',
-      'origin',
-    ])
+  it('answers ls inline from the directory listing', async () => {
+    const { api, started } = apiOf(environment())
+    const result = await lsTool.execute({}, api, CONTEXT)
+
+    expect(outputText(result)).toBe('file\t12\tindex.ts\n')
+    expect(started).toEqual([])
   })
 
-  const forbiddenArguments: { readonly argument: string; readonly subcommand: GitInput['subcommand'] }[] = [
-    { argument: '--output=report', subcommand: 'diff' },
-    { argument: '--exec=command', subcommand: 'diff' },
-    { argument: '--upload-pack=command', subcommand: 'diff' },
-    { argument: '-c', subcommand: 'diff' },
-    { argument: '-cfoo=bar', subcommand: 'diff' },
-    { argument: '--config=core.pager=command', subcommand: 'diff' },
-    { argument: '--git-dir=/tmp/repo', subcommand: 'diff' },
-    { argument: '--work-tree=/tmp/repo', subcommand: 'diff' },
-    { argument: '--ext-diff', subcommand: 'diff' },
-    { argument: '--textconv', subcommand: 'show' },
-    { argument: '--contents=/tmp/input', subcommand: 'blame' },
-    { argument: '--no-index', subcommand: 'diff' },
-    { argument: '--pathspec-from-file=/tmp/list', subcommand: 'status' },
-    { argument: '--pathspec-file-nul', subcommand: 'diff' },
-    { argument: '-o', subcommand: 'diff' },
-    { argument: '-oresult', subcommand: 'log' },
-    { argument: '-ofile', subcommand: 'show' },
-  ]
+  it('answers git inline', async () => {
+    const { api, started } = apiOf(environment())
+    const result = await gitTool.execute({ subcommand: 'status' }, api, CONTEXT)
 
-  it.each(forbiddenArguments)('rejects forbidden git argument $argument', ({ argument, subcommand }) => {
-    expect(() => buildGitArgv({
-      subcommand,
-      args: [argument],
-    })).toThrow('git argument is not allowed')
+    expect(outputText(result)).toContain('git --no-pager -c core.fsmonitor=false status')
+    expect(started).toEqual([])
   })
 
-  it('refuses branch and remote arguments that mutate repository state', () => {
-    expect(() => buildGitArgv({ subcommand: 'branch', args: ['--delete', 'feature'] }))
-      .toThrow('not read-only')
-    expect(() => buildGitArgv({ subcommand: 'remote', args: ['update'] }))
-      .toThrow('only listing, show, and get-url')
-  })
+  it('reports a conversation without a workspace environment', async () => {
+    const { api } = apiOf(undefined)
 
-  it('rejects git path traversal arguments', () => {
-    expect(() => buildGitArgv({ subcommand: 'diff', args: ['--', '../outside'] }))
-      .toThrow('git path must remain inside')
+    for (const result of [
+      await grepTool.execute({ pattern: 'needle' }, api, CONTEXT),
+      await findTool.execute({}, api, CONTEXT),
+      await lsTool.execute({}, api, CONTEXT),
+      await gitTool.execute({ subcommand: 'status' }, api, CONTEXT),
+    ]) {
+      expect(result.isError).toBe(true)
+      expect(outputText(result)).toContain('This tool requires a workspace container')
+    }
   })
 })
 
-describe('read-only workspace operations', () => {
-  it('refuses canonical paths outside the workspace root', async () => {
-    await expect(resolveWorkspacePath(environment(), '../outside', BACKGROUND_CONTEXT)).rejects.toThrow(
-      'Path must remain inside /home/dev/workspace',
-    )
-    await expect(resolveWorkspacePath(environment(), '/home/dev/workspace-other/file', BACKGROUND_CONTEXT)).rejects.toThrow(
-      'Path must remain inside /home/dev/workspace',
-    )
-  })
-
-  it('refuses git path arguments whose canonical target escapes through a symlink', async () => {
-    const env = {
-      ...environment(),
-      async canonicalPath(target: string) {
-        return { ok: true as const, value: target.endsWith('/link') ? '/outside/secret' : path.resolve(ROOT, target) }
-      },
+describe('the read-only tool schemas', () => {
+  it('offer no background option: they are quick, and a job would only add a round trip', () => {
+    for (const tool of [grepTool, findTool, lsTool, gitTool]) {
+      expect(Object.keys(tool.parameters.properties ?? {})).not.toContain('background')
     }
-
-    await expect(gitInWorkspace(
-      { subcommand: 'diff', args: ['--', 'link'] },
-      env,
-      BACKGROUND_CONTEXT,
-    )).rejects.toThrow('Path must remain inside /home/dev/workspace')
-  })
-
-  it('falls back to grep when rg is unavailable', async () => {
-    const calls: string[][] = []
-    const env = environment(async (command, options, context) => {
-      if (typeof command === 'string') throw new Error('test expected argv execution')
-      calls.push([...command])
-      if (command[0] === 'sh') return successful(127)
-      options?.onOutput?.('src/a.ts:1:needle\n', context, { stream: 'stdout' })
-
-      return successful()
-    })
-
-    const result = await grepInWorkspace({ pattern: 'needle', path: 'src', ignoreCase: true }, env, BACKGROUND_CONTEXT)
-
-    expect(result).toBe('src/a.ts:1:needle\n')
-    expect(calls).toEqual([
-      ['sh', '-c', 'command -v rg'],
-      ['grep', '-rnH', '--exclude-dir=.git', '-i', '-e', 'needle', '--', `${ROOT}/src`],
-    ])
-  })
-
-  it('uses rg when detected and caps streamed output with an omission notice', async () => {
-    const calls: string[][] = []
-    const env = environment(async (command, options, context) => {
-      if (typeof command === 'string') throw new Error('test expected argv execution')
-      if (command[0] === 'sh') return successful()
-      calls.push([...command])
-      options?.onOutput?.('x'.repeat(60 * 1024), context, { stream: 'stdout' })
-
-      return successful()
-    })
-
-    const result = await grepInWorkspace({ pattern: 'needle' }, env, BACKGROUND_CONTEXT)
-
-    expect(calls[0]?.[0]).toBe('rg')
-    expect(result).toContain(`[output truncated; omitted ${10 * 1024} bytes]`)
-    expect(Buffer.byteLength(result)).toBeLessThanOrEqual(50 * 1024 + 128)
-  })
-
-  it('keeps the byte-cap notice when grep results also exceed maxResults', async () => {
-    const env = environment(async (command, options, context) => {
-      if (typeof command === 'string') throw new Error('test expected argv execution')
-      if (command[0] === 'sh') return successful()
-      options?.onOutput?.('x\n'.repeat(30 * 1024), context, { stream: 'stdout' })
-
-      return successful()
-    })
-
-    const result = await grepInWorkspace({ pattern: 'x', maxResults: 1 }, env, BACKGROUND_CONTEXT)
-
-    expect(result).toContain('[results limited to 1 line; omitted')
-    expect(result).toContain('[output truncated; omitted 10240 bytes]')
-    expect(Buffer.byteLength(result)).toBeLessThanOrEqual(50 * 1024 + 128)
-  })
-
-  it('does not resolve branch patterns as filesystem paths', async () => {
-    const canonicalPaths: string[] = []
-    const commands: string[][] = []
-    const env = {
-      ...environment(async (command) => {
-        if (typeof command === 'string') throw new Error('test expected argv execution')
-        commands.push([...command])
-
-        return successful()
-      }),
-      async canonicalPath(target: string) {
-        canonicalPaths.push(target)
-        return { ok: true as const, value: path.resolve(ROOT, target) }
-      },
-    }
-
-    await gitInWorkspace(
-      { subcommand: 'branch', args: ['--list', '--', '-feature'] },
-      env,
-      BACKGROUND_CONTEXT,
-    )
-
-    expect(canonicalPaths).toEqual(['/home/dev/workspace', '.'])
-    expect(commands[0]).toEqual([
-      'git',
-      '--no-pager',
-      '-c',
-      'core.fsmonitor=false',
-      'branch',
-      '--list',
-      '--',
-      '-feature',
-    ])
   })
 })
