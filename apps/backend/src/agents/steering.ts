@@ -48,10 +48,11 @@ export const submitOrSteer = async (
   input: string,
   reminder: string | undefined,
   context: Context,
+  basis?: string,
 ): Promise<Submission> =>
   submitAtNextBoundary(
     conversation,
-    { busy: steerSubmission(input), idle: turnSubmission(input, reminder) },
+    { busy: steerSubmission(input), idle: turnSubmission(input, reminder, basis) },
     context,
   )
 

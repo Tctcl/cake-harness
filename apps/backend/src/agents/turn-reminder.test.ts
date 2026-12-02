@@ -9,7 +9,15 @@ import { describe, expect, it } from 'vitest'
 import { chatMessages } from '../agent.js'
 import type { CallableSubagent } from '../subagents/subagent-repository.js'
 import { createCakeExtension } from './cake-extension.js'
-import { reminderOf, renderReminder, toolPurpose, turnSubmission } from './turn-reminder.js'
+import {
+  basisOf,
+  reminderBasis,
+  reminderOf,
+  renderReminder,
+  renderUnchangedReminder,
+  toolPurpose,
+  turnSubmission,
+} from './turn-reminder.js'
 import type { ReminderTool } from './turn-reminder.js'
 
 const CONTEXT = BACKGROUND_CONTEXT
@@ -194,6 +202,51 @@ describe('turnSubmission', () => {
 
   it('sends the plain message when there is no reminder', () => {
     expect(turnSubmission('hello', undefined)).toEqual({ type: 'input', content: 'hello' })
+  })
+})
+
+describe('a reminder that has not changed', () => {
+  const environment = {
+    os: null,
+    shell: 'bash',
+    network: true,
+    sudo: 'without password' as const,
+    uptimeSeconds: 90,
+    present: ['git'],
+    absent: [],
+  }
+  const offer = { ...plain, tools: [READ, BASH], subagents: [reviewer], environment }
+
+  it('becomes one line plus the facts of the turn, instead of the whole account again', () => {
+    const digest = renderUnchangedReminder(offer)
+
+    expect(digest).toContain('Unchanged since your last turn: 2 tools, 1 sub agent.')
+    expect(digest).not.toContain('read (Read the contents')
+    expect(digest).not.toContain(reviewer.id)
+    // The container is still described: it is the part that moves.
+    expect(digest).toContain('Environment: bash shell, network reachable')
+  })
+
+  it('is the same offer the previous turn was given, and the basis changes when the offer does', () => {
+    const given = reminderBasis(offer)
+
+    expect(reminderBasis({ ...offer, environment: { ...environment, uptimeSeconds: 5_000 } })).toBe(given)
+    expect(reminderBasis({ ...offer, tools: [READ] })).not.toBe(given)
+    expect(reminderBasis({ ...offer, subagents: [] })).not.toBe(given)
+    expect(reminderBasis({ ...offer, instructions: 'Be brief.' })).not.toBe(given)
+  })
+
+  it('records the basis on the turn entry so the next turn can compare', () => {
+    const submission = turnSubmission('hello', 'the reminder', 'basis-1')
+
+    expect(submission).toMatchObject({ entry: { data: { reminder: 'the reminder', basis: 'basis-1' } } })
+    expect(basisOf((submission as { entry: { data: unknown } }).entry.data)).toBe('basis-1')
+    expect(basisOf({ reminder: 'the reminder' })).toBeUndefined()
+    expect(basisOf({ basis: '' })).toBeUndefined()
+  })
+
+  it('is not shortened when there is nothing of this turn to say', () => {
+    expect(renderUnchangedReminder({ ...plain, tools: [READ] })).toBeUndefined()
   })
 })
 
