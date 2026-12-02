@@ -25,9 +25,9 @@ import type { RunSettings } from '../agents/run-settings.js'
 import type { ToolSelection } from '../agents/tool-selection.js'
 import { composeSystemAppend } from '../agents/base-prompt.js'
 import { renderReminder, turnSubmission } from '../agents/turn-reminder.js'
-import type { ThreadRepository } from '../threads/thread-repository.js'
+import type { ChatThread, ThreadRepository } from '../threads/thread-repository.js'
 import { idFromNumber } from '../storage/postgres/ids.js'
-import type { SubagentRepository } from '../subagents/subagent-repository.js'
+import type { CallableSubagent, SubagentRepository } from '../subagents/subagent-repository.js'
 import { DelegationRepository } from './delegation-repository.js'
 import { createWorktree, worktreePlan } from './worktree.js'
 
@@ -78,7 +78,7 @@ export interface DelegationResult {
 export interface DelegateExtensionOptions {
   readonly threads: Pick<ThreadRepository, 'findByConversation'>
   readonly agents: Pick<AgentRepository, 'find'>
-  readonly subagents: Pick<SubagentRepository, 'callableBy'>
+  readonly subagents: Pick<SubagentRepository, 'callableBy' | 'find'>
   readonly delegations: Pick<DelegationRepository, 'start' | 'finish'>
   readonly toolSelection: (profile: NonNullable<Awaited<ReturnType<AgentRepository['find']>>>) => Promise<ToolSelection>
   readonly runSettings: (
@@ -344,6 +344,42 @@ const failedResult = (message: string, details?: { readonly [key: string]: JsonV
   ...(details === undefined ? {} : { details }),
 })
 
+/**
+ * `agents.id` is a `uuid` column, so a lookup with anything else is a driver error rather than a missing row. A model that
+ * answers with a name or a truncated id is exactly the mistake this message exists for, so the shape is checked before the
+ * query: a malformed id is an id no sub agent has, and never a failed tool call.
+ */
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Why `delegate` refused an id, in words the model can act on, plus the sub agents it may call right now. Every reminder in
+ * the context names ids, and an older turn's list is still readable there, so a wrong id is a mistake worth answering
+ * rather than a wall: the reply has to say which list is current.
+ */
+const refusalReason = async (
+  subagentId: string,
+  thread: Pick<ChatThread, 'agentId' | 'workspaceId'>,
+  available: readonly CallableSubagent[],
+  options: DelegateExtensionOptions,
+): Promise<string> => {
+  const callable = available.length === 0
+    ? 'this agent has no sub agents assigned to it'
+    : `callable now: ${available.map((candidate) => `${candidate.name} (${candidate.id})`).join(', ')}`
+  const found = uuidPattern.test(subagentId) ? await options.subagents.find(subagentId) : undefined
+  // A sub agent of another workspace is one this agent can never call, and naming it would confirm that an id the model
+  // guessed exists somewhere in the installation. It reads as an id nobody has.
+  const known = found !== undefined && found.workspaceId === thread.workspaceId ? found : undefined
+  const why = known === undefined
+    ? `no sub agent has the id ${subagentId}`
+    : known.archivedAt !== null
+      ? `sub agent ${known.name} was archived`
+      : known.callableBy.includes(thread.agentId)
+        ? `sub agent ${known.name} is listed for this agent but is not callable in this turn`
+        : `sub agent ${known.name} is not assigned to this agent`
+
+  return `${why}; ${callable}`
+}
+
 /** Exported for focused replay tests; pi-durable invokes the same function through the registered tool. */
 export const executeDelegate = async (
   args: DelegateInput,
@@ -356,7 +392,7 @@ export const executeDelegate = async (
   if (thread === undefined) return failedResult('the parent conversation is not a chat thread')
   const available = await options.subagents.callableBy(thread.agentId)
   const subagent = available.find((candidate) => candidate.id === args.subagentId)
-  if (subagent === undefined) return failedResult('this sub agent is not callable by the parent agent')
+  if (subagent === undefined) return failedResult(await refusalReason(args.subagentId, thread, available, options))
   if (args.task.trim() === '') return failedResult('task must not be empty')
   const modelId = args.model ?? subagent.modelId
   if (!subagent.allowedModels.includes(modelId)) {

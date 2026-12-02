@@ -13,7 +13,7 @@ import { readDelegationUpdate } from '../agent.js'
 import type { AgentProfile, ThinkingLevel } from '../agents/agent-repository.js'
 import { createSubagentCakeExtension } from '../agents/cake-extension.js'
 import type { ChatThread } from '../threads/thread-repository.js'
-import type { CallableSubagent } from '../subagents/subagent-repository.js'
+import type { CallableSubagent, SubagentProfile } from '../subagents/subagent-repository.js'
 import type { DelegationRecord, StartDelegation } from './delegation-repository.js'
 import { createDelegateExtension } from './delegate.js'
 import type { DelegateExtensionOptions } from './delegate.js'
@@ -23,6 +23,14 @@ const PARENT_AGENT_ID = '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f'
 const SUBAGENT_ID = '5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80'
 const THREAD_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
 const WORKSPACE_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
+const ARCHIVED_ID = '6e5f4071-8c9d-4e2f-8a3b-4c5d6e7f8091'
+const STRANGER_ID = '7f605182-9dae-4f30-9b4c-5d6e7f809102'
+const ORPHAN_ID = '8a716293-aebf-4051-ac5d-6e7f80910213'
+const FOREIGN_ID = '9b8273a4-bfc0-4162-bd6e-7f8091021324'
+const OTHER_WORKSPACE_ID = 'ac9384b5-c0d1-4273-8e7f-809102132435'
+
+/** `agents.id` is a `uuid` column, so the repository's lookup is what decides whether an id can be looked up at all. */
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const callable: CallableSubagent = {
   id: SUBAGENT_ID,
@@ -49,6 +57,15 @@ const subagentProfile = (instructions = ''): AgentProfile => ({
   archivedAt: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
+})
+
+/** The repository's own shape for a sub agent, which carries the model list and the agents that may call it. */
+const subagentRecord = (instructions = ''): SubagentProfile => ({
+  ...subagentProfile(instructions),
+  // A sub agent always names its model, unlike an ordinary agent, whose null means "the platform default".
+  modelId: callable.modelId,
+  allowedModels: callable.allowedModels,
+  callableBy: [PARENT_AGENT_ID],
 })
 
 /** A stand-in tool of the child's own selection: the reminder only names it, so it never runs. */
@@ -118,7 +135,26 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
   const options: DelegateExtensionOptions = {
     threads: { findByConversation: async (id) => id === parentConversationId ? thread() : undefined },
     agents: { find: async (id) => id === SUBAGENT_ID ? profile : undefined },
-    subagents: { callableBy: async (agentId) => agentId === PARENT_AGENT_ID ? [callable] : [] },
+    subagents: {
+      callableBy: async (agentId) => agentId === PARENT_AGENT_ID ? [callable] : [],
+      // The real lookup queries a `uuid` column and throws on anything else, so the double throws too: a refusal that
+      // reached `find()` with a name would fail the tool call here exactly as it would in production.
+      find: async (id) => {
+        if (!uuidPattern.test(id)) throw new Error(`invalid input syntax for type uuid: "${id}"`)
+
+        return id === SUBAGENT_ID
+          ? subagentRecord(fixtureOptions.instructions)
+          : id === ARCHIVED_ID
+            ? { ...subagentRecord(), id: ARCHIVED_ID, name: 'Retired', archivedAt: new Date(0) }
+            : id === STRANGER_ID
+              ? { ...subagentRecord(), id: STRANGER_ID, name: 'Elsewhere', callableBy: [] }
+              : id === ORPHAN_ID
+                ? { ...subagentRecord(), id: ORPHAN_ID, name: 'Orphan' }
+                : id === FOREIGN_ID
+                  ? { ...subagentRecord(), id: FOREIGN_ID, name: 'Foreign', workspaceId: OTHER_WORKSPACE_ID }
+                  : undefined
+      },
+    },
     delegations: {
       async start(input: StartDelegation) {
         records.set(input.id, {
@@ -346,6 +382,61 @@ describe('delegate with real in-memory pi-durable storage', () => {
       await fixture.closeStorage()
     }
   }, 15_000)
+
+  it.each([
+    {
+      case: 'an id no sub agent has',
+      id: '00000000-0000-4000-8000-000000000000',
+      expected: 'no sub agent has the id 00000000-0000-4000-8000-000000000000',
+    },
+    // The mistake this message exists for: a model answering with the name it read instead of the id.
+    { case: 'a name where the id belongs', id: 'Reviewer', expected: 'no sub agent has the id Reviewer' },
+    { case: 'an archived sub agent', id: ARCHIVED_ID, expected: 'sub agent Retired was archived' },
+    {
+      case: 'a sub agent assigned to another agent',
+      id: STRANGER_ID,
+      expected: 'sub agent Elsewhere is not assigned to this agent',
+    },
+    {
+      case: 'a sub agent the caller list shed during the turn',
+      id: ORPHAN_ID,
+      expected: 'sub agent Orphan is listed for this agent but is not callable in this turn',
+    },
+    {
+      case: 'a sub agent of another workspace',
+      id: FOREIGN_ID,
+      expected: `no sub agent has the id ${FOREIGN_ID}`,
+      absent: 'Foreign',
+    },
+  ])('says why it refused $case and which sub agents are callable now', async (testCase) => {
+    const fixture = await setup()
+    try {
+      fixture.faux.setResponses([
+        (context) => parentResponse(context, fauxToolCall('delegate', {
+          subagentId: testCase.id,
+          task: 'Look at this',
+        })),
+        () => fauxAssistantMessage('parent finished'),
+      ])
+      const submission = await fixture.parent.submit({ type: 'input', content: 'start' }, CONTEXT)
+
+      await expect(submission.wait(CONTEXT)).resolves.toMatchObject({ status: 'done' })
+      const entries = await fixture.parent.entries({ order: 'ascending' }, 100, undefined, CONTEXT)
+      const toolResult = entries.items
+        .flatMap((entry) => entry.model ?? [])
+        .find((message) => message.role === 'toolResult')
+      expect(toolResult).toMatchObject({ isError: true })
+      const text = JSON.stringify(toolResult) ?? ''
+      expect(text).toContain(testCase.expected)
+      // The refusal names the current list, so a stale id from an earlier turn's reminder is one step to fix.
+      expect(text).toContain(`Reviewer (${SUBAGENT_ID})`)
+      // A sub agent of another workspace is never named: the answer is indistinguishable from an id nobody has.
+      if ('absent' in testCase) expect(text).not.toContain(testCase.absent)
+    } finally {
+      await fixture.harness.close(CONTEXT)
+      await fixture.closeStorage()
+    }
+  }, 20_000)
 
   it('runs two delegations from one parent turn concurrently', async () => {
     const fixture = await setup()
