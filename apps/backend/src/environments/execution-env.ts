@@ -104,8 +104,11 @@ export interface ExecutionEnvironmentOptions {
   readonly installer: DaemonInstaller
 }
 
+/** What resolving an environment needs: the conversation, and the directory its tools start in. */
+export type EnvironmentTarget = Pick<EnvTarget, 'conversationId' | 'cwd'>
+
 export interface ExecutionEnvironmentProvider {
-  open(target: EnvTarget, context: Context): Promise<ExecutionEnv | undefined>
+  open(target: EnvironmentTarget, context: Context): Promise<ExecutionEnv | undefined>
   close(): Promise<void>
 }
 

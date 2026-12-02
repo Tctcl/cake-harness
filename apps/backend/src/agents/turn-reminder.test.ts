@@ -69,6 +69,61 @@ describe('renderReminder', () => {
     expect(renderReminder(plain)).toBeUndefined()
   })
 
+  it('describes the container so the agent does not have to probe it', () => {
+    const reminder = renderReminder({
+      ...plain,
+      tools: [READ],
+      environment: {
+        os: 'Debian GNU/Linux 12 (bookworm)',
+        shell: 'bash',
+        network: true,
+        sudo: 'without password',
+        present: ['git', 'node', 'pnpm'],
+        absent: ['kicad', 'pdftotext'],
+      },
+    })
+
+    expect(reminder).toContain('Environment: Debian GNU/Linux 12 (bookworm), bash shell, network reachable, sudo without password')
+    expect(reminder).toContain('Installed: git, node, pnpm')
+    expect(reminder).toContain('Not installed: kicad, pdftotext')
+    expect(reminder).toContain('Persistence: /home/dev survives a container recreate')
+  })
+
+  it('says nothing about an environment it could not read, rather than "unknown"', () => {
+    const reminder = renderReminder({
+      ...plain,
+      tools: [READ],
+      environment: { os: null, shell: 'sh', network: null, sudo: 'unavailable', present: [], absent: [] },
+    })
+
+    expect(reminder).toContain('Environment: sh shell')
+    expect(reminder).not.toContain('Installed:')
+    expect(reminder).not.toContain('Not installed:')
+    expect(reminder).not.toContain('sudo')
+  })
+
+  it('leaves the environment out entirely when a conversation has no container', () => {
+    expect(renderReminder({ ...plain, tools: [READ] })).not.toContain('Environment:')
+  })
+
+  it('shortens a long tool list instead of printing the whole image', () => {
+    const reminder = renderReminder({
+      ...plain,
+      environment: {
+        os: null,
+        shell: 'bash',
+        network: false,
+        sudo: 'needs a password',
+        present: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'],
+        absent: [],
+      },
+    })
+
+    expect(reminder).toContain('Installed: a, b, c, d, e, f, g, h and 2 more')
+    expect(reminder).toContain('no network')
+    expect(reminder).toContain('sudo needs a password')
+  })
+
   it('stays small: a typical agent is well under 300 tokens', () => {
     const reminder = renderReminder({
       instructions: 'Prefer the smallest change that solves the request.',
