@@ -93,6 +93,42 @@ const insightsFixture: ThreadInsights = {
   truncated: false,
 }
 
+/** One conversation's task list, shaped exactly as the frame and the routes carry it. */
+const todosFixture = {
+  items: [
+    {
+      id: 1,
+      position: 0,
+      title: 'Fix ERC wiring',
+      detail: 'Route the gate drivers to the half bridge.',
+      status: 'in_progress' as const,
+      checks: [{
+        name: 'erc',
+        command: 'kicad-cli pcb drc',
+        expect: { kind: 'exit' as const, code: 0 },
+        timeoutSeconds: 60,
+      }],
+      results: {
+        erc: { passed: false, exitCode: 3, at: 1_700_000_000_000, durationMs: 1_200, output: '3 unconnected pads' },
+      },
+      verifiedAt: null,
+    },
+    {
+      id: 2,
+      position: 1,
+      title: 'BOM',
+      detail: '',
+      status: 'done' as const,
+      checks: [],
+      results: {},
+      verifiedAt: 1_700_000_000_000,
+    },
+  ],
+  done: 1,
+  total: 2,
+  failingChecks: 1,
+}
+
 /** The real route, repositories and migration over an isolated set of tables for each case. */
 const url = process.env['DATABASE_URL']
 
@@ -221,6 +257,16 @@ if (url === undefined) {
             diff: { changed: 12, added: 1, deleted: 1 },
           }]
         : [],
+      todos: async (id: string) => {
+        if (id !== thread.id) {
+          throw new AppError('the thread does not exist', { statusCode: 404, code: 'THREAD_NOT_FOUND' })
+        }
+
+        return todosFixture
+      },
+      todoItem: async (id: string, itemId: number) => id === thread.id
+        ? todosFixture.items.find((item) => item.id === itemId)
+        : undefined,
       restoreSnapshot: async (id: string, turn: number, paths?: readonly string[]) => {
         if (id !== thread.id) {
           throw new AppError('the thread does not exist', { statusCode: 404, code: 'THREAD_NOT_FOUND' })
@@ -515,6 +561,52 @@ if (url === undefined) {
         await expect(threads.find(thread.id)).resolves.toMatchObject({
           overrides: { credentialId: null, modelId: null, thinkingLevel: null },
         })
+      } finally {
+        await server.close()
+      }
+    })
+  })
+
+  describe('thread todo routes', () => {
+    it('serves the conversation’s list with check output, which the stream frame leaves out', async () => {
+      const { server, thread } = await serve()
+      try {
+        const listed = await server.inject({ method: 'GET', url: `/threads/${thread.id}/todos` })
+
+        expect(listed.statusCode).toBe(200)
+        expect(listed.json()).toEqual(todosFixture)
+        expect(listed.json().items[0].results.erc.output).toBe('3 unconnected pads')
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('serves one item, and a 404 for an item or a thread that is not there', async () => {
+      const { server, thread } = await serve()
+      try {
+        const one = await server.inject({ method: 'GET', url: `/threads/${thread.id}/todos/2` })
+        expect(one.statusCode).toBe(200)
+        expect(one.json()).toMatchObject({ id: 2, title: 'BOM', status: 'done' })
+
+        const missing = await server.inject({ method: 'GET', url: `/threads/${thread.id}/todos/9` })
+        expect(missing.statusCode).toBe(404)
+        expect(missing.json()).toMatchObject({ error: { code: 'THREAD_NOT_FOUND' } })
+
+        const noThread = await server.inject({
+          method: 'GET',
+          url: '/threads/00000000-0000-4000-8000-000000000000/todos',
+        })
+        expect(noThread.statusCode).toBe(404)
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('refuses an item id that is not a positive integer before the list is read', async () => {
+      const { server, thread } = await serve()
+      try {
+        const refused = await server.inject({ method: 'GET', url: `/threads/${thread.id}/todos/two` })
+        expect(refused.statusCode).toBe(400)
       } finally {
         await server.close()
       }

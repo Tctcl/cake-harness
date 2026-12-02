@@ -19,6 +19,8 @@ export interface DelegationRecord {
   readonly worktreePath: string | null
   readonly worktreeBranch: string | null
   readonly resultSummary: string | null
+  /** The parent conversation's todo item this delegation was started for; null when it was started without one. */
+  readonly todoItemId: number | null
   readonly startedAt: Date
   readonly finishedAt: Date | null
 }
@@ -48,6 +50,7 @@ interface DelegationRow extends QueryResultRow {
   readonly worktree_path: string | null
   readonly worktree_branch: string | null
   readonly result_summary: string | null
+  readonly todo_item_id: string | null
   readonly started_at: Date
   readonly finished_at: Date | null
 }
@@ -65,13 +68,14 @@ const toDelegation = (row: DelegationRow): DelegationRecord => ({
   worktreePath: row.worktree_path,
   worktreeBranch: row.worktree_branch,
   resultSummary: row.result_summary,
+  todoItemId: row.todo_item_id === null ? null : Number(row.todo_item_id),
   startedAt: row.started_at,
   finishedAt: row.finished_at,
 })
 
 const COLUMNS = `d.id, d.parent_thread_id, d.parent_conversation_id, d.parent_task_id, d.parent_call_id,
   d.subagent_id, s.name AS subagent_name, d.child_conversation_id, d.status, d.worktree_path, d.worktree_branch,
-  d.result_summary, d.started_at, d.finished_at`
+  d.result_summary, d.todo_item_id, d.started_at, d.finished_at`
 
 /** The application-readable lifecycle beside the durable task that actually drives the delegation. */
 export class DelegationRepository {

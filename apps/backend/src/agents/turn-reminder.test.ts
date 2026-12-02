@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 
 import { chatMessages } from '../agent.js'
 import type { CallableSubagent } from '../subagents/subagent-repository.js'
+import type { TodoItem } from '../threads/conversation-todos.js'
 import { createCakeExtension } from './cake-extension.js'
 import { readPreviousTurn } from './previous-turn.js'
 import {
@@ -661,4 +662,67 @@ describe('a turn carries the sub agents that exist when it starts', () => {
       await memory.close(CONTEXT)
     }
   }, 20_000)
+})
+
+describe('the conversation’s todo list', () => {
+  const item = (overrides: Partial<TodoItem> & Pick<TodoItem, 'id' | 'title' | 'status'>): TodoItem => ({
+    position: overrides.id,
+    detail: '',
+    checks: [],
+    results: {},
+    verifiedEntry: null,
+    verifiedAt: null,
+    ...overrides,
+  })
+
+  const todos: readonly TodoItem[] = [
+    item({ id: 1, title: 'BOM', status: 'done' }),
+    item({
+      id: 2,
+      title: 'Fix ERC wiring',
+      status: 'in_progress',
+      checks: [
+        { name: 'erc', command: 'kicad-cli pcb drc', expect: { kind: 'exit', code: 0 }, timeoutSeconds: 60 },
+      ],
+      results: {
+        erc: { passed: false, exitCode: 3, output: '0 unconnected', at: NOW - 120_000, durationMs: 1_000 },
+      },
+    }),
+    item({ id: 3, title: 'Route the gate drivers', status: 'pending' }),
+  ]
+
+  it('rides in the turn half, so the offer does not change when the list does', () => {
+    const reminder = renderReminder({ ...plain, tools: [READ], todos, now: NOW })
+
+    expect(reminder).toContain('Todos: 1/3 done, 1 failing check')
+    expect(reminder).toContain('> [in progress] Fix ERC wiring — erc FAILED (exit 3), 2m ago')
+    expect(reminder).toContain('[pending] Route the gate drivers')
+    expect(reminder).toContain('✓ 1 done: BOM')
+    // The list is not part of the basis: an edit must not re-buy the tools and sub-agent account.
+    expect(reminderBasis({ ...plain, tools: [READ], todos })).toBe(reminderBasis({ ...plain, tools: [READ] }))
+  })
+
+  it('is repeated in the shortened reminder, because a compaction removes the turn that carried it', () => {
+    const digest = renderUnchangedReminder({ ...plain, tools: [READ], todos, now: NOW })
+
+    expect(digest).toContain('Unchanged since your last turn')
+    expect(digest).toContain('Todos: 1/3 done, 1 failing check')
+  })
+
+  it('shows a linked sub agent as counts only, never its items', () => {
+    const reminder = renderReminder({
+      ...plain,
+      todos,
+      todoLinks: new Map([[2, [{ name: 'Build', done: 2, total: 5 }]]]),
+      now: NOW,
+    })
+
+    expect(reminder).toContain('sub agent Build: 2/5 done')
+    expect(reminder).not.toContain('Route the gate drivers\n  ')
+  })
+
+  it('says nothing for an empty list, so a conversation that never uses todos is unchanged', () => {
+    expect(renderReminder({ ...plain, tools: [READ], todos: [] })).not.toContain('Todos:')
+    expect(renderUnchangedReminder({ ...plain, todos: [] })).toBeUndefined()
+  })
 })

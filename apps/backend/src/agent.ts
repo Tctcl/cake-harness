@@ -110,8 +110,14 @@ import { snapshotSummary } from './snapshots/snapshot-report.js'
 import type { SnapshotEntry } from './snapshots/snapshot-report.js'
 import { checkedSnapshotPaths } from './snapshots/snapshot-commands.js'
 import { JobEntry, jobLineOf } from './jobs/job-entry.js'
+import { TodoCheckEntry, todoCheckLineOf } from './capabilities/todo-entry.js'
+import type { TodoCheckLine } from './capabilities/todo-entry.js'
 import { PostgresConversationState } from './threads/conversation-state.js'
 import { PostgresConversationTodos } from './threads/conversation-todos.js'
+import type { ConversationTodosRepository, TodoItem } from './threads/conversation-todos.js'
+import { todoViewOf } from './threads/todo-view.js'
+import type { TodoView } from './threads/todo-view.js'
+import type { TodoLinkSummary } from './threads/todo-render.js'
 import { ASK_USER_ANSWER } from './capabilities/ask-user.js'
 import { TOOL_TEXT_LIMIT } from './live-activity.js'
 import { idFromNumber } from './storage/postgres/ids.js'
@@ -170,7 +176,7 @@ export type ChatBlock =
 export interface ChatMessage {
   /** Entry id, stable within the conversation and the handle a client keys and merges on. */
   readonly id: number
-  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch' | 'job'
+  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch' | 'job' | 'check'
   /**
    * Concatenated text blocks, kept for callers that only render plain text; a switch line carries the agent's name and a
    * job line the result Cake posted back.
@@ -191,6 +197,8 @@ export interface ChatMessage {
   readonly toolsRemoved?: readonly string[]
   /** What a job line reports: which job finished and what it ran. */
   readonly job?: { readonly id: number; readonly tool: string; readonly label: string; readonly failed: boolean } | undefined
+  /** What a check line reports: the harness-run checks that decided an item's completion. */
+  readonly check?: TodoCheckLine | undefined
 }
 
 /**
@@ -278,6 +286,10 @@ export interface DelegationUpdate {
   readonly status: 'running' | 'done' | 'failed'
   readonly worktreePath: string | null
   readonly worktreeBranch: string | null
+  /** The parent item this delegation was started for, or null when it was started without one. */
+  readonly todoItemId: number | null
+  /** The child's own list, status only: the parent sees how far it got without its detail in every frame. */
+  readonly todos: TodoView
   readonly live: LiveActivity
   readonly messages: ChatMessage[]
 }
@@ -300,6 +312,8 @@ export interface ThreadUpdate {
   readonly context: ContextSize | null
   readonly live: LiveActivity
   readonly delegations: DelegationUpdate[]
+  /** The conversation's task list, status and evidence without check output; the routes carry the output. */
+  readonly todos: TodoView
 }
 
 /** Which slice of the transcript to read. The cursor is the opaque `nextCursor` of the page before it. */
@@ -412,6 +426,10 @@ export interface Agent {
    * which is the turn `undo` names.
    */
   restoreSnapshot(threadId: string, turn: number, paths?: readonly string[]): Promise<SnapshotRestoreView>
+  /** The conversation's task list with each check's clipped output, for the Todos tab and its expanded rows. */
+  todos(threadId: string): Promise<TodoView>
+  /** One item of that list, or `undefined` when the thread or the item is unknown. */
+  todoItem(threadId: string, itemId: number): Promise<TodoView['items'][number] | undefined>
   /** Set a thread's title, or answer `undefined` when the id is unknown. */
   renameThread(id: string, title: string | null): Promise<ChatThread | undefined>
   /** Override this conversation alone, from its next message on. */
@@ -483,6 +501,7 @@ export const readDelegationUpdate = async (
   harness: Pick<Harness, 'conversation' | 'snapshot'>,
   delegation: DelegationRecord,
   entries?: readonly EntryRecord[],
+  todos?: Pick<ConversationTodosRepository, 'read'>,
 ): Promise<DelegationUpdate> => {
   const child = entries === undefined
     ? await harness.conversation(idFromNumber<ConversationId>(delegation.childConversationId), CONTEXT)
@@ -496,6 +515,7 @@ export const readDelegationUpdate = async (
     idFromNumber<ConversationId>(delegation.childConversationId),
     CONTEXT,
   )
+  const childTodos = todos === undefined ? [] : await todos.read(delegation.childConversationId)
 
   return {
     id: delegation.id,
@@ -504,12 +524,14 @@ export const readDelegationUpdate = async (
     status: delegation.status,
     worktreePath: delegation.worktreePath,
     worktreeBranch: delegation.worktreeBranch,
+    todoItemId: delegation.todoItemId,
+    todos: todoViewOf(childTodos, { outputs: false, commands: false }),
     live: liveActivity(live),
     messages: chatMessages(committed).slice(-DELEGATION_MESSAGE_LIMIT),
   }
 }
 
-const textLine = (entry: EntryRecord, role: 'compaction' | 'reset' | 'job'): ChatMessage => {
+const textLine = (entry: EntryRecord, role: 'compaction' | 'reset' | 'job' | 'check'): ChatMessage => {
   const message = entry.model?.[0]
   const text = message?.role === 'user' ? messageText(message) : ''
   const blocks = message?.role === 'user' ? chatBlocks(message) : []
@@ -569,11 +591,15 @@ export const chatMessages = (entries: readonly EntryRecord[]): ChatMessage[] =>
       }]
     }
 
-    // A job posts its result back as an input, so the model reads it as one; the transcript shows whose words they are not.
+    // A job or a check run posts its result back as an input, so the model reads it as one; the transcript shows whose
+    // words they are not.
     const job = entry.kind === JobEntry.kind ? jobLineOf(entry.data) : undefined
     if (job !== undefined) {
       return [{ ...textLine(entry, 'job'), job: { id: job.jobId, tool: job.tool, label: job.label, failed: job.failed } }]
     }
+
+    const check = entry.kind === TodoCheckEntry.kind ? todoCheckLineOf(entry.data) : undefined
+    if (check !== undefined) return [{ ...textLine(entry, 'check'), check }]
 
     if (entry.kind === CompactionEntry.kind) return [textLine(entry, 'compaction')]
     if (entry.kind === ResetEntry.kind) return [textLine(entry, 'reset')]
@@ -1278,12 +1304,14 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     profile: AgentProfile,
     /** The conversation whose container and pinned state the reminder describes; absent before one exists. */
     conversationId?: number,
+    /** The thread whose delegations point at items of this conversation's list; absent before one exists. */
+    threadId?: string,
   ): Promise<{ selection: ToolSelection; reminder: string | undefined; basis: string; snapshotBase?: string }> => {
     const callable = profile.kind === 'agent' ? await subagents.callableBy(profile.id) : []
     const previous = conversationId === undefined
       ? undefined
       : await previousTurnOf(conversationId).catch(() => undefined)
-    const [selection, granted, environment, state, report] = await Promise.all([
+    const [selection, granted, environment, state, report, todoItems] = await Promise.all([
       toolSelectionOf(profile, callable),
       grantedSkillsOf(profile.id),
       // A manifest that cannot be read is not the user's problem: the turn goes ahead without the environment section.
@@ -1299,8 +1327,13 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         ? undefined
         : reports.of(idFromNumber<ConversationId>(conversationId), previous?.snapshotBase ?? null, CONTEXT)
           .catch(() => undefined),
+      // The list is its own half of the reminder: it moves constantly, so it must not re-buy the offer on every edit.
+      conversationId === undefined ? undefined : todos.read(conversationId).catch(() => undefined),
     ])
     const snapshot = report === undefined ? undefined : snapshotSummary(report)
+    const todoLinks = threadId === undefined || todoItems === undefined
+      ? undefined
+      : await linksOf(threadId, todoItems)
     const input: TurnReminderInput = {
       instructions: profile.instructions,
       tools: selection.tools,
@@ -1309,6 +1342,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       environment,
       state,
       snapshot,
+      ...(todoItems === undefined ? {} : { todos: todoItems }),
+      ...(todoLinks === undefined ? {} : { todoLinks }),
     }
 
     return {
@@ -1316,6 +1351,33 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       ...offerReminder(input, previous),
       ...(report?.head === undefined || report.head === null ? {} : { snapshotBase: report.head }),
     }
+  }
+
+  /**
+   * How far each linked sub agent got, by parent item: counts only, because the parent needs the state and not the
+   * child's detail, which would eat its context turn after turn.
+   */
+  const linksOf = async (
+    threadId: string,
+    items: readonly TodoItem[],
+  ): Promise<ReadonlyMap<number, readonly TodoLinkSummary[]>> => {
+    const byItem = new Map<number, TodoLinkSummary[]>()
+    const records = await delegations.listForThread(threadId).catch(() => [])
+    for (const record of records) {
+      const itemId = record.todoItemId
+      // A link to an item the agent has since deleted resolves to nothing, which is the point of storing no foreign key.
+      if (itemId === null || !items.some((item) => item.id === itemId)) continue
+      const child = await todos.read(record.childConversationId).catch(() => [])
+      const links = byItem.get(itemId) ?? []
+      links.push({
+        name: record.subagentName,
+        done: child.filter((item) => item.status === 'done').length,
+        total: child.length,
+      })
+      byItem.set(itemId, links)
+    }
+
+    return byItem
   }
 
   /**
@@ -1673,6 +1735,22 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       return await listSnapshots(env, conversationId, CONTEXT)
     },
 
+    async todos(threadId) {
+      const thread = await threads.find(threadId)
+      if (thread === undefined) throw threadNotFound()
+
+      return todoViewOf(await todos.read(Number(thread.durableConversationId)), { outputs: true, commands: true })
+    },
+
+    async todoItem(threadId, itemId) {
+      const thread = await threads.find(threadId)
+      if (thread === undefined) throw threadNotFound()
+      const items = await todos.read(Number(thread.durableConversationId))
+      const found = items.find((item) => item.id === itemId)
+
+      return found === undefined ? undefined : todoViewOf([found], { outputs: true, commands: true }).items[0]
+    },
+
     async restoreSnapshot(threadId, turn, paths) {
       const { conversationId, env } = await snapshotTargetOf(threadId)
       if (env === undefined) {
@@ -1763,7 +1841,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       // Outside the try: a missing key is the user's to fix, so it answers 409 with the fix rather than 503.
       const [settings, offer] = await Promise.all([
         runSettingsOf(profile, thread.overrides),
-        turnOfferOf(profile, thread.durableConversationId),
+        turnOfferOf(profile, thread.durableConversationId, thread.id),
       ])
 
       try {
@@ -1869,13 +1947,14 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
               schedule()
             })
           }))
-          const [usage, live, children, currentThread] = await Promise.all([
+          const [usage, live, children, currentThread, todoItems] = await Promise.all([
             harness.snapshot(UsageDoc, conversation.id, CONTEXT),
             harness.snapshot(LiveDoc, conversation.id, CONTEXT),
             Promise.all(records.map((record) =>
-              readDelegationUpdate(harness, record, childEntries.get(record.childConversationId)),
+              readDelegationUpdate(harness, record, childEntries.get(record.childConversationId), todos),
             )),
             threads.find(threadId),
+            todos.read(Number(conversation.id)),
           ])
           if (stopped) return
 
@@ -1895,6 +1974,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
             ),
             live: activity,
             delegations: children,
+            todos: todoViewOf(todoItems, { outputs: false, commands: false }),
           })
           // The raw run marker covers a run that fails before publishing its first text, tool or turn.
           const active = live?.run !== undefined || runIsActive(activity)

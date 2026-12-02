@@ -2,6 +2,9 @@ import type { InputSubmissionDraft } from '@earendil-works/pi-durable'
 
 import type { EnvironmentCapabilities } from '../environments/capabilities.js'
 import type { CallableSubagent } from '../subagents/subagent-repository.js'
+import type { TodoItem } from '../threads/conversation-todos.js'
+import type { TodoLinkSummary } from '../threads/todo-render.js'
+import { renderTodoSection } from '../threads/todo-render.js'
 
 /** The entry kind a user input carrying a reminder is placed as, so the transcript can split the two apart again. */
 export const TURN_INPUT_KIND = 'cake.turn'
@@ -35,6 +38,10 @@ export interface TurnReminderInput {
   readonly snapshot?: string | undefined
   /** The block the agent pinned for this conversation; absent when it has pinned nothing. */
   readonly state?: string | undefined
+  /** The conversation's own task list; absent when it has none. */
+  readonly todos?: readonly TodoItem[] | undefined
+  /** How far each linked sub agent got, by parent item id: counts only, never the child's items. */
+  readonly todoLinks?: ReadonlyMap<number, readonly TodoLinkSummary[]> | undefined
   /** The clock relative facts are rendered with; the wall clock of the turn when the caller has none of its own. */
   readonly now?: number | undefined
 }
@@ -172,7 +179,21 @@ const turnSections = (input: TurnReminderInput, now: number): string[] => [
   ...(input.environment === undefined
     ? []
     : [environmentSection(input.environment, input.environmentRestored === true, now)]),
+  ...todoSections(input, now),
 ]
+
+/**
+ * The conversation's task list. It belongs to the turn half, not the stable half: it changes constantly, and folding it
+ * into the basis would re-buy the whole tools and sub-agent account on every edit. A child with an empty list gets no
+ * section, so a conversation that never uses todos reads exactly as it did before.
+ */
+const todoSections = (input: TurnReminderInput, now: number): string[] => {
+  const rendered = input.todos === undefined
+    ? undefined
+    : renderTodoSection(input.todos, { now, ...(input.todoLinks === undefined ? {} : { links: input.todoLinks }) })
+
+  return rendered === undefined ? [] : [rendered]
+}
 
 /**
  * The block the conversation pinned for itself. It belongs to neither half: the agent writes it mid-conversation, so

@@ -272,6 +272,8 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     toolCallDetails: async () => undefined,
     snapshots: async () => [],
     restoreSnapshot: async () => ({ files: 0, sha: '', undo: null }),
+    todos: async () => ({ items: [], done: 0, total: 0, failingChecks: 0 }),
+    todoItem: async () => undefined,
     contextUsage: async () => ({
       provider: null,
       modelId: null,
@@ -1841,6 +1843,7 @@ describe('subagent and delegation routes', () => {
       subagentName: 'Reviewer',
       childConversationId: 3,
       status: 'done',
+      todoItemId: null,
       worktreePath: '/home/dev/workspace/.cake/worktrees/delegation',
       worktreeBranch: 'cake/delegation',
       resultSummary: 'Reviewed',

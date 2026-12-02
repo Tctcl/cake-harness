@@ -4,6 +4,7 @@ import type { AssistantMessage, Message } from '@earendil-works/pi-ai'
 import { describe, expect, it } from 'vitest'
 
 import { chatMessages, contextSizeOf, resolveThreadTarget, toolCalls } from './agent.js'
+import { TodoCheckEntry } from './capabilities/todo-entry.js'
 
 const USAGE = {
   input: 1,
@@ -191,6 +192,36 @@ describe('chatMessages', () => {
         reason: null,
       },
     ])
+  })
+
+  it('projects a harness check run as its own line, not as words the person typed', () => {
+    const messages = chatMessages([
+      entry(13, TodoCheckEntry.kind, {
+        model: [user('Checks failed for "Fix ERC wiring": erc (exit 3).')],
+        data: {
+          itemId: 2,
+          title: 'Fix ERC wiring',
+          passed: false,
+          checks: [{ name: 'erc', passed: false, exitCode: 3 }],
+        },
+      }),
+    ])
+
+    expect(messages).toEqual([{
+      id: 13,
+      role: 'check',
+      text: 'Checks failed for "Fix ERC wiring": erc (exit 3).',
+      blocks: [{ type: 'text', text: 'Checks failed for "Fix ERC wiring": erc (exit 3).' }],
+      stopReason: null,
+      errorMessage: null,
+      reason: null,
+      check: {
+        itemId: 2,
+        title: 'Fix ERC wiring',
+        passed: false,
+        checks: [{ name: 'erc', passed: false, exitCode: 3 }],
+      },
+    }])
   })
 
   it('projects system prompt sections and tool changes as a context line', () => {

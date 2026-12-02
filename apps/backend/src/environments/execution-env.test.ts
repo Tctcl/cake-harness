@@ -187,6 +187,7 @@ describe('createExecutionEnvironment', () => {
       subagentName: 'Reviewer',
       childConversationId: 99,
       status: 'running',
+      todoItemId: null,
       worktreePath: '/home/dev/workspace/.cake/worktrees/delegation-1',
       worktreeBranch: 'cake/delegation-1',
       resultSummary: null,

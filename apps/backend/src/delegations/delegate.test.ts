@@ -220,6 +220,7 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
           subagentName: callable.name,
           status: 'running',
           resultSummary: null,
+          todoItemId: null,
           startedAt: records.get(input.id)?.startedAt ?? new Date(0),
           finishedAt: null,
         })
