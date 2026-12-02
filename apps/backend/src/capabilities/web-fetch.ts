@@ -162,6 +162,53 @@ const readCapped = async (response: Response, maxBytes: number): Promise<Uint8Ar
   return result
 }
 
+/**
+ * What a body is, when it is not text this tool can read. `unknown/binary` means no content type said so and the bytes
+ * did: a decoded binary is mojibake at best, and a PDF read this way is megabytes of program text that says nothing.
+ */
+const binaryKind = (contentType: string, bytes: Uint8Array): string | undefined => {
+  const type = contentType.split(';')[0]?.trim().toLowerCase() ?? ''
+  if (type === 'application/pdf' || startsWith(bytes, '%PDF-')) return 'application/pdf'
+  // XML is text whatever it describes, and `image/svg+xml` is a diagram whose paths the agent can read as source.
+  if (type === 'application/xml' || type.endsWith('+xml')) return hasControlBytes(bytes) ? 'unknown/binary' : undefined
+  if (type.startsWith('image/') || type.startsWith('audio/') || type.startsWith('video/') || type.startsWith('font/')) {
+    return type
+  }
+  if (type === 'application/zip' || type === 'application/gzip' || type === 'application/x-tar') return type
+  if (type.startsWith('text/') || type === 'application/json' || type.endsWith('+json')) return undefined
+  if (type === 'application/octet-stream' || type === '') {
+    // Declared generic, or not declared at all: the bytes decide, so a mislabelled text page still reads and a file
+    // server that sends no content type at all does not get the old decode-everything path back.
+    return hasControlBytes(bytes) ? 'unknown/binary' : undefined
+  }
+
+  return hasControlBytes(bytes) ? type : undefined
+}
+
+const startsWith = (bytes: Uint8Array, prefix: string): boolean =>
+  bytes.byteLength >= prefix.length && [...prefix].every((character, index) => bytes[index] === character.charCodeAt(0))
+
+/** Whether a body holds bytes no text file would: a NUL early on, or a high share of control characters. */
+const hasControlBytes = (bytes: Uint8Array): boolean => {
+  const sample = bytes.subarray(0, 1_024)
+  let control = 0
+  for (const byte of sample) {
+    if (byte === 0) return true
+    if (byte < 9 || (byte > 13 && byte < 32)) control += 1
+  }
+
+  return sample.byteLength > 0 && control / sample.byteLength > 0.1
+}
+
+/**
+ * Why the body is not text, and what to do instead. The agent cannot install a PDF reader from here, but it can ask the
+ * workspace container for one, and this sentence is what tells it that is the way.
+ */
+const unsupportedMessage = (kind: string, url: string, byteLength: number): string =>
+  `web_fetch cannot read ${kind} (${String(Math.round(byteLength / 1024))}KB) as text: ${url}. `
+  + `Fetch an HTML or plain-text version, or download it inside the workspace and extract it there `
+  + `(for example curl -o file.pdf then pdftotext file.pdf -), which pdftotext needs installed.`
+
 const entity = (match: string): string => {
   const named: Readonly<Record<string, string>> = {
     amp: '&', apos: "'", gt: '>', lt: '<', nbsp: ' ', quot: '"',
@@ -206,9 +253,13 @@ export const fetchWeb = async (
       headers: { accept: 'text/html, application/json, text/plain, */*' },
     })
     if (!REDIRECTS.has(response.status)) {
+      // The body is read before it is judged, and only up to `maxBytes` (1 MiB at most): a refusal needs the first
+      // kilobyte of a body that carries no usable type, and a partial read would pay for a second reader either way.
       const bytes = await readCapped(response, maxBytes)
-      const text = Buffer.from(bytes).toString('utf8')
       const contentType = response.headers.get('content-type') ?? ''
+      const binary = binaryKind(contentType, bytes)
+      if (binary !== undefined) throw new Error(unsupportedMessage(binary, input.url, bytes.byteLength))
+      const text = Buffer.from(bytes).toString('utf8')
 
       return /(?:text\/html|application\/xhtml\+xml)/i.test(contentType) ? htmlText(text) : text
     }

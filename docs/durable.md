@@ -281,7 +281,12 @@ five), uses GET with a 15-second timeout, and caps streamed output at 200 KB by
 default or 1 MiB at most. DNS and literal-address checks reject local,
 single-label, loopback, private, link-local, unique-local, CGNAT, unspecified and
 multicast destinations, including IPv4-mapped IPv6. HTML is reduced to text;
-JSON and other text are returned unchanged.
+JSON and other text are returned unchanged. A body that is not text is refused
+rather than decoded: a PDF (by content type or by `%PDF-` magic), an image,
+audio, video, a font or an archive by its own type, and anything else whose
+bytes hold a NUL or a high share of control characters. The refusal names the
+workaround, because the container can extract what the backend cannot read —
+`curl -o file.pdf` there, then `pdftotext`, which needs `poppler-utils`.
 
 ## Background jobs
 

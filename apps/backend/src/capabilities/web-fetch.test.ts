@@ -178,3 +178,75 @@ describe('htmlText', () => {
     )
   })
 })
+
+describe('fetchWeb and what it will not decode', () => {
+  const respond = (body: string | Uint8Array, contentType: string) =>
+    dependencies({
+      fetch: async () => new Response(body, { status: 200, headers: { 'content-type': contentType } }),
+    })
+
+  it('reads HTML and plain text as before', async () => {
+    await expect(fetchWeb({ url: 'https://example.com/' }, respond('<p>hello</p>', 'text/html; charset=utf-8')))
+      .resolves.toBe('hello')
+    await expect(fetchWeb({ url: 'https://example.com/a.txt' }, respond('plain words', 'text/plain')))
+      .resolves.toBe('plain words')
+  })
+
+  it('refuses a PDF by content type, and says how to read it instead', async () => {
+    const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a])
+
+    await expect(fetchWeb({ url: 'https://example.com/d.pdf' }, respond(pdf, 'application/pdf')))
+      .rejects.toThrow(/cannot read application\/pdf .*pdftotext/)
+  })
+
+  it('refuses a PDF that lied about its content type', async () => {
+    const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])
+
+    await expect(fetchWeb({ url: 'https://example.com/lit/ds.pdf' }, respond(pdf, 'text/html')))
+      .rejects.toThrow(/cannot read application\/pdf/)
+  })
+
+  it('refuses images and archives by their own types', async () => {
+    await expect(fetchWeb({ url: 'https://example.com/a.png' }, respond('binary', 'image/png')))
+      .rejects.toThrow(/cannot read image\/png/)
+    await expect(fetchWeb({ url: 'https://example.com/a.zip' }, respond('binary', 'application/zip')))
+      .rejects.toThrow(/cannot read application\/zip/)
+  })
+
+  it('reads a mislabelled body that is really text, and refuses one that is really binary', async () => {
+    await expect(fetchWeb({ url: 'https://example.com/a' }, respond('still words', 'application/octet-stream')))
+      .resolves.toBe('still words')
+    await expect(
+      fetchWeb({ url: 'https://example.com/b' }, respond(new Uint8Array([0x00, 0x01, 0x02, 0x03]), 'application/octet-stream')),
+    ).rejects.toThrow(/cannot read unknown\/binary/)
+  })
+
+  it('refuses a body of control characters that holds no NUL at all', async () => {
+    await expect(fetchWeb({ url: 'https://example.com/c' }, respond(new Uint8Array(64).fill(0x01), 'application/octet-stream')))
+      .rejects.toThrow(/cannot read unknown\/binary/)
+  })
+
+  it('decides a body that carries no content type at all by its bytes', async () => {
+    // A bare file server sends no header, and that must not be the one shape that still decodes a binary.
+    const untyped = (body: Uint8Array) => dependencies({ fetch: async () => new Response(body, { status: 200 }) })
+    const bytes = (text: string) => new TextEncoder().encode(text)
+
+    await expect(fetchWeb({ url: 'https://example.com/readme' }, untyped(bytes('plain words')))).resolves.toBe('plain words')
+    await expect(fetchWeb({ url: 'https://example.com/a.zip' }, untyped(bytes('PK\u0003\u0004\u0000\u0000'))))
+      .rejects.toThrow(/cannot read unknown\/binary/)
+  })
+
+  it('refuses an archive type it does not name, because the bytes still say binary', async () => {
+    const sevenZip = new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0x00])
+
+    await expect(fetchWeb({ url: 'https://example.com/a.7z' }, respond(sevenZip, 'application/x-7z-compressed')))
+      .rejects.toThrow(/cannot read application\/x-7z-compressed/)
+  })
+
+  it('still reads SVG, which is an image format made of text', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0" /></svg>'
+
+    await expect(fetchWeb({ url: 'https://example.com/icon.svg' }, respond(svg, 'image/svg+xml')))
+      .resolves.toContain('<path d="M0 0" />')
+  })
+})
