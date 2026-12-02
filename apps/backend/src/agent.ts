@@ -35,7 +35,7 @@ import { measureContext } from './context-usage.js'
 import type { InsightsLaneInput, ThreadInsights } from './insights.js'
 import { buildInsights } from './insights.js'
 import { clipped, liveActivity } from './live-activity.js'
-import { createFrameLimiter } from './frames.js'
+import { createFrameLimiter, stableFrameKey } from './frames.js'
 import type { LiveActivity } from './live-activity.js'
 import { AgentRepository } from './agents/agent-repository.js'
 import type { AgentInput, AgentPatch, AgentProfile } from './agents/agent-repository.js'
@@ -1720,7 +1720,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         const frames = createFrameLimiter<ThreadUpdate>({
           intervalMs: FRAME_INTERVAL_MS,
           send: onChange,
-          key: (update) => JSON.stringify(update),
+          // `sequence` and `emittedAt` change on every emit, so the limiter compares the frame without them: otherwise
+          // no two states ever look equal and the "nothing new to send" check never fires.
+          key: stableFrameKey,
         })
 
         // Parent and child commits share one serialized frame queue, so a fast child cannot emit an older parent frame

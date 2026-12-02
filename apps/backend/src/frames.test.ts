@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { createFrameLimiter } from './frames.js'
+import { createFrameLimiter, stableFrameKey } from './frames.js'
 
 /** A hand-driven clock and timer queue, so a test says exactly when an interval opens. */
 const harness = (intervalMs = 500) => {
@@ -112,5 +112,45 @@ describe('createFrameLimiter', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('stableFrameKey', () => {
+  it('ignores the sequence and emit time, which differ on every emit', () => {
+    expect(stableFrameKey({ sequence: 1, emittedAt: 1_000, messages: ['hello'] })).toBe(
+      stableFrameKey({ sequence: 2, emittedAt: 2_000, messages: ['hello'] }),
+    )
+  })
+
+  it('still tells two different states apart', () => {
+    expect(stableFrameKey({ sequence: 1, emittedAt: 1_000, messages: ['hello'] })).not.toBe(
+      stableFrameKey({ sequence: 1, emittedAt: 1_000, messages: ['hello', 'there'] }),
+    )
+  })
+
+  it('lets the limiter drop a repeated state that only moved its own bookkeeping', () => {
+    let clock = 0
+    const timers: { at: number; callback: () => void }[] = []
+    const sent: { sequence: number; emittedAt: number; messages: string[] }[] = []
+    const limiter = createFrameLimiter<{ sequence: number; emittedAt: number; messages: string[] }>({
+      intervalMs: 500,
+      key: stableFrameKey,
+      send: (update) => sent.push(update),
+      now: () => clock,
+      setTimer: (callback, delayMs) => {
+        timers.push({ at: clock + delayMs, callback })
+
+        return timers.length - 1
+      },
+      clearTimer: () => undefined,
+    })
+
+    limiter.push({ sequence: 1, emittedAt: 1_000, messages: ['hello'] })
+    // The same transcript again: only the frame's own sequence number and timestamp moved.
+    limiter.push({ sequence: 2, emittedAt: 2_000, messages: ['hello'] })
+    clock += 500
+    for (const timer of timers) timer.callback()
+
+    expect(sent).toHaveLength(1)
   })
 })

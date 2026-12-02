@@ -25,6 +25,15 @@ export interface FrameLimiterOptions<T> {
 }
 
 /**
+ * The comparison key for a frame that numbers itself: a frame carries a fresh `sequence` and `emittedAt` on every emit,
+ * so keying on the whole object makes every state look new and the "nothing changed" check dead. Those two say when the
+ * frame was built, not what it carries, so they are pinned to a constant before serialising.
+ */
+export const stableFrameKey = <T extends { readonly sequence: number; readonly emittedAt: number }>(
+  frame: T,
+): string => JSON.stringify({ ...frame, sequence: 0, emittedAt: 0 })
+
+/**
  * A limiter for one watcher. The first state is sent at once — a reader opening a thread must not wait an interval for
  * the transcript — and every later one waits for the window to open.
  */
