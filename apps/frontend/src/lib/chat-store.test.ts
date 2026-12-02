@@ -344,3 +344,66 @@ describe('chat store', () => {
     expect(snapshotOf(THREAD_ID).error).toBeNull()
   })
 })
+
+describe('the run clock', () => {
+  const frame = (live: unknown) => ({
+    messages: [],
+    tools: [],
+    run: null,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 },
+    live,
+  })
+
+  const silentRun = { blocks: [], tools: [], turns: 1, compacting: 0, failure: null }
+  const idle = { blocks: [], tools: [], turns: 0, compacting: 0, failure: null }
+
+  it('starts when a line is sent, before any frame arrives, and keeps ticking while the run is silent', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_path: string, init?: RequestInit) =>
+        init?.method === 'POST' ? reply({ submissionId: 'submission' }) : reply(page([])),
+      ),
+    )
+    openThread(THREAD_ID)
+    send(THREAD_ID, 'run the tests')
+    expect(snapshotOf(THREAD_ID).runStartedAt).not.toBeNull()
+
+    // A silent tool commits nothing, so this is the only frame for a while; it reports a run with no output.
+    FakeStream.opened[0]?.emit(STREAM_EVENT, frame(silentRun))
+    const started = snapshotOf(THREAD_ID).runStartedAt
+    expect(started).not.toBeNull()
+
+    FakeStream.opened[0]?.emit(STREAM_EVENT, frame(silentRun))
+    expect(snapshotOf(THREAD_ID).runStartedAt).toBe(started)
+  })
+
+  it('stops when the run ends and nothing is left sending', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply(page([]))))
+    openThread(THREAD_ID)
+    FakeStream.opened[0]?.emit(STREAM_EVENT, frame(silentRun))
+    expect(snapshotOf(THREAD_ID).runStartedAt).not.toBeNull()
+
+    FakeStream.opened[0]?.emit(STREAM_EVENT, frame(idle))
+
+    expect(snapshotOf(THREAD_ID).runStartedAt).toBeNull()
+  })
+
+  it('does not start over when the only thing left is a line that failed to send', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_path: string, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? reply({ error: { message: 'the agent is unavailable' } }, false)
+          : reply(page([])),
+      ),
+    )
+    openThread(THREAD_ID)
+    send(THREAD_ID, 'run the tests')
+    await vi.waitFor(() => expect(snapshotOf(THREAD_ID).pending[0]?.state).toBe('failed'))
+
+    // A frame for a run that is not there: the failed line never became one, so the clock must not re-arm itself.
+    FakeStream.opened[0]?.emit(STREAM_EVENT, frame(idle))
+
+    expect(snapshotOf(THREAD_ID).runStartedAt).toBeNull()
+  })
+})
