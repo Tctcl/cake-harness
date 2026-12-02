@@ -2,7 +2,7 @@ import { ArrowDownIcon } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
-import type { ChatAgent, ChatLive, ChatMessage, ChatThread, ChatToolCall } from '../../lib/chat-api.ts'
+import type { ChatAgent, ChatMessage, ChatThread, ChatToolCall } from '../../lib/chat-api.ts'
 import { getWorkspace, listAgents, readThread } from '../../lib/chat-api.ts'
 import { getWorkspaceProviders, listProviderLogins, listProviderModels } from '../../lib/provider-api.ts'
 import { listWorkspaceSubagents } from '../../lib/subagent-api.ts'
@@ -13,6 +13,7 @@ import type { Choices } from '../../lib/workspace-choices.ts'
 import type { PendingInput, StreamStatus, ThreadSnapshot } from '../../lib/chat-store.ts'
 import {
   KEY_PROBLEMS,
+  liveIsActive,
   loadOlder,
   openThread,
   retry,
@@ -127,7 +128,7 @@ export function ChatPane({
 
   // A live frame is proof of a run in flight even before its first entry commits, so the view keeps saying so. A stream
   // that is down proves nothing: the frame saying `running` may be minutes old, so the spinner stops while it is stale.
-  const streaming = state.status !== 'error' && runIsActive(state.live)
+  const streaming = state.status !== 'error' && liveIsActive(state.live)
   const visibleRunControls = runControls?.thread.id === threadId ? runControls : null
   const runSettingsError = runSettingsFailure?.threadId === threadId ? runSettingsFailure.message : null
   const chatError = runSettingsError ?? state.error
@@ -352,6 +353,9 @@ function Transcript({
             <LiveRun
               live={state.live}
               streaming={streaming}
+              // The same rule as the spinner: a frame from a stream that is down may be minutes old, so the clock it
+              // started stops rather than counting up on a run that is probably over.
+              startedAt={state.status === 'error' ? null : state.runStartedAt}
               threadId={threadId}
               failureShown={newestLineFailed(state.messages)}
               toolStartedAt={state.toolStartedAt}
@@ -648,19 +652,6 @@ function PendingLine({ threadId, item }: { threadId: string; item: PendingInput 
         </MessageContent>
       </Message>
     </MessageScrollerItem>
-  )
-}
-
-/**
- * Whether the live state says a run is in flight: a partial answer, a tool round, a compaction, or a run that exists.
- * An optimistic line is not a run — one still sending only says so itself, and one that failed never becomes a run.
- */
-function runIsActive(live: ChatLive): boolean {
-  return (
-    live.blocks.length > 0 ||
-    live.tools.some((tool) => tool.status !== 'done') ||
-    live.turns > 0 ||
-    live.compacting > 0
   )
 }
 
