@@ -18,6 +18,7 @@ import {
   renderReminder,
   renderUnchangedReminder,
   restoredSince,
+  snapshotBaseOf,
   toolPurpose,
   turnSubmission,
 } from './turn-reminder.js'
@@ -224,6 +225,48 @@ describe('toolPurpose', () => {
     expect(toolPurpose('No full stop here')).toBe('No full stop here')
     expect(toolPurpose(`${'word '.repeat(40)}end.`)).toHaveLength(80)
     expect(toolPurpose('Two\nlines. Then more.')).toBe('Two lines.')
+  })
+})
+
+describe('the one line about the workspace', () => {
+  const line = 'Since your last turn: 12 files changed, 1 deleted, 1 added'
+
+  it('rides in the turn-specific half, so it is repeated while the offer is not', () => {
+    const environment = {
+      os: null,
+      shell: 'bash',
+      network: true,
+      sudo: 'without password' as const,
+      bootedAt: NOW - 90_000,
+      present: ['git'],
+      absent: [],
+    }
+
+    expect(renderReminder({ ...plain, tools: [READ], snapshot: line, environment, now: NOW })).toContain(line)
+    // The shortened reminder exists because the offer did not change; the workspace did, so it still says so.
+    expect(renderUnchangedReminder({ ...plain, tools: [READ], snapshot: line, environment, now: NOW })).toContain(line)
+  })
+
+  it('is not part of the basis the next turn compares, because it changes every turn', () => {
+    expect(reminderBasis({ ...plain, tools: [READ], snapshot: line })).toBe(reminderBasis({ ...plain, tools: [READ] }))
+  })
+
+  it('is a reminder of its own when there is nothing else to say', () => {
+    expect(renderUnchangedReminder({ ...plain, snapshot: line })).toContain(line)
+    expect(renderReminder({ ...plain, snapshot: line })).toContain(line)
+    // Without it, and with nothing else to say, there is no reminder at all.
+    expect(renderReminder(plain)).toBeUndefined()
+  })
+
+  it('records the store commit it ended at, so the next reminder measures from there', () => {
+    const submission = turnSubmission('hello', 'the reminder', 'basis-1', 'abc123')
+    const data = (submission as { entry: { data: unknown } }).entry.data
+
+    expect(data).toMatchObject({ reminder: 'the reminder', basis: 'basis-1', snapshot: 'abc123' })
+    expect(snapshotBaseOf(data)).toBe('abc123')
+    expect(snapshotBaseOf({ reminder: 'the reminder' })).toBeUndefined()
+    expect(snapshotBaseOf({ snapshot: '' })).toBeUndefined()
+    expect(turnSubmission('hello', 'the reminder')).toMatchObject({ entry: { data: { reminder: 'the reminder' } } })
   })
 })
 

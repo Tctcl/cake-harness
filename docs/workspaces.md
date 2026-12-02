@@ -36,6 +36,73 @@ is granted exactly `read` and `web_fetch`. Agent tool grants are edited on the
 tools are deliberately unavailable there: its container serves skills and MCP
 servers, never the agent's own tools.
 
+## Workspace snapshots
+
+Work gets destroyed silently. A generator re-emits a board from the netlist and the placement tuned
+an hour ago is gone; a packaging step ships a directory built from an older outline, and nothing says
+so until the gerbers do not fit. The agent is not a reliable bookkeeper — running `git` itself depends
+on it remembering to — so Cake snapshots the workspace on its own.
+
+**Cake takes the snapshot, not the agent.** A run that answers asks its `afterRun` hooks for work, and
+`src/snapshots/` answers with one durable task per turn (`cake.turn-snapshot`). The answer is already
+committed when that task runs, so a snapshot never delays the answer; one commit per turn is written
+only when something changed. The task is bounded at 60 s and cannot fail the turn: a snapshot that
+times out becomes one line in the next reminder instead.
+
+**It is a shadow repository outside the work tree.** `GIT_DIR=/home/dev/.cake/snapshots`,
+`GIT_WORK_TREE=/home/dev/workspace`, initialised lazily on the first snapshot with the fixed identity
+`Cake <snapshots@cake.local>`. It is not the workspace's own repository and never writes to one, so a
+project that already is a git checkout keeps its history untouched. It lives under `/home/dev`, the
+container's named volume, so it survives a container recreate — the one thing #94's reminder tells the
+agent about persistence is what makes the store durable too.
+
+**What it stores, and what it refuses to.** Everything except `.git` at any depth (a user's repository,
+whether a directory or a worktree's pointer file), `.cake` (the worktrees a delegation checks out), and
+the directories a checkout rebuilds: `node_modules`, `.venv`/`venv`, `__pycache__`, the pytest/mypy/ruff
+caches, `.cache`, `.turbo`, `.next`, `.nuxt`, `.parcel-cache`, `.gradle`. A file larger than
+`SNAPSHOT_LARGE_FILE_BYTES` (50 MB) is **not** stored but is reported by path and size, because a
+372 MB artefact appearing in a packaging step is exactly the thing a one-line summary has to make
+obvious, and storing it would make every later commit slow and the volume grow without bound. Those
+paths are added to the store's own excludes, so they do not reappear as untracked files either.
+
+**One commit per turn**, subject `turn <n> · <conversation> · <ISO time>`, where `n` counts the
+conversation's stored snapshots. Nothing is committed for a turn that changed nothing.
+
+**The reminder says what changed.** Before each turn's reminder is built, Cake reads the store once
+(`git diff --numstat`/`--name-status` from the commit the *last* reminder ended at to the newest one,
+plus the large-file list and any recent failure) and adds one line to the turn-specific half:
+
+```text
+Since your last turn: 12 files changed, 1 deleted, 1 added (372 MB not snapshotted: fabrication/out.zip)
+```
+
+The commit it ended at is recorded on the turn's entry beside the reminder, which is what makes "since
+your last turn" mean the last reminder rather than the last commit — an unchanged turn adds no line,
+and a steer, which carries no reminder, cannot consume the change the next turn has to see. Nothing
+is printed when nothing changed. A snapshot that failed is one line (`The last workspace snapshot
+failed: …`) so silence never reads as success. `apps/backend/src/snapshots/snapshot-report.ts` is the
+pure formatter; a workspace shared by several conversations reports what any of them did, because the
+store is the workspace's.
+
+**Restore.** The `snapshots` tool lists the conversation's recent turns and puts one back:
+`{ "mode": "list" }`, then `{ "mode": "restore", "turn": 3 }` for the whole tree or with `paths` for a
+subset. Before restoring, Cake takes a snapshot of the current state in a commit of its own, so a
+restore can itself be undone by restoring that turn — a restore is the one operation here that
+overwrites the person's work, and it must not be the irreversible one. A path that is absolute or
+contains `..` is refused before it reaches a shell. The Info panel offers the same list with a confirm
+step, over `GET /threads/:threadId/snapshots` and
+`POST /threads/:threadId/snapshots/:turn/restore`; both run the same commands in the same container, so
+the panel and the agent cannot disagree about what is stored.
+
+A verify delegation (`docs/durable.md`, #98) may **list** the store and may not restore it: the
+allowlist keeps `snapshots` and the child's selection wraps the tool so `restore` answers a refusal.
+Reading is exactly what a verification wants; writing the work tree is what its mode forbids.
+
+General has a container but no agent environment, so it snapshots nothing and the reminder has no
+line. A delegation that runs in a worktree under `/home/dev/workspace/.cake/worktrees` is not
+snapshotted either: that path is excluded, so a child's work reaches the store once it is merged into
+the tree the parent shares.
+
 ## Why
 
 Three things are coupled today that do not need to be. A workspace and a dev

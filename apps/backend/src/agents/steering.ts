@@ -41,7 +41,8 @@ const submitAtNextBoundary = async (
 
 /**
  * Admit one message from the person: as a steer while a run is working, as an ordinary turn carrying its reminder
- * otherwise.
+ * otherwise. `snapshot` is the store commit the reminder's change summary starts from, recorded with the entry so the
+ * next turn reports what happened after it — a steer carries none of that, and the next turn has already read it.
  */
 export const submitOrSteer = async (
   conversation: Pick<Conversation, 'submit'>,
@@ -49,10 +50,11 @@ export const submitOrSteer = async (
   reminder: string | undefined,
   context: Context,
   basis?: string,
+  snapshot?: string,
 ): Promise<Submission> =>
   submitAtNextBoundary(
     conversation,
-    { busy: steerSubmission(input), idle: turnSubmission(input, reminder, basis) },
+    { busy: steerSubmission(input), idle: turnSubmission(input, reminder, basis, snapshot) },
     context,
   )
 

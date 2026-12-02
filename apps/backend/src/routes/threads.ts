@@ -33,6 +33,50 @@ const threadListQuery = {
   additionalProperties: false,
 } as const
 
+const snapshotParams = {
+  type: 'object',
+  properties: { threadId: { type: 'string', pattern: uuid }, turn: { type: 'integer', minimum: 1 } },
+  required: ['threadId', 'turn'],
+  additionalProperties: false,
+} as const
+
+const snapshotEntrySchema = {
+  type: 'object',
+  properties: {
+    sha: { type: 'string' },
+    turn: { type: 'integer' },
+    at: { type: 'string' },
+    diff: {
+      type: 'object',
+      properties: { changed: { type: 'integer' }, added: { type: 'integer' }, deleted: { type: 'integer' } },
+      required: ['changed', 'added', 'deleted'],
+    },
+  },
+  required: ['sha', 'turn', 'at', 'diff'],
+} as const
+
+const snapshotListSchema = {
+  type: 'object',
+  properties: { snapshots: { type: 'array', items: snapshotEntrySchema } },
+  required: ['snapshots'],
+} as const
+
+const restoreBody = {
+  type: 'object',
+  properties: { paths: { type: 'array', items: { type: 'string', minLength: 1 }, maxItems: 500 } },
+  additionalProperties: false,
+} as const
+
+const restoreResultSchema = {
+  type: 'object',
+  properties: {
+    files: { type: 'integer' },
+    sha: { type: 'string' },
+    undo: { type: ['integer', 'null'] },
+  },
+  required: ['files', 'sha', 'undo'],
+} as const
+
 const overrideProperties = {
   credentialId: { anyOf: [{ type: 'string', pattern: uuid }, { type: 'null' }] },
   modelId: { anyOf: [{ type: 'string', minLength: 1, maxLength: 200 }, { type: 'null' }] },
@@ -470,6 +514,15 @@ interface MessageListQuery {
   cursor?: string
 }
 
+interface SnapshotParams extends ThreadIdParams {
+  /** A path parameter, so it arrives as text; the schema already proved it is a positive integer. */
+  turn: string
+}
+
+interface RestoreSnapshotBody {
+  paths?: readonly string[]
+}
+
 interface SendMessageBody {
   message: string
 }
@@ -705,6 +758,24 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     '/threads/:threadId/insights',
     { schema: { params: threadIdParams, response: { 200: insightsSchema } } },
     async (request) => options.agent.insights(request.params.threadId),
+  )
+
+  // The turns this conversation left in its workspace store, and the way back to one of them. Both run the same
+  // commands the `snapshots` tool runs, in the same container, so the panel and the agent cannot disagree.
+  server.get<{ Params: ThreadIdParams }>(
+    '/threads/:threadId/snapshots',
+    { schema: { params: threadIdParams, response: { 200: snapshotListSchema } } },
+    async (request) => ({ snapshots: await options.agent.snapshots(request.params.threadId) }),
+  )
+
+  server.post<{ Params: SnapshotParams; Body: RestoreSnapshotBody }>(
+    '/threads/:threadId/snapshots/:turn/restore',
+    { schema: { params: snapshotParams, body: restoreBody, response: { 200: restoreResultSchema } } },
+    async (request) => {
+      const turn = Number.parseInt(request.params.turn, 10)
+
+      return await options.agent.restoreSnapshot(request.params.threadId, turn, request.body?.paths)
+    },
   )
 
   // The stream is the transcript: it opens with the current window and then follows every commit, including the answer

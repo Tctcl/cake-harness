@@ -3,10 +3,22 @@ import type { Extension, RegistrySnapshot, ToolRegistration } from '@earendil-wo
 export const CODING_TOOLS_EXTENSION = 'coding-tools'
 export const CAKE_EXTENSION = 'cake'
 export const SUBAGENT_CAKE_EXTENSION = 'cake-subagent'
-export const ENV_EXTENSIONS: ReadonlySet<string> = new Set([CODING_TOOLS_EXTENSION, 'readonly-tools', 'render'])
+export const ENV_EXTENSIONS: ReadonlySet<string> = new Set([
+  CODING_TOOLS_EXTENSION,
+  'readonly-tools',
+  'render',
+  'snapshots',
+])
 
 /** The extension holding the tool-result hooks; named here so a conversation always selects it. */
 export const RESULT_LIMITS_EXTENSION = 'result-limits'
+
+/**
+ * The extension holding the per-turn workspace snapshot: its tool, its task and the `afterRun` hook. It is selected with
+ * the prompt section rather than with a grant, because every turn in a container is snapshotted — the grant only decides
+ * whether the agent may look at the store and restore from it.
+ */
+export const SNAPSHOTS_EXTENSION = 'snapshots'
 
 export interface ToolSelectionInput {
   readonly workspace: { readonly isDefault: boolean }
@@ -64,10 +76,15 @@ export const selectTools = (input: ToolSelectionInput): ToolSelection => {
 
     return granted === undefined || granted.has(tool.name)
   })
-  // The result hooks ride along with the prompt section, not with a grant: every conversation has results.
-  const limits = input.registry.extension(RESULT_LIMITS_EXTENSION)
+  // The result hooks and the per-turn snapshot ride along with the prompt section, not with a grant: every conversation
+  // has results, and every turn that runs in a container is snapshotted. General gets neither: there is no workspace
+  // tree there, so its `afterRun` hook would only ask for work that does nothing.
   const base: [string, Extension][] = [[cake.name, cake]]
-  if (limits !== undefined) base.push([limits.name, limits])
+  const always = [RESULT_LIMITS_EXTENSION, ...(hasEnvironment ? [SNAPSHOTS_EXTENSION] : [])]
+  for (const name of always) {
+    const extension = input.registry.extension(name)
+    if (extension !== undefined) base.push([extension.name, extension])
+  }
   const extensions = new Map<string, Extension>(base)
   for (const { extension } of selected) extensions.set(extension.name, extension)
 

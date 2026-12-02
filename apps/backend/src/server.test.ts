@@ -270,6 +270,8 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     }),
     messages: async () => ({ messages: [], nextCursor: null }),
     toolCallDetails: async () => undefined,
+    snapshots: async () => [],
+    restoreSnapshot: async () => ({ files: 0, sha: '', undo: null }),
     contextUsage: async () => ({
       provider: null,
       modelId: null,

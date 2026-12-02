@@ -1,7 +1,7 @@
 import { CompactionEntry, ResetEntry, UserEntry } from '@earendil-works/pi-durable'
 import type { Cursor, EntryRecord, Page } from '@earendil-works/pi-durable'
 
-import { TURN_INPUT_KIND, basisOf } from './turn-reminder.js'
+import { TURN_INPUT_KIND, basisOf, snapshotBaseOf } from './turn-reminder.js'
 import type { PreviousTurn } from './turn-reminder.js'
 
 /** How many entries one backwards page holds. One turn of ten tool calls already writes more than a handful. */
@@ -44,16 +44,22 @@ export const previousTurnIn = (entries: readonly EntryRecord[], done: boolean): 
   let lastUserAt: number | undefined
   let basis: string | undefined
   let accountGone = false
+  let snapshotBase: string | undefined
 
   for (const entry of entries) {
     lastUserAt ??= lastUserAtOf(entry)
     if (basis !== undefined) continue
     basis = basisOf(entry.data)
-    if (basis === undefined && contextBreaks.has(entry.kind)) accountGone = true
+    if (basis !== undefined) {
+      // The same entry records where that turn's change summary ended, so the next one starts from there.
+      snapshotBase = snapshotBaseOf(entry.data)
+      continue
+    }
+    if (contextBreaks.has(entry.kind)) accountGone = true
   }
 
   return {
-    turn: { lastUserAt, basis, accountGone },
+    turn: { lastUserAt, basis, accountGone, snapshotBase },
     complete: done || (lastUserAt !== undefined && basis !== undefined),
   }
 }
