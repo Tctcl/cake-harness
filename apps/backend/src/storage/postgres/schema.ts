@@ -42,6 +42,8 @@ export type PostgresSchema = {
     readonly conversationAgentPrompts: string
     /** The pinned block a conversation keeps for itself: decisions, open questions, dead ends. */
     readonly conversationState: string
+    /** The task list a conversation's agent owns, one row per item. */
+    readonly conversationTodoItems: string
     readonly workspaces: string
     readonly agents: string
     readonly subagentCallers: string
@@ -116,6 +118,7 @@ const PLATFORM_TABLE_NAMES = {
   conversationPrompts: 'conversation_prompts',
   conversationAgentPrompts: 'conversation_agent_prompts',
   conversationState: 'conversation_state',
+  conversationTodoItems: 'conversation_todo_items',
   workspaces: 'workspaces',
   agents: 'agents',
   subagentCallers: 'subagent_callers',
@@ -600,6 +603,35 @@ const conversationStateMigration = (schema: PostgresSchema): readonly string[] =
     state text NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now()
   )`,
+]
+
+/**
+ * The task list a conversation's agent owns, and the item a delegation was started for. The list belongs to the
+ * conversation for the same reason the pinned block does: compaction summarizes entries, not rows, and switching agents
+ * never touches it.
+ *
+ * `item_id` is allocated inside the write transaction rather than from a sequence, so deleting an item cannot hand its id
+ * to a later one. The position constraint is deferred because a reorder rewrites every position in one statement list.
+ */
+const conversationTodosMigration = (schema: PostgresSchema): readonly string[] => [
+  `CREATE TABLE ${schema.tables.conversationTodoItems} (
+    conversation_id bigint NOT NULL,
+    item_id bigint NOT NULL,
+    position integer NOT NULL,
+    title text NOT NULL,
+    detail text NOT NULL DEFAULT '',
+    status text NOT NULL CHECK (status IN ('pending', 'in_progress', 'blocked', 'done')),
+    checks jsonb NOT NULL DEFAULT '[]'::jsonb,
+    results jsonb NOT NULL DEFAULT '{}'::jsonb,
+    verified_entry bigint,
+    verified_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (conversation_id, item_id),
+    CONSTRAINT ${schema.prefix}conversation_todo_items_position
+      UNIQUE (conversation_id, position) DEFERRABLE INITIALLY DEFERRED
+  )`,
+  // No foreign key: the item may be deleted later, and the link then simply resolves to nothing.
+  `ALTER TABLE ${schema.tables.delegations} ADD COLUMN todo_item_id bigint`,
 ]
 
 /**
@@ -1097,6 +1129,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 28, statements: promptSnapshotMigration },
   { version: 29, statements: dropDurableLogMigration },
   { version: 30, statements: conversationStateMigration },
+  { version: 31, statements: conversationTodosMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

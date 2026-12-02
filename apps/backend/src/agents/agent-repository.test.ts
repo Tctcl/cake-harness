@@ -113,8 +113,11 @@ if (url === undefined) {
           'grep',
           'ls',
           'read',
+          'todo_update',
           'web_fetch',
         ])
+        // Plan may write the list it is planning, but never complete an item: that runs the container's checks.
+        expect(granted.tools.map((id) => catalog.find((tool) => tool.id === id)?.name)).not.toContain('todo_complete')
         expect(granted.skills).toEqual([])
         expect(granted.mcpServers).toEqual([])
       })

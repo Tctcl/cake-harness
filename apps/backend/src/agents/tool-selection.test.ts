@@ -17,6 +17,7 @@ const registry = createToolRegistry({
   systemPrompt: async () => 'Cake prompt',
   subagentSystemPrompt: async () => 'Subagent prompt',
   states: { write: unused },
+  todos: { read: unused, replace: unused, record: unused },
   sandbox,
   delegate: {
     threads: { findByConversation: unused },
@@ -42,6 +43,8 @@ const catalog = new Map([
   ['git-id', 'git'],
   ['codemode-id', 'codemode'],
   ['state-id', 'state'],
+  ['todo-update-id', 'todo_update'],
+  ['todo-complete-id', 'todo_complete'],
   ['snapshots-id', 'snapshots'],
   ['ask-user-id', 'ask_user'],
 ])
@@ -92,6 +95,8 @@ describe('selectTools', () => {
       'render',
       'codemode',
       'state',
+      'todo_update',
+      'todo_complete',
       'snapshots',
       'ask_user',
     ])
@@ -105,6 +110,7 @@ describe('selectTools', () => {
       'render',
       'codemode',
       'state',
+      'todos',
       'ask-user',
     ])
   })
@@ -112,13 +118,14 @@ describe('selectTools', () => {
   it('keeps code mode in General but drops environment tools even though its container exists', () => {
     const selection = selectTools(input({ workspace: { isDefault: true } }))
 
-    expect(names(selection)).toEqual(['web_fetch', 'codemode', 'state', 'ask_user'])
+    expect(names(selection)).toEqual(['web_fetch', 'codemode', 'state', 'todo_update', 'todo_complete', 'ask_user'])
     expect(selection.extensions.map(({ name }) => name)).toEqual([
       'cake',
       'result-limits',
       'web',
       'codemode',
       'state',
+      'todos',
       'ask-user',
     ])
   })
@@ -156,7 +163,18 @@ describe('selectTools', () => {
       'web_fetch',
       'codemode',
       'state',
+      'todo_update',
+      'todo_complete',
       'ask_user',
+    ])
+  })
+
+  it('gives a restricted agent the todo tools it was granted, and only those', () => {
+    // The seeded Plan agent holds todo_update but not todo_complete: it may write the list, never run the container gate.
+    const plan = selectTools(input({ agent: { allowAll: false, toolGrants: ['read-id', 'todo-update-id'] } }))
+    expect(names(plan)).toEqual(['read', 'todo_update'])
+    expect(names(selectTools(input({ agent: { allowAll: false, toolGrants: ['todo-update-id'] } })))).toEqual([
+      'todo_update',
     ])
   })
 

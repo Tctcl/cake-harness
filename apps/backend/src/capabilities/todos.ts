@@ -1,0 +1,431 @@
+import type { Context } from '@earendil-works/chord/context'
+import { defineExtension, defineTool } from '@earendil-works/pi-durable'
+import type { ToolExecutionApi, ToolExecutionResult } from '@earendil-works/pi-durable'
+
+import { submitNotice } from '../agents/steering.js'
+import type {
+  ConversationTodosRepository,
+  TodoCheck,
+  TodoCheckResult,
+  TodoItemDraft,
+  TodoStatus,
+} from '../threads/conversation-todos.js'
+import {
+  checksMatch,
+  TODO_CHECK_LIMIT,
+  TODO_CHECK_NAME_LIMIT,
+  TODO_CHECK_TIMEOUT_MAX_SECONDS,
+  TODO_CHECK_TIMEOUT_SECONDS,
+  TODO_COMMAND_LIMIT,
+  TODO_COMPLETE_BUDGET_MS,
+  TODO_DETAIL_LIMIT,
+  TODO_ITEM_LIMIT,
+  TODO_TITLE_LIMIT,
+} from '../threads/conversation-todos.js'
+import { renderTodoSection } from '../threads/todo-render.js'
+import { TodoCheckEntry, todoCheckEntryData, todoCheckMessage } from './todo-entry.js'
+import type { TodoCheckLine } from './todo-entry.js'
+import { runTodoChecks } from './todo-checks.js'
+import type { CheckEnvironment } from './todo-checks.js'
+
+const expectationParameters = {
+  oneOf: [
+    {
+      type: 'object',
+      properties: { kind: { type: 'string', const: 'exit' }, code: { type: 'integer' } },
+      required: ['kind', 'code'],
+      additionalProperties: false,
+    },
+    {
+      type: 'object',
+      properties: { kind: { type: 'string', const: 'contains' }, text: { type: 'string', minLength: 1 } },
+      required: ['kind', 'text'],
+      additionalProperties: false,
+    },
+    {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', const: 'regex' },
+        pattern: { type: 'string', minLength: 1 },
+        flags: { type: 'string' },
+      },
+      required: ['kind', 'pattern', 'flags'],
+      additionalProperties: false,
+    },
+  ],
+} as const
+
+const checkParameters = {
+  type: 'object',
+  properties: {
+    name: {
+      type: 'string',
+      minLength: 1,
+      maxLength: TODO_CHECK_NAME_LIMIT,
+      description: 'A short name for the check, unique within the item; results are recorded under it.',
+    },
+    command: {
+      type: 'string',
+      minLength: 1,
+      maxLength: TODO_COMMAND_LIMIT,
+      description: 'The command the harness runs in the workspace container.',
+    },
+    expect: {
+      ...expectationParameters,
+      description: 'exit: the exit code must equal it. contains: the output must contain the text. regex: the output must match.',
+    },
+    timeoutSeconds: {
+      type: 'integer',
+      minimum: 1,
+      maximum: TODO_CHECK_TIMEOUT_MAX_SECONDS,
+      default: TODO_CHECK_TIMEOUT_SECONDS,
+      description: 'How long the command may run. Default 60, maximum 600.',
+    },
+  },
+  required: ['name', 'command', 'expect'],
+  additionalProperties: false,
+} as const
+
+const itemParameters = {
+  type: 'object',
+  properties: {
+    id: { type: 'integer', minimum: 1, description: 'Omit to add an item; an existing id edits it in place.' },
+    title: { type: 'string', minLength: 1, maxLength: TODO_TITLE_LIMIT },
+    detail: { type: 'string', maxLength: TODO_DETAIL_LIMIT },
+    status: {
+      type: 'string',
+      enum: ['pending', 'in_progress', 'blocked', 'done'],
+      description: 'done cannot be set here: todo_complete runs the item\'s checks and is the only way to done.',
+    },
+    checks: {
+      type: 'array',
+      maxItems: TODO_CHECK_LIMIT,
+      items: checkParameters,
+      description: 'Acceptance checks the harness runs before the item may become done.',
+    },
+  },
+  required: ['title', 'status'],
+  additionalProperties: false,
+} as const
+
+const updateParameters = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      maxItems: TODO_ITEM_LIMIT,
+      items: itemParameters,
+      description: 'The whole list, in order. Items omitted here are deleted.',
+    },
+  },
+  required: ['items'],
+  additionalProperties: false,
+} as const
+
+const completeParameters = {
+  type: 'object',
+  properties: {
+    id: { type: 'integer', minimum: 1, description: 'The item id, as the list above the composer names it.' },
+  },
+  required: ['id'],
+  additionalProperties: false,
+} as const
+
+interface TodoUpdateInput {
+  readonly items: readonly {
+    readonly id?: number | undefined
+    readonly title: string
+    readonly detail?: string | undefined
+    readonly status: TodoStatus
+    readonly checks?: readonly TodoCheck[] | undefined
+  }[]
+}
+
+interface TodoCompleteInput {
+  readonly id: number
+}
+
+export interface TodosExtensionOptions {
+  readonly todos: Pick<ConversationTodosRepository, 'read' | 'replace' | 'record'>
+}
+
+const answer = (text: string, isError = false): ToolExecutionResult => ({
+  output: [{ type: 'text', text }],
+  ...(isError ? { isError: true } : {}),
+})
+
+/** A result the model reads as the harness's, keyed by name so a rerun can tell whether anything changed. */
+const outcomeOf = (results: Readonly<Record<string, TodoCheckResult>>): Map<string, string> =>
+  new Map(Object.entries(results).map(([name, result]) => [name, `${String(result.passed)}:${String(result.exitCode)}`]))
+
+/** Whether this run says something the last recorded one did not. */
+const outcomeChanged = (
+  previous: Readonly<Record<string, TodoCheckResult>>,
+  results: Readonly<Record<string, TodoCheckResult>>,
+): boolean => {
+  const before = outcomeOf(previous)
+  const after = outcomeOf(results)
+  if (before.size !== after.size) return true
+
+  return [...after].some(([name, value]) => before.get(name) !== value)
+}
+
+const normalizeChecks = (checks: readonly TodoCheck[] | undefined): TodoCheck[] =>
+  (checks ?? []).map((check) => ({
+    name: check.name.slice(0, TODO_CHECK_NAME_LIMIT),
+    command: check.command.slice(0, TODO_COMMAND_LIMIT),
+    expect: check.expect,
+    timeoutSeconds: Math.min(
+      check.timeoutSeconds > 0 ? check.timeoutSeconds : TODO_CHECK_TIMEOUT_SECONDS,
+      TODO_CHECK_TIMEOUT_MAX_SECONDS,
+    ),
+  }))
+
+const countsLine = (items: readonly TodoItemDraft[]): string => {
+  const count = (status: TodoStatus): number => items.filter((item) => item.status === status).length
+
+  return `Saved ${String(items.length)} ${items.length === 1 ? 'item' : 'items'}: `
+    + `${String(count('in_progress'))} in progress, ${String(count('pending'))} pending, `
+    + `${String(count('blocked'))} blocked, ${String(count('done'))} done.`
+}
+
+/**
+ * `todo_update`: the agent's whole list, written atomically. It cannot set `done` — that is the gate `todo_complete`
+ * owns — and it cannot mark two items in progress at once, because parallel work goes through sub agents, each with its
+ * own list.
+ */
+export const executeTodoUpdate = async (
+  input: TodoUpdateInput,
+  api: Pick<ToolExecutionApi, 'conversationId' | 'now'>,
+  options: TodosExtensionOptions,
+): Promise<ToolExecutionResult> => {
+  if (input.items.length > TODO_ITEM_LIMIT) {
+    return answer(`A list holds at most ${String(TODO_ITEM_LIMIT)} items; this one has ${String(input.items.length)}.`, true)
+  }
+  const existingItems = await options.todos.read(Number(api.conversationId))
+  const known = new Set(existingItems.map((item) => item.id))
+  const unknown = input.items.flatMap((item) => item.id !== undefined && !known.has(item.id) ? [item.id] : [])
+  if (unknown.length > 0) {
+    return answer(
+      `This conversation has no todo item ${unknown.map(String).join(', ')}. Omit the id to add a new item; the ids of`
+        + ` this list are ${existingItems.length === 0 ? 'none' : existingItems.map((item) => `${String(item.id)} (${item.title})`).join(', ')}.`,
+      true,
+    )
+  }
+  const completed = new Map(existingItems.filter((item) => item.status === 'done').map((item) => [item.id, item]))
+  // An item that is already done may be carried along with the same checks — dropping it would delete the evidence the
+  // harness paid for. Any other `done` is the claim `todo_complete` exists to test.
+  const claimed = input.items.filter((item) => {
+    if (item.status !== 'done') return false
+    const existing = item.id === undefined ? undefined : completed.get(item.id)
+
+    return existing === undefined || !checksMatch(existing.checks, normalizeChecks(item.checks))
+  })
+  if (claimed.length > 0) {
+    return answer(
+      `todo_update cannot set "done" (${claimed.map((item) => `"${item.title}"`).join(', ')}). Call todo_complete with`
+        + ' the item id: the harness runs its checks first, and only a passing run marks it done.',
+      true,
+    )
+  }
+  const running = input.items.filter((item) => item.status === 'in_progress')
+  if (running.length > 1) {
+    return answer(
+      `At most one item can be in progress at a time; this list marks ${String(running.length)} `
+        + `(${running.map((item) => `"${item.title}"`).join(', ')}). Give parallel work to sub agents, which have their`
+        + ' own lists, and mark the rest pending or blocked.',
+      true,
+    )
+  }
+  for (const item of input.items) {
+    const names = (item.checks ?? []).map((check) => check.name)
+    const duplicate = names.find((name, index) => names.indexOf(name) !== index)
+    if (duplicate !== undefined) {
+      return answer(
+        `Item "${item.title}" has two checks named "${duplicate}"; results are recorded under the name, so each must be`
+          + ' unique within an item.',
+        true,
+      )
+    }
+  }
+
+  const drafts: TodoItemDraft[] = input.items.map((item) => ({
+    ...(item.id === undefined ? {} : { id: item.id }),
+    title: item.title,
+    ...(item.detail === undefined ? {} : { detail: item.detail }),
+    status: item.status,
+    checks: normalizeChecks(item.checks),
+  }))
+  const stored = await options.todos.replace(Number(api.conversationId), drafts)
+
+  return answer([
+    countsLine(drafts),
+    renderTodoSection(stored, { now: api.now(), itemLimit: TODO_ITEM_LIMIT, charLimit: TODO_DETAIL_LIMIT * 2 }),
+  ].filter((part): part is string => part !== undefined).join('\n\n'))
+}
+
+/** Write the run's line where the model reads it next, and answer the entry id when durable can name one. */
+const writeEntry = async (
+  line: TodoCheckLine,
+  results: Readonly<Record<string, TodoCheckResult>>,
+  api: Pick<ToolExecutionApi, 'conversationId' | 'conversation'>,
+  context: Context,
+): Promise<number | null> => {
+  try {
+    const conversation = await api.conversation(api.conversationId, context)
+    if (conversation === undefined) return null
+    const submission = await submitNotice(
+      conversation,
+      todoCheckMessage(line, results),
+      { kind: TodoCheckEntry.kind, data: todoCheckEntryData(line) },
+      context,
+    )
+    const status = await submission.status(context)
+
+    return 'entry' in status && status.entry !== undefined ? Number(status.entry) : null
+  } catch {
+    // The checks already ran; a notice that could not be placed must not turn a passing run into a failed tool call.
+    return null
+  }
+}
+
+/** The failing checks and their output, which is the part the model needs to fix them. */
+const failureText = (
+  results: Readonly<Record<string, TodoCheckResult>>,
+  checks: readonly TodoCheck[],
+): string => checks.flatMap((check) => {
+  const result = results[check.name]
+  if (result === undefined || result.passed) return []
+  const exit = result.exitCode === null ? 'no exit code' : `exit ${String(result.exitCode)}`
+
+  return [`${check.name} (${exit}):\n${result.output === '' ? '[no output]' : result.output}`]
+}).join('\n\n')
+
+/**
+ * `todo_complete`: the only way an item becomes done. A completion without checks is taken at the agent's word; an item
+ * with checks is done only when every one of them passes, and a failing run leaves it in progress with the evidence.
+ */
+export const executeTodoComplete = async (
+  input: TodoCompleteInput,
+  api: Pick<ToolExecutionApi, 'conversationId' | 'conversation' | 'now' | 'env'>,
+  options: TodosExtensionOptions,
+  context: Context,
+): Promise<ToolExecutionResult> => {
+  const conversationId = Number(api.conversationId)
+  const items = await options.todos.read(conversationId)
+  const item = items.find((candidate) => candidate.id === input.id)
+  if (item === undefined) {
+    const known = items.length === 0
+      ? 'this conversation has no todo items'
+      : `this conversation's items are ${items.map((candidate) => `${String(candidate.id)} (${candidate.title})`).join(', ')}`
+
+    return answer(`There is no todo item ${String(input.id)}: ${known}.`, true)
+  }
+
+  if (item.checks.length === 0) {
+    await options.todos.record(conversationId, item.id, {
+      status: 'done',
+      results: item.results,
+      verifiedEntry: null,
+      verifiedAt: api.now(),
+    })
+
+    return answer(
+      `"${item.title}" is done. It has no checks, so the harness verified nothing and wrote no check entry.`,
+    )
+  }
+
+  const env = api.env
+  if (env === undefined) {
+    return answer(
+      '`todo_complete` needs a workspace container to run its checks, and this conversation has none. The item is'
+        + ' unchanged.',
+      true,
+    )
+  }
+
+  const now = api.now()
+  const { results, ran } = await runTodoChecks(item.checks, env as CheckEnvironment, context, {
+    now: () => api.now(),
+    deadline: now + TODO_COMPLETE_BUDGET_MS,
+  })
+  const passed = ran && item.checks.every((check) => results[check.name]?.passed === true)
+  const line: TodoCheckLine = {
+    itemId: item.id,
+    title: item.title,
+    passed,
+    checks: item.checks.map((check) => ({
+      name: check.name,
+      passed: results[check.name]?.passed ?? false,
+      exitCode: results[check.name]?.exitCode ?? null,
+    })),
+  }
+  // An entry per tick would bury the transcript: one is written only when checks actually ran and their outcome
+  // differs from the last recorded run.
+  const entry = ran && outcomeChanged(item.results, results)
+    ? await writeEntry(line, results, api, context)
+    : null
+  const entryNote = entry !== null
+    ? ' The harness wrote the result to the transcript.'
+    : ran
+      ? ' The result is the same as the last recorded run, so no new check entry was written.'
+      : ' No new check entry was written because no check could run.'
+
+  if (passed) {
+    await options.todos.record(conversationId, item.id, {
+      status: 'done',
+      results,
+      verifiedEntry: entry,
+      verifiedAt: api.now(),
+    })
+
+    return answer(
+      `"${item.title}" is done: ${item.checks.map((check) => check.name).join(', ')} `
+        + `${item.checks.length === 1 ? 'passed' : 'all passed'}.${entryNote}`,
+    )
+  }
+
+  await options.todos.record(conversationId, item.id, {
+    status: 'in_progress',
+    results,
+    verifiedEntry: null,
+    verifiedAt: null,
+  })
+
+  return answer(
+    `"${item.title}" is not done: ${item.checks.filter((check) => results[check.name]?.passed !== true).length} of `
+      + `${String(item.checks.length)} checks failed. It stays in progress.${entryNote}\n\n`
+      + failureText(results, item.checks),
+    true,
+  )
+}
+
+/**
+ * The agent's own task list: the model writes it, the harness verifies it. Two tools rather than one, because the gate is
+ * the difference between a claim and evidence — `todo_update` stores what the agent says, `todo_complete` runs the
+ * checks in the container and is the only path to `done`.
+ */
+export const createTodosExtension = (options: TodosExtensionOptions) =>
+  defineExtension({
+    name: 'todos',
+    tools: [
+      defineTool({
+        name: 'todo_update',
+        description: 'Write this conversation\'s whole task list, in order; items omitted are deleted. Each item can carry'
+          + ' checks that the harness runs before it may become done. It cannot set done: use todo_complete.',
+        parameters: updateParameters,
+        async execute(args, api) {
+          return await executeTodoUpdate(args as unknown as TodoUpdateInput, api, options)
+        },
+      }),
+      defineTool({
+        name: 'todo_complete',
+        description: 'Mark one item done. An item with checks is only done when every check passes; the harness runs them'
+          + ' in the workspace container and a failing run leaves the item in progress with the output.',
+        parameters: completeParameters,
+        async execute(args, api, context) {
+          return await executeTodoComplete(args as unknown as TodoCompleteInput, api, options, context)
+        },
+      }),
+    ],
+  })

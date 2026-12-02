@@ -111,6 +111,7 @@ import type { SnapshotEntry } from './snapshots/snapshot-report.js'
 import { checkedSnapshotPaths } from './snapshots/snapshot-commands.js'
 import { JobEntry, jobLineOf } from './jobs/job-entry.js'
 import { PostgresConversationState } from './threads/conversation-state.js'
+import { PostgresConversationTodos } from './threads/conversation-todos.js'
 import { ASK_USER_ANSWER } from './capabilities/ask-user.js'
 import { TOOL_TEXT_LIMIT } from './live-activity.js'
 import { idFromNumber } from './storage/postgres/ids.js'
@@ -1094,12 +1095,15 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const prompts = new PromptSnapshotRepository(database.pool, database.schema)
   // The block a conversation pins for itself, read for every reminder and written by the `state` tool.
   const states = new PostgresConversationState(database.pool, database.schema)
+  // The task list the agent owns: written by `todo_update`, completed only through `todo_complete`'s check gate.
+  const todos = new PostgresConversationTodos(database.pool, database.schema)
   const registry = createToolRegistry({
     systemPrompt: (conversationId) =>
       prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt),
     subagentSystemPrompt: (conversationId) =>
       prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).subagentSystemPrompt),
     states,
+    todos,
     sandbox: codemodeSandbox,
     delegate: {
       threads,
