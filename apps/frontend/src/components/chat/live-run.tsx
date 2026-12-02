@@ -327,11 +327,12 @@ export function LiveRun({
         </p>
       ) : null}
 
-      {/* A silent tool publishes nothing, so this line is the only thing that moves while it runs. */}
-      {startedAt === null ? null : (
-        <p className="text-xs text-muted-foreground">
-          {waitingForAnswer ? 'Waiting for your answer' : 'Working for'} <ToolClock startedAt={startedAt} now={now} />
-        </p>
+      {/*
+       * The run's own clock: a tool that prints nothing commits nothing, so nothing moves on the stream while it works.
+       * Only this line's job is to say how long the run has been going, so it never repeats the waiting line above.
+       */}
+      {startedAt === null || waitingForAnswer ? null : (
+        <p className="text-xs text-muted-foreground">Working for {elapsedLabel(now - startedAt)}</p>
       )}
 
       {failure === null ? null : <FailureNotice failure={failure} />}

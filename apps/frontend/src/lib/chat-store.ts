@@ -387,9 +387,10 @@ function connect(threadId: string, attempt: number): void {
     update(threadId, (snapshot) => {
       const live = payload.live ?? NO_LIVE
       const pending = reconcilePending(snapshot.pending, payload.messages)
-      // The clock starts at the first sign of work and stops when the run and every optimistic line are gone, so a run
-      // that is silent for minutes still reads as in progress.
-      const active = liveIsActive(live) || pending.length > 0
+      // The clock starts at the first sign of work and stops when the run and every line still on its way are gone, so
+      // a run that is silent for minutes still reads as in progress. A line that already failed started no run, and
+      // counting it would keep the clock ticking on an idle thread forever.
+      const active = liveIsActive(live) || pending.some((item) => item.state === 'sending')
 
       return {
         ...snapshot,

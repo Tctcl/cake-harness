@@ -353,7 +353,9 @@ function Transcript({
             <LiveRun
               live={state.live}
               streaming={streaming}
-              startedAt={state.runStartedAt}
+              // The same rule as the spinner: a frame from a stream that is down may be minutes old, so the clock it
+              // started stops rather than counting up on a run that is probably over.
+              startedAt={state.status === 'error' ? null : state.runStartedAt}
               threadId={threadId}
               failureShown={newestLineFailed(state.messages)}
               toolStartedAt={state.toolStartedAt}

@@ -387,4 +387,23 @@ describe('the run clock', () => {
 
     expect(snapshotOf(THREAD_ID).runStartedAt).toBeNull()
   })
+
+  it('does not start over when the only thing left is a line that failed to send', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_path: string, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? reply({ error: { message: 'the agent is unavailable' } }, false)
+          : reply(page([])),
+      ),
+    )
+    openThread(THREAD_ID)
+    send(THREAD_ID, 'run the tests')
+    await vi.waitFor(() => expect(snapshotOf(THREAD_ID).pending[0]?.state).toBe('failed'))
+
+    // A frame for a run that is not there: the failed line never became one, so the clock must not re-arm itself.
+    FakeStream.opened[0]?.emit(STREAM_EVENT, frame(idle))
+
+    expect(snapshotOf(THREAD_ID).runStartedAt).toBeNull()
+  })
 })

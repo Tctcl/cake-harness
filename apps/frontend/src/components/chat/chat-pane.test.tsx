@@ -803,6 +803,27 @@ describe('ChatPane', () => {
     expect(await screen.findByText(/Working for/)).toBeInTheDocument()
   })
 
+  it('stops the clock when the stream that was feeding it goes down', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => expect(stream()).toBeDefined())
+
+    stream()?.emit(STREAM_EVENT, {
+      messages: [],
+      tools: [],
+      run: null,
+      usage: NO_USAGE,
+      live: { blocks: [], tools: [], turns: 1, compacting: 0, failure: null },
+    })
+    expect(await screen.findByText(/Working for/)).toBeInTheDocument()
+
+    // The frame that said the run is in flight may be minutes old once the socket is gone, so the clock stops with it.
+    stream()?.emit('error', {})
+
+    await waitFor(() => expect(screen.queryByText(/Working for/)).not.toBeInTheDocument())
+  })
+
   it('renders the question at its tool position, answers an option, and waits instead of thinking', async () => {
     const fetcher = vi.fn((_path: string, init?: RequestInit) =>
       init?.method === 'POST' ? reply({ answered: true }) : reply({ messages: [], nextCursor: null }),
