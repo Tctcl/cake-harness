@@ -24,11 +24,11 @@ if (url === undefined) {
       const schema = createSchema(prefix)
       created.push(...Object.values(schema.tables))
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBe(30)
+        expect(CURRENT_SCHEMA_VERSION).toBe(31)
         const versions = await database.pool.query<{ version: number }>(
           `SELECT version FROM ${schema.tables.migrations} ORDER BY version`,
         )
-        expect(versions.rows.at(-1)?.version).toBe(30)
+        expect(versions.rows.at(-1)?.version).toBe(31)
 
         for (const table of [schema.tables.prompts, schema.tables.workspacePrompts, schema.tables.agentPrompts]) {
           const result = await database.pool.query<{ table_name: string | null }>(
@@ -66,6 +66,18 @@ if (url === undefined) {
           [schema.tables.conversationState],
         )
         expect(pinned.rows[0]?.table_name).not.toBeNull()
+        // The task list arrives with migration 31, and a delegation may name one of its items.
+        const todoTable = await database.pool.query<{ table_name: string | null }>(
+          'SELECT to_regclass($1) AS table_name',
+          [schema.tables.conversationTodoItems],
+        )
+        expect(todoTable.rows[0]?.table_name).not.toBeNull()
+        const todoColumn = await database.pool.query<{ column_name: string }>(
+          `SELECT column_name FROM information_schema.columns
+            WHERE table_name = $1 AND column_name = 'todo_item_id'`,
+          [schema.tables.delegations.replaceAll('"', '')],
+        )
+        expect(todoColumn.rows.map((row) => row.column_name)).toEqual(['todo_item_id'])
       } finally {
         await database.close()
       }

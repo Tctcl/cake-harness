@@ -31,10 +31,15 @@ MCP and skill grants remain unwired.
 
 The registry syncs into the tool catalog at startup. Every new non-default
 workspace starts with **Build**, its default allow-all agent, and **Plan**, which
-is granted exactly `read` and `web_fetch`. Agent tool grants are edited on the
-**Agents** tab. General keeps its allow-all **General** agent, but environment
-tools are deliberately unavailable there: its container serves skills and MCP
-servers, never the agent's own tools.
+is granted `read`, `web_fetch` and `todo_update` — it may write the list it is
+planning, but not `todo_complete`, which runs the container's checks and would need
+a container plan mode does not get. The two todo tools are grants like any other:
+an allow-all agent receives both, a restricted one receives the ones it was given.
+Agent tool grants are edited on the **Agents** tab. General keeps its allow-all
+**General** agent, but environment tools are deliberately unavailable there: its
+container serves skills and MCP servers, never the agent's own tools. `todo_update`
+is env-free, so General can keep a list; `todo_complete` refuses with an error when
+there is no container to run its checks in.
 
 ## Workspace snapshots
 

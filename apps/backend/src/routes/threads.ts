@@ -24,6 +24,13 @@ const toolCallParams = {
   additionalProperties: false,
 } as const
 
+const todoItemParams = {
+  type: 'object',
+  properties: { threadId: { type: 'string', pattern: uuid }, itemId: { type: 'integer', minimum: 1 } },
+  required: ['threadId', 'itemId'],
+  additionalProperties: false,
+} as const
+
 const threadListQuery = {
   type: 'object',
   properties: {
@@ -210,7 +217,7 @@ const messageSchema = {
   type: 'object',
   properties: {
     id: { type: 'number' },
-    role: { type: 'string', enum: ['user', 'assistant', 'compaction', 'reset', 'context', 'switch', 'job'] },
+    role: { type: 'string', enum: ['user', 'assistant', 'compaction', 'reset', 'context', 'switch', 'job', 'check'] },
     text: { type: 'string' },
     blocks: {
       type: 'array',
@@ -232,6 +239,27 @@ const messageSchema = {
         failed: { type: 'boolean' },
       },
       required: ['id', 'tool', 'label', 'failed'],
+    },
+    check: {
+      type: 'object',
+      properties: {
+        itemId: { type: 'number' },
+        title: { type: 'string' },
+        passed: { type: 'boolean' },
+        checks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              passed: { type: 'boolean' },
+              exitCode: { type: ['integer', 'null'] },
+            },
+            required: ['name', 'passed', 'exitCode'],
+          },
+        },
+      },
+      required: ['itemId', 'title', 'passed', 'checks'],
     },
   },
   required: ['id', 'role', 'text', 'blocks', 'stopReason', 'errorMessage', 'reason'],
@@ -498,6 +526,11 @@ interface ToolCallParams extends ThreadIdParams {
   callId: string
 }
 
+interface TodoItemParams extends ThreadIdParams {
+  /** A path parameter, so it arrives as text; the schema already proved it is a positive integer. */
+  itemId: string
+}
+
 interface ThreadListQuery {
   workspaceId?: string
   archived?: 'true' | 'false'
@@ -583,6 +616,7 @@ const delegationSchema = {
     worktreePath: { type: ['string', 'null'] },
     worktreeBranch: { type: ['string', 'null'] },
     resultSummary: { type: ['string', 'null'] },
+    todoItemId: { type: ['integer', 'null'] },
     startedAt: { type: 'string' },
     finishedAt: { type: ['string', 'null'] },
   },
@@ -599,6 +633,7 @@ const delegationSchema = {
     'worktreePath',
     'worktreeBranch',
     'resultSummary',
+    'todoItemId',
     'startedAt',
     'finishedAt',
   ],
@@ -608,6 +643,82 @@ const delegationListSchema = {
   type: 'object',
   properties: { delegations: { type: 'array', items: delegationSchema } },
   required: ['delegations'],
+} as const
+
+const todoExpectationSchema = {
+  oneOf: [
+    {
+      type: 'object',
+      properties: { kind: { const: 'exit' }, code: { type: 'integer' } },
+      required: ['kind', 'code'],
+      additionalProperties: false,
+    },
+    {
+      type: 'object',
+      properties: { kind: { const: 'contains' }, text: { type: 'string' } },
+      required: ['kind', 'text'],
+      additionalProperties: false,
+    },
+    {
+      type: 'object',
+      properties: { kind: { const: 'regex' }, pattern: { type: 'string' }, flags: { type: 'string' } },
+      required: ['kind', 'pattern', 'flags'],
+      additionalProperties: false,
+    },
+  ],
+} as const
+
+const todoCheckSchema = {
+  type: 'object',
+  properties: {
+    name: { type: 'string' },
+    command: { type: ['string', 'null'] },
+    expect: todoExpectationSchema,
+    timeoutSeconds: { type: 'integer' },
+  },
+  required: ['name', 'command', 'expect', 'timeoutSeconds'],
+  additionalProperties: false,
+} as const
+
+const todoResultSchema = {
+  type: 'object',
+  properties: {
+    passed: { type: 'boolean' },
+    exitCode: { type: ['integer', 'null'] },
+    at: { type: 'integer' },
+    durationMs: { type: 'integer' },
+    output: { type: ['string', 'null'] },
+  },
+  required: ['passed', 'exitCode', 'at', 'durationMs', 'output'],
+  additionalProperties: false,
+} as const
+
+const todoItemSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'integer' },
+    position: { type: 'integer' },
+    title: { type: 'string' },
+    detail: { type: 'string' },
+    status: { type: 'string', enum: ['pending', 'in_progress', 'blocked', 'done'] },
+    checks: { type: 'array', items: todoCheckSchema },
+    results: { type: 'object', additionalProperties: todoResultSchema },
+    verifiedAt: { type: ['integer', 'null'] },
+  },
+  required: ['id', 'position', 'title', 'detail', 'status', 'checks', 'results', 'verifiedAt'],
+  additionalProperties: false,
+} as const
+
+const todoListSchema = {
+  type: 'object',
+  properties: {
+    items: { type: 'array', items: todoItemSchema },
+    done: { type: 'integer' },
+    total: { type: 'integer' },
+    failingChecks: { type: 'integer' },
+  },
+  required: ['items', 'done', 'total', 'failingChecks'],
+  additionalProperties: false,
 } as const
 
 const toDelegation = (delegation: DelegationRecord) => ({
@@ -731,6 +842,23 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
         limit: request.query.limit ?? DEFAULT_MESSAGE_LIMIT,
         cursor: request.query.cursor,
       }),
+  )
+
+  server.get<{ Params: TodoItemParams }>(
+    '/threads/:threadId/todos/:itemId',
+    { schema: { params: todoItemParams, response: { 200: todoItemSchema } } },
+    async (request) => {
+      const item = await options.agent.todoItem(request.params.threadId, Number.parseInt(request.params.itemId, 10))
+      if (item === undefined) throw notFound()
+
+      return item
+    },
+  )
+
+  server.get<{ Params: ThreadIdParams }>(
+    '/threads/:threadId/todos',
+    { schema: { params: threadIdParams, response: { 200: todoListSchema } } },
+    async (request) => await options.agent.todos(request.params.threadId),
   )
 
   server.get<{ Params: ToolCallParams }>(

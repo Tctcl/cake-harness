@@ -396,7 +396,11 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       {picker}
       {banner}
       <div className="min-h-0 flex-1">
-        <ChatPane threadId={threadId} onSetUpKeys={() => setUpKeys(selectedWorkspace?.id ?? null)} />
+        <ChatPane
+          threadId={threadId}
+          onSetUpKeys={() => setUpKeys(selectedWorkspace?.id ?? null)}
+          onOpenTodos={() => addTab('todos')}
+        />
       </div>
     </main>
   )

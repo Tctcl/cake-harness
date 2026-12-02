@@ -27,6 +27,7 @@ import { composeSystemAppend } from '../agents/base-prompt.js'
 import { createSnapshotVerifyExtension } from '../capabilities/snapshots.js'
 import { renderReminder, turnSubmission } from '../agents/turn-reminder.js'
 import type { ChatThread, ThreadRepository } from '../threads/thread-repository.js'
+import type { ConversationTodosRepository } from '../threads/conversation-todos.js'
 import { idFromNumber } from '../storage/postgres/ids.js'
 import type { CallableSubagent, SubagentRepository } from '../subagents/subagent-repository.js'
 import { DelegationRepository } from './delegation-repository.js'
@@ -69,6 +70,8 @@ export interface DelegateInput {
   readonly thinkingLevel?: ThinkingLevel | undefined
   readonly worktree?: boolean | undefined
   readonly repoPath?: string | undefined
+  /** One of the calling conversation's todo items, so the child's progress shows under it. */
+  readonly todoId?: number | undefined
 }
 
 interface DelegationTaskInput {
@@ -84,6 +87,7 @@ interface DelegationTaskInput {
   readonly thinkingLevel: ThinkingLevel
   readonly worktree: boolean
   readonly repoPath?: string
+  readonly todoItemId: number | null
   readonly deadlineAt: number
 }
 
@@ -109,6 +113,8 @@ export interface DelegateExtensionOptions {
   readonly threads: Pick<ThreadRepository, 'findByConversation'>
   readonly agents: Pick<AgentRepository, 'find'>
   readonly subagents: Pick<SubagentRepository, 'callableBy' | 'find'>
+  /** The calling conversation's todo list, used to refuse a link to an item that does not exist. */
+  readonly todos: Pick<ConversationTodosRepository, 'read'>
   readonly delegations: Pick<DelegationRepository, 'start' | 'finish'>
   readonly toolSelection: (profile: NonNullable<Awaited<ReturnType<AgentRepository['find']>>>) => Promise<ToolSelection>
   readonly runSettings: (
@@ -150,6 +156,11 @@ const parameters = {
     },
     worktree: { type: 'boolean', default: false, description: 'Run in a new git worktree; requires a container.' },
     repoPath: { type: 'string', minLength: 1, description: 'Repository path relative to /home/dev/workspace.' },
+    todoId: {
+      type: 'integer',
+      minimum: 1,
+      description: 'Optional id of one of this conversation\'s todo items; the sub agent\'s progress then shows under it.',
+    },
   },
   required: ['subagentId', 'task'],
   additionalProperties: false,
@@ -196,6 +207,7 @@ const registration = (input: DelegationTaskInput, checkpoint: ChildCheckpoint) =
   childConversationId: checkpoint.childConversationId,
   worktreePath: checkpoint.worktreePath,
   worktreeBranch: checkpoint.worktreeBranch,
+  todoItemId: input.todoItemId,
 })
 
 /** The durable child task is the restart anchor: Harness.open resumes it and wakes the parent's parked tool wait. */
@@ -438,6 +450,18 @@ export const executeDelegate = async (
       `model ${modelId} is not allowed for sub agent ${subagent.name}. Allowed models: ${subagent.allowedModels.join(', ')}`,
     )
   }
+  // Checked before the child exists: a link to an item that is not in this conversation's list is a mistake the model
+  // can fix while it still has the list in front of it.
+  if (args.todoId !== undefined) {
+    const items = await options.todos.read(Number(api.conversationId))
+    if (!items.some((item) => item.id === args.todoId)) {
+      const known = items.length === 0
+        ? 'this conversation has no todo items'
+        : `this conversation's items are ${items.map((item) => `${String(item.id)} (${item.title})`).join(', ')}`
+
+      return failedResult(`there is no todo item ${String(args.todoId)}: ${known}`)
+    }
+  }
 
   const previous = checkpointOf(api.checkpoint)
   // A replay before the first park has no checkpoint. The memo makes the external child task idempotent even then.
@@ -459,6 +483,7 @@ export const executeDelegate = async (
     thinkingLevel: args.thinkingLevel ?? subagent.thinkingLevel,
     worktree: args.worktree ?? false,
     ...(args.repoPath === undefined ? {} : { repoPath: args.repoPath }),
+    todoItemId: args.todoId ?? null,
     deadlineAt: identity.deadlineAt,
   }
   const taskId = await api.createTask(taskDefinition, input, {

@@ -21,6 +21,7 @@ const updateOf = (index: number, text: string): ThreadUpdate => ({
   context: null,
   live: { blocks: [{ type: 'text', text }], tools: [], turns: 1, compacting: 0, failure: null },
   delegations: [],
+  todos: { items: [], done: 0, total: 0, failingChecks: 0 },
 })
 
 /** A server that serves only the thread routes: the stream is the route under test, not the database behind it. */

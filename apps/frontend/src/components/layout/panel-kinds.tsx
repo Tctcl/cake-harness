@@ -1,4 +1,4 @@
-import { BotIcon, ChartColumnIcon, ChartLineIcon, ListIcon, TerminalIcon } from 'lucide-react'
+import { BotIcon, ChartColumnIcon, ChartLineIcon, ListChecksIcon, ListIcon, TerminalIcon } from 'lucide-react'
 import type { ComponentType } from 'react'
 
 import type { PanelKind } from '../../lib/panel-layout.ts'
@@ -8,6 +8,7 @@ export const PANEL_KIND_ICON: Readonly<Record<PanelKind, ComponentType<{ classNa
   info: ListIcon,
   insights: ChartLineIcon,
   subagents: BotIcon,
+  todos: ListChecksIcon,
   terminal: TerminalIcon,
   usage: ChartColumnIcon,
 }

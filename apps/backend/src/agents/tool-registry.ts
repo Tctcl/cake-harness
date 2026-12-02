@@ -12,12 +12,14 @@ import { createRenderExtension } from '../capabilities/render.js'
 import { createResultLimitsExtension } from '../capabilities/result-limits.js'
 import { createSnapshotVerifyExtension } from '../capabilities/snapshots.js'
 import { createStateExtension } from '../capabilities/state.js'
+import { createTodosExtension } from '../capabilities/todos.js'
 import { createWebExtension } from '../capabilities/web.js'
 import { createDelegateExtension } from '../delegations/delegate.js'
 import type { DelegateExtensionOptions } from '../delegations/delegate.js'
 import { createJobExtension } from '../jobs/job-task.js'
 import { createSnapshotsExtension } from '../snapshots/snapshot-task.js'
 import type { ConversationStateRepository } from '../threads/conversation-state.js'
+import type { ConversationTodosRepository } from '../threads/conversation-todos.js'
 
 export interface ToolRegistryOptions {
   /** The frozen system prompt append of one conversation, for the `cake` extension. */
@@ -26,6 +28,8 @@ export interface ToolRegistryOptions {
   readonly subagentSystemPrompt: (conversationId: number) => Promise<string>
   /** The pinned block the `state` tool writes. */
   readonly states: Pick<ConversationStateRepository, 'write'>
+  /** The task list the `todo_update` and `todo_complete` tools own. */
+  readonly todos: Pick<ConversationTodosRepository, 'read' | 'replace' | 'record'>
   /** The sandbox `codemode` runs a script in, shared by every conversation of the process. */
   readonly sandbox: CodemodeSandbox
   readonly delegate: DelegateExtensionOptions
@@ -59,6 +63,9 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   registry.install(createRenderExtension())
   registry.install(createCodemodeExtension({ sandbox: options.sandbox, models: false }))
   registry.install(createStateExtension({ states: options.states }))
+  // The list the agent writes and the harness verifies: selecting it by grant, not with the prompt section, is what keeps
+  // a restricted agent from gaining write access to a list it does not own.
+  registry.install(createTodosExtension({ todos: options.todos }))
   // The store, the `snapshots` tool and the per-turn snapshot: installed here so the catalog carries the tool, and
   // selected by every conversation, because the snapshot is Cake's job and not a grant the agent has to ask for.
   registry.install(createSnapshotsExtension())

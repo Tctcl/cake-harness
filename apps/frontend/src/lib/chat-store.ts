@@ -5,6 +5,7 @@ import type {
   ChatLiveTool,
   ChatMessage,
   ChatRun,
+  ChatTodoList,
   ChatToolCall,
   ChatUpdate,
   ChatUsage,
@@ -86,10 +87,13 @@ export interface ThreadSnapshot {
   readonly runStartedAt: number | null
   /** Compact child conversations started by this thread, in the server's start order. */
   readonly delegations: readonly ChatDelegation[]
+  /** The conversation's task list, as the newest frame carried it: status and evidence, no check output. */
+  readonly todos: ChatTodoList
 }
 
 const NO_USAGE: ChatUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 }
 const NO_LIVE: ChatLive = { blocks: [], tools: [], turns: 0, compacting: 0, failure: null }
+const NO_TODOS: ChatTodoList = { items: [], done: 0, total: 0, failingChecks: 0 }
 
 /**
  * Whether the live state says a run is in flight: a partial answer, a tool round, a compaction, or a run that exists.
@@ -142,6 +146,7 @@ const EMPTY: ThreadSnapshot = {
   live: NO_LIVE,
   runStartedAt: null,
   delegations: [],
+  todos: NO_TODOS,
 }
 
 /**
@@ -405,6 +410,7 @@ function connect(threadId: string, attempt: number): void {
         toolStartedAt: toolStarts(snapshot.toolStartedAt, live.tools, now),
         runStartedAt: active ? (snapshot.runStartedAt ?? Date.now()) : null,
         delegations: payload.delegations ?? [],
+        todos: payload.todos ?? NO_TODOS,
         status: 'live',
         lastFrameAt: now,
         error: null,

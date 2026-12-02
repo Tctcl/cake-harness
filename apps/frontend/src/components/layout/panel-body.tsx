@@ -11,6 +11,7 @@ import { ScrollArea } from '../ui/scroll-area.tsx'
 import { PANEL_KIND_ICON } from './panel-kinds.tsx'
 import { ProviderUsagePanel } from './provider-usage.tsx'
 import { TerminalPanel } from './terminal-panel.tsx'
+import { TodosPanel } from './todos-panel.tsx'
 import { ThreadInfoSidebar } from './thread-info.tsx'
 
 type PanelBodyProps = {
@@ -45,6 +46,14 @@ export function PanelBody({ tab, thread, workspace, onRenamed }: PanelBodyProps)
       )
     case 'subagents':
       return <DelegationsPanel thread={thread} workspace={workspace} />
+    case 'todos':
+      return (
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="flex flex-col p-3">
+            <TodosPanel thread={thread} />
+          </div>
+        </ScrollArea>
+      )
     case 'usage':
       return (
         <ScrollArea className="min-h-0 flex-1">

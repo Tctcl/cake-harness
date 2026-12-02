@@ -21,7 +21,7 @@ export type ChatBlock =
 /** One line of a thread's transcript, as the backend renders it. `id` is the durable entry id and the merge key. */
 export interface ChatMessage {
   readonly id: number
-  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch' | 'job'
+  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch' | 'job' | 'check'
   /** The line's text; on a `switch` line it is the name of the agent the conversation moved to. */
   readonly text: string
   readonly blocks: readonly ChatBlock[]
@@ -42,6 +42,62 @@ export interface ChatMessage {
         readonly failed: boolean
       }
     | undefined
+  /** What a `check` line reports: the harness-run checks that decided an item's completion. */
+  readonly check?: ChatTodoCheckLine | undefined
+}
+
+/** Where one item is in its life. Only the harness sets `done`, after the item's checks pass. */
+export type ChatTodoStatus = 'pending' | 'in_progress' | 'blocked' | 'done'
+
+/** What a check's output must show for it to pass. */
+export type ChatTodoExpectation =
+  | { readonly kind: 'exit'; readonly code: number }
+  | { readonly kind: 'contains'; readonly text: string }
+  | { readonly kind: 'regex'; readonly pattern: string; readonly flags: string }
+
+/** One acceptance check: a command the harness runs in the workspace container, and what its result must show. */
+export interface ChatTodoCheck {
+  readonly name: string
+  /** Null in a stream frame, which carries status only; the GET routes carry the command. */
+  readonly command: string | null
+  readonly expect: ChatTodoExpectation
+  readonly timeoutSeconds: number
+}
+
+/** What one run of one check produced; the output is there on the routes and null in a stream frame. */
+export interface ChatTodoResult {
+  readonly passed: boolean
+  readonly exitCode: number | null
+  readonly at: number
+  readonly durationMs: number
+  readonly output: string | null
+}
+
+export interface ChatTodoItem {
+  readonly id: number
+  readonly position: number
+  readonly title: string
+  readonly detail: string
+  readonly status: ChatTodoStatus
+  readonly checks: readonly ChatTodoCheck[]
+  readonly results: Readonly<Record<string, ChatTodoResult>>
+  readonly verifiedAt: number | null
+}
+
+/** One line of the check run a `check` message reports. */
+export interface ChatTodoCheckLine {
+  readonly itemId: number
+  readonly title: string
+  readonly passed: boolean
+  readonly checks: readonly { readonly name: string; readonly passed: boolean; readonly exitCode: number | null }[]
+}
+
+/** The conversation's task list, with the sums the tab and the composer line read. */
+export interface ChatTodoList {
+  readonly items: readonly ChatTodoItem[]
+  readonly done: number
+  readonly total: number
+  readonly failingChecks: number
 }
 
 /** One tool call from the run, joined with the result that answered it. */
@@ -130,6 +186,10 @@ export interface ChatDelegation {
   readonly status: 'running' | 'done' | 'failed'
   readonly worktreePath: string | null
   readonly worktreeBranch: string | null
+  /** The parent item this delegation was started for, or null when it was started without one. */
+  readonly todoItemId: number | null
+  /** The child's own list, status only: counts and glyphs, never its check output. */
+  readonly todos: ChatTodoList
   readonly live: ChatLive
   readonly messages: readonly ChatMessage[]
 }
@@ -154,6 +214,8 @@ export interface ChatUpdate {
   /** Absent only from a server that predates the live view; the client then treats the run as idle. */
   readonly live?: ChatLive
   readonly delegations: readonly ChatDelegation[]
+  /** Absent only from a server that predates todos; the client then shows an empty list. */
+  readonly todos?: ChatTodoList
 }
 
 export interface RunSettingsOverrides {
@@ -334,6 +396,14 @@ export const readMessages = async (threadId: string, cursor?: string): Promise<T
 
   return await request<TranscriptPage>(`/threads/${threadId}/messages?${query.toString()}`)
 }
+
+/** The conversation's task list with each check's clipped output, for the tab and its expanded rows. */
+export const readThreadTodos = async (threadId: string): Promise<ChatTodoList> =>
+  await request<ChatTodoList>(`/threads/${threadId}/todos`)
+
+/** One item, fetched when a reader expands it; the stream frame carries no check output. */
+export const readThreadTodoItem = async (threadId: string, itemId: number): Promise<ChatTodoItem> =>
+  await request<ChatTodoItem>(`/threads/${threadId}/todos/${String(itemId)}`)
 
 /** Fetch the unabridged entry data only when a reader expands a clipped tool call. */
 export const readToolCallDetails = async (threadId: string, callId: string): Promise<ChatToolCallDetails> =>
