@@ -6,6 +6,7 @@ import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode'
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import {
   CompactionEntry,
+  DEFAULT_COMPACTION_POLICY,
   Harness,
   LiveDoc,
   ResetEntry,
@@ -27,8 +28,12 @@ import type { PostgresStorage } from 'chord-postgres/pi-durable'
 
 import type { Config } from './config.js'
 import { AppError } from './errors.js'
+import { loggerFor } from './logger.js'
+import type { Logger } from './logger.js'
 import type { ContextUsage } from './context-usage.js'
 import { measureContext } from './context-usage.js'
+import type { InsightsLaneInput, ThreadInsights } from './insights.js'
+import { buildInsights } from './insights.js'
 import { clipped, liveActivity } from './live-activity.js'
 import type { LiveActivity } from './live-activity.js'
 import { AgentRepository } from './agents/agent-repository.js'
@@ -96,6 +101,9 @@ import { AuthService } from './auth/service.js'
 import { ToolRepository } from './capabilities/tool-repository.js'
 import { createReadonlyToolsExtension } from './capabilities/readonly-tools.js'
 import { createWebExtension } from './capabilities/web.js'
+import { bashTool } from './capabilities/bash.js'
+import { createJobExtension } from './jobs/job-task.js'
+import { JobEntry, jobLineOf } from './jobs/job-entry.js'
 import { ASK_USER_ANSWER, createAskUserExtension } from './capabilities/ask-user.js'
 import { TOOL_TEXT_LIMIT } from './live-activity.js'
 import { idFromNumber } from './storage/postgres/ids.js'
@@ -151,8 +159,11 @@ export type ChatBlock =
 export interface ChatMessage {
   /** Entry id, stable within the conversation and the handle a client keys and merges on. */
   readonly id: number
-  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch'
-  /** Concatenated text blocks, kept for callers that only render plain text; a switch line carries the agent's name. */
+  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch' | 'job'
+  /**
+   * Concatenated text blocks, kept for callers that only render plain text; a switch line carries the agent's name and a
+   * job line the result Cake posted back.
+   */
   readonly text: string
   readonly blocks: ChatBlock[]
   readonly stopReason: string | null
@@ -167,6 +178,8 @@ export interface ChatMessage {
   readonly sections?: readonly { readonly key: string; readonly text: string | null }[]
   readonly toolsAdded?: readonly string[]
   readonly toolsRemoved?: readonly string[]
+  /** What a job line reports: which job finished and what it ran. */
+  readonly job?: { readonly id: number; readonly tool: string; readonly label: string; readonly failed: boolean } | undefined
 }
 
 /**
@@ -200,6 +213,42 @@ export interface RunInfo {
   readonly thinkingLevel: string | null
 }
 
+/**
+ * The input side of the newest model call: how large the conversation's context was when the model answered. The usage
+ * ledger is a running total, so it can say what the conversation has spent but never how full the context is now.
+ */
+export interface ContextSize {
+  /** Prompt tokens the provider billed as uncached input. */
+  readonly input: number
+  readonly cacheRead: number
+  readonly cacheWrite: number
+  /** The answering model's window, or `null` when it left the catalog and the share is unknown. */
+  readonly window: number | null
+}
+
+/**
+ * The last answer in the window carries the usage of the request that produced it, which is the size of the context as
+ * it stands — the figure a reader wants from "Context", where the ledger's totals only ever grow.
+ */
+export const contextSizeOf = (
+  entries: readonly EntryRecord[],
+  windowOf: (provider: string, model: string) => number | null = () => null,
+): ContextSize | null => {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const message = entries[index]?.model?.find((candidate) => candidate.role === 'assistant')
+    if (message?.role !== 'assistant') continue
+
+    return {
+      input: message.usage.input,
+      cacheRead: message.usage.cacheRead,
+      cacheWrite: message.usage.cacheWrite,
+      window: windowOf(message.provider, message.model),
+    }
+  }
+
+  return null
+}
+
 /** Spend of the conversation so far, summed from its usage ledger. */
 export interface UsageTotals {
   readonly input: number
@@ -225,10 +274,19 @@ export interface DelegationUpdate {
 export interface ThreadUpdate {
   /** Current title, including a background rename that did not add a transcript entry. */
   readonly title: string | null
+  /**
+   * Counts every frame this process sends, across threads, so it only ever grows: a client can tell that the stream is
+   * still talking to it even when the frame carries nothing new.
+   */
+  readonly sequence: number
+  /** When this frame was built, epoch milliseconds, so a stalled view can be measured against the server's clock. */
+  readonly emittedAt: number
   readonly messages: ChatMessage[]
   readonly tools: ToolCallView[]
   readonly run: RunInfo | null
   readonly usage: UsageTotals
+  /** The newest model call's own usage; `null` until the conversation has answered once. */
+  readonly context: ContextSize | null
   readonly live: LiveActivity
   readonly delegations: DelegationUpdate[]
 }
@@ -327,6 +385,8 @@ export interface Agent {
   ): Promise<'answered' | 'already-answered' | 'not-found'>
   /** What the thread's next request would carry, split by where its tokens go. */
   contextUsage(threadId: string): Promise<ContextUsage>
+  /** The conversation's context and spend over time, from its transcript and its sub agents'. */
+  insights(threadId: string): Promise<ThreadInsights>
   /** Set a thread's title, or answer `undefined` when the id is unknown. */
   renameThread(id: string, title: string | null): Promise<ChatThread | undefined>
   /** Override this conversation alone, from its next message on. */
@@ -424,7 +484,7 @@ export const readDelegationUpdate = async (
   }
 }
 
-const textLine = (entry: EntryRecord, role: 'compaction' | 'reset'): ChatMessage => {
+const textLine = (entry: EntryRecord, role: 'compaction' | 'reset' | 'job'): ChatMessage => {
   const message = entry.model?.[0]
   const text = message?.role === 'user' ? messageText(message) : ''
   const blocks = message?.role === 'user' ? chatBlocks(message) : []
@@ -482,6 +542,12 @@ export const chatMessages = (entries: readonly EntryRecord[]): ChatMessage[] =>
         toolsAdded: (message.toolsAdded ?? []).map(({ name }) => name),
         toolsRemoved: (message.toolsRemoved ?? []).map(({ name }) => name),
       }]
+    }
+
+    // A job posts its result back as an input, so the model reads it as one; the transcript shows whose words they are not.
+    const job = entry.kind === JobEntry.kind ? jobLineOf(entry.data) : undefined
+    if (job !== undefined) {
+      return [{ ...textLine(entry, 'job'), job: { id: job.jobId, tool: job.tool, label: job.label, failed: job.failed } }]
     }
 
     if (entry.kind === CompactionEntry.kind) return [textLine(entry, 'compaction')]
@@ -683,7 +749,6 @@ const decodeCursor = (value: string): Cursor => {
  * entry, so a slice can hold only bookkeeping; walking on keeps an empty page from being a dead end for the pane.
  */
 const MESSAGE_PAGE_ROUNDS = 5
-
 const readMessages = async (
   conversation: Conversation,
   query: MessageQuery,
@@ -702,6 +767,32 @@ const readMessages = async (
   }
 
   return { messages, nextCursor: next === undefined ? null : encodeCursor(next) }
+}
+
+/** Entries per page when a reader wants the whole transcript, and the ceiling on pages: a long conversation reads its tail. */
+const TRANSCRIPT_PAGE = 200
+const TRANSCRIPT_PAGE_LIMIT = 20
+
+/**
+ * A conversation's whole transcript, oldest first, paged newest-first so a conversation past the ceiling keeps the work a
+ * reader is looking at. `truncated` says the oldest entries were left unread rather than implying the list is complete.
+ */
+const readWholeTranscript = async (
+  conversation: Conversation,
+): Promise<{ entries: EntryRecord[]; truncated: boolean }> => {
+  const pages: (readonly EntryRecord[])[] = []
+  let cursor: Cursor | undefined
+
+  for (let round = 0; round < TRANSCRIPT_PAGE_LIMIT; round += 1) {
+    const page = await conversation.entries({ order: 'descending' }, TRANSCRIPT_PAGE, cursor, CONTEXT)
+    pages.push(page.items)
+    if (page.next === undefined) {
+      return { entries: pages.toReversed().flatMap((items) => items.toReversed()), truncated: false }
+    }
+    cursor = page.next
+  }
+
+  return { entries: pages.toReversed().flatMap((items) => items.toReversed()), truncated: true }
 }
 
 const unavailable = (error: unknown): AppError =>
@@ -729,9 +820,11 @@ class Supervisor {
   #harness: Harness | undefined
   #opening: Promise<Harness> | undefined
   readonly #open: () => Promise<Harness>
+  readonly #log: Logger
 
-  constructor(open: () => Promise<Harness>) {
+  constructor(open: () => Promise<Harness>, log: Logger) {
     this.#open = open
+    this.#log = log
   }
 
   /** The live harness, reopening first when the previous one was discarded. */
@@ -742,9 +835,22 @@ class Supervisor {
     return this.#reopen()
   }
 
-  /** Drop a failed harness: what it committed stays, and the next request resumes from there. */
-  discard(): void {
+  /**
+   * Drop a failed harness: what it committed stays, and the next request resumes from there. This is the one recovery a
+   * `SessionFailed` has, and until now nothing recorded that it happened, so a run that died mid-turn and one that only
+   * lost its frames looked the same from the outside.
+   */
+  discard(threadId: string | undefined, failure: unknown): void {
     const harness = this.#harness
+    // Logged even when no harness is held: the failure is what matters, and it is the thread id that makes it findable.
+    this.#log.warn(
+      {
+        threadId: threadId ?? null,
+        sessionFailed: failure instanceof SessionFailed,
+        err: failure instanceof Error ? failure.message : String(failure),
+      },
+      'discarded the durable harness; the next request reopens it',
+    )
     if (harness === undefined) return
     this.#harness = undefined
 
@@ -858,7 +964,7 @@ export const resolveThreadTarget = async (
  * (see {@link openDurableStorage}). Neither falls back to in-process storage, so a missing or unreachable database is a
  * startup failure, not a degraded mode.
  */
-export async function createAgent(config: Config): Promise<Agent> {
+export async function createAgent(config: Config, log: Logger = loggerFor(config)): Promise<Agent> {
   // Waiting at boot too: a database that is restarting deserves the same window as one that went away later.
   const database = await withRetryUntil(REOPEN_WINDOW_MS, REOPEN_RETRY, isConnectFailure, () =>
     openCakeDatabase(config.databaseUrl, { max: config.databasePoolSize }),
@@ -969,7 +1075,15 @@ export async function createAgent(config: Config): Promise<Agent> {
     prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt)))
   registry.install(createSubagentCakeExtension((conversationId) =>
     prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).subagentSystemPrompt)))
-  registry.install(createCodingTools())
+  // Cake's `bash` in place of the coding tools' own: it waits for the command like that one, and hands it to a background
+  // job only when the model asks it to, so the round sits on a build only when the model chose to keep working instead.
+  // `read`, `write` and `edit` stay as they are: their result is what the next step needs.
+  const coding = createCodingTools()
+  registry.install({
+    ...coding,
+    tools: [...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'), bashTool],
+  })
+  registry.install(createJobExtension())
   registry.install(createReadonlyToolsExtension())
   registry.install(createWebExtension())
   registry.install(createCodemodeExtension({ sandbox: codemodeSandbox, models: false }))
@@ -1051,7 +1165,7 @@ export async function createAgent(config: Config): Promise<Agent> {
       await storage.close(CONTEXT).catch(() => undefined)
       throw error
     }
-  })
+  }, log)
   const autoTitles = new AutoTitles({
     threads,
     settings: auth,
@@ -1073,6 +1187,11 @@ export async function createAgent(config: Config): Promise<Agent> {
       if (config.nodeEnv !== 'test') console.error('automatic title generation failed', failure)
     },
   })
+  /**
+   * The frame counter. One counter for every thread, so a frame's sequence never goes backwards: a client that receives a
+   * lower number than before is looking at a different server, not at an older frame.
+   */
+  let frameSequence = 0
   const runIsActive = (live: LiveActivity): boolean =>
     live.turns > 0 || live.compacting > 0 || live.blocks.length > 0 || live.tools.length > 0
 
@@ -1348,7 +1467,7 @@ export async function createAgent(config: Config): Promise<Agent> {
           agentId,
         )
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(id, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1382,7 +1501,7 @@ export async function createAgent(config: Config): Promise<Agent> {
 
         return await threads.create(ownerId, conversation.id, target, input.title)
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(undefined, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1418,7 +1537,7 @@ export async function createAgent(config: Config): Promise<Agent> {
 
         return 'not-found'
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1430,7 +1549,7 @@ export async function createAgent(config: Config): Promise<Agent> {
 
         return await readMessages(conversation, query)
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1442,7 +1561,7 @@ export async function createAgent(config: Config): Promise<Agent> {
 
         return await readToolCallDetails(conversation, callId)
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1463,7 +1582,50 @@ export async function createAgent(config: Config): Promise<Agent> {
           contextWindow,
         )
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
+
+        throw error instanceof AppError ? error : unavailable(error)
+      }
+    },
+
+    async insights(threadId) {
+      try {
+        const conversation = await conversationFor(supervisor, threads, threadId)
+        const harness = await supervisor.harness()
+        const records = await delegations.listForThread(threadId)
+        // Three reads in parallel: the main history is what the charts walk, the active context is what the next
+        // request carries, and each child is a lane of its own.
+        const [main, active, children] = await Promise.all([
+          readWholeTranscript(conversation),
+          conversation.context(CONTEXT),
+          Promise.all(records.map(async (record): Promise<InsightsLaneInput> => {
+            const child = await harness.conversation(
+              idFromNumber<ConversationId>(record.childConversationId),
+              CONTEXT,
+            )
+            const transcript = child === undefined ? null : await readWholeTranscript(child)
+
+            return {
+              id: record.id,
+              name: record.subagentName,
+              kind: 'subagent',
+              status: record.status,
+              entries: transcript?.entries ?? [],
+            }
+          })),
+        ])
+
+        return buildInsights({
+          main: main.entries,
+          active: active.entries,
+          subagents: children,
+          // A model that left the catalog still has a lane; its calls just cannot show a share of the window.
+          windowOf: (provider, model) => models.getModel(provider, model)?.contextWindow ?? null,
+          reserveTokens: DEFAULT_COMPACTION_POLICY.reserveTokens,
+          truncated: main.truncated,
+        })
+      } catch (error) {
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1513,7 +1675,7 @@ export async function createAgent(config: Config): Promise<Agent> {
 
         return String(submission.id)
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1527,7 +1689,7 @@ export async function createAgent(config: Config): Promise<Agent> {
         // conversation does not wait for — alone, because stopping the answer is what was asked for.
         await conversation.abort(CONTEXT)
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }
@@ -1583,12 +1745,19 @@ export async function createAgent(config: Config): Promise<Agent> {
           if (stopped) return
 
           const activity = liveActivity(live)
+          frameSequence += 1
           onChange({
             title: currentThread?.title ?? null,
+            sequence: frameSequence,
+            emittedAt: Date.now(),
             messages: chatMessages(entries),
             tools: toolCalls(entries),
             run: runInfoOf(entries),
             usage: usageTotals(usage),
+            context: contextSizeOf(
+              entries,
+              (provider, model) => models.getModel(provider, model)?.contextWindow ?? null,
+            ),
             live: activity,
             delegations: children,
           })
@@ -1609,7 +1778,7 @@ export async function createAgent(config: Config): Promise<Agent> {
               await emit()
             } while (pending && !stopped)
           })().catch((error: unknown) => {
-            if (error instanceof SessionFailed) supervisor.discard()
+            if (error instanceof SessionFailed) supervisor.discard(threadId, error)
           }).finally(() => {
             draining = undefined
           })
@@ -1633,7 +1802,7 @@ export async function createAgent(config: Config): Promise<Agent> {
           await draining
         }
       } catch (error) {
-        if (error instanceof SessionFailed) supervisor.discard()
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
       }

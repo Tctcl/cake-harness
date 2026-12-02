@@ -1,6 +1,6 @@
 import { ConversationIdle } from '@earendil-works/pi-durable'
 import type { Context } from '@earendil-works/chord/context'
-import type { Conversation, InputSubmissionDraft, Submission } from '@earendil-works/pi-durable'
+import type { Conversation, InputEntry, InputSubmissionDraft, Submission } from '@earendil-works/pi-durable'
 
 import { turnSubmission } from './turn-reminder.js'
 
@@ -13,29 +13,61 @@ import { turnSubmission } from './turn-reminder.js'
  * turn being steered. `whenIdle: "reject"` leaves "is a run in flight" to durable, which decides it in the same commit as
  * the admission; without it a message that arrives just as the run answers would be steered into nothing.
  */
-export const steerSubmission = (text: string): InputSubmissionDraft => ({
+export const steerSubmission = (text: string, entry?: InputEntry): InputSubmissionDraft => ({
   type: 'input',
   content: text,
   whenBusy: 'steer',
   whenIdle: 'reject',
+  ...(entry === undefined ? {} : { entry }),
 })
 
 /**
- * Admit one message: as a steer while a run is working, as an ordinary turn carrying its reminder otherwise. Durable
- * refuses a steer of an idle conversation with `ConversationIdle` before it writes anything, so the fallback cannot lose
- * or duplicate the message. Every other failure propagates unchanged.
+ * Submit the busy draft, and retry with the idle one when durable says the conversation has no run to join. It refuses
+ * before writing anything, so a fallback can neither lose nor duplicate the message. Every other failure propagates.
+ */
+const submitAtNextBoundary = async (
+  conversation: Pick<Conversation, 'submit'>,
+  drafts: { readonly busy: InputSubmissionDraft; readonly idle: InputSubmissionDraft },
+  context: Context,
+): Promise<Submission> => {
+  try {
+    return await conversation.submit(drafts.busy, context)
+  } catch (error) {
+    if (!(error instanceof ConversationIdle)) throw error
+
+    return await conversation.submit(drafts.idle, context)
+  }
+}
+
+/**
+ * Admit one message from the person: as a steer while a run is working, as an ordinary turn carrying its reminder
+ * otherwise.
  */
 export const submitOrSteer = async (
   conversation: Pick<Conversation, 'submit'>,
   input: string,
   reminder: string | undefined,
   context: Context,
-): Promise<Submission> => {
-  try {
-    return await conversation.submit(steerSubmission(input), context)
-  } catch (error) {
-    if (!(error instanceof ConversationIdle)) throw error
+): Promise<Submission> =>
+  submitAtNextBoundary(
+    conversation,
+    { busy: steerSubmission(input), idle: turnSubmission(input, reminder) },
+    context,
+  )
 
-    return await conversation.submit(turnSubmission(input, reminder), context)
-  }
-}
+/**
+ * Admit a message Cake wrote itself, such as a finished background job: a steer into a run in flight, or a turn that
+ * starts one when the conversation is idle. It carries the entry that says where it came from and never a reminder —
+ * nobody typed it, and the turn it joins already has its own.
+ */
+export const submitNotice = async (
+  conversation: Pick<Conversation, 'submit'>,
+  text: string,
+  entry: InputEntry,
+  context: Context,
+): Promise<Submission> =>
+  submitAtNextBoundary(
+    conversation,
+    { busy: steerSubmission(text, entry), idle: { type: 'input', content: text, entry } },
+    context,
+  )

@@ -7,9 +7,10 @@ import { getWorkspace, listAgents, readThread } from '../../lib/chat-api.ts'
 import { getWorkspaceProviders, listProviderLogins, listProviderModels } from '../../lib/provider-api.ts'
 import { listWorkspaceSubagents } from '../../lib/subagent-api.ts'
 import { useThreadSnapshot } from '../../lib/use-thread-snapshot.ts'
+import { useNow } from '../../lib/use-now.ts'
 import { choicesOf } from '../../lib/workspace-choices.ts'
 import type { Choices } from '../../lib/workspace-choices.ts'
-import type { PendingInput, ThreadSnapshot } from '../../lib/chat-store.ts'
+import type { PendingInput, StreamStatus, ThreadSnapshot } from '../../lib/chat-store.ts'
 import {
   KEY_PROBLEMS,
   loadOlder,
@@ -50,6 +51,12 @@ interface RunControlState {
 /** How close to the top the viewport has to be before older lines are asked for. */
 const LOAD_OLDER_THRESHOLD = 160
 const EMPTY_SUBAGENT_NAMES: ReadonlyMap<string, string> = new Map()
+
+/**
+ * How long a connected stream may say nothing before the pane says so. The backend pings every 15 s, so this is three
+ * missed pings: silence for that long is a real symptom, not an idle conversation.
+ */
+const SILENT_STREAM_MS = 45_000
 
 /**
  * One conversation. The transcript comes from the thread store rather than from this component, so a run keeps going
@@ -118,8 +125,9 @@ export function ChatPane({
 
   if (threadId === null) return <NoConversation />
 
-  // A live frame is proof of a run in flight even before its first entry commits, so the view keeps saying so.
-  const streaming = runIsActive(state.live)
+  // A live frame is proof of a run in flight even before its first entry commits, so the view keeps saying so. A stream
+  // that is down proves nothing: the frame saying `running` may be minutes old, so the spinner stops while it is stale.
+  const streaming = state.status !== 'error' && runIsActive(state.live)
   const visibleRunControls = runControls?.thread.id === threadId ? runControls : null
   const runSettingsError = runSettingsFailure?.threadId === threadId ? runSettingsFailure.message : null
   const chatError = runSettingsError ?? state.error
@@ -155,6 +163,8 @@ export function ChatPane({
         </p>
       )}
 
+      <StreamHealth status={state.status} lastFrameAt={state.lastFrameAt} />
+
       <div className="px-4">
         <PromptInput
           label="Message"
@@ -186,8 +196,33 @@ export function ChatPane({
   )
 }
 
-/** How close to the bottom the viewport has to be before the newest line counts as in view. */
-const NEAR_BOTTOM_THRESHOLD = 64
+/**
+ * Whether the transcript on screen can be trusted: a dropped stream says so, and a connected one that has gone quiet says
+ * how long. Both are quiet lines of their own rather than an error: the run may well be fine.
+ */
+function StreamHealth({ status, lastFrameAt }: { status: StreamStatus; lastFrameAt: number | null }) {
+  const connected = status === 'live'
+  const now = useNow(true, 1000)
+  const silentMs = lastFrameAt === null ? 0 : now - lastFrameAt
+
+  if (status === 'error') {
+    return (
+      <output className="mx-auto block w-full max-w-3xl px-4 text-xs text-muted-foreground">
+        Reconnecting — the transcript may be out of date
+      </output>
+    )
+  }
+
+  if (!connected || silentMs <= SILENT_STREAM_MS) return null
+
+  return (
+    <output className="mx-auto block w-full max-w-3xl px-4 text-xs text-muted-foreground">
+      No update for {Math.floor(silentMs / 1000)}s
+    </output>
+  )
+}
+
+/** How close to the bottom the viewport has to be before the newest line counts as in view. */const NEAR_BOTTOM_THRESHOLD = 64
 
 /** How long after a wheel, touch, pointer or key event a scroll still counts as the reader's own. */
 const GESTURE_WINDOW_MS = 1000
@@ -319,6 +354,7 @@ function Transcript({
               streaming={streaming}
               threadId={threadId}
               failureShown={newestLineFailed(state.messages)}
+              toolStartedAt={state.toolStartedAt}
             />
           </MessageScrollerItem>
           </div>
@@ -344,8 +380,7 @@ function Transcript({
   )
 }
 
-/** Everything that makes the transcript taller, in one comparable value: new lines, and the live turn growing. */
-function transcriptSize(state: ThreadSnapshot): string {
+/** Everything that makes the transcript taller, in one comparable value: new lines, and the live turn growing. */function transcriptSize(state: ThreadSnapshot): string {
   const live = state.live.blocks
     .map((block) => (block.type === 'toolCall' ? `t${block.callId}` : `${block.type[0]}${block.text.length}`))
     .join('.')
@@ -397,7 +432,7 @@ function Line({
     return (
       <Message align="end">
         <MessageContent>
-          <Bubble align="end">
+          <Bubble align="end" variant="raised">
             <BubbleContent>{message.text}</BubbleContent>
           </Bubble>
           {/* The reminder is not the person's words: it sits under their line, collapsed, never inside the bubble. */}
@@ -418,6 +453,23 @@ function Line({
         <span className="text-center">Switched to {message.text}</span>
         <hr className="flex-1 border-border" />
       </div>
+    )
+  }
+
+  // A job posted its result back into the conversation, so the model read it as an input. It is not the person's words:
+  // it shows as a card naming the job, with the output it brought collapsed under it.
+  if (message.role === 'job') {
+    const job = message.job
+
+    return (
+      <ContextCard>
+        <ContextRow
+          summary={job === undefined
+            ? 'Background job'
+            : `Background job ${String(job.id)} ${job.failed ? 'failed' : 'finished'} · ${job.label}`}
+          text={message.text}
+        />
+      </ContextCard>
     )
   }
 
@@ -575,7 +627,7 @@ function PendingLine({ threadId, item }: { threadId: string; item: PendingInput 
     <MessageScrollerItem messageId={String(item.localId)}>
       <Message align="end">
         <MessageContent>
-          <Bubble align="end">
+          <Bubble align="end" variant="raised">
             <BubbleContent>{item.text}</BubbleContent>
           </Bubble>
           <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">

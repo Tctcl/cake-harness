@@ -22,12 +22,20 @@ const collector = (): { readonly stream: Writable; readonly text: () => string }
 
 const pause = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25))
 
+/**
+ * How long `execInContainer` waits for its exec to finish when the caller names no deadline. Generous on purpose: this is
+ * a backstop for a Docker daemon that stopped reporting an exit, not a time limit on the command, so a slow but living
+ * install finishes and a wedged one does not hold a request until the backend restarts.
+ */
+export const DEFAULT_EXEC_DEADLINE_MS = 10 * 60_000
+
 /** One non-interactive exec with optional stdin; the caller decides which command is safe to run. */
 export const execInContainer = async (
   docker: Docker,
   containerId: string,
   Cmd: readonly string[],
   input?: Buffer,
+  deadlineMs: number = DEFAULT_EXEC_DEADLINE_MS,
 ): Promise<ContainerExecResult> => {
   const exec = await docker.getContainer(containerId).exec({
     Cmd: [...Cmd],
@@ -47,10 +55,16 @@ export const execInContainer = async (
   stream.end(input)
 
   const completed = async (): Promise<ContainerExecResult> => {
+    const deadline = Date.now() + deadlineMs
     for (;;) {
       const info = await exec.inspect()
       if (!info.Running) {
         return { exitCode: info.ExitCode ?? 0, stdout: stdout.text(), stderr: stderr.text() }
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `the container command did not report an exit within ${String(Math.round(deadlineMs / 1000))} s`,
+        )
       }
       await pause()
     }

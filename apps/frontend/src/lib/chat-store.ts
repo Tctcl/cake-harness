@@ -1,9 +1,35 @@
-import type { ChatDelegation, ChatLive, ChatMessage, ChatRun, ChatToolCall, ChatUpdate, ChatUsage } from './chat-api.ts'
+import type {
+  ChatContext,
+  ChatDelegation,
+  ChatLive,
+  ChatLiveTool,
+  ChatMessage,
+  ChatRun,
+  ChatToolCall,
+  ChatUpdate,
+  ChatUsage,
+} from './chat-api.ts'
 import { readMessages, sendMessage, stopThread, streamPath } from './chat-api.ts'
 import { HttpError } from './http.ts'
 
 /** The server-sent event a thread's stream carries each frame in; it must match `frame('update', …)` in the backend. */
 export const STREAM_EVENT = 'update'
+
+/**
+ * The event an idle stream sends instead of a comment: an `EventSource` cannot see comments, so a named frame is what
+ * lets the pane tell a live socket that has nothing to say from one that died. It must match `frame('ping', …)`.
+ */
+export const PING_EVENT = 'ping'
+
+/** The first wait before a dropped stream is opened again, doubled per attempt up to the cap. */
+const RECONNECT_BASE_MS = 1000
+const RECONNECT_MAX_MS = 30_000
+
+/**
+ * How long a connected stream may say nothing before the pane stops trusting it. The backend pings every 15 s, so this
+ * is three missed pings: a tab restored from the background may hold a socket that died without ever reporting it.
+ */
+const STALE_STREAM_MS = 45_000
 
 /** Whether an optimistic line is still on its way to the backend, or gave up and offers a retry. */
 export type PendingState = 'sending' | 'failed'
@@ -33,6 +59,13 @@ export interface ThreadSnapshot {
   /** The cursor for the page above these lines, or null once the start of the conversation is loaded. */
   readonly nextCursor: string | null
   readonly status: StreamStatus
+  /**
+   * Epoch milliseconds on this browser's clock when the newest frame or ping arrived, or null before the first one. Frames
+   * carry the server's own `emittedAt` too, but elapsed time has to be measured on one clock, so receipts are used.
+   */
+  readonly lastFrameAt: number | null
+  /** When each live tool slot was first seen working, by call id, so a running call can show how long it has been running. */
+  readonly toolStartedAt: Readonly<Record<string, number>>
   readonly loadingOlder: boolean
   readonly error: string | null
   /** The backend's stable code for `error`, so the pane can offer the fix for a refusal it recognises. */
@@ -42,6 +75,8 @@ export interface ThreadSnapshot {
   /** The model the newest answer ran with, or null until the agent has answered once. */
   readonly run: ChatRun | null
   readonly usage: ChatUsage
+  /** The request the newest answer was given, so the info panel can report the size of the context as it is now. */
+  readonly context: ChatContext | null
   /** What the conversation is doing right now: streaming reasoning and text, running tools, or why a run died. */
   readonly live: ChatLive
   /** Compact child conversations started by this thread, in the server's start order. */
@@ -51,10 +86,26 @@ export interface ThreadSnapshot {
 const NO_USAGE: ChatUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 }
 const NO_LIVE: ChatLive = { blocks: [], tools: [], turns: 0, compacting: 0, failure: null }
 
+/** One open stream and its reconnect state. Kept apart from the snapshot, which is only ever what a frame said. */
+interface Connection {
+  readonly source: EventSource
+  /** Consecutive failed connections: drives the backoff, and is reset by a successful open. */
+  readonly attempt: number
+}
+
 interface ThreadEntry {
   snapshot: ThreadSnapshot
   readonly listeners: Set<() => void>
-  source: EventSource | undefined
+  /** The open stream, or undefined while a reconnect is pending (or after the last one gave up). */
+  connection: Connection | undefined
+  /** The pending reconnect, so opening the thread by hand does not race the timer into a second stream. */
+  retry: ReturnType<typeof setTimeout> | undefined
+  /** The attempt the next reconnect counts as, so the backoff survives the wait between streams. */
+  attempt: number
+  /** A newest-page read is in flight. Frames keep arriving, so a second read would only repeat the first. */
+  reloading: boolean
+  /** Whether this thread's stream ever opened: a first open loads history by itself, a later one has to catch up. */
+  opened: boolean
 }
 
 const EMPTY: ThreadSnapshot = {
@@ -63,12 +114,15 @@ const EMPTY: ThreadSnapshot = {
   pending: [],
   nextCursor: null,
   status: 'connecting',
+  lastFrameAt: null,
+  toolStartedAt: {},
   loadingOlder: false,
   error: null,
   errorCode: null,
   tools: [],
   run: null,
   usage: NO_USAGE,
+  context: null,
   live: NO_LIVE,
   delegations: [],
 }
@@ -86,7 +140,15 @@ function entryOf(threadId: string): ThreadEntry {
   const existing = threads.get(threadId)
   if (existing !== undefined) return existing
 
-  const created: ThreadEntry = { snapshot: EMPTY, listeners: new Set(), source: undefined }
+  const created: ThreadEntry = {
+    snapshot: EMPTY,
+    listeners: new Set(),
+    connection: undefined,
+    retry: undefined,
+    attempt: 0,
+    reloading: false,
+    opened: false,
+  }
   threads.set(threadId, created)
 
   return created
@@ -177,71 +239,233 @@ function reconcilePending(pending: readonly PendingInput[], incoming: readonly C
   return unmatched.length === pending.length ? [...pending] : unmatched
 }
 
-function openStream(threadId: string): void {
-  const entry = entryOf(threadId)
-  // One stream per thread: an established source reconnects itself, and replacing it would drop frames already sent.
-  if (entry.source !== undefined) return
+/**
+ * The newest page, replacing the window it covers. Older pages the reader loaded stay, lines the window carries win
+ * over the copy on screen, and a line above the window came from a frame and is newer than the read, so it stays too.
+ */
+export function replaceNewestWindow(
+  current: readonly ChatMessage[],
+  incoming: readonly ChatMessage[],
+): ChatMessage[] {
+  if (incoming.length === 0) return [...current]
 
+  const oldest = incoming[0]?.id ?? 0
+  const window = new Set(incoming.map((message) => message.id))
+  const kept = current.filter((message) => message.id < oldest || !window.has(message.id))
+
+  return [...kept, ...incoming].sort((left, right) => left.id - right.id)
+}
+
+/** When each live slot started working: a slot that is done keeps no clock, and one that left the round is forgotten. */
+function toolStarts(
+  current: Readonly<Record<string, number>>,
+  tools: readonly ChatLiveTool[],
+  now: number,
+): Readonly<Record<string, number>> {
+  const next: Record<string, number> = {}
+  for (const tool of tools) {
+    if (tool.status === 'done') continue
+    next[tool.id] = current[tool.id] ?? now
+  }
+
+  return next
+}
+
+/**
+ * Wait before opening a dropped stream again: exponential in the attempts so far, capped, and shortened by up to a
+ * quarter so a crowd of tabs does not come back in step. The jitter never lengthens a wait, so the cap stays a cap.
+ */
+function backoffMs(attempt: number): number {
+  const capped = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** attempt)
+
+  return Math.round(capped * (1 - Math.random() * 0.25))
+}
+
+function markStatus(threadId: string, status: StreamStatus): void {
+  update(threadId, (snapshot) => (snapshot.status === status ? snapshot : { ...snapshot, status }))
+}
+
+function closeStream(threadId: string): void {
+  const entry = entryOf(threadId)
+  const connection = entry.connection
+  entry.connection = undefined
+  connection?.source.close()
+}
+
+/**
+ * Re-read the newest page, which arrives oldest line first. History, not the socket, is what the reader can trust after
+ * a gap, so the window is replaced rather than folded in; older pages stay where they are and nothing is duplicated,
+ * because ids are the merge key.
+ */
+async function reloadNewest(threadId: string): Promise<void> {
+  const entry = entryOf(threadId)
+  if (entry.reloading) return
+  entry.reloading = true
+
+  try {
+    const page = await readMessages(threadId)
+    const incoming = [...page.messages]
+    update(threadId, (snapshot) => ({
+      ...snapshot,
+      messages: replaceNewestWindow(snapshot.messages, incoming),
+      // A cursor the reader already paged past stays: a newer window does not move the page above it.
+      nextCursor:
+        (snapshot.messages[0]?.id ?? Number.POSITIVE_INFINITY) < (incoming[0]?.id ?? Number.POSITIVE_INFINITY)
+          ? snapshot.nextCursor
+          : page.nextCursor,
+    }))
+  } catch (failure) {
+    update(threadId, (snapshot) => ({
+      ...snapshot,
+      error: failure instanceof Error ? failure.message : 'the transcript failed to load',
+      errorCode: null,
+    }))
+  } finally {
+    entry.reloading = false
+  }
+}
+
+function scheduleReconnect(threadId: string, attempt: number): void {
+  const entry = entryOf(threadId)
+  entry.attempt = attempt + 1
+  entry.retry = setTimeout(() => {
+    entry.retry = undefined
+    // Something else opened a stream in the meantime (a send, a page restored from the background): the timer is stale.
+    if (entry.connection === undefined) connect(threadId, entry.attempt)
+  }, backoffMs(attempt))
+}
+
+function connect(threadId: string, attempt: number): void {
+  const entry = entryOf(threadId)
+  if (entry.retry !== undefined) {
+    clearTimeout(entry.retry)
+    entry.retry = undefined
+  }
+
+  const catchingUp = entry.opened
   const source = new EventSource(streamPath(threadId))
-  entry.source = source
+  const connection: Connection = { source, attempt }
+  entry.connection = connection
+  const current = (): boolean => entry.connection === connection
+
+  // A successful open is the one moment the transcript is known to be behind, so the newest page is read again. A first
+  // open has no gap to close: `openThread` loads the newest page by itself.
+  source.addEventListener('open', () => {
+    if (!current()) return
+    entry.opened = true
+    entry.attempt = 0
+    update(threadId, (snapshot) => ({ ...snapshot, status: 'live', lastFrameAt: Date.now() }))
+    if (catchingUp) void reloadNewest(threadId)
+  })
 
   // `update` is the event name `routes/threads.ts` writes. This listened for `messages`, which nothing sends, so
   // answers only ever appeared after a reload.
   source.addEventListener(STREAM_EVENT, (event) => {
+    if (!current()) return
     const payload = JSON.parse((event as MessageEvent<string>).data) as ChatUpdate
     if (payload.title !== undefined) {
       for (const listener of titleListeners) listener(threadId, payload.title)
     }
-    update(threadId, (snapshot) => ({
-      ...snapshot,
-      title: payload.title,
-      messages: mergeMessages(snapshot.messages, payload.messages),
-      pending: reconcilePending(snapshot.pending, payload.messages),
-      tools: mergeTools(snapshot.tools, payload.tools),
-      run: payload.run,
-      usage: payload.usage,
-      live: payload.live ?? NO_LIVE,
-      delegations: payload.delegations ?? [],
-      status: 'live',
-      error: null,
-      errorCode: null,
-    }))
+    const now = Date.now()
+    update(threadId, (snapshot) => {
+      const live = payload.live ?? NO_LIVE
+
+      return {
+        ...snapshot,
+        title: payload.title,
+        messages: mergeMessages(snapshot.messages, payload.messages),
+        pending: reconcilePending(snapshot.pending, payload.messages),
+        tools: mergeTools(snapshot.tools, payload.tools),
+        run: payload.run,
+        usage: payload.usage,
+        context: payload.context ?? null,
+        live,
+        toolStartedAt: toolStarts(snapshot.toolStartedAt, live.tools, now),
+        delegations: payload.delegations ?? [],
+        status: 'live',
+        lastFrameAt: now,
+        error: null,
+        errorCode: null,
+      }
+    })
+  })
+
+  // An idle stream sends this instead of a comment so the pane can tell silence from a dead socket.
+  source.addEventListener(PING_EVENT, () => {
+    if (!current()) return
+    update(threadId, (snapshot) => ({ ...snapshot, lastFrameAt: Date.now() }))
   })
 
   source.addEventListener('error', () => {
-    // EventSource reconnects on its own; the pane only has to say the transcript is stale.
-    update(threadId, (snapshot) =>
-      snapshot.status === 'error' ? snapshot : { ...snapshot, status: 'error' },
-    )
+    if (!current()) return
+    // The browser only retries a dropped socket on its own: a non-200 answer (a backend restarting, a proxy in front of
+    // it) ends the stream for good. Closing here makes both cases one, and the schedule below covers both.
+    closeStream(threadId)
+    markStatus(threadId, 'error')
+    scheduleReconnect(threadId, connection.attempt)
   })
+}
+
+let listening = false
+
+/** One set of wake-up listeners for the whole store: a hidden tab's socket can die without ever reporting an error. */
+function listenForWakeups(): void {
+  if (listening || typeof document === 'undefined') return
+  listening = true
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') resumeAll()
+  })
+  // A page restored from the back/forward cache kept its state and lost its socket, with no error event at all.
+  window.addEventListener('pageshow', (event) => {
+    if ((event as PageTransitionEvent).persisted) resumeAll()
+  })
+  window.addEventListener('online', () => {
+    resumeAll()
+  })
+}
+
+function resumeAll(): void {
+  for (const threadId of threads.keys()) resume(threadId)
+}
+
+/**
+ * Come back to a thread after the tab was hidden, frozen, restored or offline: reconnect when the stream is gone or has
+ * said nothing for three pings, then re-read the newest page so the transcript is authoritative again.
+ */
+function resume(threadId: string): void {
+  const entry = entryOf(threadId)
+  const lastFrameAt = entry.snapshot.lastFrameAt
+  const stale = lastFrameAt === null || Date.now() - lastFrameAt > STALE_STREAM_MS
+
+  if (entry.connection === undefined) {
+    connect(threadId, entry.attempt)
+  } else if (stale) {
+    closeStream(threadId)
+    markStatus(threadId, 'error')
+    connect(threadId, entry.attempt)
+  }
+
+  void reloadNewest(threadId)
+}
+
+/** Keep a stream open for this thread without reading anything: a send only has to make sure frames will come back. */
+function ensureStream(threadId: string): void {
+  const entry = entryOf(threadId)
+  if (entry.connection !== undefined) return
+
+  connect(threadId, entry.attempt)
 }
 
 /** Read the newest page and keep the stream open, once per thread. Safe to call on every selection. */
 export function openThread(threadId: string): void {
   const entry = entryOf(threadId)
-  openStream(threadId)
+  listenForWakeups()
+  ensureStream(threadId)
 
-  if (entry.snapshot.messages.length > 0 || entry.snapshot.loadingOlder) return
+  if (entry.snapshot.messages.length > 0 || entry.reloading) return
 
-  update(threadId, (snapshot) => ({ ...snapshot, loadingOlder: true }))
-  void readMessages(threadId).then(
-    (page) => {
-      update(threadId, (snapshot) => ({
-        ...snapshot,
-        messages: mergeMessages(snapshot.messages, [...page.messages].reverse()),
-        nextCursor: page.nextCursor,
-        loadingOlder: false,
-      }))
-    },
-    (failure: unknown) => {
-      update(threadId, (snapshot) => ({
-        ...snapshot,
-        loadingOlder: false,
-        error: failure instanceof Error ? failure.message : 'the transcript failed to load',
-        errorCode: null,
-      }))
-    },
-  )
+  void reloadNewest(threadId)
 }
 
 /** One page further into the past, for the scroll position the pane is about to preserve. */
@@ -255,7 +479,7 @@ export function loadOlder(threadId: string): void {
     (page) => {
       update(threadId, (current) => ({
         ...current,
-        messages: mergeMessages(current.messages, [...page.messages].reverse()),
+        messages: mergeMessages(current.messages, page.messages),
         nextCursor: page.nextCursor,
         loadingOlder: false,
       }))
@@ -310,7 +534,7 @@ export function send(threadId: string, text: string): void {
     error: null,
     errorCode: null,
   }))
-  openStream(threadId)
+  ensureStream(threadId)
   deliver(threadId, localId, text)
 }
 
@@ -339,9 +563,12 @@ export function stop(threadId: string): void {
   )
 }
 
-/** Test seam: drops every thread and its stream, so one test cannot see another's state. */
+/** Test seam: drops every thread, its stream and its pending reconnect, so one test cannot see another's state. */
 export function resetThreads(): void {
-  for (const entry of threads.values()) entry.source?.close()
+  for (const entry of threads.values()) {
+    if (entry.retry !== undefined) clearTimeout(entry.retry)
+    entry.connection?.source.close()
+  }
   threads.clear()
   nextLocalId = 1
 }

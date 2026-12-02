@@ -166,7 +166,7 @@ const messageSchema = {
   type: 'object',
   properties: {
     id: { type: 'number' },
-    role: { type: 'string', enum: ['user', 'assistant', 'compaction', 'reset', 'context', 'switch'] },
+    role: { type: 'string', enum: ['user', 'assistant', 'compaction', 'reset', 'context', 'switch', 'job'] },
     text: { type: 'string' },
     blocks: {
       type: 'array',
@@ -179,6 +179,16 @@ const messageSchema = {
     sections: { type: 'array', items: contextSectionSchema },
     toolsAdded: { type: 'array', items: { type: 'string' } },
     toolsRemoved: { type: 'array', items: { type: 'string' } },
+    job: {
+      type: 'object',
+      properties: {
+        id: { type: 'number' },
+        tool: { type: 'string' },
+        label: { type: 'string' },
+        failed: { type: 'boolean' },
+      },
+      required: ['id', 'tool', 'label', 'failed'],
+    },
   },
   required: ['id', 'role', 'text', 'blocks', 'stopReason', 'errorMessage', 'reason'],
 } as const
@@ -223,6 +233,165 @@ const contextUsageSchema = {
   required: ['provider', 'modelId', 'contextWindow', 'used', 'remaining', 'categories'],
 } as const
 
+const insightsContextSchema = {
+  type: 'object',
+  properties: {
+    tokens: { type: 'integer' },
+    window: { type: ['integer', 'null'] },
+    share: { type: ['number', 'null'] },
+    compactionThreshold: { type: ['integer', 'null'] },
+    compactionShare: { type: ['number', 'null'] },
+    prompt: {
+      type: 'object',
+      properties: { system: { type: 'integer' }, tools: { type: 'integer' }, reminders: { type: 'integer' } },
+      required: ['system', 'tools', 'reminders'],
+    },
+    contributions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          label: { type: 'string' },
+          tokens: { type: 'integer' },
+          share: { type: 'number' },
+        },
+        required: ['name', 'label', 'tokens', 'share'],
+      },
+    },
+  },
+  required: ['tokens', 'window', 'share', 'compactionThreshold', 'compactionShare', 'prompt', 'contributions'],
+} as const
+
+const insightsCallSchema = {
+  type: 'object',
+  properties: {
+    laneId: { type: 'string' },
+    lane: { type: 'string' },
+    index: { type: 'integer' },
+    at: { type: 'integer' },
+    provider: { type: 'string' },
+    model: { type: 'string' },
+    input: { type: 'integer' },
+    output: { type: 'integer' },
+    cacheRead: { type: 'integer' },
+    cacheWrite: { type: 'integer' },
+    cost: { type: 'number' },
+    contextTokens: { type: 'integer' },
+    window: { type: ['integer', 'null'] },
+    share: { type: ['number', 'null'] },
+  },
+  required: [
+    'laneId',
+    'lane',
+    'index',
+    'at',
+    'provider',
+    'model',
+    'input',
+    'output',
+    'cacheRead',
+    'cacheWrite',
+    'cost',
+    'contextTokens',
+    'window',
+    'share',
+  ],
+} as const
+
+const insightsSegmentSchema = {
+  type: 'object',
+  properties: {
+    kind: { type: 'string', enum: ['model', 'tool'] },
+    category: { type: 'string', enum: ['model', 'shell', 'edit', 'read', 'web', 'mcp', 'other'] },
+    name: { type: 'string' },
+    start: { type: 'integer' },
+    end: { type: 'integer' },
+  },
+  required: ['kind', 'category', 'name', 'start', 'end'],
+} as const
+
+const spendProperties = {
+  calls: { type: 'integer' },
+  input: { type: 'integer' },
+  output: { type: 'integer' },
+  cacheRead: { type: 'integer' },
+  cacheWrite: { type: 'integer' },
+  cost: { type: 'number' },
+} as const
+
+const insightsSchema = {
+  type: 'object',
+  properties: {
+    context: { anyOf: [insightsContextSchema, { type: 'null' }] },
+    totals: {
+      type: 'object',
+      properties: { ...spendProperties, cacheHitRate: { type: ['number', 'null'] } },
+      required: ['calls', 'input', 'output', 'cacheRead', 'cacheWrite', 'cost', 'cacheHitRate'],
+    },
+    calls: { type: 'array', items: insightsCallSchema },
+    compactions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { at: { type: 'integer' }, reason: { type: ['string', 'null'] } },
+        required: ['at', 'reason'],
+      },
+    },
+    lanes: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          kind: { type: 'string', enum: ['main', 'subagent'] },
+          status: { type: ['string', 'null'], enum: ['running', 'done', 'failed', null] },
+          segments: { type: 'array', items: insightsSegmentSchema },
+        },
+        required: ['id', 'name', 'kind', 'status', 'segments'],
+      },
+    },
+    models: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { provider: { type: 'string' }, model: { type: 'string' }, ...spendProperties },
+        required: ['provider', 'model', 'calls', 'input', 'output', 'cacheRead', 'cacheWrite', 'cost'],
+      },
+    },
+    agents: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          kind: { type: 'string', enum: ['main', 'subagent'] },
+          ...spendProperties,
+        },
+        required: ['id', 'name', 'kind', 'calls', 'input', 'output', 'cacheRead', 'cacheWrite', 'cost'],
+      },
+    },
+    tools: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          category: { type: 'string', enum: ['shell', 'edit', 'read', 'web', 'mcp', 'other'] },
+          totalMs: { type: 'integer' },
+          calls: { type: 'integer' },
+          averageMs: { type: 'integer' },
+        },
+        required: ['name', 'category', 'totalMs', 'calls', 'averageMs'],
+      },
+    },
+    truncated: { type: 'boolean' },
+  },
+  required: ['context', 'totals', 'calls', 'compactions', 'lanes', 'models', 'agents', 'tools', 'truncated'],
+} as const
+
 const submissionSchema = {
   type: 'object',
   properties: { submissionId: { type: 'string' } },
@@ -247,8 +416,21 @@ const messageQuery = {
 
 const DEFAULT_MESSAGE_LIMIT = 40
 
-/** How often an idle stream sends a comment, so a proxy keeps the connection and a dead client is noticed. */
+/** How often an idle stream sends a ping, so a proxy keeps the connection and a dead client is noticed. */
 const HEARTBEAT_MS = 15_000
+
+/**
+ * How many bytes may sit unread in one subscriber's socket before its frames are dropped. A frame is the whole window,
+ * so a client that starts reading again only has to wait for the next one; the alternative is a run slowed down by a
+ * phone that is not listening.
+ */
+const STREAM_BUFFER_LIMIT = 4 * 1024 * 1024
+
+/**
+ * What a client that reconnects on its own (the browser's `EventSource`) waits: short, because the run did not pause
+ * while it was gone. Cake's own client schedules its own backoff and ignores this.
+ */
+const RETRY_MS = 3000
 
 const sendMessageBody = {
   type: 'object',
@@ -313,8 +495,12 @@ const STREAM_HEADERS = {
   'x-accel-buffering': 'no',
 } as const
 
-const frame = (event: string, data: ThreadUpdate): string =>
+const frame = (event: string, data: unknown): string =>
   `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+
+/** An idle stream's frame: a named event, because an `EventSource` never sees a comment, so a client could not tell a
+ * quiet socket from a dead one. */
+const ping = (): string => frame('ping', { time: Date.now() })
 
 // `Date` would serialize through `String()`, which is not the ISO form the schema promises, so the mapping is explicit.
 const toThread = (thread: ChatThread) => ({
@@ -513,8 +699,17 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     async (request) => options.agent.contextUsage(request.params.threadId),
   )
 
+  // The conversation's context and spend over time. Derived from the transcript on every call rather than stored: the
+  // usage each answer carries is the record, and a stored copy would drift from it.
+  server.get<{ Params: ThreadIdParams }>(
+    '/threads/:threadId/insights',
+    { schema: { params: threadIdParams, response: { 200: insightsSchema } } },
+    async (request) => options.agent.insights(request.params.threadId),
+  )
+
   // The stream is the transcript: it opens with the current window and then follows every commit, including the answer
-  // arriving in parts. Sending returns before the answer exists, so this is where a run becomes visible.
+  // arriving in parts. Sending returns before the answer exists, so this is where a run becomes visible. Nothing here
+  // reads from the client: a subscriber that stops reading costs its own socket buffer and never the run.
   server.get<{ Params: ThreadIdParams }>('/threads/:threadId/stream', async (request, reply) => {
     const queued: string[] = []
     // Frames are held until the headers are out, so a thread that does not exist is still a JSON 404.
@@ -522,7 +717,7 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     let detach: StopWatch | undefined
 
     try {
-      detach = await options.agent.watch(request.params.threadId, (update) => {
+      detach = await options.agent.watch(request.params.threadId, (update: ThreadUpdate) => {
         write(frame('update', update))
       })
     } catch (error) {
@@ -534,13 +729,18 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     reply.hijack()
     const raw = reply.raw
     raw.writeHead(200, STREAM_HEADERS)
+    raw.write(`retry: ${RETRY_MS}\n\n`)
     for (const bytes of queued) raw.write(bytes)
-    write = (bytes) => raw.write(bytes)
+    write = (bytes) => {
+      if (raw.writableLength > STREAM_BUFFER_LIMIT) return
+      raw.write(bytes)
+    }
 
-    const heartbeat = setInterval(() => raw.write(': ping\n\n'), HEARTBEAT_MS)
+    // Named, not a comment: the client's own liveness only knows what an `EventSource` can see.
+    const heartbeat = setInterval(() => write(ping()), HEARTBEAT_MS)
     let closing = false
 
-    const close = async () => {
+    const close = async (): Promise<void> => {
       if (closing) return
       closing = true
       clearInterval(heartbeat)
@@ -551,11 +751,13 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
       raw.end()
     }
 
+    // `raw` is the response, and the one close that means the subscriber is gone; `request.raw` also emits it.
     raw.on('close', () => {
-      void close()
-    })
-    request.raw.on('close', () => {
-      void close()
+      // Detaching can fail on a harness the database already dropped, and an unhandled rejection here would crash the
+      // process over a client that simply closed its tab.
+      void close().catch((error: unknown) => {
+        request.log.error({ err: error }, 'failed to detach a closed thread stream')
+      })
     })
   })
 
