@@ -78,6 +78,7 @@ describe('renderReminder', () => {
         shell: 'bash',
         network: true,
         sudo: 'without password',
+        uptimeSeconds: 5_400,
         present: ['git', 'node', 'pnpm'],
         absent: ['kicad', 'pdftotext'],
       },
@@ -89,11 +90,32 @@ describe('renderReminder', () => {
     expect(reminder).toContain('Persistence: /home/dev survives a container recreate')
   })
 
+  it('says the container was recreated when it booted after the last message', () => {
+    const environment = {
+      os: null,
+      shell: 'bash',
+      network: true,
+      sudo: 'without password' as const,
+      uptimeSeconds: 90,
+      present: ['git'],
+      absent: ['kicad'],
+    }
+
+    const reminder = renderReminder({ ...plain, tools: [READ], environment, environmentRestored: true })
+
+    expect(reminder).toContain('up 2m')
+    expect(reminder).toContain('Restored since your last message')
+    expect(reminder).toContain('everything installed in /usr is gone')
+    // The same container, not a new one: no alarm.
+    expect(renderReminder({ ...plain, tools: [READ], environment, environmentRestored: false }))
+      .not.toContain('Restored since your last message')
+  })
+
   it('says nothing about an environment it could not read, rather than "unknown"', () => {
     const reminder = renderReminder({
       ...plain,
       tools: [READ],
-      environment: { os: null, shell: 'sh', network: null, sudo: 'unavailable', present: [], absent: [] },
+      environment: { os: null, shell: 'sh', network: null, sudo: 'unavailable', uptimeSeconds: null, present: [], absent: [] },
     })
 
     expect(reminder).toContain('Environment: sh shell')
@@ -114,6 +136,7 @@ describe('renderReminder', () => {
         shell: 'bash',
         network: false,
         sudo: 'needs a password',
+        uptimeSeconds: null,
         present: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'],
         absent: [],
       },

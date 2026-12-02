@@ -1242,6 +1242,22 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   }
 
   /**
+   * Whether the workspace container booted after the conversation's last message: a recreate. Only `/home/dev` survives
+   * one, so a toolchain installed before it is gone, and an agent that is not told will read the failure as its own.
+   */
+  const restoredSince = async (conversationId: number, uptimeSeconds: number): Promise<boolean> => {
+    const bootedAt = Date.now() - uptimeSeconds * 1000
+    const conversation = await conversationOf(supervisor, idFromNumber<ConversationId>(conversationId))
+    // A page, not the whole transcript: any recent line dates the turn closely enough for a boot that happened after it.
+    const page = await conversation.entries({ order: 'descending' }, 20, undefined, CONTEXT)
+    const previous = page.items
+      .flatMap((entry) => entry.model ?? [])
+      .find((message) => message.role === 'user')?.timestamp
+
+    return previous !== undefined && bootedAt > previous
+  }
+
+  /**
    * Everything one turn offers the model, read fresh: the tool selection, and the reminder that names it after the user's
    * message. Rebuilding it here, per submission, is what keeps a sub agent assigned between two turns visible from the
    * second one on; nothing about the model's offer is cached in the system message.
@@ -1260,6 +1276,10 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         ? undefined
         : manifests.of(idFromNumber<ConversationId>(conversationId), CONTEXT).catch(() => undefined),
     ])
+    const uptime = environment?.uptimeSeconds
+    const restored = conversationId === undefined || uptime === undefined || uptime === null
+      ? undefined
+      : await restoredSince(conversationId, uptime).catch(() => undefined)
 
     return {
       selection,
@@ -1269,6 +1289,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         subagents: callable,
         skills: granted,
         environment,
+        environmentRestored: restored,
       }),
     }
   }
