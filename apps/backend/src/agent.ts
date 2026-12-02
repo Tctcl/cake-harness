@@ -1265,6 +1265,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
   const updates = createUpdateChecker({
     channel: config.channel,
+    deployment: config.deployment,
     version: config.version,
     releases: createGithubReleases(),
     intervalMs: config.updateCheckIntervalMs,

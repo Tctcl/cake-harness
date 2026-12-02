@@ -47,6 +47,8 @@ export interface Config {
   readonly sshPortRange: SshPortRange
   /** Where this install's releases come from; a staging install tracks a moving tag instead of a version. */
   readonly channel: ReleaseChannel
+  /** How this install is run. Nothing reads it but the sentence the update notice shows. */
+  readonly deployment: DeploymentMode
   /** The release this install runs, or `undefined` when nothing said (a checkout, `pnpm dev`). */
   readonly version: string | undefined
   /** How often to ask whether a newer release exists; `0` turns the check off. */
@@ -73,6 +75,18 @@ export interface CipherGateConfig {
 export const releaseChannels = ['production', 'staging'] as const
 
 export type ReleaseChannel = (typeof releaseChannels)[number]
+
+/** The two ways `docs/deployment.md` documents: a Compose stack on a host, or a Coolify resource. */
+export const deploymentModes = ['compose', 'coolify'] as const
+
+export type DeploymentMode = (typeof deploymentModes)[number]
+
+/**
+ * An optional string that compose may hand through as `''`: an install that does not set it passes it on empty, and
+ * that means "not configured", not "configured as empty".
+ */
+const optionalString = (schema: z.ZodString) =>
+  z.preprocess((value) => (value === '' ? undefined : value), schema.optional())
 
 const environmentSchema = z.object({
   NODE_ENV: z.enum(nodeEnvironments).default('development'),
@@ -101,19 +115,15 @@ const environmentSchema = z.object({
   WORKSPACE_BACKEND_URL: z.url({ protocol: /^https?$/, error: 'must be an http:// or https:// URL' }).optional(),
   WORKSPACE_NETWORK: z.string().min(1).optional(),
   // The install's public hostname. Local development normally leaves it unset and connects to the Docker host.
-  DOMAIN: z.string().min(1).optional(),
-  CAKE_SSH_HOST: z.string().min(1).optional(),
+  DOMAIN: optionalString(z.string().min(1)),
+  CAKE_SSH_HOST: optionalString(z.string().min(1)),
   CAKE_SSH_PORT_RANGE: z.string().default('22000-22999'),
   CAKE_CHANNEL: z.enum(releaseChannels).default('production'),
+  // A checkout runs compose, so an install that says nothing still gets a truthful update notice.
+  CAKE_DEPLOYMENT: z.enum(deploymentModes).default('compose'),
   // Absent in a checkout and empty on a staging install, which follows a moving tag: there is nothing to compare
   // against, so the check reports that instead of guessing. Compose hands an empty variable through as ''.
-  CAKE_VERSION: z.preprocess(
-    (value) => (value === '' ? undefined : value),
-    z
-      .string()
-      .regex(/^\d+\.\d+\.\d+$/, 'must be X.Y.Z')
-      .optional(),
-  ),
+  CAKE_VERSION: optionalString(z.string().regex(/^\d+\.\d+\.\d+$/, 'must be X.Y.Z')),
   UPDATE_CHECK_INTERVAL_MS: z.coerce
     .number({ error: 'must be a number' })
     .int('must be an integer')
@@ -199,6 +209,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     sshHost: parsed.data.CAKE_SSH_HOST ?? parsed.data.DOMAIN ?? dockerHostOf(docker),
     sshPortRange,
     channel: parsed.data.CAKE_CHANNEL,
+    deployment: parsed.data.CAKE_DEPLOYMENT,
     version: parsed.data.CAKE_VERSION,
     updateCheckIntervalMs: parsed.data.UPDATE_CHECK_INTERVAL_MS,
     ciphergate,

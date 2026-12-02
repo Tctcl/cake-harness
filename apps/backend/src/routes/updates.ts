@@ -1,20 +1,33 @@
 import type { FastifyPluginAsync } from 'fastify'
 
 import type { Agent } from '../agent.js'
-import { releaseChannels } from '../config.js'
+import { deploymentModes, releaseChannels } from '../config.js'
 
 const updateSchema = {
   type: 'object',
   properties: {
     channel: { type: 'string', enum: [...releaseChannels] },
+    deployment: { type: 'string', enum: [...deploymentModes] },
     current: { type: ['string', 'null'] },
     latest: { type: ['string', 'null'] },
     url: { type: ['string', 'null'] },
     available: { type: ['boolean', 'null'] },
     checkedAt: { type: ['string', 'null'] },
     error: { type: ['string', 'null'] },
+    // What applying the update means in this deployment mode. A sentence, because the notice shows it as one.
+    instructions: { type: 'string' },
   },
-  required: ['channel', 'current', 'latest', 'url', 'available', 'checkedAt', 'error'],
+  required: [
+    'channel',
+    'deployment',
+    'current',
+    'latest',
+    'url',
+    'available',
+    'checkedAt',
+    'error',
+    'instructions',
+  ],
 } as const
 
 export const updateRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, options) => {

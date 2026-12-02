@@ -90,7 +90,7 @@ apps/            runnable applications (see each app's README)
 packages/        shared configuration consumed by the apps
 docs/            cross-cutting notes (architecture, data flow, decisions)
 site/            the Cake pages published on tctcl.de
-infrastructure/  host-side systemd units for the updater socket
+deploy/          the production Compose stack and the installer, plus the Coolify variant
 ```
 
 ## Shared configuration
@@ -140,12 +140,22 @@ carried by tags (and, later, by deployments), not by long-lived branches. See
 
 ## Deployment
 
-One supported install path: a fresh Ubuntu server, one `curl` for the installer,
-and one compose stack. Installs follow a channel: `production` pins a release tag,
-and `staging` follows every push to `main`, so a preview of the next release is an
-install rather than a branch.
-[docs/deployment.md](docs/deployment.md) covers the host layout, channels,
-upgrade and rollback, and the Docker access model.
+Two supported install paths, both a self-hosted Docker host:
+
+- **Docker Compose** — `deploy/compose.yaml`, any host you control, everything set
+  through environment variables, and the bundled Traefik optional behind a `proxy`
+  profile. `deploy/install.sh` generates the secrets and starts it, if you want the
+  convenience.
+- **Coolify** — `deploy/coolify/compose.yaml`, added to a Coolify project as a Docker
+  Compose resource from this repository, routed by Coolify's own proxy.
+
+In both, the backend creates its workspace containers itself through a Docker socket
+proxy, so both need the Docker socket — which is root on that host. Installs follow a
+channel: `production` pins a release tag, and `staging` follows every push to `main`.
+
+[docs/deployment.md](docs/deployment.md) is the contract: requirements, both install
+paths step by step, every environment variable, upgrade and rollback, backups, and
+the Docker access model with the warning it deserves.
 
 ## Getting help
 
