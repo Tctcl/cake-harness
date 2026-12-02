@@ -11,11 +11,15 @@ import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { chatMessages } from '../agent.js'
+import { turnSubmission } from '../agents/turn-reminder.js'
 import { bashTool } from '../capabilities/bash.js'
 import { JobEntry } from './job-entry.js'
 import { BackgroundJob } from './job-task.js'
 
 const CONTEXT = BACKGROUND_CONTEXT
+
+/** The reminder the backend rides on every turn the person starts, so a test can prove a job's wake-up carries none. */
+const REMINDER = 'Cake appends this to every message you answer. The user did not write it.'
 
 const deferred = (): { promise: Promise<void>; open: () => void } => {
   const { promise, resolve } = Promise.withResolvers<void>()
@@ -128,18 +132,23 @@ describe('a tool that runs its work in the background', () => {
       return fauxAssistantMessage('done')
     }
     faux.setResponses([
-      () => fauxAssistantMessage(fauxToolCall('bash', { command: HELD_COMMAND }), { stopReason: 'toolUse' }),
+      () => fauxAssistantMessage(
+        fauxToolCall('bash', { command: HELD_COMMAND, background: true }),
+        { stopReason: 'toolUse' },
+      ),
       capture,
       capture,
     ])
     const { conversation, harness, close } = await conversationOn(faux)
     try {
-      const first = await conversation.submit({ type: 'input', content: 'run it' }, CONTEXT)
+      const first = await conversation.submit(turnSubmission('run it', REMINDER), CONTEXT)
       await first.wait(CONTEXT)
 
       // The run answered while the command was still running: the tool handed it a job instead of waiting.
       expect(await jobIsLive(harness)).toBe(true)
-      expect(seen).toEqual(['run it'])
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toContain('run it')
+      expect(seen[0]).toContain(REMINDER)
       expect((await transcript(conversation)).lines.some((line) => line.role === 'job')).toBe(false)
 
       await release()
@@ -153,8 +162,37 @@ describe('a tool that runs its work in the background', () => {
       expect(job?.job).toMatchObject({ tool: 'bash', failed: false })
       // The person's own line stays the only user line: the job result is not something they typed.
       expect(finished.lines.filter((line) => line.role === 'user').map((line) => line.text)).toEqual(['run it'])
-      // ...and the run it started read it.
+      // ...and the run it started read it, without the reminder: that belongs to a turn the person starts.
       expect(seen[1]).toContain('steered-output')
+      expect(seen[1]).not.toContain(REMINDER)
+    } finally {
+      await close()
+    }
+  }, 30_000)
+
+  it('leaves a call without background inline, so the output is in the tool result and no job exists', async () => {
+    const faux = fauxProvider({ provider: 'faux', models: [{ id: 'parent' }] })
+    const results: string[] = []
+    faux.setResponses([
+      () => fauxAssistantMessage(fauxToolCall('bash', { command: 'printf quick-output' }), { stopReason: 'toolUse' }),
+      (context: Parameters<FauxResponseFactory>[0]) => {
+        const last = context.messages.findLast((message) => message.role === 'toolResult')
+        results.push(JSON.stringify(last?.role === 'toolResult' ? last.content : null))
+
+        return fauxAssistantMessage('done')
+      },
+    ])
+    const { conversation, harness, close } = await conversationOn(faux)
+    try {
+      const submitted = await conversation.submit({ type: 'input', content: 'quick one' }, CONTEXT)
+      await submitted.wait(CONTEXT)
+
+      // The run read the command's output in the tool result, as it did before jobs existed.
+      expect(results).toHaveLength(1)
+      expect(results[0]).toContain('quick-output')
+      expect(results[0]).not.toContain('Started background job')
+      expect(await jobIsLive(harness)).toBe(false)
+      expect((await transcript(conversation)).lines.some((line) => line.role === 'job')).toBe(false)
     } finally {
       await close()
     }
@@ -171,7 +209,7 @@ describe('a tool that runs its work in the background', () => {
     faux.setResponses([
       // One round with two calls: the job starts while `hold` keeps the run busy, so the result has a run to join.
       () => fauxAssistantMessage(
-        [fauxToolCall('bash', { command: HELD_COMMAND }), fauxToolCall('hold', {})],
+        [fauxToolCall('bash', { command: HELD_COMMAND, background: true }), fauxToolCall('hold', {})],
         { stopReason: 'toolUse' },
       ),
       capture,
@@ -219,7 +257,7 @@ describe('a tool calling another tool', () => {
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       replay: 'safe',
       async execute(_args, api, context) {
-        const nested = await api.executeTool('bash', { command: 'printf nested-output' }, context)
+        const nested = await api.executeTool('bash', { command: 'printf nested-output', background: true }, context)
 
         // A schema-less tool hands a program its output text as `structuredOutput`.
         return { output: [{ type: 'text' as const, text: String(nested.structuredOutput) }] }

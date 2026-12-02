@@ -46,11 +46,11 @@ describe('calledByTool', () => {
 })
 
 describe('startJob', () => {
-  it('refuses to start workspace work without an environment', async () => {
+  it('refuses to start a shell job without an environment', async () => {
     const result = await startJob(
       starterOf({ input: { kind: 'model' } }, false),
       CONTEXT,
-      { tool: 'ls', label: 'ls: .', args: {} },
+      { tool: 'bash', label: 'bash: ls', args: { command: 'ls' } },
     )
 
     expect(result.isError).toBe(true)
@@ -73,7 +73,11 @@ describe('startJob', () => {
 
 describe('runJob', () => {
   it('reports a missing environment instead of running anything', async () => {
-    const outcome = await runJob({ tool: 'ls', label: 'ls: .', args: {} }, { env: async () => undefined }, CONTEXT)
+    const outcome = await runJob(
+      { tool: 'bash', label: 'bash: ls', args: { command: 'ls' } },
+      { env: async () => undefined },
+      CONTEXT,
+    )
 
     expect(outcome).toMatchObject({ failed: true })
     expect(outcome.output).toContain('needs a workspace container')

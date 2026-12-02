@@ -8,7 +8,7 @@ import type { JobSpec } from './job-work.js'
 type JobStarter = Pick<ToolExecutionApi, 'callId' | 'createTask' | 'env' | 'getTask' | 'taskId'>
 
 /** The tools whose work needs the conversation's environment, and so cannot start without a container. */
-const NEEDS_ENVIRONMENT: ReadonlySet<JobSpec['tool']> = new Set(['bash', 'grep', 'find', 'ls', 'git'])
+const NEEDS_ENVIRONMENT: ReadonlySet<JobSpec['tool']> = new Set(['bash'])
 
 /**
  * Whether the caller is another tool rather than the model — a code mode script, say. A program reads this call's result

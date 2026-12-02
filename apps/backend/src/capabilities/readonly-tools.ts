@@ -1,7 +1,5 @@
 import { defineExtension, defineTool } from '@earendil-works/pi-durable'
 
-import { calledByTool, startJob } from '../jobs/start-job.js'
-import { jobLabel } from '../jobs/job-work.js'
 import {
   findInWorkspace,
   gitInWorkspace,
@@ -19,11 +17,7 @@ const failedToolResult = (name: string, error: unknown) => ({
   isError: true,
 })
 
-/**
- * The answer for a program that called the tool (a code mode script): it reads this result and goes on, so it gets the
- * work's output rather than a job id.
- */
-const runInline = async (
+const executeWithEnv = async (
   name: string,
   env: ReadonlyEnvironment | undefined,
   run: (env: ReadonlyEnvironment) => Promise<string>,
@@ -80,86 +74,54 @@ const gitParameters = {
 
 export const grepTool = defineTool({
   name: 'grep',
-  description: 'Search workspace files for matching lines with ripgrep or grep. Runs in the background: the call returns'
-    + ' at once and the matches arrive as a message, so keep working meanwhile.',
+  description: 'Search workspace files for matching lines with ripgrep or grep.',
   parameters: grepParameters,
   replay: 'safe',
   outputLimits: { maxBytes: OUTPUT_LIMIT_BYTES + 128, retain: 'head' },
   async execute(args, api, context) {
     // The harness validates this plain JSON schema before execute; its static type cannot infer schema properties.
     const input = args as GrepInput
-    if (!(await calledByTool(api, context))) {
-      return await startJob(api, context, {
-        tool: 'grep',
-        label: jobLabel('grep', `${input.pattern} in ${input.path ?? '.'}`),
-        args: input,
-      })
-    }
 
-    return await runInline('grep', api.env, (env) => grepInWorkspace(input, env, context))
+    return await executeWithEnv('grep', api.env, (env) => grepInWorkspace(input, env, context))
   },
 })
 
 export const findTool = defineTool({
   name: 'find',
-  description: 'Find workspace files and directories by name, type, and depth. Runs in the background: the call returns'
-    + ' at once and the paths arrive as a message, so keep working meanwhile.',
+  description: 'Find workspace files and directories by name, type, and depth.',
   parameters: findParameters,
   replay: 'safe',
   outputLimits: { maxBytes: OUTPUT_LIMIT_BYTES + 128, retain: 'head' },
   async execute(args, api, context) {
     const input = args as FindInput
-    if (!(await calledByTool(api, context))) {
-      return await startJob(api, context, {
-        tool: 'find',
-        label: jobLabel('find', `${input.name ?? '*'} in ${input.path ?? '.'}`),
-        args: input,
-      })
-    }
 
-    return await runInline('find', api.env, (env) => findInWorkspace(input, env, context))
+    return await executeWithEnv('find', api.env, (env) => findInWorkspace(input, env, context))
   },
 })
 
 export const lsTool = defineTool({
   name: 'ls',
-  description: 'List workspace directory entries with their type and size. Runs in the background: the call returns at'
-    + ' once and the listing arrives as a message, so keep working meanwhile.',
+  description: 'List workspace directory entries with their type and size.',
   parameters: lsParameters,
   replay: 'safe',
   outputLimits: { maxBytes: OUTPUT_LIMIT_BYTES + 128, retain: 'head' },
   async execute(args, api, context) {
     const input = args as LsInput
-    if (!(await calledByTool(api, context))) {
-      return await startJob(api, context, {
-        tool: 'ls',
-        label: jobLabel('ls', input.path ?? '.'),
-        args: input,
-      })
-    }
 
-    return await runInline('ls', api.env, (env) => listWorkspaceDirectory(input, env, context))
+    return await executeWithEnv('ls', api.env, (env) => listWorkspaceDirectory(input, env, context))
   },
 })
 
 export const gitTool = defineTool({
   name: 'git',
-  description: 'Read repository status, history, diffs, file history, branches, and remotes. Runs in the background: the'
-    + ' call returns at once and the output arrives as a message, so keep working meanwhile.',
+  description: 'Read repository status, history, diffs, file history, branches, and remotes.',
   parameters: gitParameters,
   replay: 'safe',
   outputLimits: { maxBytes: OUTPUT_LIMIT_BYTES + 128, retain: 'head' },
   async execute(args, api, context) {
     const input = args as GitInput
-    if (!(await calledByTool(api, context))) {
-      return await startJob(api, context, {
-        tool: 'git',
-        label: jobLabel('git', [input.subcommand, ...(input.args ?? [])].join(' ')),
-        args: input,
-      })
-    }
 
-    return await runInline('git', api.env, (env) => gitInWorkspace(input, env, context))
+    return await executeWithEnv('git', api.env, (env) => gitInWorkspace(input, env, context))
   },
 })
 

@@ -1075,8 +1075,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt)))
   registry.install(createSubagentCakeExtension((conversationId) =>
     prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).subagentSystemPrompt)))
-  // The coding tools' own `bash` waits for the command; Cake's hands it to a background job instead, so the round does
-  // not sit on a build. `read`, `write` and `edit` stay as they are: their result is what the next step needs.
+  // Cake's `bash` in place of the coding tools' own: it waits for the command like that one, and hands it to a background
+  // job only when the model asks it to, so the round sits on a build only when the model chose to keep working instead.
+  // `read`, `write` and `edit` stay as they are: their result is what the next step needs.
   const coding = createCodingTools()
   registry.install({
     ...coding,

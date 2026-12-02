@@ -3,13 +3,6 @@ import type { ExecutionEnv } from '@earendil-works/pi-durable/env'
 
 import { fetchWeb } from '../capabilities/web-fetch.js'
 import type { WebFetchInput } from '../capabilities/web-fetch.js'
-import {
-  findInWorkspace,
-  gitInWorkspace,
-  grepInWorkspace,
-  listWorkspaceDirectory,
-} from '../capabilities/workspace-work.js'
-import type { FindInput, GitInput, GrepInput, LsInput } from '../capabilities/workspace-work.js'
 
 /** The command a `bash` job runs, as the tool accepts it: the environment's shell and an optional timeout in seconds. */
 export interface BashJobInput {
@@ -20,13 +13,12 @@ export interface BashJobInput {
 /**
  * One unit of work a tool hands to the background. The tool's schema validated the arguments before the task was created,
  * so the job trusts them, exactly as a tool trusts its own `execute()` arguments.
+ *
+ * Only the tools whose work can outlast a call are here: `bash` for a build or a test suite, and `web_fetch` for a slow
+ * page. The quick workspace tools answer inline, where a job would only add a round trip.
  */
 export type JobSpec =
   | { readonly tool: 'bash'; readonly label: string; readonly args: BashJobInput }
-  | { readonly tool: 'grep'; readonly label: string; readonly args: GrepInput }
-  | { readonly tool: 'find'; readonly label: string; readonly args: FindInput }
-  | { readonly tool: 'ls'; readonly label: string; readonly args: LsInput }
-  | { readonly tool: 'git'; readonly label: string; readonly args: GitInput }
   | { readonly tool: 'web_fetch'; readonly label: string; readonly args: WebFetchInput }
 
 /** What a job produced: the text the model will read, and whether the work failed. */
@@ -142,26 +134,6 @@ export const runJob = async (
         const shell = await runShell(spec.args, await environment(runtime, context, spec.tool), context)
 
         return { output: shell.output, failed: shell.exitCode !== 0 }
-      }
-      case 'grep': {
-        const env = await environment(runtime, context, spec.tool)
-
-        return { output: await grepInWorkspace(spec.args, env, context), failed: false }
-      }
-      case 'find': {
-        const env = await environment(runtime, context, spec.tool)
-
-        return { output: await findInWorkspace(spec.args, env, context), failed: false }
-      }
-      case 'ls': {
-        const env = await environment(runtime, context, spec.tool)
-
-        return { output: await listWorkspaceDirectory(spec.args, env, context), failed: false }
-      }
-      case 'git': {
-        const env = await environment(runtime, context, spec.tool)
-
-        return { output: await gitInWorkspace(spec.args, env, context), failed: false }
       }
       case 'web_fetch':
         return { output: await fetchWeb(spec.args), failed: false }

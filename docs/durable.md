@@ -285,26 +285,34 @@ JSON and other text are returned unchanged.
 
 ## Background jobs
 
-`bash`, `grep`, `find`, `ls`, `git` and `web_fetch` do not run their work in the
-call: each returns at once with a job id, and the outcome arrives later as a
-message. `src/jobs/` is the whole mechanism. A tool builds a `JobSpec` (which
-tool, its arguments, and the label the transcript shows) and `startJob()` creates
-a durable, conversation-owned, background `cake.background-job` task keyed by the
-tool call's id, so a rerun of that call after a crash finds the job it already
-started instead of starting a second one. The task runs the work through
-`runtime.env(context)` — the same environment the tool would have used — and then
-places the outcome back in its conversation with `submitNotice()`: a steer into a
-run that is still working, or a turn that starts one when the agent is idle. It
-carries the entry kind `cake.job` and never a reminder, so the transcript renders
-it as **Background job N finished/failed · <label>** with the output under it, and
-the model reads the same text as an input.
+`bash` and `web_fetch` take an optional `background` flag, false by default. Without
+it a call behaves like any other tool: it waits for the command or the page and
+returns the output as its result. With `background: true` the work does not run in
+the call: the tool returns at once with a job id, and the outcome arrives later as
+a message. That is what a build, a test suite or a dev server wants — the model
+names the work and keeps going instead of sitting on it — while a quick `ls` or
+`grep` would only pay an extra round trip for the same answer, so `grep`, `find`,
+`ls` and `git` always answer inline.
+
+`src/jobs/` is the whole mechanism. A tool builds a `JobSpec` (which tool, its
+arguments, and the label the transcript shows) and `startJob()` creates a durable,
+conversation-owned, background `cake.background-job` task keyed by the tool call's
+id, so a rerun of that call after a crash finds the job it already started instead
+of starting a second one. The task runs the work through `runtime.env(context)` —
+the same environment the tool would have used — and then places the outcome back in
+its conversation with `submitNotice()`: a steer into a run that is still working,
+or a turn that starts one when the agent is idle. It carries the entry kind
+`cake.job` and never a reminder — that wake-up is not a new message from the person,
+and the reminder belongs to a turn the person starts — so the transcript renders it
+as **Background job N finished/failed · <label>** with the output under it, and the
+model reads the same text as an input.
 
 `read`, `write` and `edit` stay inline: their result is what the next step needs,
 and a round trip through a job would only add latency. `ask_user` and `delegate`
 wait by nature, and `codemode` is unaffected because a program that calls a tool
 through `executeTool()` gets that tool's real result: `calledByTool()` reads the
 call's own task input and runs the work inline for a nested call, since a program
-can do nothing with a job id.
+can do nothing with a job id — even when it passes `background: true`.
 
 A job is `abandonOnRestart`: re-running a shell command after a crash could
 repeat its side effects, which is the guarantee durable's own `bash` gives. It is
