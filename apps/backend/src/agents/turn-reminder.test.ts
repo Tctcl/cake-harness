@@ -15,6 +15,7 @@ import {
   reminderOf,
   renderReminder,
   renderUnchangedReminder,
+  restoredSince,
   toolPurpose,
   turnSubmission,
 } from './turn-reminder.js'
@@ -298,6 +299,16 @@ describe('a reminder that has not changed', () => {
     const given = reminderBasis(offer)
 
     expect(reminderBasis({ ...offer, state: 'Rail: 51 V.' })).toBe(given)
+  })
+})
+
+describe('restoredSince', () => {
+  it('answers only when both the boot and the message are known, and only for a boot after it', () => {
+    expect(restoredSince(NOW, NOW - 1_000)).toBe(true)
+    expect(restoredSince(NOW - 60_000, NOW - 1_000)).toBe(false)
+    // An unreadable /proc/uptime, or a log that never reached the message, is unknown — not a recreate and not "no".
+    expect(restoredSince(null, NOW - 1_000)).toBeUndefined()
+    expect(restoredSince(NOW, undefined)).toBeUndefined()
   })
 })
 

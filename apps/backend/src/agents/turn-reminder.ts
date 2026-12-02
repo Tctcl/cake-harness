@@ -4,7 +4,7 @@ import type { EnvironmentCapabilities } from '../environments/capabilities.js'
 import type { CallableSubagent } from '../subagents/subagent-repository.js'
 
 /** The entry kind a user input carrying a reminder is placed as, so the transcript can split the two apart again. */
-const TURN_INPUT_KIND = 'cake.turn'
+export const TURN_INPUT_KIND = 'cake.turn'
 
 /** A tool this turn offers, reduced to the one line the reminder can afford. */
 export interface ReminderTool {
@@ -32,6 +32,16 @@ export interface TurnReminderInput {
   readonly state?: string | undefined
   /** The clock relative facts are rendered with; the wall clock of the turn when the caller has none of its own. */
   readonly now?: number | undefined
+}
+
+/** What the turn before this one left behind, as the conversation's log answers it (see `previous-turn.ts`). */
+export interface PreviousTurn {
+  /** When the person last spoke; undefined when the scan never reached their message. */
+  readonly lastUserAt: number | undefined
+  /** The offer that turn was given; undefined when it is no longer in the log the scan read. */
+  readonly basis: string | undefined
+  /** A compaction or a reset landed above it: the model's context no longer holds the account that turn carried. */
+  readonly accountGone: boolean
 }
 
 /** How many tools the environment line names on each side before it stops: a list, not an inventory. */
@@ -223,3 +233,14 @@ export const reminderOf = (data: unknown): string | undefined => {
 
   return typeof data.reminder === 'string' && data.reminder !== '' ? data.reminder : undefined
 }
+
+/**
+ * Whether the container booted after the person last spoke: only `/home/dev` survives a recreate, so a boot after their
+ * message means everything they installed is gone. Undefined when either side is unknown — saying nothing is the honest
+ * answer, where a guess sends the agent looking for a recreate that did not happen.
+ *
+ * The boot instant is absolute and the message's timestamp is the harness clock, both epoch ms, so this comparison is
+ * the one place the cached manifest's age cannot make it wrong (see `createCapabilityManifests`).
+ */
+export const restoredSince = (bootedAt: number | null, lastUserAt: number | undefined): boolean | undefined =>
+  bootedAt === null || lastUserAt === undefined ? undefined : bootedAt > lastUserAt

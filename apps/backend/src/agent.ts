@@ -84,9 +84,10 @@ import { selectTools } from './agents/tool-selection.js'
 import { syncToolCatalog } from './agents/tool-catalog.js'
 import { composeSystemAppend } from './agents/base-prompt.js'
 import { PromptSnapshotRepository } from './agents/prompt-snapshot.js'
-import type { ReminderSkill } from './agents/turn-reminder.js'
+import type { ReminderSkill, PreviousTurn } from './agents/turn-reminder.js'
 import type { TurnReminderInput } from './agents/turn-reminder.js'
-import { basisOf, reminderBasis, reminderOf, renderReminder, renderUnchangedReminder } from './agents/turn-reminder.js'
+import { reminderBasis, reminderOf, renderReminder, renderUnchangedReminder, restoredSince } from './agents/turn-reminder.js'
+import { readPreviousTurn } from './agents/previous-turn.js'
 import { submitOrSteer } from './agents/steering.js'
 import { createCakeExtension, createSubagentCakeExtension } from './agents/cake-extension.js'
 import { SubagentRepository } from './subagents/subagent-repository.js'
@@ -152,9 +153,6 @@ const STREAM_WINDOW = 40
 
 /** How often a watching client may receive a frame: twice a second is enough to look alive, and cheap to render. */
 const FRAME_INTERVAL_MS = 500
-
-/** How many recent entries are enough to find the turn before this one. */
-const PREVIOUS_TURN_WINDOW = 20
 
 /** One part of a chat line, in the same order as the model produced or received it. */
 export type ChatBlock =
@@ -461,13 +459,6 @@ const compactionReason = (entry: EntryRecord): string | null => {
   if (typeof data !== 'object' || data === null || Array.isArray(data) || !('reason' in data)) return null
 
   return typeof data.reason === 'string' ? data.reason : null
-}
-
-/** What the turn before this one left behind, for the reminder that follows it. */
-interface PreviousTurn {
-  readonly lastUserAt: number | undefined
-  readonly basis: string | undefined
-  readonly compactedSince: boolean
 }
 
 const DELEGATION_MESSAGE_LIMIT = 6
@@ -1260,26 +1251,15 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   }
 
   /**
-   * What the conversation's own log says about the turn before this one: when its last message was sent, the offer it was
-   * given, and whether a compaction has landed since — the one thing that can take the reminder out of the context the
-   * model is about to read.
+   * What the conversation's own log says about the turn before this one: when the person last spoke, the offer that turn
+   * was given, and whether the full account it carried is still in the context. Paged backwards until it answers: one page
+   * of a busy turn holds tool results and no user message at all.
    */
   const previousTurnOf = async (conversationId: number): Promise<PreviousTurn> => {
     const conversation = await conversationOf(supervisor, idFromNumber<ConversationId>(conversationId))
-    // A page, not the whole transcript: any recent line dates the turn closely enough for a boot that happened after it.
-    const page = await conversation.entries({ order: 'descending' }, PREVIOUS_TURN_WINDOW, undefined, CONTEXT)
-    const lastUserAt = page.items
-      .flatMap((entry) => entry.model ?? [])
-      .find((message) => message.role === 'user')?.timestamp
-    let compactedSince = false
 
-    for (const entry of page.items) {
-      const basis = basisOf(entry.data)
-      if (basis !== undefined) return { lastUserAt, basis, compactedSince }
-      if (entry.kind === CompactionEntry.kind) compactedSince = true
-    }
-
-    return { lastUserAt, basis: undefined, compactedSince }
+    return readPreviousTurn((limit, cursor) =>
+      conversation.entries({ order: 'descending' }, limit, cursor, CONTEXT))
   }
 
   /**
@@ -1317,13 +1297,10 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     const previous = conversationId === undefined
       ? undefined
       : await previousTurnOf(conversationId).catch(() => undefined)
-    const bootedAt = environment?.bootedAt ?? undefined
     // A boot after the conversation's last message means the container was recreated: only /home/dev survived it.
-    const restored = bootedAt === undefined || previous?.lastUserAt === undefined
-      ? undefined
-      : bootedAt > previous.lastUserAt
+    const restored = restoredSince(environment?.bootedAt ?? null, previous?.lastUserAt)
     // The same offer as last turn, still in the context: one line says so, and the facts of this turn follow it.
-    const unchanged = previous?.basis === basis && !previous.compactedSince
+    const unchanged = previous !== undefined && previous.basis === basis && !previous.accountGone
 
     return {
       selection,
