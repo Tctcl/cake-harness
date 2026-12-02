@@ -33,9 +33,26 @@ import { createWorktree, worktreePlan } from './worktree.js'
 
 export const DELEGATION_TIMEOUT_MS = 30 * 60 * 1000
 
+/**
+ * The tools a verify delegation must not have. With them gone, "do not change anything" is the tool layer's rule rather
+ * than a sentence the child is trusted to obey: `bash` counts as a write tool, because a shell can delete.
+ */
+const WRITE_TOOLS: ReadonlySet<string> = new Set(['write', 'edit', 'bash'])
+
+const readOnlySelection = (selection: ToolSelection): ToolSelection => ({
+  ...selection,
+  tools: selection.tools.filter((tool) => !WRITE_TOOLS.has(tool.name)),
+})
+
+/** What a verify child is told, on top of its own instructions: the tools it lacks already say most of it. */
+const VERIFY_INSTRUCTION = 'Verify only: examine what exists, report what is wrong with evidence, and change nothing.'
+  + ' You have no tool that can write, edit or run a shell.'
+
 export interface DelegateInput {
   readonly subagentId: string
   readonly task: string
+  /** `verify` gives the child no tool that can change anything: read-only is a grant, not a request. */
+  readonly mode?: 'work' | 'verify' | undefined
   readonly model?: string | undefined
   readonly thinkingLevel?: ThinkingLevel | undefined
   readonly worktree?: boolean | undefined
@@ -44,6 +61,7 @@ export interface DelegateInput {
 
 interface DelegationTaskInput {
   readonly id: string
+  readonly mode: 'work' | 'verify'
   readonly parentThreadId: string
   readonly parentConversationId: number
   readonly parentTaskId: number
@@ -97,6 +115,11 @@ export interface DelegateExtensionOptions {
 const parameters = {
   type: 'object',
   properties: {
+    mode: {
+      type: 'string',
+      enum: ['work', 'verify'],
+      description: 'verify gives the sub agent read-only tools and asks it to report, never repair. Default work.',
+    },
     subagentId: {
       type: 'string',
       minLength: 1,
@@ -222,10 +245,11 @@ export const createDelegationTask = (options: DelegateExtensionOptions) =>
             }))
           }
 
-          const [selection, settings] = await Promise.all([
+          const [granted, settings] = await Promise.all([
             options.toolSelection(profile),
             options.runSettings(profile, task.input.modelId, task.input.thinkingLevel),
           ])
+          const selection = task.input.mode === 'verify' ? readOnlySelection(granted) : granted
           // Frozen on the child's first message: editing the sub agent's append steers later delegations only.
           const append = composeSystemAppend(
             await options.promptAppend(Number(conversationId), profile.id, async () => profile.systemPromptAppend),
@@ -241,7 +265,9 @@ export const createDelegationTask = (options: DelegateExtensionOptions) =>
           // The child is a sub agent, so its reminder carries its instructions and its own tools: never ask_user or
           // delegate, which tool selection has already dropped for it.
           const reminder = renderReminder({
-            instructions: profile.instructions,
+            instructions: task.input.mode === 'verify'
+              ? `${profile.instructions}\n\n${VERIFY_INSTRUCTION}`.trim()
+              : profile.instructions,
             tools: selection.tools,
             subagents: [],
             skills: [],
@@ -415,6 +441,7 @@ export const executeDelegate = async (
     parentTaskId: Number(api.taskId),
     parentCallId: api.callId,
     subagentId: args.subagentId,
+    mode: args.mode ?? 'work',
     task: args.task,
     modelId,
     thinkingLevel: args.thinkingLevel ?? subagent.thinkingLevel,
