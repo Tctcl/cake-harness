@@ -5,7 +5,7 @@ import { createModels } from '@earendil-works/pi-ai/models'
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai/providers/faux'
 import type { FauxResponseFactory } from '@earendil-works/pi-ai/providers/faux'
 import { getCurrentSystemPrompt } from '@earendil-works/pi-ai/utils/transcript'
-import { Harness, MemoryStorage, createRegistry, defineTool } from '@earendil-works/pi-durable'
+import { Harness, MemoryStorage, createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable'
 import type { Storage, ToolRegistration } from '@earendil-works/pi-durable'
 import { describe, expect, it } from 'vitest'
 
@@ -115,6 +115,10 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
   const registry = createRegistry()
   const subagentPrompt = createSubagentCakeExtension(async () => 'subagent global prompt')
   registry.install(subagentPrompt)
+  // The selection names tools; a tool only exists once the registry has it and the child's selection names the extension
+  // that carries it, and these cases read back what the child was actually configured with.
+  const fixtureTools = defineExtension({ name: 'fixture-tools', tools: [...(fixtureOptions.tools ?? [])] })
+  registry.install(fixtureTools)
   const profile = subagentProfile(fixtureOptions.instructions)
   const records = new Map<string, DelegationRecord>()
   const runSettingsCalls: { modelId: string; thinkingLevel: ThinkingLevel }[] = []
@@ -172,7 +176,10 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
         records.set(id, { ...current, status, resultSummary, finishedAt: new Date(1) })
       },
     },
-    toolSelection: async () => ({ extensions: [subagentPrompt], tools: [...(fixtureOptions.tools ?? [])] }),
+    toolSelection: async () => ({
+      extensions: [subagentPrompt, fixtureTools],
+      tools: [...(fixtureOptions.tools ?? [])],
+    }),
     // No snapshot table in these cases: the frozen text is what the fixture supplies, else the profile's own.
     promptAppend: (conversationId, agentId, live) =>
       fixtureOptions.promptAppend === undefined
@@ -437,6 +444,66 @@ describe('delegate with real in-memory pi-durable storage', () => {
       await fixture.closeStorage()
     }
   }, 20_000)
+
+  it('gives a verify delegation no tool that can change anything', async () => {
+    const writes = defineTool({
+      name: 'write',
+      description: 'Write content to a file.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' }, content: { type: 'string' } },
+        required: ['path', 'content'],
+        additionalProperties: false,
+      },
+      async execute() {
+        return { output: [{ type: 'text', text: 'written' }] }
+      },
+    })
+    const shells = defineTool({
+      name: 'bash',
+      description: 'Execute a bash command.',
+      parameters: {
+        type: 'object',
+        properties: { command: { type: 'string' } },
+        required: ['command'],
+        additionalProperties: false,
+      },
+      async execute() {
+        return { output: [{ type: 'text', text: 'ran' }] }
+      },
+    })
+    const fixture = await setup({ tools: [childTool, writes, shells] })
+    try {
+      fixture.faux.setResponses([
+        (context) => parentResponse(context, fauxToolCall('delegate', {
+          subagentId: SUBAGENT_ID,
+          task: 'Check the schematic',
+          mode: 'verify',
+        })),
+        () => fauxAssistantMessage('three findings'),
+      ])
+      const submission = await fixture.parent.submit({ type: 'input', content: 'start' }, CONTEXT)
+      await submission.wait(CONTEXT)
+
+      const record = [...fixture.records.values()][0]
+      if (record === undefined) throw new Error('the delegation never started')
+      const harness = await fixture.open()
+      try {
+        const child = await harness.conversation(
+          record.childConversationId as never,
+          CONTEXT,
+        )
+        if (child === undefined) throw new Error('the child conversation is missing')
+        const agent = await child.agent(CONTEXT)
+        // The child keeps what reads and loses what writes, which is the enforcement; its reminder says so too.
+        expect((agent.tools ?? []).map((tool) => tool.name).sort()).toEqual(['read'])
+      } finally {
+        await harness.close(CONTEXT)
+      }
+    } finally {
+      await fixture.closeStorage()
+    }
+  }, 30_000)
 
   it('runs two delegations from one parent turn concurrently', async () => {
     const fixture = await setup()
