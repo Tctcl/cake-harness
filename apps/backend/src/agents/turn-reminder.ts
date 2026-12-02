@@ -109,24 +109,16 @@ export const renderReminder = (input: TurnReminderInput): string | undefined => 
   return [heading, ...sections].join('\n\n')
 }
 
-/** A steer joins the run already in flight, so its submission carries the user's words and nothing else. */
-export type TurnBusyMode = 'steer' | 'followUp' | 'reject'
-
 /**
  * The submission durable admits for one user turn. The reminder is a second content block of the same user message, so
  * the model reads it after the words it belongs to and the transcript can show it as its own row; the entry's data
  * records the exact text, which is what makes that split unambiguous.
  *
- * A steer is exempt: it is the user interrupting their own run, and the model already has the reminder of the turn it
- * is running.
+ * A message that arrives while a run is working is not this: it is a steer, which carries the words alone — see
+ * `steering.ts`.
  */
-export const turnSubmission = (
-  text: string,
-  reminder: string | undefined,
-  whenBusy?: TurnBusyMode,
-): InputSubmissionDraft => {
-  const busy = whenBusy === undefined ? {} : { whenBusy }
-  if (reminder === undefined || whenBusy === 'steer') return { type: 'input', content: text, ...busy }
+export const turnSubmission = (text: string, reminder: string | undefined): InputSubmissionDraft => {
+  if (reminder === undefined) return { type: 'input', content: text }
 
   return {
     type: 'input',
@@ -135,7 +127,6 @@ export const turnSubmission = (
       { type: 'text', text: reminder },
     ],
     entry: { kind: TURN_INPUT_KIND, data: { reminder } },
-    ...busy,
   }
 }
 

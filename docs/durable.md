@@ -17,9 +17,53 @@ transcript plus the live run (reasoning, partial text, tool slots) and the usage
 totals. `apps/agent` runs the workspace bootstrap, not the harness. MCP servers and
 skills are stored but are not wired into runs.
 
+`GET /threads/:threadId/insights` reads the transcript rather than any stored summary: every
+assistant message carries the usage, model and timestamps of the request that produced it, so
+the context over time and the spend by model and by agent are derived on each call
+(`apps/backend/src/insights.ts`, a pure function over entries). It pages the history
+newest-first up to a ceiling, reads the conversation's active context separately for what the
+next request carries, and walks each delegation's child conversation for the sub agents' lanes
+— see [`apps/backend/README.md`](../apps/backend/README.md#insights).
+
 Upgrades: the pi-durable release line moves by hand, and each move records the
 contract changes and where Cake met them — currently
 [`docs/port-pi-durable-1.6.0-to-1.7.0.md`](./port-pi-durable-1.6.0-to-1.7.0.md).
+
+## The stream is a view, not a gate
+
+A run never depends on a viewer. `GET /threads/:threadId/stream` is a projection of
+the durable log: `agent.watch` reads the newest window and follows commits, and the
+route writes each frame to a socket whose return value nobody inspects. A client
+that stops reading grows its own socket buffer — past 4 MiB its frames are dropped
+altogether, because the next frame is a whole window — and the run does not slow
+down. Closing the tab only calls `detach()`.
+
+Because the socket is that thin, the client has to be able to rebuild it. Each
+frame carries `sequence` (a process-wide counter that only ever grows) and
+`emittedAt` (when the frame was built), and an idle stream sends a named
+`event: ping` with the server's time rather than an SSE comment: an `EventSource`
+never sees comments, so a comment could not tell a quiet socket from a dead one.
+The stream also opens with `retry: 3000` for a client that reconnects natively.
+
+`apps/frontend/src/lib/chat-store.ts` owns one connection record per thread. On
+`error` it closes the source and reopens on its own schedule — 1 s doubling to a
+30 s cap, jittered down by up to a quarter so tabs do not return in step — because
+the browser's own retry gives up for good on a non-200 answer (a restarting
+backend, a proxy in front of it). On a reconnect, and when the tab becomes visible,
+is restored from the back/forward cache, or comes back online, it re-reads the
+newest transcript page, so history rather than the socket is authoritative: the
+window is replaced, older pages the reader paged in stay, and ids make the merge
+duplicate-free. While the stream is down the pane says the transcript may be out
+of date and stops presenting a frozen `running` slot as live; a connected stream
+that has said nothing for three pings (45 s) is treated as dead on the next
+wake-up, and says how long it has been quiet.
+
+Stuck is therefore observable from the client: a running tool slot shows how long
+it has been running, and the server writes every `SessionFailed` and every
+`Supervisor.discard()` to the process log with the thread id. That is the
+distinction the diagnosis could not make from the outside: a slot that reaches
+`done` while the tab still showed `running` was a stale view, and a slot that
+never moves is a run.
 
 ## Prompt context in the transcript
 
@@ -43,6 +87,26 @@ keyed by (conversation, agent), so switching agents gives the conversation that
 agent's own frozen append and switching back resumes it rather than today's
 setting. Delegations freeze `subagent_system_prompt` the same way, in the child
 conversation, on the first message it answers.
+
+## Steering a run in flight
+
+A message sent while the agent is working is a **steer**, not a follow-up.
+`src/agents/steering.ts` submits it with `whenBusy: "steer"` and
+`whenIdle: "reject"`, so durable places it at the run's next boundary — after
+the tool round it is waiting on, before the request that follows — and the model
+corrects course inside the same run instead of after an answer it has not given
+yet. Durable decides "is a run working" in the same commit as the admission, so a
+message that arrives just as the run ends is refused with `ConversationIdle` and
+submitted again as an ordinary turn; it cannot be steered into nothing and it
+does not lose the reminder it is owed. A steer therefore carries no reminder of
+its own — the model already has the reminder of the turn being steered — and the
+transcript renders it as a plain user line, with no collapsed **Reminder** row.
+
+On the client the line is optimistic until its entry exists: `chat-store.ts`
+shows it in the transcript under the message it followed and drops it when the
+stream carries the stored entry. A steer waiting for a tool round therefore
+stays in the chat with the rest of the transcript, reading as on its way, rather
+than sitting in the composer as if it had not been sent.
 
 ## Switching the agent
 
@@ -76,6 +140,20 @@ Sub agents get the same shape — their instructions and their own tools, never
 Tool call arguments and results are clipped to 4,000 characters in stream frames.
 When a reader expands a clipped call, `GET /threads/:threadId/tool-calls/:callId`
 loads the complete recorded arguments and result from the conversation entries.
+
+## Stopping a run
+
+`POST /threads/:threadId/stop` interrupts the run in flight and is the only way
+to end one that the person started and the agent has not finished. It calls
+durable's `Conversation.abort()`, so the semantics are durable's, not Cake's:
+queued inputs are withdrawn rather than started, the answer written so far is
+committed as an aborted assistant entry, and the live state records the run as a
+`runFailure` with reason `aborted`, which the transcript renders as **Stopped**
+rather than as a failure of the agent. The route answers when the abort has
+finished, so a `200` means the conversation is idle again; stopping an idle
+conversation is not an error and leaves it as it was. The abort's default scope
+leaves background work alone, so a compaction the conversation does not wait for
+is not cancelled with the answer it was summarizing.
 
 Sources (read 2026-11-22):
 
@@ -114,10 +192,11 @@ so the workspace image does not contain a pi-env artifact.
 
 ## Tools, grants and the container transport
 
-The process-wide registry installs pi-durable's `coding-tools` extension (`read`,
-`write`, `edit`, `bash`), the backend's `readonly-tools` extension (`grep`,
-`find`, `ls`, `git`), the env-free `web` extension (`web_fetch`), and pi-durable's
-`codemode` extension. At startup the registry syncs into the tool catalog
+The process-wide registry installs pi-durable's `coding-tools` extension with the
+backend's own `bash` in place of durable's, the backend's `readonly-tools`
+extension (`grep`, `find`, `ls`, `git`), the env-free `web` extension
+(`web_fetch`), pi-durable's `codemode` extension, and the tasks a background job
+needs (see [Background jobs](#background-jobs)). At startup the registry syncs into the tool catalog
 automatically. Before conversation creation and every submission,
 `agents/tool-selection.ts` removes every extension in `ENV_EXTENSIONS` when the
 workspace is General or has no environment. General does have a container for
@@ -178,13 +257,72 @@ the directory, writes a temporary file, applies mode `0755`, and renames it into
 place. The daemon therefore runs on the container's glibc base without changing
 the image.
 
+A cached connection is also watched for liveness, not for duration. Nothing in Cake
+times a tool: `sleep 600` answers nothing for ten minutes and is a legitimate
+command, so a request deadline would kill work rather than rescue it. What cannot
+be legitimate is the other end never answering again — a paused container, a
+restarted Docker daemon, a daemon whose process died while its pipe stayed open.
+`environments/liveness.ts` therefore asks a cheap question (`lstat` of `/`) every
+10 s and waits 5 s for the answer; after three unanswered probes the connection is
+closed and evicted from the cache, so the request in flight fails with `workspace
+container stopped responding` and the next tool call reconnects instead of waiting
+forever. A connection that answers, however quiet its command is, is left alone.
+
+Around that, the two Docker execs behind the transport are bounded by a backstop
+rather than by a command limit: `execInContainer` gives up on an exec whose exit
+Docker never reports after ten minutes (the default its callers rely on), and the
+bridge stops polling once the backend closed its side of the daemon's stdin and
+the exec has not reported an exit within 30 s — a daemon exits when its stdin
+ends. Neither touches a command that is still running properly.
+
 `web_fetch` executes in the backend and never touches `api.env`. It permits only
 public HTTP(S) destinations, resolves and checks every redirect hop (at most
 five), uses GET with a 15-second timeout, and caps streamed output at 200 KB by
 default or 1 MiB at most. DNS and literal-address checks reject local,
 single-label, loopback, private, link-local, unique-local, CGNAT, unspecified and
 multicast destinations, including IPv4-mapped IPv6. HTML is reduced to text;
-JSON and other text are returned unchanged.
+JSON and other text are returned unchanged. A body that is not text is refused
+rather than decoded: a PDF (by content type or by `%PDF-` magic), an image,
+audio, video, a font or an archive by its own type, and anything else whose
+bytes hold a NUL or a high share of control characters. The refusal names the
+workaround, because the container can extract what the backend cannot read —
+`curl -o file.pdf` there, then `pdftotext`, which needs `poppler-utils`.
+
+## Background jobs
+
+`bash` and `web_fetch` take an optional `background` flag, false by default. Without
+it a call behaves like any other tool: it waits for the command or the page and
+returns the output as its result. With `background: true` the work does not run in
+the call: the tool returns at once with a job id, and the outcome arrives later as
+a message. That is what a build, a test suite or a dev server wants — the model
+names the work and keeps going instead of sitting on it — while a quick `ls` or
+`grep` would only pay an extra round trip for the same answer, so `grep`, `find`,
+`ls` and `git` always answer inline.
+
+`src/jobs/` is the whole mechanism. A tool builds a `JobSpec` (which tool, its
+arguments, and the label the transcript shows) and `startJob()` creates a durable,
+conversation-owned, background `cake.background-job` task keyed by the tool call's
+id, so a rerun of that call after a crash finds the job it already started instead
+of starting a second one. The task runs the work through `runtime.env(context)` —
+the same environment the tool would have used — and then places the outcome back in
+its conversation with `submitNotice()`: a steer into a run that is still working,
+or a turn that starts one when the agent is idle. It carries the entry kind
+`cake.job` and never a reminder — that wake-up is not a new message from the person,
+and the reminder belongs to a turn the person starts — so the transcript renders it
+as **Background job N finished/failed · <label>** with the output under it, and the
+model reads the same text as an input.
+
+`read`, `write` and `edit` stay inline: their result is what the next step needs,
+and a round trip through a job would only add latency. `ask_user` and `delegate`
+wait by nature, and `codemode` is unaffected because a program that calls a tool
+through `executeTool()` gets that tool's real result: `calledByTool()` reads the
+call's own task input and runs the work inline for a nested call, since a program
+can do nothing with a job id — even when it passes `background: true`.
+
+A job is `abandonOnRestart`: re-running a shell command after a crash could
+repeat its side effects, which is the guarantee durable's own `bash` gives. It is
+also `background`, so `Conversation.abort()` — the stop button — does not end it;
+a job keeps running and posts its result when it finishes.
 
 ## What durable is (and is not)
 

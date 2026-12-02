@@ -172,24 +172,6 @@ describe('turnSubmission', () => {
   it('sends the plain message when there is no reminder', () => {
     expect(turnSubmission('hello', undefined)).toEqual({ type: 'input', content: 'hello' })
   })
-
-  it('never appends anything to a steer', () => {
-    expect(turnSubmission('stop, look at the other file', 'the reminder', 'steer')).toEqual({
-      type: 'input',
-      content: 'stop, look at the other file',
-      whenBusy: 'steer',
-    })
-  })
-
-  it('still appends to a follow-up, which is an ordinary user message for the next run', () => {
-    expect(turnSubmission('and then?', 'the reminder', 'followUp')).toMatchObject({
-      content: [
-        { type: 'text', text: 'and then?' },
-        { type: 'text', text: 'the reminder' },
-      ],
-      whenBusy: 'followUp',
-    })
-  })
 })
 
 describe('reminderOf', () => {

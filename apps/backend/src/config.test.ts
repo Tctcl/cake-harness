@@ -141,6 +141,25 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ DATABASE_URL, CAKE_VERSION: 'staging' })).toThrow(/CAKE_VERSION/)
   })
 
+  it('reads an empty optional variable as absent, the way compose passes one through', () => {
+    // Every one of these is a `${VAR:-}` in deploy/compose.yaml, so an unset value arrives as '' rather than missing.
+    const config = loadConfig({
+      DATABASE_URL,
+      DOMAIN: '',
+      CAKE_SSH_HOST: '',
+      CAKE_VERSION: '',
+    })
+
+    expect(config.version).toBeUndefined()
+    expect(config.sshHost).not.toBe('')
+  })
+
+  it('knows which deployment mode it runs in, and defaults to compose', () => {
+    expect(loadConfig({ DATABASE_URL }).deployment).toBe('compose')
+    expect(loadConfig({ DATABASE_URL, CAKE_DEPLOYMENT: 'coolify' }).deployment).toBe('coolify')
+    expect(() => loadConfig({ DATABASE_URL, CAKE_DEPLOYMENT: 'kubernetes' })).toThrow(/CAKE_DEPLOYMENT/)
+  })
+
   it('rejects an invalid port', () => {
     expect(() => loadConfig({ DATABASE_URL, PORT: '70000' })).toThrow(ConfigError)
     expect(() => loadConfig({ DATABASE_URL, PORT: 'not-a-port' })).toThrow(ConfigError)

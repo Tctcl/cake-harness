@@ -1,9 +1,15 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { Connection } from '@earendil-works/pi-env'
 import type { EnvTarget } from '@earendil-works/pi-durable'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createExecutionEnvironment } from './execution-env.js'
-import type { ExecutionEnvironmentOptions } from './execution-env.js'
+import {
+  createExecutionEnvironment,
+  forgetConnection,
+  ObservedConnection,
+  WorkspaceUnresponsiveError,
+} from './execution-env.js'
+import type { CachedEnvironment, ExecutionEnvironmentOptions } from './execution-env.js'
 import type { DevEnvironment } from './environment-repository.js'
 import type { ChatThread } from '../threads/thread-repository.js'
 import type { Workspace } from '../workspaces/workspace-repository.js'
@@ -71,6 +77,75 @@ const attachedEnvironment: DevEnvironment = {
   createdAt: new Date(0),
   updatedAt: new Date(0),
 }
+
+describe('ObservedConnection', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('calls a daemon that stops answering dead, and fails the next request with what happened', async () => {
+    vi.useFakeTimers()
+    const onLost = vi.fn()
+    // A probe that never answers is a daemon whose pipe is open and whose process is gone.
+    const connection = new ObservedConnection(
+      { command: [process.execPath, '-e', ''] },
+      onLost,
+      () => () => new Promise(() => undefined),
+    )
+    const closed = vi.spyOn(connection, 'close')
+
+    await vi.advanceTimersByTimeAsync(10_000 * 3 + 5000 * 3)
+
+    expect(onLost).toHaveBeenCalledOnce()
+    expect(closed).toHaveBeenCalled()
+    // The next tool call says what happened instead of hanging on a connection that will never answer.
+    await expect(connection.request('lstat', { path: '/' })).rejects.toBeInstanceOf(WorkspaceUnresponsiveError)
+  })
+
+  it('leaves a daemon that answers alone, however quiet the command it is running', async () => {
+    vi.useFakeTimers()
+    const onLost = vi.fn()
+    const probe = vi.fn(() => Promise.resolve({}))
+    const connection = new ObservedConnection(
+      { command: [process.execPath, '-e', ''] },
+      onLost,
+      () => probe,
+    )
+
+    await vi.advanceTimersByTimeAsync(10_000 * 5)
+
+    expect(probe.mock.calls.length).toBeGreaterThanOrEqual(5)
+    expect(onLost).not.toHaveBeenCalled()
+    connection.close()
+  })
+})
+
+describe('forgetConnection', () => {
+  const fake = (): CachedEnvironment => ({ connection: { close: vi.fn() } as unknown as Connection })
+
+  it('evicts the connection it was given and closes it', () => {
+    const cached = new Map<string, CachedEnvironment>()
+    const entry = fake()
+    cached.set('environment-1', entry)
+
+    forgetConnection(cached, 'environment-1', entry)
+
+    expect(cached.has('environment-1')).toBe(false)
+    expect(entry.connection.close).toHaveBeenCalledOnce()
+  })
+
+  it('does not evict a connection that already replaced the dead one', () => {
+    const cached = new Map<string, CachedEnvironment>()
+    const dead = fake()
+    const successor = fake()
+    cached.set('environment-1', successor)
+
+    forgetConnection(cached, 'environment-1', dead)
+
+    expect(cached.get('environment-1')).toBe(successor)
+    expect(successor.connection.close).not.toHaveBeenCalled()
+  })
+})
 
 describe('createExecutionEnvironment', () => {
   it('returns undefined for General even with an environment, without starting its container', async () => {

@@ -8,32 +8,92 @@ import type { ExecutionEnv } from '@earendil-works/pi-durable/env'
 
 import type { EnvironmentApi } from './api.js'
 import type { DaemonInstaller } from './daemon-installer.js'
+import { watchLiveness } from './liveness.js'
+import type { Liveness } from './liveness.js'
 import type { ThreadRepository } from '../threads/thread-repository.js'
 import type { WorkspaceRepository } from '../workspaces/workspace-repository.js'
 import type { DelegationRepository } from '../delegations/delegation-repository.js'
 
 const WORKSPACE_CWD = '/home/dev/workspace'
 
-interface CachedEnvironment {
+/** The failure a tool sees when the daemon stopped answering probes: the request's outcome is unknown, not refused. */
+export class WorkspaceUnresponsiveError extends Error {
+  constructor(cause?: unknown) {
+    super('workspace container stopped responding', { cause })
+    this.name = 'WorkspaceUnresponsiveError'
+  }
+}
+
+export interface CachedEnvironment {
   readonly connection: Connection
 }
 
-class ObservedConnection extends Connection {
-  readonly #onLost: () => void
+/**
+ * The cheapest round trip the protocol offers, on a path every workspace image has: any answer at all means the daemon
+ * is still there, and the frame queue is not blocked behind the request that is being watched.
+ */
+const daemonProbe = (connection: Connection) => (): Promise<unknown> => connection.request('lstat', { path: '/' })
 
-  constructor(options: ConstructorParameters<typeof Connection>[0], onLost: () => void) {
+/**
+ * A daemon connection that also watches whether the daemon is still there. Nothing here times a command: a quiet
+ * `sleep 600` answers nothing for ten minutes and is legitimate, so duration is the wrong signal. A daemon that stops
+ * answering a cheap request is the right one: the connection is closed, the provider forgets it, the request in flight
+ * fails with a message that says what happened, and the next tool call reconnects.
+ */
+export class ObservedConnection extends Connection {
+  readonly #onLost: () => void
+  readonly #liveness: Liveness
+  #unresponsive = false
+
+  constructor(
+    options: ConstructorParameters<typeof Connection>[0],
+    onLost: () => void,
+    probe: (connection: Connection) => () => Promise<unknown> = daemonProbe,
+  ) {
     super(options)
     this.#onLost = onLost
+    this.#liveness = watchLiveness(probe(this), () => {
+      this.#declareUnresponsive()
+    })
   }
 
   override async request(...args: Parameters<Connection['request']>): Promise<Reply> {
+    if (this.#unresponsive) throw new WorkspaceUnresponsiveError()
+
     try {
       return await super.request(...args)
     } catch (error) {
+      // Closing the connection rejects what was in flight with `pi-env connection lost`. The reason is not the closure,
+      // it is the silence before it, so the caller is told the one thing it can act on.
+      if (this.#unresponsive) throw new WorkspaceUnresponsiveError(error)
       if (isConnectionLost(error)) this.#onLost()
       throw error
     }
   }
+
+  override close(): void {
+    this.#liveness.stop()
+    super.close()
+  }
+
+  #declareUnresponsive(): void {
+    this.#unresponsive = true
+    this.close()
+    this.#onLost()
+  }
+}
+
+/**
+ * Stop using a connection that stopped working: the next tool call builds a new one rather than reusing a dead one. A
+ * connection that was already replaced must not evict its successor, which is what the identity check is for.
+ */
+export const forgetConnection = (
+  cached: Map<string, CachedEnvironment>,
+  environmentId: string,
+  entry: CachedEnvironment,
+): void => {
+  if (cached.get(environmentId) === entry) cached.delete(environmentId)
+  entry.connection.close()
 }
 
 export interface ExecutionEnvironmentOptions {
@@ -77,8 +137,7 @@ export const createExecutionEnvironment = (
     const connection = new ObservedConnection(
       { command: [process.execPath, bridgePath(), started.containerId, daemonPath] },
       () => {
-        if (cached.get(environmentId) === entry) cached.delete(environmentId)
-        connection.close()
+        forgetConnection(cached, environmentId, entry)
       },
     )
     const entry: CachedEnvironment = { connection }

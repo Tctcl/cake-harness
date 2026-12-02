@@ -2,7 +2,7 @@ import { FingerprintIcon, KeyRoundIcon, SettingsIcon, UserIcon } from 'lucide-re
 import type { ComponentType } from 'react'
 import { useState } from 'react'
 
-import { ThemePicker } from '../layout/theme-picker.tsx'
+import { ThemePicker } from './theme-picker.tsx'
 import { AccountSection } from './account-section.tsx'
 import { CredentialsPage } from './credentials-page.tsx'
 import { SshKeysPage } from './ssh-keys-page.tsx'

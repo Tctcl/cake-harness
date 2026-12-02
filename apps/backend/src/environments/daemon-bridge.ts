@@ -11,15 +11,29 @@ export interface DaemonBridgeOptions {
   readonly output: Writable
   readonly error: Writable
   readonly pollIntervalMs?: number
+  /** How long the exec may keep running after the daemon's stdin closed before the bridge gives up on it. */
+  readonly exitGraceMs?: number
 }
+
+/**
+ * A daemon exits when its stdin ends, so its exec reports an exit shortly after. A bridge still polling long after that
+ * is watching an exec Docker will never finish reporting, and it is the only thing left of a connection that is gone.
+ */
+const DEFAULT_EXIT_GRACE_MS = 30_000
 
 const pause = (milliseconds: number): Promise<void> =>
   new Promise((resolvePause) => setTimeout(resolvePause, milliseconds))
 
-const execExit = async (exec: Docker.Exec, pollIntervalMs: number): Promise<number> => {
+const execExit = async (
+  exec: Docker.Exec,
+  pollIntervalMs: number,
+  stopped: () => boolean,
+): Promise<number> => {
   for (;;) {
     const info = await exec.inspect()
     if (!info.Running) return info.ExitCode ?? 0
+    // Something else already settled the race (an error, or the grace below): polling on would only keep timers alive.
+    if (stopped()) return info.ExitCode ?? 0
     await pause(pollIntervalMs)
   }
 }
@@ -54,9 +68,26 @@ export const runDaemonBridge = async (options: DaemonBridgeOptions): Promise<num
   const failed = new Promise<never>((_resolve, reject) => {
     stream.once('error', reject)
     options.input.once('error', reject)
+    options.input.once('end', () => {
+      const grace = setTimeout(() => {
+        reject(new Error(`the pi-env daemon did not exit after its stdin closed`))
+      }, options.exitGraceMs ?? DEFAULT_EXIT_GRACE_MS)
+      // The exec usually reports its exit long before this; the timer must not be what keeps the bridge alive.
+      grace.unref()
+    })
   })
 
-  return Promise.race([execExit(exec, options.pollIntervalMs ?? 50), failed])
+  // The bridge's own lifetime is the exec's: it ends when the daemon it serves ends, or when the daemon should have
+  // ended and did not. Nothing here may outlive Docker's answer.
+  let settled = false
+  try {
+    return await Promise.race([
+      execExit(exec, options.pollIntervalMs ?? 50, () => settled),
+      failed,
+    ])
+  } finally {
+    settled = true
+  }
 }
 
 const entry = process.argv[1]

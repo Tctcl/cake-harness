@@ -1,29 +1,25 @@
 #!/usr/bin/env bash
 #
-# Installs or updates one self-hosted Cake instance.
+# Installs or updates one Cake instance on a host that already runs Docker.
 #
-# The supported host is a fresh Ubuntu server that runs nothing else: Docker from
-# Docker's own apt repository, the stack in compose.yaml, and the host-side update
-# socket. Harden SSH and open 80/443 yourself; this script does not touch sshd or
-# the firewall on a machine you are currently logged into.
+# What this script is: a convenience wrapper around `docker compose` that generates the secrets
+# exactly once, provisions the secrets store, creates the first admin account and starts the stack.
+# What it is not: a host provisioner. It installs no packages, touches no firewall and no systemd
+# unit, and does not care where the files live.
 #
-# Every step is idempotent. Running the script again with a different --version is
-# the upgrade path (and, with an older version, the rollback path).
+#   sudo ./install.sh --domain chat.example.com --with-proxy --acme-email you@example.com
+#   sudo ./install.sh --version 0.2.0
+#   ./install.sh --dry-run --with-proxy --domain chat.example.com
 #
-#   sudo ./install.sh --domain chat.example.com
-#   sudo ./install.sh --version 1.2.3
-#   ./install.sh --dry-run --domain chat.example.com
+# Everything it writes lands in .env under the state directory and is never rewritten once it
+# exists: the secrets in it are the deployment. Docker Engine and the Compose v2 plugin are
+# requirements — docs/deployment.md says which versions and what a workspace costs.
 #
 set -euo pipefail
 
 REPO="Tctcl/cake-harness"
 INSTALL_DIR="${CAKE_INSTALL_DIR:-/opt/cake-harness}"
 STATE_DIR="${CAKE_STATE_DIR:-/var/lib/cake-harness}"
-
-# Fixed so the container user can be given the same gid by the backend image.
-SOCKET_GROUP="cake-updater"
-SOCKET_GID=1001
-SOCKET_DIR="/run/cake"
 
 DRY_RUN=false
 VERSION="latest"
@@ -40,6 +36,11 @@ SSH_HOST="${CAKE_SSH_HOST:-}"
 SSH_PORT_RANGE="${CAKE_SSH_PORT_RANGE:-}"
 ACME_EMAIL=""
 ADMIN_USER="admin"
+# Whether the bundled Traefik is part of the stack. Empty means "what this install already does"
+# (CAKE_PROXY in .env), and no for a first install: a host that already runs a reverse proxy should
+# not have a second one binding 80 and 443.
+PROXY=""
+PROFILE_ARGS=()
 
 log() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -71,17 +72,19 @@ run() {
 
 usage() {
   cat <<'EOF'
-Installs or updates one self-hosted Cake instance.
+Installs or updates one Cake instance on a host that already runs Docker.
 
-  --version X.Y.Z     release to install (default: latest)
-  --channel NAME      production or staging (default: what the install already follows, else production)
-  --admin-user NAME   username of the first admin, created once (default: admin)
-  --domain HOST       hostname to serve; required for a first install
-  --ssh-host HOST     public hostname for workspace SSH (default: --domain)
+  --version X.Y.Z      release to install (default: latest)
+  --channel NAME       production or staging (default: what the install already follows, else production)
+  --with-proxy         also run the bundled Traefik on 80/443 with a Let's Encrypt certificate
+  --no-proxy           leave the bundled proxy out, even if this install already runs it
+  --domain HOST        hostname to serve; required with --with-proxy
+  --acme-email ADDR    Let's Encrypt contact (default: admin@HOST)
+  --admin-user NAME    username of the first admin, created once (default: admin)
+  --ssh-host HOST      public hostname for workspace SSH (default: --domain, else DOMAIN from .env)
   --ssh-port-range N-M host ports for workspace SSH (default: 22000-22999)
-  --acme-email ADDR   Let's Encrypt contact (default: admin@HOST)
-  --dry-run           print the changes instead of making them
-  -h, --help          this text
+  --dry-run            print the changes instead of making them
+  -h, --help           this text
 EOF
 }
 
@@ -95,6 +98,14 @@ parse_args() {
     --channel)
       CHANNEL="${2:-}"
       shift 2
+      ;;
+    --with-proxy)
+      PROXY=true
+      shift
+      ;;
+    --no-proxy)
+      PROXY=false
+      shift
       ;;
     --domain)
       DOMAIN="${2:-}"
@@ -136,18 +147,22 @@ env_value() {
   sed -n "s/^$1=//p" "$STATE_DIR/.env" | tail -n1
 }
 
+is_hostname() {
+  [[ $1 =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]]
+}
+
 validate() {
-  if [ -z "$DOMAIN" ]; then
-    DOMAIN="$(env_value DOMAIN)"
-  fi
-  if [ -z "$SSH_HOST" ]; then
-    SSH_HOST="$(env_value CAKE_SSH_HOST)"
-  fi
-  if [ -z "$SSH_PORT_RANGE" ]; then
-    SSH_PORT_RANGE="$(env_value CAKE_SSH_PORT_RANGE)"
-  fi
+  DOMAIN="${DOMAIN:-$(env_value DOMAIN)}"
+  SSH_HOST="${SSH_HOST:-$(env_value CAKE_SSH_HOST)}"
+  SSH_PORT_RANGE="${SSH_PORT_RANGE:-$(env_value CAKE_SSH_PORT_RANGE)}"
+  ACME_EMAIL="${ACME_EMAIL:-$(env_value ACME_EMAIL)}"
   SSH_PORT_RANGE="${SSH_PORT_RANGE:-22000-22999}"
   SSH_HOST="${SSH_HOST:-$DOMAIN}"
+
+  if [ -z "$PROXY" ]; then
+    PROXY="$(env_value CAKE_PROXY)"
+    PROXY="${PROXY:-false}"
+  fi
 
   if [ -z "$CHANNEL" ]; then
     CHANNEL="$(env_value CAKE_CHANNEL)"
@@ -170,13 +185,23 @@ validate() {
   [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || $VERSION == latest ]] ||
     die "--version must be X.Y.Z or latest, got: $VERSION"
 
-  if [ -n "$DOMAIN" ]; then
-    [[ $DOMAIN =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] ||
+  if [ "$PROXY" = true ]; then
+    [ -n "$DOMAIN" ] || die "--domain is required with --with-proxy: it is the hostname Traefik serves"
+    is_hostname "$DOMAIN" ||
       die "--domain must be a bare hostname like chat.example.com, got: $DOMAIN"
     ACME_EMAIL="${ACME_EMAIL:-admin@$DOMAIN}"
+  elif [ -n "$DOMAIN" ] && ! is_hostname "$DOMAIN"; then
+    die "--domain must be a bare hostname like chat.example.com, got: $DOMAIN"
   fi
-  [ -n "$DOMAIN" ] || die "--domain is required for a first install"
-  [[ $SSH_HOST =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] ||
+
+  if [ "$PROXY" = true ]; then
+    PROFILE_ARGS=(--profile proxy)
+  else
+    PROFILE_ARGS=()
+  fi
+
+  [ -n "$SSH_HOST" ] || die "--ssh-host (or --domain) is required: it is the hostname workspace SSH answers on"
+  is_hostname "$SSH_HOST" ||
     die "--ssh-host must be a bare hostname like chat.example.com, got: $SSH_HOST"
   [[ $SSH_PORT_RANGE =~ ^([0-9]{1,5})-([0-9]{1,5})$ ]] ||
     die "--ssh-port-range must be FIRST-LAST, got: $SSH_PORT_RANGE"
@@ -194,13 +219,16 @@ validate() {
   fi
 }
 
-check_os() {
-  [ -r /etc/os-release ] || die "/etc/os-release is missing; this is not Linux"
-  # shellcheck disable=SC1091
-  . /etc/os-release
-  if [ "${ID:-}" != ubuntu ]; then
-    warn "tested on Ubuntu; ${PRETTY_NAME:-this system} may need a different Docker repository"
+# Docker is a requirement, not something this script installs: distributing a package-manager
+# repository for every distribution is a different job, and getting it wrong on a host somebody is
+# logged into is worse than asking for it up front.
+require_docker() {
+  step "Docker"
+  if docker compose version >/dev/null 2>&1; then
+    log "found $(docker --version) with $(docker compose version --short)"
+    return
   fi
+  die "Docker Engine with the Compose v2 plugin is required: see https://docs.docker.com/engine/install/"
 }
 
 resolve_version() {
@@ -223,7 +251,7 @@ resolve_version() {
     die "could not read a version from $resolved; pass --version X.Y.Z"
 }
 
-# The two images this channel pulls. GHCR paths are lowercase; the GitHub slug is not.
+# The three images this channel pulls. GHCR paths are lowercase; the GitHub slug is not.
 resolve_images() {
   local registry tag
   registry="ghcr.io/${REPO,,}"
@@ -235,68 +263,31 @@ resolve_images() {
   CIPHERGATE_IMAGE="$registry/ciphergate:$tag"
 }
 
-install_docker() {
-  step "Docker"
-  if docker compose version >/dev/null 2>&1; then
-    log "already installed: $(docker --version)"
-    return
-  fi
-
-  log "installing Docker from download.docker.com"
-  export DEBIAN_FRONTEND=noninteractive
-  run apt-get update -qq
-  run apt-get install -y -qq ca-certificates curl gnupg
-  run install -m 0755 -d /etc/apt/keyrings
-
-  if [ "$DRY_RUN" = false ]; then
-    curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc ||
-      die "cannot download the Docker signing key"
-    chmod a+r /etc/apt/keyrings/docker.asc
-    printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu %s stable\n' \
-      "${VERSION_CODENAME:-noble}" >/etc/apt/sources.list.d/docker.list
-  fi
-
-  run apt-get update -qq
-  run apt-get install -y -qq docker-ce docker-ce-cli containerd.io \
-    docker-buildx-plugin docker-compose-plugin
-  run systemctl enable --now docker
-}
-
+# The compose file goes next to the installer and stays there across upgrades; the state directory
+# holds everything that must survive one. Both are configurable, and the defaults are the layout
+# earlier installs already have.
 fetch_bundle() {
-  step "Release bundle v$VERSION"
+  step "Files"
 
   local here
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-  # Staging has no release bundle to download: nothing tags a staging commit, so the files have to be at hand.
-  if [ "$CHANNEL" = staging ] && [ ! -f "$here/compose.yaml" ]; then
-    die "a staging install has no bundle to download: run this from a checkout of main"
-  fi
-
   run mkdir -p "$INSTALL_DIR"
 
-  # A checkout keeps the bundle's files in two directories (deploy/ and infrastructure/); assemble the same flat layout
-  # .github/workflows/bundle.yml builds, so a staging install and a release install have identical install directories.
-  if [ -f "$here/compose.yaml" ] && [ -d "$here/../infrastructure/systemd" ]; then
-    log "assembling the bundle from the checkout at $(cd "$here/.." && pwd)"
-    run install -m 0755 "$here/install.sh" "$INSTALL_DIR/install.sh"
-    run install -m 0644 "$here/compose.yaml" "$INSTALL_DIR/compose.yaml"
-    run install -m 0644 "$here/.env.example" "$INSTALL_DIR/.env.example"
-    run install -m 0755 "$here/../infrastructure/cake-updater.sh" "$INSTALL_DIR/updater.sh"
-    run install -m 0644 "$here/../infrastructure/systemd/cake-updater.socket" "$INSTALL_DIR/cake-updater.socket"
-    run install -m 0644 "$here/../infrastructure/systemd/cake-updater@.service" "$INSTALL_DIR/cake-updater@.service"
+  # A checkout of main has the files beside the script, and that is the only way a staging install
+  # gets them: nothing tags a staging commit, so there is no bundle to download.
+  if [ -f "$here/compose.yaml" ]; then
+    log "using the compose file beside this script ($here)"
+    if [ "$here" != "$INSTALL_DIR" ]; then
+      run install -m 0755 "$here/install.sh" "$INSTALL_DIR/install.sh"
+      run install -m 0644 "$here/compose.yaml" "$INSTALL_DIR/compose.yaml"
+      run install -m 0644 "$here/.env.example" "$INSTALL_DIR/.env.example"
+    fi
     return
   fi
 
-  # Running from an unpacked bundle (the install directory itself, or the tarball already downloaded) means the files
-  # are right here; otherwise fetch them.
-  if [ -f "$here/compose.yaml" ]; then
-    log "using the bundle beside this script ($here)"
-    if [ "$here" != "$INSTALL_DIR" ]; then
-      run cp -a "$here/." "$INSTALL_DIR/"
-    fi
-    run chmod 0755 "$INSTALL_DIR/install.sh" "$INSTALL_DIR/updater.sh"
-    return
+  if [ "$CHANNEL" = staging ]; then
+    die "a staging install has no bundle to download: run this from a checkout of main"
   fi
 
   local url="https://github.com/$REPO/releases/download/v$VERSION/cake-deploy-v$VERSION.tar.gz"
@@ -314,22 +305,14 @@ fetch_bundle() {
   }
   tar -xzf "$tmp/bundle.tar.gz" -C "$INSTALL_DIR" --no-same-owner
   rm -rf "$tmp"
-  chmod 0755 "$INSTALL_DIR/install.sh" "$INSTALL_DIR/updater.sh"
+  chmod 0755 "$INSTALL_DIR/install.sh"
 }
 
-prepare_host() {
+prepare_state() {
   step "State directory"
   log "$STATE_DIR"
   run mkdir -p "$STATE_DIR/traefik" "$STATE_DIR/workspaces" "$STATE_DIR/backups"
   run chmod 0750 "$STATE_DIR"
-
-  # The updater socket's group. The backend container runs with this gid and is
-  # the only unprivileged writer on the socket.
-  if ! getent group "$SOCKET_GROUP" >/dev/null 2>&1; then
-    log "creating group $SOCKET_GROUP ($SOCKET_GID)"
-    run groupadd --system --gid "$SOCKET_GID" "$SOCKET_GROUP"
-  fi
-  run mkdir -p "$SOCKET_DIR"
 }
 
 # What .env records as the running version: the release, or nothing for staging, which follows a moving tag and has no
@@ -347,18 +330,22 @@ write_env() {
   else
     log "writing $env_file"
     if [ "$DRY_RUN" = false ]; then
-      local password secret_key
+      local password secret_key trust_proxy=false
       password="$(openssl rand -hex 32)"
       secret_key="$(openssl rand -hex 32)"
+      [ "$PROXY" = true ] && trust_proxy=true
       (
         umask 077
         cat >"$env_file" <<EOF
 INSTALL_DIR=$INSTALL_DIR
 STATE_DIR=$STATE_DIR
 DOMAIN=$DOMAIN
+CAKE_PROXY=$PROXY
 CAKE_SSH_HOST=$SSH_HOST
 CAKE_SSH_PORT_RANGE=$SSH_PORT_RANGE
 ACME_EMAIL=$ACME_EMAIL
+CAKE_BIND=127.0.0.1
+CAKE_HTTP_PORT=8080
 POSTGRES_DB=cake
 POSTGRES_USER=cake
 POSTGRES_PASSWORD=$password
@@ -367,6 +354,8 @@ CAKE_CHANNEL=$CHANNEL
 CAKE_IMAGE=$IMAGE
 CAKE_WORKSPACE_IMAGE=$WORKSPACE_IMAGE
 CAKE_CIPHERGATE_IMAGE=$CIPHERGATE_IMAGE
+# True when something in front terminates TLS. Set by the first install and left alone after that.
+TRUST_PROXY=$trust_proxy
 # Seals the second-factor secrets. Regenerating it makes every enrolled authenticator unreadable.
 SECRET_KEY=$secret_key
 EOF
@@ -374,16 +363,24 @@ EOF
     fi
   fi
 
-  # Rewritten every run, so re-running with --channel switches what the stack pulls. An .env from before the
-  # channels existed gains the keys here.
+  # Rewritten every run, so re-running with --channel or --with-proxy switches what the stack runs. An .env from
+  # before these keys existed gains them here.
   if [ "$DRY_RUN" = false ]; then
     set_env "$env_file" CAKE_VERSION "$(env_version)"
     set_env "$env_file" CAKE_CHANNEL "$CHANNEL"
     set_env "$env_file" CAKE_IMAGE "$IMAGE"
     set_env "$env_file" CAKE_WORKSPACE_IMAGE "$WORKSPACE_IMAGE"
     set_env "$env_file" CAKE_CIPHERGATE_IMAGE "$CIPHERGATE_IMAGE"
+    set_env "$env_file" CAKE_PROXY "$PROXY"
     set_env "$env_file" CAKE_SSH_HOST "$SSH_HOST"
     set_env "$env_file" CAKE_SSH_PORT_RANGE "$SSH_PORT_RANGE"
+    [ -n "$DOMAIN" ] && set_env "$env_file" DOMAIN "$DOMAIN"
+    [ -n "$ACME_EMAIL" ] && set_env "$env_file" ACME_EMAIL "$ACME_EMAIL"
+    # Traefik terminates TLS, so the bundled proxy always implies TRUST_PROXY=true. The other direction is left alone:
+    # a reverse proxy of your own also needs it, and this script cannot tell whether one is there.
+    if [ "$PROXY" = true ]; then
+      set_env "$env_file" TRUST_PROXY true
+    fi
   fi
 }
 
@@ -394,13 +391,20 @@ CREDENTIALS_FILE="$STATE_DIR/first-run-credentials"
 record_credential() {
   (
     umask 077
-    printf '%s: %s
-' "$1" "$2" >>"$CREDENTIALS_FILE"
+    printf '%s: %s\n' "$1" "$2" >>"$CREDENTIALS_FILE"
   )
 }
 
+# Every compose call goes through here, including the ones --dry-run only describes, so the printed command is the one
+# that would have run.
 compose() {
-  docker compose --env-file "$STATE_DIR/.env" -f "$INSTALL_DIR/compose.yaml" "$@"
+  if [ "$DRY_RUN" = true ]; then
+    printf '   would: docker compose --env-file %s -f %s %s %s
+'       "$STATE_DIR/.env" "$INSTALL_DIR/compose.yaml" "${PROFILE_ARGS[*]:-}" "$*"
+    return 0
+  fi
+
+  docker compose --env-file "$STATE_DIR/.env" -f "$INSTALL_DIR/compose.yaml" "${PROFILE_ARGS[@]}" "$@"
 }
 
 # The secrets store. Nothing about it is pre-required: the keyfile is generated here, `init` creates the
@@ -472,8 +476,13 @@ provision_secrets() {
 
 start_stack() {
   step "Stack"
-  run compose pull --quiet
-  run compose up -d --remove-orphans
+  if [ "$PROXY" = true ]; then
+    log "with the bundled proxy: https://$DOMAIN (once DNS points here and 443 is open)"
+  else
+    log "without the bundled proxy: the app is published on what CAKE_BIND:CAKE_HTTP_PORT says in $STATE_DIR/.env"
+  fi
+  compose pull --quiet
+  compose up -d --remove-orphans
 }
 
 # Two minutes: the first boot runs every schema migration, and Postgres and the secrets store come up before the app.
@@ -494,18 +503,15 @@ wait_for_app() {
 bootstrap_admin() {
   step "First admin"
   if [ "$DRY_RUN" = true ]; then
-    printf '   would: create the admin account %s and write its password to %s
-' "$ADMIN_USER" "$CREDENTIALS_FILE"
+    printf '   would: create the admin account %s and write its password to %s\n' "$ADMIN_USER" "$CREDENTIALS_FILE"
     return
   fi
 
   wait_for_app
 
   local password outcome
-  password="$(openssl rand -base64 33 | tr -d '/+=
-' | cut -c1-28)"
-  outcome="$(printf '%s
-' "$password" | compose exec -T app node dist/bootstrap-admin.js "$ADMIN_USER")" ||
+  password="$(openssl rand -base64 33 | tr -d '/+=\n' | cut -c1-28)"
+  outcome="$(printf '%s\n' "$password" | compose exec -T app node dist/bootstrap-admin.js "$ADMIN_USER")" ||
     die "could not create the admin account: $outcome"
 
   case "$outcome" in
@@ -519,56 +525,57 @@ bootstrap_admin() {
   esac
 }
 
-install_units() {
-  step "Update socket"
-  run install -m 0644 "$INSTALL_DIR/cake-updater.socket" /etc/systemd/system/cake-updater.socket
-  run install -m 0644 "$INSTALL_DIR/cake-updater@.service" /etc/systemd/system/cake-updater@.service
-  run systemctl daemon-reload
-  run systemctl enable --now cake-updater.socket
-}
-
 summary() {
   step "Done"
   log "channel:   $CHANNEL"
   log "version:   $VERSION"
-  log "install:   $INSTALL_DIR"
-  log "state:     $STATE_DIR"
-  log "secrets:   $STATE_DIR/ciphergate (keyfile: gateway.key, back it up)"
+  log "files:     $INSTALL_DIR (compose.yaml, install.sh)"
+  log "state:     $STATE_DIR (.env, ciphergate/, workspaces/, backups/)"
+  log "secrets:   $STATE_DIR/ciphergate — back gateway.key up separately from gateway.db"
   if [ -f "$CREDENTIALS_FILE" ]; then
     log "sign-in:   $CREDENTIALS_FILE (root only; move its contents to a password manager, then delete it)"
   fi
-  if [ -n "$DOMAIN" ]; then
-    log "url:       https://$DOMAIN (once DNS points here and 443 is open)"
+  if [ "$PROXY" = true ]; then
+    log "url:       https://$DOMAIN (once DNS points here and 80/443 are open)"
+  else
+    log "url:       http://127.0.0.1:8080 from this host; put a reverse proxy in front for anything else"
   fi
   log "ssh:       $SSH_HOST, TCP ports $SSH_PORT_RANGE"
   cat <<EOF
 
-Next, if this is a fresh host:
-  - point the domain's A/AAAA record at this server
-  - allow 80/tcp and 443/tcp, and 22/tcp if you use a firewall
-  - allow TCP ports ${SSH_PORT_RANGE} for workspace SSH access
-  - copy the secrets keyfile somewhere safe, away from the database: without it the
-    store's contents cannot be decrypted, and a copy beside the database is one leak
-    away from handing over every credential
+Next:
+  - back up the database before the first update:
+      docker compose --env-file $STATE_DIR/.env -f $INSTALL_DIR/compose.yaml \\
+        exec -T postgres pg_dump -U cake cake > cake-\$(date +%F).sql
+  - copy the secrets keyfile somewhere safe, away from the database: without it the store's
+    contents cannot be decrypted, and a copy beside the database is one leak away from
+    handing over every credential
+  - update: $INSTALL_DIR/install.sh --version X.Y.Z  (the same command with an older version
+    is not a rollback once a migration has run; restore the dump instead)
 EOF
-  printf '  - upgrade: %s/install.sh --version X.Y.Z, or over the socket\n' "$INSTALL_DIR"
+  if [ "$PROXY" = true ]; then
+    cat <<EOF
+  - allow 80/tcp and 443/tcp inbound for the bundled proxy
+EOF
+  fi
+  cat <<EOF
+  - allow TCP $SSH_PORT_RANGE inbound for workspace SSH
+EOF
 }
 
 main() {
   parse_args "$@"
   validate "$@"
-  check_os
+  log "installing Cake $CHANNEL $VERSION into $INSTALL_DIR"
+  require_docker
   resolve_version
   resolve_images
-  log "installing Cake $CHANNEL $VERSION into $INSTALL_DIR"
-  install_docker
   fetch_bundle
-  prepare_host
+  prepare_state
   write_env
   provision_secrets
   start_stack
   bootstrap_admin
-  install_units
   summary
 }
 

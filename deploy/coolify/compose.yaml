@@ -1,0 +1,141 @@
+# Cake as one Coolify resource.
+#
+# Add this repository to a Coolify project as a "Docker Compose" resource (GitHub App,
+# branch you deploy, compose location `deploy/coolify/compose.yaml`), set the environment
+# variables listed in docs/deployment.md, assign the `app` service a domain in the UI, and
+# deploy. Coolify's own proxy terminates TLS: this file publishes no ports and configures
+# no Traefik, and Coolify routes the domain to `app:8080` through the
+# `SERVICE_FQDN_APP_8080` variable it sets itself. Adding Traefik labels here is the
+# reliable way to get a 404 from Coolify's proxy.
+#
+# Workspace containers are still created by the backend through the socket proxy below, so
+# this resource needs the Docker socket. That is root on the Coolify server and therefore on
+# every other resource on it — docs/deployment.md says so at length. Read it first.
+#
+# No top-level `name:`: Coolify owns the compose project name, so two Cake resources on one
+# server stay apart.
+
+services:
+  app:
+    image: ${CAKE_IMAGE:-ghcr.io/tctcl/cake-harness:${CAKE_VERSION:-latest}}
+    restart: unless-stopped
+    # What Coolify reads to offer a domain for this service. The container port, not a host port.
+    expose:
+      - "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ciphergate:
+        condition: service_healthy
+      socket-proxy-rw:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-cake}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-cake}
+      # Only the write proxy: a workspace container cannot reach this network.
+      DOCKER_HOST: tcp://socket-proxy-rw:2375
+      WORKSPACE_IMAGE: ${CAKE_WORKSPACE_IMAGE:-ghcr.io/tctcl/cake-harness/workspace:${CAKE_VERSION:-latest}}
+      CAKE_CHANNEL: ${CAKE_CHANNEL:-production}
+      CAKE_VERSION: ${CAKE_VERSION:-}
+      UPDATE_CHECK_INTERVAL_MS: ${UPDATE_CHECK_INTERVAL_MS:-900000}
+      # How this install is run. Nothing depends on it except the sentence the update notice
+      # shows: here it is "redeploy the resource in Coolify", not a command on the host.
+      CAKE_DEPLOYMENT: coolify
+      CIPHERGATE_URL: http://ciphergate:8400
+      CIPHERGATE_TOKEN: ${CIPHERGATE_TOKEN:?set CIPHERGATE_TOKEN}
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      # Coolify's Traefik terminates TLS and sets X-Forwarded-Proto, which is what makes the
+      # session cookie `Secure`.
+      TRUST_PROXY: "true"
+      # How a workspace container reaches this backend. Both or neither.
+      WORKSPACE_BACKEND_URL: http://app:8080
+      # The network workspace containers join: this stack's own, not Coolify's. See the comment
+      # on `networks` below.
+      WORKSPACE_NETWORK: ${CAKE_WORKSPACE_NETWORK:-cake-workspaces}
+      # Workspace SSH is a published host port, created by the backend rather than by compose, so
+      # it works here the same way it does outside Coolify — if the firewall opens the range and
+      # this names a hostname that reaches the server.
+      CAKE_SSH_HOST: ${CAKE_SSH_HOST:-}
+      CAKE_SSH_PORT_RANGE: ${CAKE_SSH_PORT_RANGE:-22000-22999}
+    networks:
+      - default
+      - coolify
+      - workspaces
+
+  socket-proxy-rw:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    restart: unless-stopped
+    environment:
+      CONTAINERS: "1"
+      EXEC: "1"
+      IMAGES: "1"
+      VOLUMES: "1"
+      NETWORKS: "1"
+      INFO: "1"
+      EVENTS: "1"
+      POST: "1"
+      ALLOW_START: "1"
+      ALLOW_STOP: "1"
+      ALLOW_RESTARTS: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - default
+
+  postgres:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cake}
+      POSTGRES_USER: ${POSTGRES_USER:-cake}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks:
+      - default
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cake} -d ${POSTGRES_DB:-cake}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ciphergate:
+    image: ${CAKE_CIPHERGATE_IMAGE:-ghcr.io/tctcl/cake-harness/ciphergate:${CAKE_VERSION:-latest}}
+    restart: unless-stopped
+    user: "${CAKE_STATE_UID:-1000}:${CAKE_STATE_GID:-1000}"
+    environment:
+      GATEWAY_DB_PATH: /data/gateway.db
+      GATEWAY_KEYFILE: /data/gateway.key
+      GATEWAY_UI_ENABLED: "false"
+      GATEWAY_LOG_LEVEL: info
+    volumes:
+      # A bind mount, not a volume: the keyfile is the root of trust for every secret and has to
+      # be a file an operator can copy off the host. The directory and the keyfile are created on
+      # the server before the first deploy — docs/deployment.md, "Coolify".
+      - ${CAKE_STATE_DIR:-/data/cake}/ciphergate:/data
+    networks:
+      - default
+    healthcheck:
+      # The image ships this test on 8400; composing it here is what makes the
+      # `depends_on: condition: service_healthy` on `app` mean anything, because compose reads
+      # only the healthcheck declared in this file and refuses the condition without one.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8400/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  # Coolify's destination network: the one its proxy is on, and the only reason `app` is here.
+  # Rename the default if the destination is not the usual one (`GET /api/v1/destinations` names
+  # it); on a single-server install it is `coolify`.
+  coolify:
+    external: true
+    name: ${CAKE_DOCKER_NETWORK:-coolify}
+  # One network for this stack and the containers it creates, with a fixed Docker name because the
+  # backend passes that string to Docker. A workspace reaches `app` here and nothing else — not
+  # Postgres, not the socket proxy, and none of the other resources on the Coolify server.
+  workspaces:
+    name: ${CAKE_WORKSPACE_NETWORK:-cake-workspaces}
+
+volumes:
+  postgres-data: {}

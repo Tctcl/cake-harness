@@ -56,13 +56,17 @@ about. Start it with `pnpm dev:agent` when you want that box.
 | `apps/agent` | `@cake-harness/agent` | Workspace development image and its bootstrap |
 | `apps/backend` | `backend` | Fastify HTTP service: identity, workspaces, agents, environments, terminals, capabilities and providers over Postgres |
 | `apps/frontend` | `frontend` | React + Vite web client: conversations, workspace settings, credentials and a container terminal |
-| `apps/website` | `website` | Astro + Starlight marketing and documentation site, deployed independently of the product |
 | `packages/typescript-config` | `@cake-harness/typescript-config` | Shared `tsconfig` presets |
 | `packages/oxlint-config` | `@cake-harness/oxlint-config` | Shared oxlint presets |
 | `packages/vitest-config` | `@cake-harness/vitest-config` | Shared Vitest presets |
 
 `pnpm-workspace.yaml` includes `apps/*` and `packages/*`; turbo orchestrates the
 `build`, `dev`, `typecheck`, `lint` and `test` tasks defined in `turbo.json`.
+
+The pages on tctcl.de/apps/cake come from `site/` (contract:
+[tctcl.de project contract](https://github.com/Tctcl/tctcl.de/blob/main/docs/project-contract.md)).
+It holds content only — Markdown, `project.json` and assets — and is not a pnpm
+workspace; tctcl.de renders it.
 
 ## Root scripts
 
@@ -85,7 +89,8 @@ about. Start it with `pnpm dev:agent` when you want that box.
 apps/            runnable applications (see each app's README)
 packages/        shared configuration consumed by the apps
 docs/            cross-cutting notes (architecture, data flow, decisions)
-infrastructure/  host-side systemd units for the updater socket
+site/            the Cake pages published on tctcl.de
+deploy/          the production Compose stack and the installer, plus the Coolify variant
 ```
 
 ## Shared configuration
@@ -135,12 +140,22 @@ carried by tags (and, later, by deployments), not by long-lived branches. See
 
 ## Deployment
 
-One supported install path: a fresh Ubuntu server, one `curl` for the installer,
-and one compose stack. Installs follow a channel: `production` pins a release tag,
-and `staging` follows every push to `main`, so a preview of the next release is an
-install rather than a branch.
-[docs/deployment.md](docs/deployment.md) covers the host layout, channels,
-upgrade and rollback, and the Docker access model.
+Two supported install paths, both a self-hosted Docker host:
+
+- **Docker Compose** — `deploy/compose.yaml`, any host you control, everything set
+  through environment variables, and the bundled Traefik optional behind a `proxy`
+  profile. `deploy/install.sh` generates the secrets and starts it, if you want the
+  convenience.
+- **Coolify** — `deploy/coolify/compose.yaml`, added to a Coolify project as a Docker
+  Compose resource from this repository, routed by Coolify's own proxy.
+
+In both, the backend creates its workspace containers itself through a Docker socket
+proxy, so both need the Docker socket — which is root on that host. Installs follow a
+channel: `production` pins a release tag, and `staging` follows every push to `main`.
+
+[docs/deployment.md](docs/deployment.md) is the contract: requirements, both install
+paths step by step, every environment variable, upgrade and rollback, backups, and
+the Docker access model with the warning it deserves.
 
 ## Getting help
 

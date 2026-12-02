@@ -32,6 +32,18 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  /* A raised block inside the chat: the user's own line. It is the palette's loud surface in light and its quiet one
+     in dark, so it is a token rather than a variant colour. */
+  --color-raised: var(--raised);
+  --color-raised-foreground: var(--raised-foreground);
+  /* The insights charts. Six hues that mean the same thing in either theme: generation, then the tool families the
+     activity lanes tell apart. They are the palette's only colours with no semantic counterpart. */
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -75,37 +87,59 @@
   --sidebar-accent: #e5e2d8;
   --sidebar-accent-foreground: #1f1e1d;
 
+  --raised: #1f1e1d;
+  --raised-foreground: #faf9f5;
+
+  --chart-1: #2563eb;
+  --chart-2: #15803d;
+  --chart-3: #b45309;
+  --chart-4: #4338ca;
+  --chart-5: #be185d;
+  --chart-6: #0f766e;
+
   color-scheme: light;
 }
 
-/* Claude Code's dark terminal, sampled from the reference: #191919 canvas, #1f1f1f sidebars, #303030 for whatever is
-   under the pointer, and near-white text. */
+/* Two greys, not three: the canvas (#0E1117) is what the chat and the panels sit on, and the raised surface (#161A23)
+   is every block that holds something — the left sidebar, the composer, a user's line. Hover and focus shades stay in
+   the same hue, so nothing competes with the agent's text; secondary text (#9198A1) is 6.2:1 on the raised surface and
+   6.6:1 on the canvas, both above WCAG AA for body text. */
 .dark {
-  --background: #191919;
-  --foreground: #efefef;
-  --card: #1f1f1f;
-  --card-foreground: #efefef;
-  --popover: #1f1f1f;
-  --popover-foreground: #efefef;
-  --primary: #efefef;
-  --primary-foreground: #191919;
-  --secondary: #2a2a2a;
-  --secondary-foreground: #efefef;
-  --muted: #262626;
-  --muted-foreground: #9a9a9a;
-  --accent: #303030;
-  --accent-foreground: #efefef;
-  --destructive: #e5706a;
-  --destructive-foreground: #191919;
-  --border: #303030;
-  --input: #3b3b3b;
-  --ring: #6b6b6b;
+  --background: #0e1117;
+  --foreground: #e6e8eb;
+  --card: #161a23;
+  --card-foreground: #e6e8eb;
+  --popover: #161a23;
+  --popover-foreground: #e6e8eb;
+  --primary: #e6e8eb;
+  --primary-foreground: #0e1117;
+  --secondary: #1c212b;
+  --secondary-foreground: #e6e8eb;
+  --muted: #1b2029;
+  --muted-foreground: #9198a1;
+  --accent: #1f242e;
+  --accent-foreground: #e6e8eb;
+  --destructive: #f0736c;
+  --destructive-foreground: #0e1117;
+  --border: #292d35;
+  --input: #292d35;
+  --ring: #4c5566;
 
-  --sidebar: #1f1f1f;
-  --sidebar-foreground: #efefef;
-  --sidebar-border: #2c2c2c;
-  --sidebar-accent: #303030;
-  --sidebar-accent-foreground: #efefef;
+  --sidebar: #161a23;
+  --sidebar-foreground: #e6e8eb;
+  --sidebar-border: #292d35;
+  --sidebar-accent: #1f242e;
+  --sidebar-accent-foreground: #e6e8eb;
+
+  --raised: #161a23;
+  --raised-foreground: #e6e8eb;
+
+  --chart-1: #8ab4f8;
+  --chart-2: #7dd3a8;
+  --chart-3: #f0b072;
+  --chart-4: #9aa7f0;
+  --chart-5: #e39ac8;
+  --chart-6: #6fd3d9;
 
   color-scheme: dark;
 }

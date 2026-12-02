@@ -3,8 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChatDelegation, ChatLive, ChatMessage, ChatThread, WorkspaceSummary } from '../../lib/chat-api.ts'
 import { openThread, resetThreads, STREAM_EVENT } from '../../lib/chat-store.ts'
-import { Topbar } from '../layout/topbar.tsx'
-import { TooltipProvider } from '../ui/tooltip.tsx'
 import { DelegationsPanel } from './delegations-panel.tsx'
 
 class FakeStream {
@@ -191,31 +189,5 @@ describe('DelegationsPanel', () => {
     expect(within(failedCard).getByText('failed')).toBeInTheDocument()
     expect(within(failedCard).getByRole('alert')).toHaveTextContent('child provider failed')
     expect(await within(failedCard).findByText(/Default model: model-3/)).toBeInTheDocument()
-  })
-
-  it('counts running delegations on the closed panel button and hides the count when open', async () => {
-    openThread(thread.id)
-    const { rerender } = render(
-      <TooltipProvider>
-        <Topbar thread={thread} panel={null} onToggle={() => {}} onRenamed={() => {}} />
-      </TooltipProvider>,
-    )
-    await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
-    FakeStream.opened[0]?.emit(frame([
-      delegation('running', 'Runner', 'running'),
-      delegation('done', 'Reviewer', 'done'),
-      delegation('failed', 'Other runner', 'running'),
-    ]))
-
-    const button = screen.getByRole('button', { name: 'Sub agents' })
-    expect(await within(button).findByText('2')).toBeInTheDocument()
-
-    rerender(
-      <TooltipProvider>
-        <Topbar thread={thread} panel="subagents" onToggle={() => {}} onRenamed={() => {}} />
-      </TooltipProvider>,
-    )
-    expect(within(button).queryByText('2')).toBeNull()
-    expect(button).toHaveAttribute('aria-pressed', 'true')
   })
 })
