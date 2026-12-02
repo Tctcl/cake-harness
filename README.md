@@ -56,13 +56,17 @@ about. Start it with `pnpm dev:agent` when you want that box.
 | `apps/agent` | `@cake-harness/agent` | Workspace development image and its bootstrap |
 | `apps/backend` | `backend` | Fastify HTTP service: identity, workspaces, agents, environments, terminals, capabilities and providers over Postgres |
 | `apps/frontend` | `frontend` | React + Vite web client: conversations, workspace settings, credentials and a container terminal |
-| `apps/website` | `website` | Astro + Starlight marketing and documentation site, deployed independently of the product |
 | `packages/typescript-config` | `@cake-harness/typescript-config` | Shared `tsconfig` presets |
 | `packages/oxlint-config` | `@cake-harness/oxlint-config` | Shared oxlint presets |
 | `packages/vitest-config` | `@cake-harness/vitest-config` | Shared Vitest presets |
 
 `pnpm-workspace.yaml` includes `apps/*` and `packages/*`; turbo orchestrates the
 `build`, `dev`, `typecheck`, `lint` and `test` tasks defined in `turbo.json`.
+
+The pages on tctcl.de/apps/cake come from `site/` (contract:
+[tctcl.de project contract](https://github.com/Tctcl/tctcl.de/blob/main/docs/project-contract.md)).
+It holds content only — Markdown, `project.json` and assets — and is not a pnpm
+workspace; tctcl.de renders it.
 
 ## Root scripts
 
@@ -85,6 +89,7 @@ about. Start it with `pnpm dev:agent` when you want that box.
 apps/            runnable applications (see each app's README)
 packages/        shared configuration consumed by the apps
 docs/            cross-cutting notes (architecture, data flow, decisions)
+site/            the Cake pages published on tctcl.de
 infrastructure/  host-side systemd units for the updater socket
 ```
 

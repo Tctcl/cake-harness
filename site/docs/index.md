@@ -1,6 +1,9 @@
 ---
 title: Cake documentation
 description: Install, operate, and use Cake, the self-hosted agent harness built on Pi.
+sidebar:
+  order: 1
+  label: Overview
 ---
 
 Cake is an agent harness built on top of [Pi](https://pi.dev). It adds a web interface, workspaces with isolated Docker containers, and agent profiles. Pi has one agent profile; Cake lets you define your own, including a read-only planning agent that works like plan mode.
@@ -32,10 +35,10 @@ The **General** workspace is deliberately different: its container serves skills
 
 ## Read next
 
-1. [Requirements](/docs/requirements) covers the host, DNS, and ports.
-2. [Install](/docs/install) installs a production or staging instance.
-3. [First steps](/docs/first-steps) goes from sign-in to the first conversation.
-4. [Using Cake](/docs/workspaces) explains workspaces, profiles, chat, and tools.
-5. [Architecture](/docs/architecture) maps the services, networks, images, and state on disk.
+1. [Requirements](./requirements/) covers the host, DNS, and ports.
+2. [Install](./install/) installs a production or staging instance.
+3. [First steps](./first-steps/) goes from sign-in to the first conversation.
+4. [Using Cake](./workspaces/) explains workspaces, profiles, chat, and tools.
+5. [Architecture](./architecture/) maps the services, networks, images, and state on disk.
 
 The source and release notes are on [GitHub](https://github.com/Tctcl/cake-harness). The project's staging app is available at [cake.tctcl.de](https://cake.tctcl.de).

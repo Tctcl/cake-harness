@@ -1,6 +1,9 @@
 ---
 title: Chat
 description: Read Cake's streamed transcript and switch model, thinking level, or provider key per conversation.
+sidebar:
+  order: 8
+  label: Chat
 ---
 
 Cake's chat is a live view of a durable Pi conversation. It is designed to show the work inside a turn, not just the final answer.
@@ -28,7 +31,7 @@ Tool-call arguments and results are clipped to 4,000 characters in the stream. E
 
 When a decision blocks progress, the agent can call `ask_user`. The run pauses with a question card in the transcript until you choose an option or enter a free-text answer; the answer becomes the tool result and the run continues. This pause is durable and remains available after a backend restart.
 
-Tool location depends on the workspace. In a container-backed workspace, file and shell calls run in that container through pi-env. In General, only `web_fetch` is available and private addresses are refused. See [Tools](/docs/tools).
+Tool location depends on the workspace. In a container-backed workspace, file and shell calls run in that container through pi-env. In General, only `web_fetch` is available and private addresses are refused. See [Tools](../tools/).
 
 ## Per-conversation controls
 

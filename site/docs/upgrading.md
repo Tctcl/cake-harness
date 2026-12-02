@@ -1,6 +1,9 @@
 ---
 title: Upgrading
 description: Upgrade or roll back Cake with its installer, and understand what state is preserved.
+sidebar:
+  order: 12
+  label: Upgrading
 ---
 
 Upgrade Cake by re-running its installer. The same path fetches the deployment files, updates `CAKE_VERSION` and the image settings, pulls the selected images, and recreates the stack.

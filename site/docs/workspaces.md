@@ -1,6 +1,9 @@
 ---
 title: Workspaces
 description: Understand Cake workspaces, their isolated containers, provider access, and browser terminals.
+sidebar:
+  order: 5
+  label: Workspaces
 ---
 
 A workspace is the boundary around a piece of work. It groups conversations and agent profiles, decides which provider keys and models may be used, and provides the container where coding tools run.
@@ -36,7 +39,7 @@ Use **Environment → Tooling** to add or remove apt and npm packages. Choose an
 
 For GitHub access, add a **GitHub token** under **Settings → Credentials**. Set your commit name and email under **Settings → Account → Git identity**. On the next container start, Cake writes git's identity and GitHub credential helper plus GitHub CLI authentication for `gh` and Git HTTPS operations. Secrets are never returned by the credentials API.
 
-See [Connect with SSH and VS Code](/docs/connect-with-ssh-and-vscode) for setup steps and port forwarding.
+See [Connect with SSH and VS Code](../connect-with-ssh-and-vscode/) for setup steps and port forwarding.
 
 ## Tools belong to each agent
 
@@ -47,7 +50,7 @@ Every new workspace starts with:
 - **Build**, the default agent, with every available tool;
 - **Plan**, a read-only agent granted exactly `read` and `web_fetch`.
 
-You can rename and reconfigure these profiles or add others, such as a **Review** agent with only `read`. Tools that need a container are marked unavailable in General. See [Agents](/docs/agents) for the profile fields and planning instructions.
+You can rename and reconfigure these profiles or add others, such as a **Review** agent with only `read`. Tools that need a container are marked unavailable in General. See [Agents](../agents/) for the profile fields and planning instructions.
 
 ## Providers and models
 

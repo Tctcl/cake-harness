@@ -1,0 +1,15 @@
+{
+  "slug": "cake",
+  "name": "Cake",
+  "kind": "app",
+  "tagline": "A web interface for coding agents built on Pi, where each workspace runs in its own Docker container and holds several agent profiles.",
+  "repo": "Tctcl/cake-harness",
+  "license": "MIT",
+  "status": "early",
+  "links": [
+    { "label": "Install", "href": "docs/install/" },
+    { "label": "First steps", "href": "docs/first-steps/" },
+    { "label": "GitHub", "href": "https://github.com/Tctcl/cake-harness" }
+  ],
+  "order": 1
+}

@@ -1,6 +1,9 @@
 ---
 title: First steps
 description: Sign in, add a provider key, configure a workspace, and start your first Cake conversation.
+sidebar:
+  order: 4
+  label: First steps
 ---
 
 After installation, open the HTTPS URL for your domain. Keep the generated owner credentials in a password manager and remove `/var/lib/cake-harness/first-run-credentials` from the server.
@@ -38,7 +41,7 @@ A new workspace starts with **Build**, an allow-all default agent, and **Plan**,
 
 Open **Agents** to change a profile's tools. Leave **All tools available here** on for a normal coding agent, or turn it off and select only the tools that profile should use. There is no workspace tool ceiling to configure first.
 
-The [Plan agent example](/docs/agents#example-a-plan-agent) explains the read-only grants and includes planning instructions.
+The [Plan agent example](../agents/#example-a-plan-agent) explains the read-only grants and includes planning instructions.
 
 ## 6. Configure an agent
 

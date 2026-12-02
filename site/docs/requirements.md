@@ -1,6 +1,9 @@
 ---
 title: Requirements
 description: The server, architecture, DNS records, and ports needed by a Cake install.
+sidebar:
+  order: 2
+  label: Requirements
 ---
 
 Cake supports one fresh server running one Cake stack. It is not a cluster, a multi-tenant service, or an add-on to an existing reverse proxy.
