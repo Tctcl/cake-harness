@@ -47,7 +47,10 @@ on it remembering to — so Cake snapshots the workspace on its own.
 `src/snapshots/` answers with one durable task per turn (`cake.turn-snapshot`). The answer is already
 committed when that task runs, so a snapshot never delays the answer; one commit per turn is written
 only when something changed. The task is bounded at 60 s and cannot fail the turn: a snapshot that
-times out becomes one line in the next reminder instead.
+times out becomes one line in the next reminder instead. It does keep the conversation busy for that
+long, so a message sent during a snapshot starts when the task ends rather than mid-way. A run that
+fails or is aborted never answers, so it asks for no task; the next answered turn stores everything
+that changed in the meantime, because a snapshot stores the tree and not a run's own diff.
 
 **It is a shadow repository outside the work tree.** `GIT_DIR=/home/dev/.cake/snapshots`,
 `GIT_WORK_TREE=/home/dev/workspace`, initialised lazily on the first snapshot with the fixed identity
