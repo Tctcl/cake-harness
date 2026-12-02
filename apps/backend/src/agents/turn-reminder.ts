@@ -108,6 +108,17 @@ const skillLine = (skill: ReminderSkill): string =>
  * `undefined` when there is nothing to say, which is the one case where the model gets the plain user message.
  */
 export const renderReminder = (input: TurnReminderInput): string | undefined => {
+  const sections = [...stableSections(input), ...turnSections(input)]
+  if (sections.length === 0) return undefined
+
+  return [heading, ...sections].join('\n\n')
+}
+
+/**
+ * The account that only changes when the agent's offer does: its instructions, tools, sub agents and skills. It is what a
+ * turn compares against the turn before it, so an unchanged offer costs one line instead of a few hundred tokens.
+ */
+const stableSections = (input: TurnReminderInput): string[] => {
   const instructions = input.instructions.trim()
   const sections: string[] = []
 
@@ -120,12 +131,42 @@ export const renderReminder = (input: TurnReminderInput): string | undefined => 
     )
   }
   if (input.skills.length > 0) sections.push(`Skills: ${input.skills.map(skillLine).join(', ')}`)
-  if (input.environment !== undefined) {
-    sections.push(environmentSection(input.environment, input.environmentRestored === true))
-  }
-  if (sections.length === 0) return undefined
 
-  return [heading, ...sections].join('\n\n')
+  return sections
+}
+
+/**
+ * What is true of this turn and no other: the container's state, and whether it was recreated since the last message.
+ * Always sent, because it is the part that moves.
+ */
+const turnSections = (input: TurnReminderInput): string[] =>
+  input.environment === undefined
+    ? []
+    : [environmentSection(input.environment, input.environmentRestored === true)]
+
+/** The text a turn compares to decide whether the offer changed: the stable sections, without the heading. */
+export const reminderBasis = (input: TurnReminderInput): string => stableSections(input).join('\n\n')
+
+/**
+ * The same reminder when nothing it names has changed: one line saying so, then the facts of this turn. The full account
+ * is still in the conversation, in the turn that carried it, so repeating it would only re-buy tokens the provider has
+ * already charged for.
+ */
+export const renderUnchangedReminder = (input: TurnReminderInput): string | undefined => {
+  const sections = [...turnSections(input)]
+  if (sections.length === 0) return undefined
+  const counts = [
+    `${String(input.tools.length)} ${input.tools.length === 1 ? 'tool' : 'tools'}`,
+    ...(input.subagents.length === 0
+      ? []
+      : [`${String(input.subagents.length)} ${input.subagents.length === 1 ? 'sub agent' : 'sub agents'}`]),
+  ]
+
+  return [
+    heading,
+    `Unchanged since your last turn: ${counts.join(', ')}. The full account is in the turn that carried it.`,
+    ...sections,
+  ].join('\n\n')
 }
 
 /**
@@ -136,7 +177,7 @@ export const renderReminder = (input: TurnReminderInput): string | undefined => 
  * A message that arrives while a run is working is not this: it is a steer, which carries the words alone — see
  * `steering.ts`.
  */
-export const turnSubmission = (text: string, reminder: string | undefined): InputSubmissionDraft => {
+export const turnSubmission = (text: string, reminder: string | undefined, basis?: string): InputSubmissionDraft => {
   if (reminder === undefined) return { type: 'input', content: text }
 
   return {
@@ -145,8 +186,15 @@ export const turnSubmission = (text: string, reminder: string | undefined): Inpu
       { type: 'text', text },
       { type: 'text', text: reminder },
     ],
-    entry: { kind: TURN_INPUT_KIND, data: { reminder } },
+    entry: { kind: TURN_INPUT_KIND, data: { reminder, ...(basis === undefined ? {} : { basis }) } },
   }
+}
+
+/** The offer a turn was given, as recorded on its entry, so the next turn can tell whether anything changed. */
+export const basisOf = (data: unknown): string | undefined => {
+  if (typeof data !== 'object' || data === null || Array.isArray(data) || !('basis' in data)) return undefined
+
+  return typeof data.basis === 'string' && data.basis !== '' ? data.basis : undefined
 }
 
 /** The reminder recorded with a user input, if it carried one. */
