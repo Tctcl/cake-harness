@@ -35,6 +35,7 @@ import { measureContext } from './context-usage.js'
 import type { InsightsLaneInput, ThreadInsights } from './insights.js'
 import { buildInsights } from './insights.js'
 import { clipped, liveActivity } from './live-activity.js'
+import { createFrameLimiter } from './frames.js'
 import type { LiveActivity } from './live-activity.js'
 import { AgentRepository } from './agents/agent-repository.js'
 import type { AgentInput, AgentPatch, AgentProfile } from './agents/agent-repository.js'
@@ -143,6 +144,9 @@ const DURABLE_OWNER = 'cake'
 
 /** How many entries a stream's window holds, as the minimum; it doubles that before dropping its oldest. */
 const STREAM_WINDOW = 40
+
+/** How often a watching client may receive a frame: twice a second is enough to look alive, and cheap to render. */
+const FRAME_INTERVAL_MS = 500
 
 /** One part of a chat line, in the same order as the model produced or received it. */
 export type ChatBlock =
@@ -1711,6 +1715,13 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         let stopped = false
         let draining: Promise<void> | undefined
         let running = false
+        // A frame carries the whole window, and durable commits tool output about every 100 ms: sending one per commit
+        // saturates a browser during a chatty command. Two frames a second keep the run visibly alive at a fair cost.
+        const frames = createFrameLimiter<ThreadUpdate>({
+          intervalMs: FRAME_INTERVAL_MS,
+          send: onChange,
+          key: (update) => JSON.stringify(update),
+        })
 
         // Parent and child commits share one serialized frame queue, so a fast child cannot emit an older parent frame
         // after a newer one. Child watches are attached as delegation rows appear in the parent's tool traffic.
@@ -1746,7 +1757,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
           const activity = liveActivity(live)
           frameSequence += 1
-          onChange({
+          frames.push({
             title: currentThread?.title ?? null,
             sequence: frameSequence,
             emittedAt: Date.now(),
@@ -1794,6 +1805,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
         return async () => {
           stopped = true
+          frames.stop()
           stopTitleListener()
           await Promise.allSettled([
             (async () => { await watch.stop() })(),

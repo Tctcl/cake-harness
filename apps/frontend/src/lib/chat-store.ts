@@ -79,12 +79,28 @@ export interface ThreadSnapshot {
   readonly context: ChatContext | null
   /** What the conversation is doing right now: streaming reasoning and text, running tools, or why a run died. */
   readonly live: ChatLive
+  /**
+   * When the run in flight started, as this client saw it, or null when nothing is running. A tool that prints nothing
+   * commits nothing, so no frame arrives while it works; the clock this drives is what tells the reader the run is alive.
+   */
+  readonly runStartedAt: number | null
   /** Compact child conversations started by this thread, in the server's start order. */
   readonly delegations: readonly ChatDelegation[]
 }
 
 const NO_USAGE: ChatUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 }
 const NO_LIVE: ChatLive = { blocks: [], tools: [], turns: 0, compacting: 0, failure: null }
+
+/**
+ * Whether the live state says a run is in flight: a partial answer, a tool round, a compaction, or a run that exists.
+ * An optimistic line is not a run on its own, but it does mean one is expected, which is why the snapshot's clock counts
+ * it too.
+ */
+export const liveIsActive = (live: ChatLive): boolean =>
+  live.blocks.length > 0 ||
+  live.tools.some((tool) => tool.status !== 'done') ||
+  live.turns > 0 ||
+  live.compacting > 0
 
 /** One open stream and its reconnect state. Kept apart from the snapshot, which is only ever what a frame said. */
 interface Connection {
@@ -124,6 +140,7 @@ const EMPTY: ThreadSnapshot = {
   usage: NO_USAGE,
   context: null,
   live: NO_LIVE,
+  runStartedAt: null,
   delegations: [],
 }
 
@@ -369,18 +386,23 @@ function connect(threadId: string, attempt: number): void {
     const now = Date.now()
     update(threadId, (snapshot) => {
       const live = payload.live ?? NO_LIVE
+      const pending = reconcilePending(snapshot.pending, payload.messages)
+      // The clock starts at the first sign of work and stops when the run and every optimistic line are gone, so a run
+      // that is silent for minutes still reads as in progress.
+      const active = liveIsActive(live) || pending.length > 0
 
       return {
         ...snapshot,
         title: payload.title,
         messages: mergeMessages(snapshot.messages, payload.messages),
-        pending: reconcilePending(snapshot.pending, payload.messages),
+        pending,
         tools: mergeTools(snapshot.tools, payload.tools),
         run: payload.run,
         usage: payload.usage,
         context: payload.context ?? null,
         live,
         toolStartedAt: toolStarts(snapshot.toolStartedAt, live.tools, now),
+        runStartedAt: active ? (snapshot.runStartedAt ?? Date.now()) : null,
         delegations: payload.delegations ?? [],
         status: 'live',
         lastFrameAt: now,
@@ -508,14 +530,20 @@ function deliver(threadId: string, localId: number, text: string): void {
   void sendMessage(threadId, text).then(
     () => undefined,
     (failure: unknown) => {
-      update(threadId, (snapshot) => ({
-        ...snapshot,
-        pending: snapshot.pending.map((item) =>
+      update(threadId, (snapshot) => {
+        const pending = snapshot.pending.map((item): PendingInput =>
           item.localId === localId ? { ...item, state: 'failed' } : item,
-        ),
-        error: failure instanceof Error ? failure.message : 'the message failed to send',
-        errorCode: failure instanceof HttpError ? (failure.code ?? null) : null,
-      }))
+        )
+
+        return {
+          ...snapshot,
+          pending,
+          // A failed line never became a run, so the clock stops unless something else is still working.
+          runStartedAt: liveIsActive(snapshot.live) ? snapshot.runStartedAt : null,
+          error: failure instanceof Error ? failure.message : 'the message failed to send',
+          errorCode: failure instanceof HttpError ? (failure.code ?? null) : null,
+        }
+      })
     },
   )
 }
@@ -531,6 +559,9 @@ export function send(threadId: string, text: string): void {
       ...snapshot.pending,
       { localId, text, state: 'sending', afterId: snapshot.messages.at(-1)?.id ?? null },
     ],
+    // A run is expected from here on: the clock starts now rather than at the first frame, which a silent tool may not
+    // produce for minutes.
+    runStartedAt: snapshot.runStartedAt ?? Date.now(),
     error: null,
     errorCode: null,
   }))

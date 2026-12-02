@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import { answerQuestion } from '../../lib/chat-api.ts'
 import type { ChatLive, ChatLiveBlock, ChatLiveTool, ChatRunFailure } from '../../lib/chat-api.ts'
+import { elapsedLabel } from '../../lib/elapsed.ts'
 import { useNow } from '../../lib/use-now.ts'
 import { Button } from '../ui/button.tsx'
 import { Markdown } from './markdown.tsx'
@@ -130,13 +131,10 @@ const QuestionCard = ({
   )
 }
 
-/** How long a call has been working, from the frame that first reported it: `8s`, `2m 5s`. */
-const elapsed = (milliseconds: number): string => {
-  const seconds = Math.max(0, Math.floor(milliseconds / 1000))
-  if (seconds < 60) return `${String(seconds)}s`
-
-  return `${String(Math.floor(seconds / 60))}m ${String(seconds % 60)}s`
-}
+/** How long a call has been working, from the frame that first reported it: `8s`, `2m 05s`. */
+const ToolClock = ({ startedAt, now }: { startedAt: number; now: number }) => (
+  <span className="tabular-nums">{elapsedLabel(now - startedAt)}</span>
+)
 
 const ToolSlot = ({
   tool,
@@ -171,7 +169,7 @@ const ToolSlot = ({
         <span className={running ? 'shimmer' : 'text-foreground'}>{tool.name}</span>
         {/* A call that has been running for minutes says so itself, so nobody has to guess whether it is stuck. */}
         {running && startedAt !== undefined ? (
-          <span className="tabular-nums">{elapsed(now - startedAt)}</span>
+          <ToolClock startedAt={startedAt} now={now} />
         ) : null}
         <span className="ml-auto tabular-nums">{tool.status}</span>
       </summary>
@@ -249,6 +247,7 @@ export function LiveRun({
   live,
   streaming,
   threadId,
+  startedAt = null,
   failureShown = false,
   compact = false,
   toolStartedAt = {},
@@ -256,6 +255,8 @@ export function LiveRun({
   live: ChatLive
   streaming: boolean
   threadId: string
+  /** When this client first saw the run work, for the clock it shows while nothing else moves. */
+  startedAt?: number | null
   /** The newest transcript line already carries this run's error, so a second notice would only repeat it. */
   failureShown?: boolean
   /** Dense child panes keep reasoning collapsed even while it streams. */
@@ -266,8 +267,9 @@ export function LiveRun({
   const failure = failureShown ? null : live.failure
   const segments = segmentsOf(live.blocks)
   const toolsById = new Map(live.tools.map((tool) => [tool.id, tool]))
-  // Only ticking while something is working: an idle conversation must not re-render once a second for nothing.
-  const now = useNow(live.tools.some((tool) => tool.status !== 'done'))
+  // Only ticking while something is working or the run's own clock is shown: an idle conversation must not re-render
+  // once a second for nothing, and the two clocks share this one timer rather than starting a second one.
+  const now = useNow(live.tools.some((tool) => tool.status !== 'done') || startedAt !== null)
   const blockCallIds = new Set(
     live.blocks.flatMap((block) => (block.type === 'toolCall' ? [block.callId] : [])),
   )
@@ -280,8 +282,9 @@ export function LiveRun({
       (tool.status === 'sleeping' || tool.status === 'waiting'),
   )
 
-  // Nothing is in flight and nothing failed: the view has nothing to say, and the transcript speaks for itself.
-  const busy = live.blocks.length > 0 || live.tools.length > 0 || failure !== null || working
+  // Nothing is in flight and nothing failed: the view has nothing to say, and the transcript speaks for itself. A run
+  // that has started but published nothing yet still counts: that is the case the clock exists for.
+  const busy = live.blocks.length > 0 || live.tools.length > 0 || failure !== null || working || startedAt !== null
 
   if (!busy) return null
 
@@ -323,6 +326,13 @@ export function LiveRun({
           <span className="shimmer">Thinking…</span>
         </p>
       ) : null}
+
+      {/* A silent tool publishes nothing, so this line is the only thing that moves while it runs. */}
+      {startedAt === null ? null : (
+        <p className="text-xs text-muted-foreground">
+          {waitingForAnswer ? 'Waiting for your answer' : 'Working for'} <ToolClock startedAt={startedAt} now={now} />
+        </p>
+      )}
 
       {failure === null ? null : <FailureNotice failure={failure} />}
     </div>

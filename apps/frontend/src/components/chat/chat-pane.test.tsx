@@ -768,6 +768,41 @@ describe('ChatPane', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop the agent' })).not.toBeInTheDocument())
   })
 
+  it('shows a clock while a run is in flight, even when the tool publishes nothing', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => expect(stream()).toBeDefined())
+
+    // A run whose only commit so far is the tool slot: a silent command, which is exactly when the chat looked dead.
+    stream()?.emit(STREAM_EVENT, {
+      messages: [],
+      tools: [],
+      run: null,
+      usage: NO_USAGE,
+      live: {
+        blocks: [],
+        tools: [
+          {
+            id: 'call_sleep',
+            name: 'bash',
+            status: 'running',
+            output: null,
+            droppedBytes: 0,
+            droppedLines: 0,
+            diagnostics: [],
+            question: null,
+          },
+        ],
+        turns: 1,
+        compacting: 0,
+        failure: null,
+      },
+    })
+
+    expect(await screen.findByText(/Working for/)).toBeInTheDocument()
+  })
+
   it('renders the question at its tool position, answers an option, and waits instead of thinking', async () => {
     const fetcher = vi.fn((_path: string, init?: RequestInit) =>
       init?.method === 'POST' ? reply({ answered: true }) : reply({ messages: [], nextCursor: null }),
