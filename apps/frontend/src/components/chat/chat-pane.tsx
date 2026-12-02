@@ -7,6 +7,7 @@ import { getWorkspace, listAgents, readThread } from '../../lib/chat-api.ts'
 import { getWorkspaceProviders, listProviderLogins, listProviderModels } from '../../lib/provider-api.ts'
 import { listWorkspaceSubagents } from '../../lib/subagent-api.ts'
 import { useThreadSnapshot } from '../../lib/use-thread-snapshot.ts'
+import { TodoProgress } from './todo-progress.tsx'
 import { useNow } from '../../lib/use-now.ts'
 import { choicesOf } from '../../lib/workspace-choices.ts'
 import type { Choices } from '../../lib/workspace-choices.ts'
@@ -67,10 +68,13 @@ const SILENT_STREAM_MS = 45_000
 export function ChatPane({
   threadId,
   onSetUpKeys,
+  onOpenTodos,
 }: {
   threadId: string | null
   /** Where the fix for a missing key or model lives: the workspace manager. */
   onSetUpKeys?: (() => void) | undefined
+  /** Opens (or focuses) the Todos tab without moving the chat. */
+  onOpenTodos?: (() => void) | undefined
 }) {
   const state = useThreadSnapshot(threadId)
   const [runControls, setRunControls] = useState<RunControlState | null>(null)
@@ -165,6 +169,8 @@ export function ChatPane({
       )}
 
       <StreamHealth status={state.status} lastFrameAt={state.lastFrameAt} />
+
+      <TodoProgress threadId={threadId} onOpen={onOpenTodos} />
 
       <div className="px-4">
         <PromptInput
@@ -473,6 +479,26 @@ function Line({
             : `Background job ${String(job.id)} ${job.failed ? 'failed' : 'finished'} · ${job.label}`}
           text={message.text}
         />
+      </ContextCard>
+    )
+  }
+
+  // A check run posted its result back into the conversation, so the model read it as an input. Like a job line it is
+  // not the person's words: it names the item and the checks, with the failing output collapsed under it.
+  if (message.role === 'check') {
+    const check = message.check
+    const failed = check?.checks.filter((candidate) => !candidate.passed) ?? []
+    const summary = check === undefined
+      ? 'Checks'
+      : check.passed
+        ? `Checks passed · ${check.title}`
+        : `Checks failed · ${check.title} · ${failed
+          .map((candidate) => `${candidate.name} (${candidate.exitCode === null ? 'no exit code' : `exit ${String(candidate.exitCode)}`})`)
+          .join(', ')}`
+
+    return (
+      <ContextCard>
+        <ContextRow summary={summary} text={message.text} />
       </ContextCard>
     )
   }

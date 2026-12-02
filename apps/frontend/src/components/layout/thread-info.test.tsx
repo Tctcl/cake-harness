@@ -55,6 +55,8 @@ const delegation = (id: string, status: ChatDelegation['status']): ChatDelegatio
   status,
   worktreePath: null,
   worktreeBranch: null,
+  todoItemId: null,
+  todos: { items: [], done: 0, total: 0, failingChecks: 0 },
   live: NO_LIVE,
   messages: [],
 })
