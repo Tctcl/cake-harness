@@ -2,7 +2,6 @@ import { Buffer } from 'node:buffer'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { createModels } from '@earendil-works/pi-ai/models'
 import { opencodeGoProvider } from '@earendil-works/pi-ai/providers/opencode-go'
-import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode'
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import {
   CompactionEntry,
@@ -13,9 +12,7 @@ import {
   SystemEntry,
   SessionFailed,
   UsageDoc,
-  createRegistry,
 } from '@earendil-works/pi-durable'
-import { createCodingTools } from '@earendil-works/pi-durable/tools'
 import type {
   Conversation,
   ConversationId,
@@ -84,12 +81,12 @@ import { selectTools } from './agents/tool-selection.js'
 import { syncToolCatalog } from './agents/tool-catalog.js'
 import { composeSystemAppend } from './agents/base-prompt.js'
 import { PromptSnapshotRepository } from './agents/prompt-snapshot.js'
+import { createToolRegistry } from './agents/tool-registry.js'
 import type { ReminderSkill, PreviousTurn } from './agents/turn-reminder.js'
 import type { TurnReminderInput } from './agents/turn-reminder.js'
 import { offerReminder, reminderOf } from './agents/turn-reminder.js'
 import { readPreviousTurn } from './agents/previous-turn.js'
 import { submitOrSteer } from './agents/steering.js'
-import { createCakeExtension, createSubagentCakeExtension } from './agents/cake-extension.js'
 import { SubagentRepository } from './subagents/subagent-repository.js'
 import type {
   CallableSubagent,
@@ -99,19 +96,12 @@ import type {
 } from './subagents/subagent-repository.js'
 import { DelegationRepository } from './delegations/delegation-repository.js'
 import type { DelegationRecord } from './delegations/delegation-repository.js'
-import { createDelegateExtension } from './delegations/delegate.js'
 import { environmentBootstrapToken } from './environments/bootstrap-token.js'
 import { AuthService } from './auth/service.js'
 import { ToolRepository } from './capabilities/tool-repository.js'
-import { createReadonlyToolsExtension } from './capabilities/readonly-tools.js'
-import { createWebExtension } from './capabilities/web.js'
-import { bashTool } from './capabilities/bash.js'
-import { createRenderExtension } from './capabilities/render.js'
-import { createStateExtension } from './capabilities/state.js'
-import { createJobExtension } from './jobs/job-task.js'
 import { JobEntry, jobLineOf } from './jobs/job-entry.js'
 import { PostgresConversationState } from './threads/conversation-state.js'
-import { ASK_USER_ANSWER, createAskUserExtension } from './capabilities/ask-user.js'
+import { ASK_USER_ANSWER } from './capabilities/ask-user.js'
 import { TOOL_TEXT_LIMIT } from './live-activity.js'
 import { idFromNumber } from './storage/postgres/ids.js'
 import { openCakeDatabase } from './storage/postgres/index.js'
@@ -1077,42 +1067,28 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const auth = new AuthService({ pool: database.pool, schema: database.schema, secrets: config.secrets })
   // One registry for the process, so startup and every session agree about which tools exist.
   const codemodeSandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 })
-  const registry = createRegistry()
-  // The prompts are frozen per conversation by its first request: the provider caches the longest identical prefix, so
-  // an edit to either setting applies to new conversations rather than rewriting the start of every running one.
   const prompts = new PromptSnapshotRepository(database.pool, database.schema)
   // The block a conversation pins for itself, read for every reminder and written by the `state` tool.
   const states = new PostgresConversationState(database.pool, database.schema)
-  registry.install(createCakeExtension((conversationId) =>
-    prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt)))
-  registry.install(createSubagentCakeExtension((conversationId) =>
-    prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).subagentSystemPrompt)))
-  // Cake's `bash` in place of the coding tools' own: it waits for the command like that one, and hands it to a background
-  // job only when the model asks it to, so the round sits on a build only when the model chose to keep working instead.
-  // `read`, `write` and `edit` stay as they are: their result is what the next step needs.
-  const coding = createCodingTools()
-  registry.install({
-    ...coding,
-    tools: [...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'), bashTool],
+  const registry = createToolRegistry({
+    systemPrompt: (conversationId) =>
+      prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt),
+    subagentSystemPrompt: (conversationId) =>
+      prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).subagentSystemPrompt),
+    states,
+    sandbox: codemodeSandbox,
+    delegate: {
+      threads,
+      agents,
+      subagents,
+      delegations,
+      // A sub agent cannot delegate, so its own selection is resolved with no callable list.
+      toolSelection: async (profile) => toolSelectionOf(profile, []),
+      runSettings: async (profile, modelId, thinkingLevel) =>
+        runSettingsOf(profile, { credentialId: null, modelId, thinkingLevel }),
+      promptAppend: (conversationId, agentId, live) => prompts.append(conversationId, agentId, live),
+    },
   })
-  registry.install(createJobExtension())
-  registry.install(createReadonlyToolsExtension())
-  registry.install(createWebExtension())
-  registry.install(createRenderExtension())
-  registry.install(createCodemodeExtension({ sandbox: codemodeSandbox, models: false }))
-  registry.install(createStateExtension({ states }))
-  registry.install(createAskUserExtension())
-  registry.install(createDelegateExtension({
-    threads,
-    agents,
-    subagents,
-    delegations,
-    // A sub agent cannot delegate, so its own selection is resolved with no callable list.
-    toolSelection: async (profile) => toolSelectionOf(profile, []),
-    runSettings: async (profile, modelId, thinkingLevel) =>
-      runSettingsOf(profile, { credentialId: null, modelId, thinkingLevel }),
-    promptAppend: (conversationId, agentId, live) => prompts.append(conversationId, agentId, live),
-  }))
 
   // The catalog is maintained automatically: agent grants and Plan's seeded grants must never need a manual sync.
   await syncToolCatalog(tools, ownerId, registry.snapshot())
@@ -1290,7 +1266,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       subagents: callable,
       skills: granted,
       environment,
-      environmentRestored: undefined,
       state,
     }
     const previous = conversationId === undefined

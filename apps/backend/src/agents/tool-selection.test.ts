@@ -1,40 +1,33 @@
-import { createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable'
-import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode'
-import { createCodingTools } from '@earendil-works/pi-durable/tools'
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { createCakeExtension, createSubagentCakeExtension } from './cake-extension.js'
-import { createAskUserExtension } from '../capabilities/ask-user.js'
-import { createRenderExtension } from '../capabilities/render.js'
-import { createReadonlyToolsExtension } from '../capabilities/readonly-tools.js'
-import { createStateExtension } from '../capabilities/state.js'
-import { createWebExtension } from '../capabilities/web.js'
-import { selectTools } from './tool-selection.js'
+import { createToolRegistry } from './tool-registry.js'
+import { RESULT_LIMITS_EXTENSION, selectTools } from './tool-selection.js'
 import type { ToolSelectionInput } from './tool-selection.js'
 
-const registry = createRegistry()
+/** None of these runs: the suite reads what the production registry installs, it never delegates. */
+const unused = async (): Promise<never> => {
+  throw new Error('the delegate extension is installed but not called in this suite')
+}
+
 const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 })
-// The same order agent.ts installs them in, so "registry order" below is the order a real run offers tools.
-registry.install(createCakeExtension(async () => 'Cake prompt'))
-registry.install(createSubagentCakeExtension(async () => 'Subagent prompt'))
-registry.install(createCodingTools())
-registry.install(createReadonlyToolsExtension())
-registry.install(createWebExtension())
-registry.install(createRenderExtension())
-registry.install(createCodemodeExtension({ sandbox, models: false }))
-// Env-free, like every tool that works in General: the pinned block is the conversation's, not the container's.
-registry.install(createStateExtension({ states: { write: async () => undefined } }))
-registry.install(createAskUserExtension())
-registry.install(defineExtension({
-  name: 'delegate',
-  tools: [defineTool({
-    name: 'delegate',
-    description: 'Delegate work',
-    parameters: { type: 'object' },
-    execute: async () => ({ output: [] }),
-  })],
-}))
+// The registry the process builds, not a copy of its install list: a suite that mirrors `agent.ts` by hand is a suite that
+// stops testing it (this one did, and the result bound went uninstalled for a release).
+const registry = createToolRegistry({
+  systemPrompt: async () => 'Cake prompt',
+  subagentSystemPrompt: async () => 'Subagent prompt',
+  states: { write: unused },
+  sandbox,
+  delegate: {
+    threads: { findByConversation: unused },
+    agents: { find: unused },
+    subagents: { callableBy: unused, find: unused },
+    delegations: { start: unused, finish: unused },
+    toolSelection: unused,
+    runSettings: unused,
+    promptAppend: unused,
+  },
+})
 const snapshot = registry.snapshot()
 const catalog = new Map([
   ['read-id', 'read'],
@@ -74,6 +67,14 @@ const names = (selection: ReturnType<typeof selectTools>): string[] =>
 describe('selectTools', () => {
   afterAll(async () => sandbox.close())
 
+  it('always selects the extension that bounds a tool result, which no grant names', () => {
+    // Installed in the process registry and selected into every conversation: without both, the bound does nothing.
+    expect(snapshot.extension(RESULT_LIMITS_EXTENSION)).toBeDefined()
+    expect(selectTools(input()).extensions.map(({ name }) => name)).toContain(RESULT_LIMITS_EXTENSION)
+    expect(selectTools(input({ agent: { allowAll: false, toolGrants: [] } })).extensions
+      .map(({ name }) => name)).toContain(RESULT_LIMITS_EXTENSION)
+  })
+
   it('gives an allowAll agent every available installed tool in registry order', () => {
     const selection = selectTools(input())
 
@@ -94,6 +95,7 @@ describe('selectTools', () => {
     ])
     expect(selection.extensions.map(({ name }) => name)).toEqual([
       'cake',
+      'result-limits',
       'coding-tools',
       'readonly-tools',
       'web',
@@ -108,7 +110,14 @@ describe('selectTools', () => {
     const selection = selectTools(input({ workspace: { isDefault: true } }))
 
     expect(names(selection)).toEqual(['web_fetch', 'codemode', 'state', 'ask_user'])
-    expect(selection.extensions.map(({ name }) => name)).toEqual(['cake', 'web', 'codemode', 'state', 'ask-user'])
+    expect(selection.extensions.map(({ name }) => name)).toEqual([
+      'cake',
+      'result-limits',
+      'web',
+      'codemode',
+      'state',
+      'ask-user',
+    ])
   })
 
   it('drops render in General, where it has no container to convert in', () => {
@@ -155,7 +164,7 @@ describe('selectTools', () => {
       agent: { allowAll: false, toolGrants: ['missing-id'] },
     }))
 
-    expect(selection.extensions.map(({ name }) => name)).toEqual(['cake'])
+    expect(selection.extensions.map(({ name }) => name)).toEqual(['cake', 'result-limits'])
     expect(selection.tools).toEqual([])
   })
 
