@@ -1,5 +1,6 @@
 import type { InputSubmissionDraft } from '@earendil-works/pi-durable'
 
+import type { EnvironmentCapabilities } from '../environments/capabilities.js'
 import type { CallableSubagent } from '../subagents/subagent-repository.js'
 
 /** The entry kind a user input carrying a reminder is placed as, so the transcript can split the two apart again. */
@@ -23,6 +24,35 @@ export interface TurnReminderInput {
   /** Live sub agents this agent may call with `delegate`; empty for a sub agent, which cannot delegate. */
   readonly subagents: readonly CallableSubagent[]
   readonly skills: readonly ReminderSkill[]
+  /** What the workspace container can do, when it has one; absent for General and for a conversation without a thread. */
+  readonly environment?: EnvironmentCapabilities | undefined
+}
+
+/** How many tools the environment line names on each side before it stops: a list, not an inventory. */
+const ENVIRONMENT_TOOL_LIMIT = 8
+
+const environmentList = (tools: readonly string[]): string =>
+  tools.length <= ENVIRONMENT_TOOL_LIMIT
+    ? tools.join(', ')
+    : `${tools.slice(0, ENVIRONMENT_TOOL_LIMIT).join(', ')} and ${String(tools.length - ENVIRONMENT_TOOL_LIMIT)} more`
+
+/**
+ * The container's own account of itself. The agent otherwise learns these by failing — an unreachable network, a `sudo`
+ * that silently needs a password, a toolchain someone thought was installed — and each wrong guess costs a turn.
+ */
+const environmentSection = (environment: EnvironmentCapabilities): string => {
+  const facts = [
+    environment.os === null ? null : environment.os,
+    `${environment.shell} shell`,
+    environment.network === null ? null : environment.network ? 'network reachable' : 'no network',
+    environment.sudo === 'unavailable' ? null : `sudo ${environment.sudo}`,
+  ].filter((fact): fact is string => fact !== null)
+  const lines = [`Environment: ${facts.join(', ')}`]
+  if (environment.present.length > 0) lines.push(`Installed: ${environmentList(environment.present)}`)
+  if (environment.absent.length > 0) lines.push(`Not installed: ${environmentList(environment.absent)}`)
+  lines.push('Persistence: /home/dev survives a container recreate; packages installed in /usr do not.')
+
+  return lines.join('\n')
 }
 
 /** How much of a tool's description the reminder keeps before it is an essay rather than a purpose. */
@@ -73,6 +103,7 @@ export const renderReminder = (input: TurnReminderInput): string | undefined => 
     )
   }
   if (input.skills.length > 0) sections.push(`Skills: ${input.skills.map(skillLine).join(', ')}`)
+  if (input.environment !== undefined) sections.push(environmentSection(input.environment))
   if (sections.length === 0) return undefined
 
   return [heading, ...sections].join('\n\n')

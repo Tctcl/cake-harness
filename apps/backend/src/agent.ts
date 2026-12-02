@@ -49,6 +49,7 @@ import { DockerContainers } from './environments/container-runtime.js'
 import { DockerDaemonInstaller } from './environments/daemon-installer.js'
 import { dockerConnectionString } from './environments/docker-connection.js'
 import { createExecutionEnvironment } from './environments/execution-env.js'
+import { createCapabilityManifests } from './environments/capabilities.js'
 import { EnvironmentRepository } from './environments/environment-repository.js'
 import { CapabilityLinks } from './capabilities/capability-links.js'
 import { WorkspaceMcpServerRepository } from './capabilities/mcp-repository.js'
@@ -1032,6 +1033,8 @@ export async function createAgent(config: Config): Promise<Agent> {
     environments,
     installer: new DockerDaemonInstaller(config.docker),
   })
+  // The same provider the tools run through, so a manifest describes the container the turn will actually use.
+  const manifests = createCapabilityManifests({ open: (target, context) => executionEnvironment.open(target, context) })
   const supervisor = new Supervisor(async () => {
     const storage = await openDurableStorage()
     try {
@@ -1116,11 +1119,17 @@ export async function createAgent(config: Config): Promise<Agent> {
    */
   const turnOfferOf = async (
     profile: AgentProfile,
+    /** The conversation whose container the reminder describes; absent before one exists. */
+    conversationId?: number,
   ): Promise<{ selection: ToolSelection; reminder: string | undefined }> => {
     const callable = profile.kind === 'agent' ? await subagents.callableBy(profile.id) : []
-    const [selection, granted] = await Promise.all([
+    const [selection, granted, environment] = await Promise.all([
       toolSelectionOf(profile, callable),
       grantedSkillsOf(profile.id),
+      // A manifest that cannot be read is not the user's problem: the turn goes ahead without the environment section.
+      conversationId === undefined
+        ? undefined
+        : manifests.of(idFromNumber<ConversationId>(conversationId), CONTEXT).catch(() => undefined),
     ])
 
     return {
@@ -1130,6 +1139,7 @@ export async function createAgent(config: Config): Promise<Agent> {
         tools: selection.tools,
         subagents: callable,
         skills: granted,
+        environment,
       }),
     }
   }
@@ -1476,7 +1486,7 @@ export async function createAgent(config: Config): Promise<Agent> {
       // Outside the try: a missing key is the user's to fix, so it answers 409 with the fix rather than 503.
       const [settings, offer] = await Promise.all([
         runSettingsOf(profile, thread.overrides),
-        turnOfferOf(profile),
+        turnOfferOf(profile, thread.durableConversationId),
       ])
 
       try {
