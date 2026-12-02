@@ -27,7 +27,7 @@ import { composeSystemAppend } from '../agents/base-prompt.js'
 import { renderReminder, turnSubmission } from '../agents/turn-reminder.js'
 import type { ThreadRepository } from '../threads/thread-repository.js'
 import { idFromNumber } from '../storage/postgres/ids.js'
-import type { SubagentRepository } from '../subagents/subagent-repository.js'
+import type { CallableSubagent, SubagentRepository } from '../subagents/subagent-repository.js'
 import { DelegationRepository } from './delegation-repository.js'
 import { createWorktree, worktreePlan } from './worktree.js'
 
@@ -78,7 +78,7 @@ export interface DelegationResult {
 export interface DelegateExtensionOptions {
   readonly threads: Pick<ThreadRepository, 'findByConversation'>
   readonly agents: Pick<AgentRepository, 'find'>
-  readonly subagents: Pick<SubagentRepository, 'callableBy'>
+  readonly subagents: Pick<SubagentRepository, 'callableBy' | 'find'>
   readonly delegations: Pick<DelegationRepository, 'start' | 'finish'>
   readonly toolSelection: (profile: NonNullable<Awaited<ReturnType<AgentRepository['find']>>>) => Promise<ToolSelection>
   readonly runSettings: (
@@ -344,6 +344,32 @@ const failedResult = (message: string, details?: { readonly [key: string]: JsonV
   ...(details === undefined ? {} : { details }),
 })
 
+/**
+ * Why `delegate` refused an id, in words the model can act on, plus the sub agents it may call right now. Every reminder in
+ * the context names ids, and an older turn's list is still readable there, so a wrong id is a mistake worth answering
+ * rather than a wall: the reply has to say which list is current.
+ */
+const refusalReason = async (
+  subagentId: string,
+  agentId: string,
+  available: readonly CallableSubagent[],
+  options: DelegateExtensionOptions,
+): Promise<string> => {
+  const callable = available.length === 0
+    ? 'this agent has no sub agents assigned to it'
+    : `callable now: ${available.map((candidate) => `${candidate.name} (${candidate.id})`).join(', ')}`
+  const known = await options.subagents.find(subagentId)
+  const why = known === undefined
+    ? `no sub agent has the id ${subagentId}`
+    : known.archivedAt !== null
+      ? `sub agent ${known.name} was archived`
+      : known.callableBy.includes(agentId)
+        ? `sub agent ${known.name} is listed for this agent but is not callable in this turn`
+        : `sub agent ${known.name} is not assigned to this agent`
+
+  return `${why}; ${callable}`
+}
+
 /** Exported for focused replay tests; pi-durable invokes the same function through the registered tool. */
 export const executeDelegate = async (
   args: DelegateInput,
@@ -356,7 +382,7 @@ export const executeDelegate = async (
   if (thread === undefined) return failedResult('the parent conversation is not a chat thread')
   const available = await options.subagents.callableBy(thread.agentId)
   const subagent = available.find((candidate) => candidate.id === args.subagentId)
-  if (subagent === undefined) return failedResult('this sub agent is not callable by the parent agent')
+  if (subagent === undefined) return failedResult(await refusalReason(args.subagentId, thread.agentId, available, options))
   if (args.task.trim() === '') return failedResult('task must not be empty')
   const modelId = args.model ?? subagent.modelId
   if (!subagent.allowedModels.includes(modelId)) {
