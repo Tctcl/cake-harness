@@ -5,6 +5,9 @@ export const CAKE_EXTENSION = 'cake'
 export const SUBAGENT_CAKE_EXTENSION = 'cake-subagent'
 export const ENV_EXTENSIONS: ReadonlySet<string> = new Set([CODING_TOOLS_EXTENSION, 'readonly-tools'])
 
+/** The extension holding the tool-result hooks; named here so a conversation always selects it. */
+export const RESULT_LIMITS_EXTENSION = 'result-limits'
+
 export interface ToolSelectionInput {
   readonly workspace: { readonly isDefault: boolean }
   readonly agent: {
@@ -61,7 +64,11 @@ export const selectTools = (input: ToolSelectionInput): ToolSelection => {
 
     return granted === undefined || granted.has(tool.name)
   })
-  const extensions = new Map<string, Extension>([[cake.name, cake]])
+  // The result hooks ride along with the prompt section, not with a grant: every conversation has results.
+  const limits = input.registry.extension(RESULT_LIMITS_EXTENSION)
+  const base: [string, Extension][] = [[cake.name, cake]]
+  if (limits !== undefined) base.push([limits.name, limits])
+  const extensions = new Map<string, Extension>(base)
   for (const { extension } of selected) extensions.set(extension.name, extension)
 
   return { extensions: [...extensions.values()], tools: selected.map(({ tool }) => tool) }
