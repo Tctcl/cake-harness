@@ -13,6 +13,7 @@ import { readDelegationUpdate } from '../agent.js'
 import type { AgentProfile, ThinkingLevel } from '../agents/agent-repository.js'
 import { createSubagentCakeExtension } from '../agents/cake-extension.js'
 import type { ChatThread } from '../threads/thread-repository.js'
+import type { ConversationTodosRepository, TodoItem } from '../threads/conversation-todos.js'
 import type { CallableSubagent, SubagentProfile } from '../subagents/subagent-repository.js'
 import type { DelegationRecord, StartDelegation } from './delegation-repository.js'
 import { createSnapshotVerifyExtension } from '../capabilities/snapshots.js'
@@ -153,6 +154,8 @@ const persistentMemory = (): { storage: Storage; close: () => Promise<void> } =>
 interface SetupOptions {
   readonly instructions?: string
   readonly tools?: readonly ToolRegistration[]
+  /** The parent conversation's list, for a delegation that names one of its items. */
+  readonly todos?: Pick<ConversationTodosRepository, 'read'>
   /** Stands in for the frozen append; absent, the profile's own text is what the first delegation froze. */
   readonly promptAppend?: (conversationId: number, agentId: string) => Promise<string>
 }
@@ -213,6 +216,7 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
                   : undefined
       },
     },
+    todos: fixtureOptions.todos ?? { read: async () => [] },
     delegations: {
       async start(input: StartDelegation) {
         records.set(input.id, {
@@ -220,7 +224,6 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
           subagentName: callable.name,
           status: 'running',
           resultSummary: null,
-          todoItemId: null,
           startedAt: records.get(input.id)?.startedAt ?? new Date(0),
           finishedAt: null,
         })
@@ -500,6 +503,65 @@ describe('delegate with real in-memory pi-durable storage', () => {
     }
   }, 20_000)
 
+  it('refuses a todo link that is not in the caller’s list, before the child starts', async () => {
+    const fixture = await setup()
+    try {
+      fixture.faux.setResponses([
+        (context) => parentResponse(context, fauxToolCall('delegate', {
+          subagentId: SUBAGENT_ID,
+          task: 'Check the schematic',
+          todoId: 9,
+        })),
+        () => fauxAssistantMessage('parent finished'),
+      ])
+      const submission = await fixture.parent.submit({ type: 'input', content: 'start' }, CONTEXT)
+
+      await expect(submission.wait(CONTEXT)).resolves.toMatchObject({ status: 'done' })
+      expect(fixture.records.size).toBe(0)
+      const entries = await fixture.parent.entries({ order: 'ascending' }, 100, undefined, CONTEXT)
+      const toolResult = entries.items.flatMap((entry) => entry.model ?? []).find((message) => message.role === 'toolResult')
+      expect(toolResult).toMatchObject({ isError: true })
+      expect(JSON.stringify(toolResult)).toContain('there is no todo item 9')
+      expect(JSON.stringify(toolResult)).toContain('this conversation has no todo items')
+    } finally {
+      await fixture.harness.close(CONTEXT)
+      await fixture.closeStorage()
+    }
+  }, 20_000)
+
+  it('stores the item a delegation was started for', async () => {
+    const todo: TodoItem = {
+      id: 4,
+      position: 0,
+      title: 'Fix ERC wiring',
+      detail: '',
+      status: 'in_progress',
+      checks: [],
+      results: {},
+      verifiedEntry: null,
+      verifiedAt: null,
+    }
+    const fixture = await setup({ todos: { read: async () => [todo] } })
+    try {
+      fixture.faux.setResponses([
+        (context) => parentResponse(context, fauxToolCall('delegate', {
+          subagentId: SUBAGENT_ID,
+          task: 'Check the schematic',
+          todoId: 4,
+        })),
+        () => fauxAssistantMessage('child answer'),
+        () => fauxAssistantMessage('parent finished'),
+      ])
+      const submission = await fixture.parent.submit({ type: 'input', content: 'start' }, CONTEXT)
+      await submission.wait(CONTEXT)
+
+      expect(firstRecord(fixture.records).todoItemId).toBe(4)
+    } finally {
+      await fixture.harness.close(CONTEXT)
+      await fixture.closeStorage()
+    }
+  }, 20_000)
+
   it('gives a verify delegation no tool that can change anything', async () => {
     const writes = defineTool({
       name: 'write',
@@ -527,7 +589,25 @@ describe('delegate with real in-memory pi-durable storage', () => {
         return { output: [{ type: 'text', text: 'ran' }] }
       },
     })
-    const fixture = await setup({ tools: [childTool, writes, shells, stateTool, unknownTool, snapshotsTool] })
+    const todoUpdates = defineTool({
+      name: 'todo_update',
+      description: "Write the conversation task list.",
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      async execute() {
+        return { output: [{ type: 'text', text: 'saved' }] }
+      },
+    })
+    const todoCompletes = defineTool({
+      name: 'todo_complete',
+      description: "Run the item checks and mark it done.",
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      async execute() {
+        return { output: [{ type: 'text', text: 'done' }] }
+      },
+    })
+    const fixture = await setup({
+      tools: [childTool, writes, shells, stateTool, unknownTool, snapshotsTool, todoUpdates, todoCompletes],
+    })
     try {
       fixture.faux.setResponses([
         (context) => parentResponse(context, fauxToolCall('delegate', {
@@ -554,6 +634,9 @@ describe('delegate with real in-memory pi-durable storage', () => {
         // not named in any denylist (`state`), and a tool nobody classified (`render`). The store is the exception it
         // makes on purpose: listing is reading, so `snapshots` stays — with its restore mode taken away.
         expect((agent.tools ?? []).map((tool) => tool.name).sort()).toEqual(['read', 'snapshots'])
+        // A verify child reports; it neither edits the list nor turns a finding into a completed item.
+        expect((agent.tools ?? []).map((tool) => tool.name)).not.toContain('todo_update')
+        expect((agent.tools ?? []).map((tool) => tool.name)).not.toContain('todo_complete')
         const snapshots = (agent.tools ?? []).find((tool) => tool.name === 'snapshots')
         if (snapshots === undefined) throw new Error('the store is not offered to the verify child')
         const refused = await snapshots.execute({ mode: 'restore', turn: 1 }, undefined as never, CONTEXT)

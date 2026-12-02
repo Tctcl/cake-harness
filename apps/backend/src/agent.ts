@@ -1136,6 +1136,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       agents,
       subagents,
       delegations,
+      todos,
       // A sub agent cannot delegate, so its own selection is resolved with no callable list.
       toolSelection: async (profile) => toolSelectionOf(profile, []),
       runSettings: async (profile, modelId, thinkingLevel) =>

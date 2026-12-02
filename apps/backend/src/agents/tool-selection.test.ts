@@ -23,6 +23,7 @@ const registry = createToolRegistry({
     threads: { findByConversation: unused },
     agents: { find: unused },
     subagents: { callableBy: unused, find: unused },
+    todos: { read: unused },
     delegations: { start: unused, finish: unused },
     toolSelection: unused,
     runSettings: unused,
