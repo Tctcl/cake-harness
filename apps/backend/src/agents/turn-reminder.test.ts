@@ -155,6 +155,18 @@ describe('renderReminder', () => {
     expect(reminder).toContain('sudo needs a password')
   })
 
+  it('repeats the block the agent pinned, which is what survives a compaction', () => {
+    const reminder = renderReminder({
+      ...plain,
+      tools: [READ],
+      state: 'Rail: 51 V.\nOpen: FET part.\nDead end: Freerouting.',
+    })
+
+    expect(reminder).toContain('Pinned state (yours, from earlier turns):\nRail: 51 V.')
+    expect(reminder).toContain('Dead end: Freerouting.')
+    expect(renderReminder({ ...plain, tools: [READ] })).not.toContain('Pinned state')
+  })
+
   it('stays small: a typical agent is well under 300 tokens', () => {
     const reminder = renderReminder({
       instructions: 'Prefer the smallest change that solves the request.',
@@ -247,6 +259,21 @@ describe('a reminder that has not changed', () => {
 
   it('is not shortened when there is nothing of this turn to say', () => {
     expect(renderUnchangedReminder({ ...plain, tools: [READ] })).toBeUndefined()
+  })
+
+  it('still states the pinned block, because a compaction is what removes the turn that carried it', () => {
+    const digest = renderUnchangedReminder({ ...offer, state: 'Rail: 51 V.\nDead end: Freerouting.' })
+
+    expect(digest).toContain('Unchanged since your last turn')
+    expect(digest).toContain('Pinned state (yours, from earlier turns):\nRail: 51 V.')
+    // The pin alone is enough to say: a conversation with a block is never left without a reminder.
+    expect(renderUnchangedReminder({ ...plain, state: 'Rail: 51 V.' })).toContain('Pinned state')
+  })
+
+  it('does not fold the pinned block into the basis, so a pin does not re-buy the whole account', () => {
+    const given = reminderBasis(offer)
+
+    expect(reminderBasis({ ...offer, state: 'Rail: 51 V.' })).toBe(given)
   })
 })
 

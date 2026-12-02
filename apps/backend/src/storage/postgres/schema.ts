@@ -40,6 +40,8 @@ export type PostgresSchema = {
     /** The prompt text a conversation started with, frozen so its request prefix never moves under the cache. */
     readonly conversationPrompts: string
     readonly conversationAgentPrompts: string
+    /** The pinned block a conversation keeps for itself: decisions, open questions, dead ends. */
+    readonly conversationState: string
     readonly workspaces: string
     readonly agents: string
     readonly subagentCallers: string
@@ -113,6 +115,7 @@ const PLATFORM_TABLE_NAMES = {
   chatThreads: 'chat_threads',
   conversationPrompts: 'conversation_prompts',
   conversationAgentPrompts: 'conversation_agent_prompts',
+  conversationState: 'conversation_state',
   workspaces: 'workspaces',
   agents: 'agents',
   subagentCallers: 'subagent_callers',
@@ -586,6 +589,18 @@ const environmentMigration = (schema: PostgresSchema): readonly string[] => {
     `ALTER TABLE ${tables.workspaces} DROP COLUMN container`,
   ]
 }
+
+/**
+ * The block a conversation pins for itself. It is not a prompt: the agent writes it, it changes mid-conversation, and it
+ * is re-stated in every reminder rather than frozen into the prefix a provider caches.
+ */
+const conversationStateMigration = (schema: PostgresSchema): readonly string[] => [
+  `CREATE TABLE ${schema.tables.conversationState} (
+    conversation_id bigint PRIMARY KEY,
+    state text NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+]
 
 /**
  * What the container reported about itself. Beside the environment rather than in a table of its own: there is one report
@@ -1081,6 +1096,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 27, statements: automaticTitlesMigration },
   { version: 28, statements: promptSnapshotMigration },
   { version: 29, statements: dropDurableLogMigration },
+  { version: 30, statements: conversationStateMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

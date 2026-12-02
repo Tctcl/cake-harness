@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { createCakeExtension, createSubagentCakeExtension } from './cake-extension.js'
 import { createAskUserExtension } from '../capabilities/ask-user.js'
 import { createReadonlyToolsExtension } from '../capabilities/readonly-tools.js'
+import { createStateExtension } from '../capabilities/state.js'
 import { createWebExtension } from '../capabilities/web.js'
 import { selectTools } from './tool-selection.js'
 import type { ToolSelectionInput } from './tool-selection.js'
@@ -20,6 +21,8 @@ registry.install(createCodingTools())
 registry.install(createReadonlyToolsExtension())
 registry.install(createWebExtension())
 registry.install(createCodemodeExtension({ sandbox, models: false }))
+// Env-free, like every tool that works in General: the pinned block is the conversation's, not the container's.
+registry.install(createStateExtension({ states: { write: async () => undefined } }))
 registry.install(createAskUserExtension())
 registry.install(defineExtension({
   name: 'delegate',
@@ -42,6 +45,7 @@ const catalog = new Map([
   ['ls-id', 'ls'],
   ['git-id', 'git'],
   ['codemode-id', 'codemode'],
+  ['state-id', 'state'],
   ['ask-user-id', 'ask_user'],
 ])
 
@@ -81,6 +85,7 @@ describe('selectTools', () => {
       'git',
       'web_fetch',
       'codemode',
+      'state',
       'ask_user',
     ])
     expect(selection.extensions.map(({ name }) => name)).toEqual([
@@ -89,6 +94,7 @@ describe('selectTools', () => {
       'readonly-tools',
       'web',
       'codemode',
+      'state',
       'ask-user',
     ])
   })
@@ -96,12 +102,24 @@ describe('selectTools', () => {
   it('keeps code mode in General but drops environment tools even though its container exists', () => {
     const selection = selectTools(input({ workspace: { isDefault: true } }))
 
-    expect(names(selection)).toEqual(['web_fetch', 'codemode', 'ask_user'])
-    expect(selection.extensions.map(({ name }) => name)).toEqual(['cake', 'web', 'codemode', 'ask-user'])
+    expect(names(selection)).toEqual(['web_fetch', 'codemode', 'state', 'ask_user'])
+    expect(selection.extensions.map(({ name }) => name)).toEqual(['cake', 'web', 'codemode', 'state', 'ask-user'])
   })
 
   it('drops environment-backed tools when a non-default workspace has no environment', () => {
-    expect(names(selectTools(input({ hasEnvironment: false })))).toEqual(['web_fetch', 'codemode', 'ask_user'])
+    expect(names(selectTools(input({ hasEnvironment: false })))).toEqual([
+      'web_fetch',
+      'codemode',
+      'state',
+      'ask_user',
+    ])
+  })
+
+  it('offers the pinned state to an agent that was granted it, and to one granted everything', () => {
+    expect(names(selectTools(input()))).toContain('state')
+    expect(names(selectTools(input({
+      agent: { allowAll: false, toolGrants: ['read-id', 'state-id'] },
+    })))).toEqual(['read', 'state'])
   })
 
   it('gives a restricted agent exactly its granted tools', () => {

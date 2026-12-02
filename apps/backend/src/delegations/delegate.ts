@@ -34,14 +34,15 @@ import { createWorktree, worktreePlan } from './worktree.js'
 export const DELEGATION_TIMEOUT_MS = 30 * 60 * 1000
 
 /**
- * The tools a verify delegation must not have. With them gone, "do not change anything" is the tool layer's rule rather
- * than a sentence the child is trusted to obey: `bash` counts as a write tool, because a shell can delete.
+ * The tools a verify delegation may keep: what can only look. An allowlist rather than a list of writes, because a tool
+ * added upstream, to an extension, or to a sub agent's grants has to be judged read-only before a verify child gets it.
+ * `state` is absent on purpose: it replaces the conversation's pinned block, so it is a write like any other.
  */
-const WRITE_TOOLS: ReadonlySet<string> = new Set(['write', 'edit', 'bash'])
+const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(['read', 'grep', 'find', 'ls', 'git', 'web_fetch'])
 
 const readOnlySelection = (selection: ToolSelection): ToolSelection => ({
   ...selection,
-  tools: selection.tools.filter((tool) => !WRITE_TOOLS.has(tool.name)),
+  tools: selection.tools.filter((tool) => READ_ONLY_TOOLS.has(tool.name)),
 })
 
 /** What a verify child is told, on top of its own instructions: the tools it lacks already say most of it. */
