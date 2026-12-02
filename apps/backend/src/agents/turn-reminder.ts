@@ -28,6 +28,8 @@ export interface TurnReminderInput {
   readonly environment?: EnvironmentCapabilities | undefined
   /** Whether the container booted after the last message: a recreate, which dropped everything installed in `/usr`. */
   readonly environmentRestored?: boolean | undefined
+  /** The block the agent pinned for this conversation; absent when it has pinned nothing. */
+  readonly state?: string | undefined
 }
 
 /** How many tools the environment line names on each side before it stops: a list, not an inventory. */
@@ -108,7 +110,7 @@ const skillLine = (skill: ReminderSkill): string =>
  * `undefined` when there is nothing to say, which is the one case where the model gets the plain user message.
  */
 export const renderReminder = (input: TurnReminderInput): string | undefined => {
-  const sections = [...stableSections(input), ...turnSections(input)]
+  const sections = [...stableSections(input), ...stateSections(input), ...turnSections(input)]
   if (sections.length === 0) return undefined
 
   return [heading, ...sections].join('\n\n')
@@ -144,16 +146,25 @@ const turnSections = (input: TurnReminderInput): string[] =>
     ? []
     : [environmentSection(input.environment, input.environmentRestored === true)]
 
+/**
+ * The block the conversation pinned for itself. It belongs to neither half: the agent writes it mid-conversation, so
+ * folding it into the basis would re-buy the whole account on every pin, and it is stated in the shortened reminder too,
+ * because a compaction can summarize the turn that carried it — the one loss the pin exists to survive.
+ */
+const stateSections = (input: TurnReminderInput): string[] =>
+  input.state === undefined ? [] : [`Pinned state (yours, from earlier turns):\n${input.state}`]
+
 /** The text a turn compares to decide whether the offer changed: the stable sections, without the heading. */
 export const reminderBasis = (input: TurnReminderInput): string => stableSections(input).join('\n\n')
 
 /**
  * The same reminder when nothing it names has changed: one line saying so, then the facts of this turn. The full account
  * is still in the conversation, in the turn that carried it, so repeating it would only re-buy tokens the provider has
- * already charged for.
+ * already charged for. The pinned state is not part of the offer, so it is repeated here: the pin has to outlive a
+ * compaction, and the compaction is exactly what removes the turn that carried it.
  */
 export const renderUnchangedReminder = (input: TurnReminderInput): string | undefined => {
-  const sections = [...turnSections(input)]
+  const sections = [...stateSections(input), ...turnSections(input)]
   if (sections.length === 0) return undefined
   const counts = [
     `${String(input.tools.length)} ${input.tools.length === 1 ? 'tool' : 'tools'}`,

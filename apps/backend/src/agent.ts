@@ -105,8 +105,10 @@ import { ToolRepository } from './capabilities/tool-repository.js'
 import { createReadonlyToolsExtension } from './capabilities/readonly-tools.js'
 import { createWebExtension } from './capabilities/web.js'
 import { bashTool } from './capabilities/bash.js'
+import { createStateExtension } from './capabilities/state.js'
 import { createJobExtension } from './jobs/job-task.js'
 import { JobEntry, jobLineOf } from './jobs/job-entry.js'
+import { PostgresConversationState } from './threads/conversation-state.js'
 import { ASK_USER_ANSWER, createAskUserExtension } from './capabilities/ask-user.js'
 import { TOOL_TEXT_LIMIT } from './live-activity.js'
 import { idFromNumber } from './storage/postgres/ids.js'
@@ -1087,6 +1089,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   // The prompts are frozen per conversation by its first request: the provider caches the longest identical prefix, so
   // an edit to either setting applies to new conversations rather than rewriting the start of every running one.
   const prompts = new PromptSnapshotRepository(database.pool, database.schema)
+  // The block a conversation pins for itself, read for every reminder and written by the `state` tool.
+  const states = new PostgresConversationState(database.pool, database.schema)
   registry.install(createCakeExtension((conversationId) =>
     prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt)))
   registry.install(createSubagentCakeExtension((conversationId) =>
@@ -1103,6 +1107,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   registry.install(createReadonlyToolsExtension())
   registry.install(createWebExtension())
   registry.install(createCodemodeExtension({ sandbox: codemodeSandbox, models: false }))
+  registry.install(createStateExtension({ states }))
   registry.install(createAskUserExtension())
   registry.install(createDelegateExtension({
     threads,
@@ -1282,17 +1287,20 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
    */
   const turnOfferOf = async (
     profile: AgentProfile,
-    /** The conversation whose container the reminder describes; absent before one exists. */
+    /** The conversation whose container and pinned state the reminder describes; absent before one exists. */
     conversationId?: number,
   ): Promise<{ selection: ToolSelection; reminder: string | undefined; basis: string }> => {
     const callable = profile.kind === 'agent' ? await subagents.callableBy(profile.id) : []
-    const [selection, granted, environment] = await Promise.all([
+    const [selection, granted, environment, state] = await Promise.all([
       toolSelectionOf(profile, callable),
       grantedSkillsOf(profile.id),
       // A manifest that cannot be read is not the user's problem: the turn goes ahead without the environment section.
       conversationId === undefined
         ? undefined
         : manifests.of(idFromNumber<ConversationId>(conversationId), CONTEXT).catch(() => undefined),
+      // What the agent pinned for itself, re-stated every turn so it outlives a compaction. A read that fails is not the
+      // turn's problem: the reminder simply has no block this time.
+      conversationId === undefined ? undefined : states.read(conversationId).catch(() => undefined),
     ])
     const input: TurnReminderInput = {
       instructions: profile.instructions,
@@ -1301,6 +1309,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       skills: granted,
       environment,
       environmentRestored: undefined,
+      state,
     }
     const basis = reminderBasis(input)
     const previous = conversationId === undefined

@@ -108,6 +108,21 @@ stream carries the stored entry. A steer waiting for a tool round therefore
 stays in the chat with the rest of the transcript, reading as on its way, rather
 than sitting in the composer as if it had not been sent.
 
+## Pinned state
+
+A long conversation loses its middle to compaction, and the expensive loss is
+the negative knowledge: which approach already failed, which reading of a
+footprint was wrong. The `state` tool lets the agent write a block of decisions,
+open questions and dead ends for its own conversation, and the reminder re-states
+it on every turn — both the full account and the shortened "unchanged since your
+last turn" line — before the instructions' consequences are needed and after a
+compaction has summarized the turns that produced it. It lives in
+`conversation_state`, one row per conversation, capped at 4,000 characters,
+replaced whole rather than appended: the agent decides what is worth keeping, and
+a block nobody prunes stops being a memory aid. A sub agent's conversation has
+its own block, and switching agents keeps the conversation's, because it is the
+conversation being carried on.
+
 ## Switching the agent
 
 `PATCH /threads/:id/agent` points a conversation at another live agent of the
