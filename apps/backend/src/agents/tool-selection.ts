@@ -3,7 +3,7 @@ import type { Extension, RegistrySnapshot, ToolRegistration } from '@earendil-wo
 export const CODING_TOOLS_EXTENSION = 'coding-tools'
 export const CAKE_EXTENSION = 'cake'
 export const SUBAGENT_CAKE_EXTENSION = 'cake-subagent'
-export const ENV_EXTENSIONS: ReadonlySet<string> = new Set([CODING_TOOLS_EXTENSION, 'readonly-tools'])
+export const ENV_EXTENSIONS: ReadonlySet<string> = new Set([CODING_TOOLS_EXTENSION, 'readonly-tools', 'render'])
 
 /** The extension holding the tool-result hooks; named here so a conversation always selects it. */
 export const RESULT_LIMITS_EXTENSION = 'result-limits'

@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 
 import { createCakeExtension, createSubagentCakeExtension } from './cake-extension.js'
 import { createAskUserExtension } from '../capabilities/ask-user.js'
+import { createRenderExtension } from '../capabilities/render.js'
 import { createReadonlyToolsExtension } from '../capabilities/readonly-tools.js'
 import { createStateExtension } from '../capabilities/state.js'
 import { createWebExtension } from '../capabilities/web.js'
@@ -20,6 +21,7 @@ registry.install(createSubagentCakeExtension(async () => 'Subagent prompt'))
 registry.install(createCodingTools())
 registry.install(createReadonlyToolsExtension())
 registry.install(createWebExtension())
+registry.install(createRenderExtension())
 registry.install(createCodemodeExtension({ sandbox, models: false }))
 // Env-free, like every tool that works in General: the pinned block is the conversation's, not the container's.
 registry.install(createStateExtension({ states: { write: async () => undefined } }))
@@ -40,6 +42,7 @@ const catalog = new Map([
   ['edit-id', 'edit'],
   ['bash-id', 'bash'],
   ['web-id', 'web_fetch'],
+  ['render-id', 'render'],
   ['grep-id', 'grep'],
   ['find-id', 'find'],
   ['ls-id', 'ls'],
@@ -84,6 +87,7 @@ describe('selectTools', () => {
       'ls',
       'git',
       'web_fetch',
+      'render',
       'codemode',
       'state',
       'ask_user',
@@ -93,6 +97,7 @@ describe('selectTools', () => {
       'coding-tools',
       'readonly-tools',
       'web',
+      'render',
       'codemode',
       'state',
       'ask-user',
@@ -104,6 +109,12 @@ describe('selectTools', () => {
 
     expect(names(selection)).toEqual(['web_fetch', 'codemode', 'state', 'ask_user'])
     expect(selection.extensions.map(({ name }) => name)).toEqual(['cake', 'web', 'codemode', 'state', 'ask-user'])
+  })
+
+  it('drops render in General, where it has no container to convert in', () => {
+    expect(names(selectTools(input({ workspace: { isDefault: true } })))).not.toContain('render')
+    expect(names(selectTools(input({ hasEnvironment: false })))).not.toContain('render')
+    expect(names(selectTools(input()))).toContain('render')
   })
 
   it('drops environment-backed tools when a non-default workspace has no environment', () => {

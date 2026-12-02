@@ -209,7 +209,8 @@ so the workspace image does not contain a pi-env artifact.
 
 The process-wide registry installs pi-durable's `coding-tools` extension with the
 backend's own `bash` in place of durable's, the backend's `readonly-tools`
-extension (`grep`, `find`, `ls`, `git`), the env-free `web` extension
+extension (`grep`, `find`, `ls`, `git`), the backend's container-bound `render`
+extension (see below), the env-free `web` extension
 (`web_fetch`), pi-durable's `codemode` extension, and the tasks a background job
 needs (see [Background jobs](#background-jobs)). At startup the registry syncs into the tool catalog
 automatically. Before conversation creation and every submission,
@@ -226,6 +227,15 @@ read-only operations, and git pathspecs are canonicalized. `web_fetch` and
 `codemode` remain available in General when grants select them. New non-default
 workspaces seed an allow-all **Build** agent and a **Plan** agent granted exactly
 `read`, `grep`, `find`, `ls`, `git`, and `web_fetch`; Plan is not granted `codemode`.
+
+`render` closes the loop the tools otherwise leave open: the agent writes an SVG, a schematic export, a chart or a PDF
+page and can then *look* at it, in the same turn. It converts inside the container — `rsvg-convert` for SVG,
+`pdftoppm` for one PDF page, each writing into `/tmp/cake-render/<call id>` so two callers cannot read each other's
+picture — and reads the PNG back as bytes, because a picture streamed through the shell's text output would arrive
+corrupted. Neither converter is in the base image, so the tool names the package when one is missing instead of failing
+obscurely. Images the agent already has (PNG, JPEG, WebP, GIF) are read as they are, up to 4 MB, and the type is sniffed
+from the bytes rather than trusted from the file name. It needs the container, so it is in `ENV_EXTENSIONS`: General
+never offers it.
 
 Code mode runs model-written JavaScript in pi-codemode's QuickJS worker sandbox.
 The script has no direct filesystem, shell, or network capability: its only

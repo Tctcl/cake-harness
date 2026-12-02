@@ -105,6 +105,7 @@ import { ToolRepository } from './capabilities/tool-repository.js'
 import { createReadonlyToolsExtension } from './capabilities/readonly-tools.js'
 import { createWebExtension } from './capabilities/web.js'
 import { bashTool } from './capabilities/bash.js'
+import { createRenderExtension } from './capabilities/render.js'
 import { createStateExtension } from './capabilities/state.js'
 import { createJobExtension } from './jobs/job-task.js'
 import { JobEntry, jobLineOf } from './jobs/job-entry.js'
@@ -1106,6 +1107,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   registry.install(createJobExtension())
   registry.install(createReadonlyToolsExtension())
   registry.install(createWebExtension())
+  registry.install(createRenderExtension())
   registry.install(createCodemodeExtension({ sandbox: codemodeSandbox, models: false }))
   registry.install(createStateExtension({ states }))
   registry.install(createAskUserExtension())
