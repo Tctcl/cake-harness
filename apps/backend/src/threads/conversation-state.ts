@@ -38,12 +38,22 @@ export class PostgresConversationState implements ConversationStateRepository {
       `SELECT state FROM ${this.#schema.tables.conversationState} WHERE conversation_id = $1`,
       [conversationId],
     )
-    const state = result.rows[0]?.state
 
-    return state === undefined || state === '' ? undefined : state
+    return result.rows[0]?.state
   }
 
   async write(conversationId: number, state: string): Promise<void> {
+    // An empty block is forgetting it, and a row cannot say that: no row means the conversation pinned nothing, which is
+    // also what `read` answers, so the tombstone would be a third state nothing distinguishes.
+    if (state === '') {
+      await this.#pool.query(
+        `DELETE FROM ${this.#schema.tables.conversationState} WHERE conversation_id = $1`,
+        [conversationId],
+      )
+
+      return
+    }
+
     await this.#pool.query(
       `INSERT INTO ${this.#schema.tables.conversationState} (conversation_id, state)
         VALUES ($1, $2)

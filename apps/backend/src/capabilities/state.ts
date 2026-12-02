@@ -37,7 +37,9 @@ export const createStateExtension = (options: StateExtensionOptions) =>
         parameters: stateParameters,
         async execute(args, api) {
           const text = (args as { readonly text: string }).text.trim()
-          await options.states.write(Number(api.conversationId), text)
+          // The id is already the branded number durable hands this tool; re-parsing it would only turn a bad value into
+          // a Postgres error the model reads as a tool failure with no hint.
+          await options.states.write(api.conversationId, text)
 
           return {
             output: [{

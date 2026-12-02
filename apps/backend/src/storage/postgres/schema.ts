@@ -591,11 +591,6 @@ const environmentMigration = (schema: PostgresSchema): readonly string[] => {
 }
 
 /**
- * What the container reported about itself. Beside the environment rather than in a table of its own: there is one report
- * per environment, each boot replaces it, and nothing reads it by anything but the environment id. `reported_at` is the
- * report's own instant, so it survives being stored in a different timezone than it was produced in.
- */
-/**
  * The block a conversation pins for itself. It is not a prompt: the agent writes it, it changes mid-conversation, and it
  * is re-stated in every reminder rather than frozen into the prefix a provider caches.
  */
@@ -607,6 +602,11 @@ const conversationStateMigration = (schema: PostgresSchema): readonly string[] =
   )`,
 ]
 
+/**
+ * What the container reported about itself. Beside the environment rather than in a table of its own: there is one report
+ * per environment, each boot replaces it, and nothing reads it by anything but the environment id. `reported_at` is the
+ * report's own instant, so it survives being stored in a different timezone than it was produced in.
+ */
 const reportedStateMigration = (schema: PostgresSchema): readonly string[] => [
   `ALTER TABLE ${schema.tables.devEnvironments} ADD COLUMN reported_state jsonb`,
   `ALTER TABLE ${schema.tables.devEnvironments} ADD COLUMN reported_at timestamptz`,

@@ -83,6 +83,36 @@ const childTool = defineTool({
   },
 })
 
+/** A tool that writes, but only to the conversation's own memory: the kind a name-based denylist would let through. */
+const stateTool = defineTool({
+  name: 'state',
+  description: 'Pin a block of decisions for this conversation.',
+  parameters: {
+    type: 'object',
+    properties: { text: { type: 'string' } },
+    required: ['text'],
+    additionalProperties: false,
+  },
+  async execute() {
+    return { output: [{ type: 'text', text: 'pinned' }] }
+  },
+})
+
+/** A tool neither list names: read-only in fact, dropped anyway, because an allowlist fails closed on the unknown. */
+const unknownTool = defineTool({
+  name: 'render',
+  description: 'Render a document to an image.',
+  parameters: {
+    type: 'object',
+    properties: { path: { type: 'string' } },
+    required: ['path'],
+    additionalProperties: false,
+  },
+  async execute() {
+    return { output: [{ type: 'text', text: 'rendered' }] }
+  },
+})
+
 /** MemoryStorage is retained across Harness close/open; only the harness's own close is intercepted. */
 const persistentMemory = (): { storage: Storage; close: () => Promise<void> } => {
   const memory = new MemoryStorage()
@@ -472,7 +502,7 @@ describe('delegate with real in-memory pi-durable storage', () => {
         return { output: [{ type: 'text', text: 'ran' }] }
       },
     })
-    const fixture = await setup({ tools: [childTool, writes, shells] })
+    const fixture = await setup({ tools: [childTool, writes, shells, stateTool, unknownTool] })
     try {
       fixture.faux.setResponses([
         (context) => parentResponse(context, fauxToolCall('delegate', {
@@ -495,7 +525,8 @@ describe('delegate with real in-memory pi-durable storage', () => {
         )
         if (child === undefined) throw new Error('the child conversation is missing')
         const agent = await child.agent(CONTEXT)
-        // The child keeps what reads and loses what writes, which is the enforcement; its reminder says so too.
+        // The child keeps what reads and loses everything else: the allowlist drops a write, a write-shaped tool that is
+        // not named in any denylist (`state`), and a tool nobody classified (`render`).
         expect((agent.tools ?? []).map((tool) => tool.name).sort()).toEqual(['read'])
       } finally {
         await harness.close(CONTEXT)
