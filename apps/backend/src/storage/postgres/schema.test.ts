@@ -24,11 +24,11 @@ if (url === undefined) {
       const schema = createSchema(prefix)
       created.push(...Object.values(schema.tables))
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBe(29)
+        expect(CURRENT_SCHEMA_VERSION).toBe(30)
         const versions = await database.pool.query<{ version: number }>(
           `SELECT version FROM ${schema.tables.migrations} ORDER BY version`,
         )
-        expect(versions.rows.at(-1)?.version).toBe(29)
+        expect(versions.rows.at(-1)?.version).toBe(30)
 
         for (const table of [schema.tables.prompts, schema.tables.workspacePrompts, schema.tables.agentPrompts]) {
           const result = await database.pool.query<{ table_name: string | null }>(
@@ -60,6 +60,12 @@ if (url === undefined) {
           [schema.tables.chatThreads],
         )
         expect(present.rows[0]?.table_name).not.toBeNull()
+        // The pinned block's table arrives with migration 30.
+        const pinned = await database.pool.query<{ table_name: string | null }>(
+          'SELECT to_regclass($1) AS table_name',
+          [schema.tables.conversationState],
+        )
+        expect(pinned.rows[0]?.table_name).not.toBeNull()
       } finally {
         await database.close()
       }
