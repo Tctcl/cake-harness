@@ -227,6 +227,12 @@ read-only operations, and git pathspecs are canonicalized. `web_fetch` and
 workspaces seed an allow-all **Build** agent and a **Plan** agent granted exactly
 `read`, `grep`, `find`, `ls`, `git`, and `web_fetch`; Plan is not granted `codemode`.
 
+`render` closes the loop the tools otherwise leave open: the agent writes an SVG, a schematic export, a chart or a PDF
+page and can then *look* at it, in the same turn. It converts inside the container — `rsvg-convert` for SVG,
+`pdftoppm` for one PDF page — and reads the PNG back as bytes, because a picture streamed through the shell's text output
+would arrive corrupted. Neither converter is in the base image, so the tool names the package when one is missing instead
+of failing obscurely. Images the agent already has (PNG, JPEG, WebP, GIF) are read as they are, up to 4 MB.
+
 Code mode runs model-written JavaScript in pi-codemode's QuickJS worker sandbox.
 The script has no direct filesystem, shell, or network capability: its only
 capability is calling tools already offered to that conversation as
