@@ -1,4 +1,4 @@
-import type { ReleaseChannel } from '../config.js'
+import type { DeploymentMode, ReleaseChannel } from '../config.js'
 import type { ReleaseSource } from './releases.js'
 
 /**
@@ -7,6 +7,8 @@ import type { ReleaseSource } from './releases.js'
  */
 export interface UpdateStatus {
   readonly channel: ReleaseChannel
+  /** How this install is run, which is what decides `instructions`. */
+  readonly deployment: DeploymentMode
   readonly current: string | null
   readonly latest: string | null
   readonly available: boolean | null
@@ -16,10 +18,22 @@ export interface UpdateStatus {
   readonly url: string | null
   /** Why the last check failed, or `null` when it succeeded. A failed check keeps the previous answer. */
   readonly error: string | null
+  /** What applying the update means here: a command on the host, or a redeploy in Coolify. */
+  readonly instructions: string
+}
+
+/**
+ * The check only ever notifies. Applying an update is a command on the host in one deployment mode and a redeploy in
+ * the other, so the answer says which rather than pretending the backend can do it.
+ */
+const updateInstructions: Record<DeploymentMode, string> = {
+  compose: 'Back up the database, then run docker compose pull && docker compose up -d on the host.',
+  coolify: 'Redeploy this resource in Coolify: it pulls the new image and runs the migrations on start.',
 }
 
 export interface UpdateCheckerOptions {
   readonly channel: ReleaseChannel
+  readonly deployment: DeploymentMode
   readonly version: string | undefined
   readonly releases: ReleaseSource
   /** Milliseconds between checks; `0` disables the timer and leaves the checks to `check()`. */
@@ -57,12 +71,14 @@ const isNewer = (candidate: string, current: string): boolean => {
 export const createUpdateChecker = (options: UpdateCheckerOptions): UpdateChecker => {
   let status: UpdateStatus = {
     channel: options.channel,
+    deployment: options.deployment,
     current: options.version ?? null,
     latest: null,
     url: null,
     available: null,
     checkedAt: null,
     error: null,
+    instructions: updateInstructions[options.deployment],
   }
 
   let inFlight: Promise<UpdateStatus> | undefined

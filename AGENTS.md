@@ -26,9 +26,9 @@ holds the workspace development image and its bootstrap
 one (`docs/terminals.md`), the LLM providers a workspace may spend
 (`docs/providers.md`), and the durable chat itself (`docs/durable.md`).
 `apps/frontend` renders the chat, the workspace settings and the terminal over
-those routes. `deploy/` holds the production stack and the installer
-(`docs/deployment.md`), and `infrastructure/` holds the host-side systemd units
-for the update socket. The root `Dockerfile` builds the product image — Fastify
+those routes. `deploy/` holds the two documented stacks — `compose.yaml` for a
+Docker host, `coolify/compose.yaml` for a Coolify resource — and the installer
+(`docs/deployment.md`). The root `Dockerfile` builds the product image — Fastify
 serving the compiled SPA — and `.github/workflows/images.yml` publishes it on two
 channels, `latest` from a release tag and `staging` from every push to `main`. Do
 not describe these as features anywhere, and do not assume an API here is stable.
@@ -65,11 +65,10 @@ apps/frontend     frontend           React 19 + Vite 8, vite build
 packages/typescript-config           shared tsconfig presets (JSON only)
 packages/oxlint-config               shared oxlint presets (JSON only)
 packages/vitest-config               shared Vitest presets (base + react)
-deploy/                              production compose stack and installer
+deploy/                              the Compose stack, the Coolify variant and the installer
 docs/                                cross-cutting notes (architecture, ADRs)
 site/                                project pages published on tctcl.de (see below)
 Dockerfile                           product image: Fastify + the compiled SPA
-infrastructure/                      host-side systemd units for the update socket
 .github/workflows/                   gates, commits (PR title), release, images, bundle
 .github/ISSUE_TEMPLATE/, PULL_REQUEST_TEMPLATE.md, dependabot.yml
 renovate.json                        npm/pnpm update PRs (Dependabot cannot run Node 26)

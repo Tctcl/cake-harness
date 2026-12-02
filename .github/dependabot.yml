@@ -40,3 +40,14 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+
+  # The same image tags again in the Coolify variant of the stack.
+  - package-ecosystem: docker-compose
+    directory: /deploy/coolify
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: chore
+      include: scope

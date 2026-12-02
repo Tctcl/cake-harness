@@ -1,18 +1,32 @@
-# Production stack for one self-hosted install.
+# Cake on one host, with plain Docker Compose.
 #
-# Nothing here mounts the Docker socket except the two socket proxies: a
-# read-only one for Traefik, a read-write one for the backend. Neither proxy is
-# reachable from the edge network, so a workspace container cannot talk to the
-# Docker API. See docs/deployment.md for the install and upgrade flow.
+# Two supported ways to run Cake 0.1.0: this file, and `deploy/coolify/compose.yaml` as a
+# Docker Compose resource in Coolify. Both create the workspace containers themselves,
+# which means both have to reach the Docker socket — read the warning in
+# docs/deployment.md before you copy .env.example.
 #
-# Paths that must exist come from /var/lib/cake-harness/.env, written by
-# install.sh. `${VAR:?}` makes a missing value a startup failure instead of a
-# stack that comes up half-configured.
+#   cp .env.example .env      # three secrets and your domain; the rest has defaults
+#   docker compose up -d      # app + postgres + ciphergate + the socket proxy
+#   docker compose --profile proxy up -d
+#                             # the same, plus the bundled Traefik on 80/443
+#
+# The app listens on 8080 inside the stack and is published on
+# ${CAKE_BIND:-127.0.0.1}:${CAKE_HTTP_PORT:-8080}. With the bundled proxy that is a
+# loopback convenience port; without it, set CAKE_BIND=0.0.0.0 or point the reverse
+# proxy you already run at 127.0.0.1:8080 (docs/deployment.md has Caddy and nginx
+# snippets).
+#
+# `${VAR:?}` is used for secrets and nothing else, so a missing password is a
+# startup failure rather than a stack that comes up half-configured.
 
-name: cake
+name: ${CAKE_STACK_NAME:-cake}
 
 services:
+  # The bundled edge: TLS, Let's Encrypt and routing by container label. Optional —
+  # `profiles: [proxy]` means it does not start unless you ask for it with
+  # `--profile proxy`, and it exists for the host that has no reverse proxy yet.
   traefik:
+    profiles: ["proxy"]
     image: traefik:v3.8
     restart: unless-stopped
     depends_on:
@@ -24,12 +38,12 @@ services:
       - --providers.docker.exposedByDefault=false
       # The Docker network name, not the compose key: compose would call it <project>_edge, and Traefik matches the
       # real name. Without a match it picks the first network the container is on, which it cannot reach (a 504).
-      - --providers.docker.network=cake-edge
+      - --providers.docker.network=${CAKE_EDGE_NETWORK:-cake-edge}
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
-      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:?set ACME_EMAIL}
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:-}
       - --certificatesresolvers.le.acme.storage=/acme/acme.json
       # TLS-ALPN: issuance needs only 443, so a wrong port 80 forward cannot
       # silently block certificates.
@@ -37,18 +51,21 @@ services:
       - --accesslog=true
       - --log.level=INFO
     ports:
-      - "80:80"
-      - "443:443"
+      - "${CAKE_PROXY_HTTP_PORT:-80}:80"
+      - "${CAKE_PROXY_HTTPS_PORT:-443}:443"
     volumes:
       # Traefik writes acme.json itself at 0600 and refuses to start if the mode
       # is wider, so mount the directory instead of pre-creating the file.
-      - ${STATE_DIR:?set STATE_DIR}/traefik:/acme
+      - ${STATE_DIR:-./state}/traefik:/acme
     networks:
       - edge
       - api-ro
 
+  # What Traefik is allowed to read. Only the bundled proxy uses it, so it is behind
+  # the same profile.
   socket-proxy-ro:
-    image: tecnativa/docker-socket-proxy
+    profiles: ["proxy"]
+    image: tecnativa/docker-socket-proxy:v0.5.0
     restart: unless-stopped
     environment:
       # Everything the docker provider reads and nothing else. POST stays off,
@@ -63,8 +80,12 @@ services:
     networks:
       - api-ro
 
+  # What the backend is allowed to do. This is the only path to the Docker API, and it is
+  # wide by necessity: a workspace is a container, so creating, starting, exec'ing into and
+  # removing one is the product. That is root on this host — see the warning in
+  # docs/deployment.md.
   socket-proxy-rw:
-    image: tecnativa/docker-socket-proxy
+    image: tecnativa/docker-socket-proxy:v0.5.0
     restart: unless-stopped
     environment:
       # Provisioning one workspace: create/remove containers, run execs, pull
@@ -97,7 +118,7 @@ services:
     volumes:
       # The one named volume. Nobody reads inside it, `pg_dump` is the copy of
       # record, and Docker owns the uid and fsync details that a bind mount
-      # would push onto the installer.
+      # would push onto the operator.
       # postgres:18 and later keep a major-version directory under /var/lib/postgresql (so pg_upgrade --link can work)
       # and refuse to start with a volume at the old /var/lib/postgresql/data path.
       - postgres-data:/var/lib/postgresql
@@ -113,11 +134,12 @@ services:
   # which keeps Postgres, the backend and the workspaces to one bootstrap secret each. See
   # docs/deployment.md, "Secrets".
   ciphergate:
-    image: ${CAKE_CIPHERGATE_IMAGE:?set CAKE_CIPHERGATE_IMAGE}
+    image: ${CAKE_CIPHERGATE_IMAGE:-ghcr.io/tctcl/cake-harness/ciphergate:${CAKE_VERSION:-latest}}
     restart: unless-stopped
     # A bind mount keeps the host's ownership instead of inheriting the image's, so this runs as
-    # the uid install.sh chowns the data directory to. Change both or neither.
-    user: "1000:1000"
+    # the uid that owns ${STATE_DIR}/ciphergate. install.sh does the chown; a hand-built deployment
+    # does it once: `mkdir -p state/ciphergate && sudo chown 1000:1000 state/ciphergate`.
+    user: "${CAKE_STATE_UID:-1000}:${CAKE_STATE_GID:-1000}"
     environment:
       GATEWAY_DB_PATH: /data/gateway.db
       GATEWAY_KEYFILE: /data/gateway.key
@@ -128,14 +150,23 @@ services:
     volumes:
       # The keyfile is the root of trust for every secret, so it stays a file a human can back up
       # rather than something inside a named volume. Losing it loses every stored value.
-      - ${STATE_DIR:?set STATE_DIR}/ciphergate:/data
+      - ${STATE_DIR:-./state}/ciphergate:/data
     networks:
       - secrets
+    healthcheck:
+      # The image ships this test on 8400; composing it here is what makes the
+      # `depends_on: condition: service_healthy` on `app` mean anything, because compose reads
+      # only the healthcheck declared in this file and refuses the condition without one.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8400/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   # The product image: Fastify serving the built SPA on one origin, so the router
   # needs one rule, not a path split between a web server and an API.
   app:
-    image: ${CAKE_IMAGE:?set CAKE_IMAGE}
+    image: ${CAKE_IMAGE:-ghcr.io/tctcl/cake-harness:${CAKE_VERSION:-latest}}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -144,37 +175,46 @@ services:
         condition: service_healthy
       socket-proxy-rw:
         condition: service_started
+    ports:
+      # Change the bind address, not the container port: `0.0.0.0` when there is no
+      # reverse proxy on this host, or whatever address your proxy reaches.
+      - "${CAKE_BIND:-127.0.0.1}:${CAKE_HTTP_PORT:-8080}:8080"
     environment:
       # NODE_ENV, HOST, PORT and FRONTEND_DIR come from the image. These are the values
       # that differ per install, and neither password leaves .env.
       DATABASE_URL: postgres://${POSTGRES_USER:-cake}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-cake}
       # Only the write proxy: a workspace container cannot reach this network.
       DOCKER_HOST: tcp://socket-proxy-rw:2375
-      # What a new environment is created from, so provisioning pulls a released
+      # What a new workspace container is created from, so provisioning pulls a released
       # image instead of whatever tag happens to be on the host.
-      WORKSPACE_IMAGE: ${CAKE_WORKSPACE_IMAGE:?set CAKE_WORKSPACE_IMAGE}
+      WORKSPACE_IMAGE: ${CAKE_WORKSPACE_IMAGE:-ghcr.io/tctcl/cake-harness/workspace:${CAKE_VERSION:-latest}}
       # What the update check compares: the channel decides whether a comparison is meaningful at
-      # all, and the version is the half of it the image cannot know on its own.
-      CAKE_CHANNEL: ${CAKE_CHANNEL:?set CAKE_CHANNEL}
-      # Empty on a staging install: it follows a moving tag, and the backend reads empty as "no version".
+      # all, and the version is the half of it the image cannot know on its own. Empty is "no
+      # version", the way a staging install tracks a moving tag.
+      CAKE_CHANNEL: ${CAKE_CHANNEL:-production}
       CAKE_VERSION: ${CAKE_VERSION:-}
       UPDATE_CHECK_INTERVAL_MS: ${UPDATE_CHECK_INTERVAL_MS:-900000}
+      # How this install is run. Nothing depends on it except the sentence the update
+      # notice shows: this file means "pull and up -d on the host".
+      CAKE_DEPLOYMENT: compose
       # Where credentials come from, and the reader key that says which install is asking.
       # install.sh creates the consumer and writes the key once; the admin key is never stored.
       CIPHERGATE_URL: http://ciphergate:8400
       CIPHERGATE_TOKEN: ${CIPHERGATE_TOKEN:?set CIPHERGATE_TOKEN}
-      # Seals the second-factor secrets. install.sh generates it once and keeps it: a restart with a different key
+      # Seals the second-factor secrets. Generated once and kept: a restart with a different key
       # cannot open what it sealed, and an .env that leaks it hands out the second factor with the database.
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
-      # Traefik terminates TLS, so this is what makes the session cookie `Secure` and the client's protocol https.
-      TRUST_PROXY: "true"
+      # True only when something in front terminates TLS and sets X-Forwarded-Proto; it is what
+      # makes the session cookie `Secure`. The bundled proxy needs it, a bare 8080 does not.
+      TRUST_PROXY: ${TRUST_PROXY:-false}
       # How a workspace container reaches this backend for its documents. Both or neither:
-      # without them an environment boots on the image's floor and is never told anything.
+      # without them a workspace boots on the image's floor and is never told anything.
       WORKSPACE_BACKEND_URL: http://app:8080
-      WORKSPACE_NETWORK: cake-workspaces
-      # Each environment publishes SSH on one stable host port. Only the configured range needs a firewall rule.
-      CAKE_SSH_PORT_RANGE: ${CAKE_SSH_PORT_RANGE:?set CAKE_SSH_PORT_RANGE}
-      CAKE_SSH_HOST: ${CAKE_SSH_HOST:?set CAKE_SSH_HOST}
+      WORKSPACE_NETWORK: ${CAKE_WORKSPACE_NETWORK:-cake-workspaces}
+      # Each workspace publishes SSH on one stable host port. Only the configured range needs a
+      # firewall rule. CAKE_SSH_HOST defaults to DOMAIN, then to this Docker host's name.
+      CAKE_SSH_HOST: ${CAKE_SSH_HOST:-}
+      CAKE_SSH_PORT_RANGE: ${CAKE_SSH_PORT_RANGE:-22000-22999}
     networks:
       - edge
       - db
@@ -182,8 +222,10 @@ services:
       - secrets
       - workspaces
     labels:
+      # Only read when the bundled proxy runs. `cake.invalid` is a reserved, non-resolving TLD, so
+      # a stack started without DOMAIN exposes a router that answers nothing instead of a guess.
       traefik.enable: "true"
-      traefik.http.routers.app.rule: Host(`${DOMAIN:?set DOMAIN}`)
+      traefik.http.routers.app.rule: Host(`${DOMAIN:-cake.invalid}`)
       traefik.http.routers.app.entrypoints: websecure
       traefik.http.routers.app.tls.certresolver: le
       traefik.http.services.app.loadbalancer.server.port: "8080"
@@ -191,7 +233,7 @@ services:
 networks:
   # Traefik and whatever it proxies. Named explicitly because Traefik looks the network up by its Docker name.
   edge:
-    name: cake-edge
+    name: ${CAKE_EDGE_NETWORK:-cake-edge}
   # Postgres only; internal means it cannot reach the internet.
   db:
     internal: true
@@ -199,11 +241,12 @@ networks:
   api-ro: {}
   # The backend to its read-write proxy. No other service joins this.
   api-rw: {}
-  # The backend and the environments it provisions. Named explicitly because the backend passes the
-  # name to Docker when it creates a container, so it has to be the same string from one run to the next.
-  # A workspace reaches `app` here and nothing else: no database, no Docker API, no store.
+  # The backend and the workspace containers it provisions. Named explicitly because the backend
+  # passes the name to Docker when it creates a container, so it has to be the same string from one
+  # run to the next. A workspace reaches `app` here and nothing else: no database, no Docker API,
+  # no store.
   workspaces:
-    name: cake-workspaces
+    name: ${CAKE_WORKSPACE_NETWORK:-cake-workspaces}
   # The backend and the secrets store. Internal: nothing behind it has any business on the
   # internet, and no workspace is on it, so a container cannot reach the store even if it
   # learns the address.
