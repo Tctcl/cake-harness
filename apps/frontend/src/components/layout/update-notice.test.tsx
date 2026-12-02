@@ -7,12 +7,14 @@ const reply = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise
 
 const status = {
   channel: 'production',
+  deployment: 'compose',
   current: '0.2.0',
   latest: '0.3.0',
   url: 'https://github.com/Tctcl/cake-harness/releases/tag/v0.3.0',
   available: true,
   checkedAt: '2026-01-01T00:00:00.000Z',
   error: null,
+  instructions: 'Back up the database, then run docker compose pull && docker compose up -d on the host.',
 }
 
 afterEach(() => {
@@ -28,6 +30,27 @@ describe('UpdateNotice', () => {
     const link = await screen.findByRole('link', { name: /Update to 0\.3\.0/ })
     expect(link).toHaveAttribute('href', status.url)
     expect(link).toHaveAttribute('title', 'This install runs 0.2.0')
+  })
+
+  it('says how to update a Compose install: the command, not a suggestion', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply(status)))
+
+    render(<UpdateNotice />)
+
+    expect(await screen.findByText(/docker compose pull && docker compose up -d/)).toBeInTheDocument()
+  })
+
+  it('says how to update a Coolify install: a redeploy in Coolify', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        reply({ ...status, deployment: 'coolify', instructions: 'Redeploy this resource in Coolify.' }),
+      ),
+    )
+
+    render(<UpdateNotice />)
+
+    expect(await screen.findByText('Redeploy this resource in Coolify.')).toBeInTheDocument()
   })
 
   it('renders nothing when the install is current', async () => {

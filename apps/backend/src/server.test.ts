@@ -210,21 +210,25 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     },
     updateStatus: () => ({
       channel: 'production',
+      deployment: 'compose',
       current: null,
       latest: null,
       url: null,
       available: null,
       checkedAt: null,
       error: null,
+      instructions: 'Back up the database, then run docker compose pull && docker compose up -d on the host.',
     }),
     checkForUpdates: async () => ({
       channel: 'production',
+      deployment: 'compose',
       current: null,
       latest: null,
       url: null,
       available: null,
       checkedAt: null,
       error: null,
+      instructions: 'Back up the database, then run docker compose pull && docker compose up -d on the host.',
     }),
     workspaces: async () => [],
     workspace: async () => undefined,
@@ -1715,12 +1719,14 @@ describe('environment routes', () => {
 describe('update routes', () => {
   const status = {
     channel: 'production',
+    deployment: 'compose',
     current: '0.2.0',
     latest: '0.3.0',
     url: 'https://github.com/Tctcl/cake-harness/releases/tag/v0.3.0',
     available: true,
     checkedAt: '2026-01-01T00:00:00.000Z',
     error: null,
+    instructions: 'Back up the database, then run docker compose pull && docker compose up -d on the host.',
   } as const
 
   it('reports the last check without asking GitHub', async () => {
