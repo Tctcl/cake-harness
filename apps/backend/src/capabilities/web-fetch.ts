@@ -169,13 +169,16 @@ const readCapped = async (response: Response, maxBytes: number): Promise<Uint8Ar
 const binaryKind = (contentType: string, bytes: Uint8Array): string | undefined => {
   const type = contentType.split(';')[0]?.trim().toLowerCase() ?? ''
   if (type === 'application/pdf' || startsWith(bytes, '%PDF-')) return 'application/pdf'
+  // XML is text whatever it describes, and `image/svg+xml` is a diagram whose paths the agent can read as source.
+  if (type === 'application/xml' || type.endsWith('+xml')) return hasControlBytes(bytes) ? 'unknown/binary' : undefined
   if (type.startsWith('image/') || type.startsWith('audio/') || type.startsWith('video/') || type.startsWith('font/')) {
     return type
   }
   if (type === 'application/zip' || type === 'application/gzip' || type === 'application/x-tar') return type
-  if (type === '' || type.startsWith('text/') || type === 'application/json' || type.endsWith('+json')) return undefined
-  if (type === 'application/xml' || type.endsWith('+xml') || type === 'application/octet-stream') {
-    // Declared generic: the bytes decide, so a mislabelled text page still reads and a real binary does not.
+  if (type.startsWith('text/') || type === 'application/json' || type.endsWith('+json')) return undefined
+  if (type === 'application/octet-stream' || type === '') {
+    // Declared generic, or not declared at all: the bytes decide, so a mislabelled text page still reads and a file
+    // server that sends no content type at all does not get the old decode-everything path back.
     return hasControlBytes(bytes) ? 'unknown/binary' : undefined
   }
 
@@ -250,6 +253,8 @@ export const fetchWeb = async (
       headers: { accept: 'text/html, application/json, text/plain, */*' },
     })
     if (!REDIRECTS.has(response.status)) {
+      // The body is read before it is judged, and only up to `maxBytes` (1 MiB at most): a refusal needs the first
+      // kilobyte of a body that carries no usable type, and a partial read would pay for a second reader either way.
       const bytes = await readCapped(response, maxBytes)
       const contentType = response.headers.get('content-type') ?? ''
       const binary = binaryKind(contentType, bytes)
