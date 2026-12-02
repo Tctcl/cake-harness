@@ -30,6 +30,8 @@ export interface TurnReminderInput {
   readonly environmentRestored?: boolean | undefined
   /** The block the agent pinned for this conversation; absent when it has pinned nothing. */
   readonly state?: string | undefined
+  /** The clock relative facts are rendered with; the wall clock of the turn when the caller has none of its own. */
+  readonly now?: number | undefined
 }
 
 /** How many tools the environment line names on each side before it stops: a list, not an inventory. */
@@ -40,26 +42,30 @@ const environmentList = (tools: readonly string[]): string =>
     ? tools.join(', ')
     : `${tools.slice(0, ENVIRONMENT_TOOL_LIMIT).join(', ')} and ${String(tools.length - ENVIRONMENT_TOOL_LIMIT)} more`
 
-/**
- * The container's own account of itself. The agent otherwise learns these by failing — an unreachable network, a `sudo`
- * that silently needs a password, a toolchain someone thought was installed — and each wrong guess costs a turn.
- */
 /** "45s", "12m", "3h 05m": how long the container has been up, short enough to sit in a sentence. */
 const uptimeLabel = (seconds: number): string => {
-  if (seconds < 90) return `${String(Math.max(0, Math.round(seconds)))}s`
+  if (seconds < 60) return `${String(Math.max(0, Math.round(seconds)))}s`
   const minutes = Math.round(seconds / 60)
   if (minutes < 60) return `${String(minutes)}m`
 
   return `${String(Math.floor(minutes / 60))}h ${String(minutes % 60).padStart(2, '0')}m`
 }
 
-const environmentSection = (environment: EnvironmentCapabilities, restored: boolean): string => {
+/**
+ * The container's own account of itself. The agent otherwise learns these by failing — an unreachable network, a `sudo`
+ * that silently needs a password, a toolchain someone thought was installed — and each wrong guess costs a turn.
+ *
+ * The boot instant is what keeps the uptime honest: the manifest is cached, so a duration measured at the probe would
+ * already be a minute short when a cached snapshot is rendered.
+ */
+const environmentSection = (environment: EnvironmentCapabilities, restored: boolean, now: number): string => {
+  const uptime = environment.bootedAt === null ? null : (now - environment.bootedAt) / 1000
   const facts = [
     environment.os === null ? null : environment.os,
     `${environment.shell} shell`,
     environment.network === null ? null : environment.network ? 'network reachable' : 'no network',
     environment.sudo === 'unavailable' ? null : `sudo ${environment.sudo}`,
-    environment.uptimeSeconds === null ? null : `up ${uptimeLabel(environment.uptimeSeconds)}`,
+    uptime === null ? null : `up ${uptimeLabel(uptime)}`,
   ].filter((fact): fact is string => fact !== null)
   const lines = [`Environment: ${facts.join(', ')}`]
   if (environment.present.length > 0) lines.push(`Installed: ${environmentList(environment.present)}`)
@@ -110,11 +116,14 @@ const skillLine = (skill: ReminderSkill): string =>
  * `undefined` when there is nothing to say, which is the one case where the model gets the plain user message.
  */
 export const renderReminder = (input: TurnReminderInput): string | undefined => {
-  const sections = [...stableSections(input), ...stateSections(input), ...turnSections(input)]
+  const sections = [...stableSections(input), ...stateSections(input), ...turnSections(input, clockOf(input))]
   if (sections.length === 0) return undefined
 
   return [heading, ...sections].join('\n\n')
 }
+
+/** The clock a reminder is rendered against: the caller's, so a test is not at the mercy of the wall clock. */
+const clockOf = (input: TurnReminderInput): number => input.now ?? Date.now()
 
 /**
  * The account that only changes when the agent's offer does: its instructions, tools, sub agents and skills. It is what a
@@ -141,10 +150,10 @@ const stableSections = (input: TurnReminderInput): string[] => {
  * What is true of this turn and no other: the container's state, and whether it was recreated since the last message.
  * Always sent, because it is the part that moves.
  */
-const turnSections = (input: TurnReminderInput): string[] =>
+const turnSections = (input: TurnReminderInput, now: number): string[] =>
   input.environment === undefined
     ? []
-    : [environmentSection(input.environment, input.environmentRestored === true)]
+    : [environmentSection(input.environment, input.environmentRestored === true, now)]
 
 /**
  * The block the conversation pinned for itself. It belongs to neither half: the agent writes it mid-conversation, so
@@ -164,7 +173,7 @@ export const reminderBasis = (input: TurnReminderInput): string => stableSection
  * compaction, and the compaction is exactly what removes the turn that carried it.
  */
 export const renderUnchangedReminder = (input: TurnReminderInput): string | undefined => {
-  const sections = [...stateSections(input), ...turnSections(input)]
+  const sections = [...stateSections(input), ...turnSections(input, clockOf(input))]
   if (sections.length === 0) return undefined
   const counts = [
     `${String(input.tools.length)} ${input.tools.length === 1 ? 'tool' : 'tools'}`,

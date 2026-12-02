@@ -1317,8 +1317,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     const previous = conversationId === undefined
       ? undefined
       : await previousTurnOf(conversationId).catch(() => undefined)
-    const uptime = environment?.uptimeSeconds
-    const bootedAt = uptime === undefined || uptime === null ? undefined : Date.now() - uptime * 1000
+    const bootedAt = environment?.bootedAt ?? undefined
     // A boot after the conversation's last message means the container was recreated: only /home/dev survived it.
     const restored = bootedAt === undefined || previous?.lastUserAt === undefined
       ? undefined

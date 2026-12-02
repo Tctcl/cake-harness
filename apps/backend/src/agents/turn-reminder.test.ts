@@ -47,6 +47,9 @@ const auditor: CallableSubagent = {
 
 const plain = { instructions: '', tools: [], subagents: [], skills: [] } as const
 
+/** The clock the suite renders against: an uptime is a difference of instants, not of wall clocks. */
+const NOW = 1_700_000_000_000
+
 describe('renderReminder', () => {
   it('carries the instructions first, then tools, sub agents and skills', () => {
     const reminder = renderReminder({
@@ -81,12 +84,13 @@ describe('renderReminder', () => {
     const reminder = renderReminder({
       ...plain,
       tools: [READ],
+      now: NOW,
       environment: {
         os: 'Debian GNU/Linux 12 (bookworm)',
         shell: 'bash',
         network: true,
         sudo: 'without password',
-        uptimeSeconds: 5_400,
+        bootedAt: NOW - 5_400_000,
         present: ['git', 'node', 'pnpm'],
         absent: ['kicad', 'pdftotext'],
       },
@@ -95,7 +99,27 @@ describe('renderReminder', () => {
     expect(reminder).toContain('Environment: Debian GNU/Linux 12 (bookworm), bash shell, network reachable, sudo without password')
     expect(reminder).toContain('Installed: git, node, pnpm')
     expect(reminder).toContain('Not installed: kicad, pdftotext')
+    expect(reminder).toContain('up 1h 30m')
     expect(reminder).toContain('Persistence: /home/dev survives a container recreate')
+  })
+
+  it('reads the uptime from the boot instant, so a cached manifest does not under-report it', () => {
+    const environment = {
+      os: null,
+      shell: 'bash',
+      network: null,
+      sudo: 'unavailable' as const,
+      bootedAt: NOW - 90_000,
+      present: [],
+      absent: [],
+    }
+
+    // A minute after the probe the same manifest says a minute more, because the fact is when it booted.
+    expect(renderReminder({ ...plain, environment, now: NOW })).toContain('up 2m')
+    expect(renderReminder({ ...plain, environment, now: NOW + 60_000 })).toContain('up 3m')
+    // The boundary a reader expects: under a minute is seconds, from a minute on it is minutes.
+    expect(renderReminder({ ...plain, environment, now: NOW - 31_000 })).toContain('up 59s')
+    expect(renderReminder({ ...plain, environment, now: NOW - 30_000 })).toContain('up 1m')
   })
 
   it('says the container was recreated when it booted after the last message', () => {
@@ -104,18 +128,18 @@ describe('renderReminder', () => {
       shell: 'bash',
       network: true,
       sudo: 'without password' as const,
-      uptimeSeconds: 90,
+      bootedAt: NOW - 90_000,
       present: ['git'],
       absent: ['kicad'],
     }
 
-    const reminder = renderReminder({ ...plain, tools: [READ], environment, environmentRestored: true })
+    const reminder = renderReminder({ ...plain, tools: [READ], environment, environmentRestored: true, now: NOW })
 
     expect(reminder).toContain('up 2m')
     expect(reminder).toContain('Restored since your last message')
     expect(reminder).toContain('everything installed in /usr is gone')
     // The same container, not a new one: no alarm.
-    expect(renderReminder({ ...plain, tools: [READ], environment, environmentRestored: false }))
+    expect(renderReminder({ ...plain, tools: [READ], environment, environmentRestored: false, now: NOW }))
       .not.toContain('Restored since your last message')
   })
 
@@ -123,7 +147,7 @@ describe('renderReminder', () => {
     const reminder = renderReminder({
       ...plain,
       tools: [READ],
-      environment: { os: null, shell: 'sh', network: null, sudo: 'unavailable', uptimeSeconds: null, present: [], absent: [] },
+      environment: { os: null, shell: 'sh', network: null, sudo: 'unavailable', bootedAt: null, present: [], absent: [] },
     })
 
     expect(reminder).toContain('Environment: sh shell')
@@ -144,7 +168,7 @@ describe('renderReminder', () => {
         shell: 'bash',
         network: false,
         sudo: 'needs a password',
-        uptimeSeconds: null,
+        bootedAt: null,
         present: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'],
         absent: [],
       },
@@ -223,7 +247,7 @@ describe('a reminder that has not changed', () => {
     shell: 'bash',
     network: true,
     sudo: 'without password' as const,
-    uptimeSeconds: 90,
+    bootedAt: NOW - 90_000,
     present: ['git'],
     absent: [],
   }
@@ -242,7 +266,7 @@ describe('a reminder that has not changed', () => {
   it('is the same offer the previous turn was given, and the basis changes when the offer does', () => {
     const given = reminderBasis(offer)
 
-    expect(reminderBasis({ ...offer, environment: { ...environment, uptimeSeconds: 5_000 } })).toBe(given)
+    expect(reminderBasis({ ...offer, environment: { ...environment, bootedAt: NOW - 5_000 } })).toBe(given)
     expect(reminderBasis({ ...offer, tools: [READ] })).not.toBe(given)
     expect(reminderBasis({ ...offer, subagents: [] })).not.toBe(given)
     expect(reminderBasis({ ...offer, instructions: 'Be brief.' })).not.toBe(given)
