@@ -17,6 +17,11 @@ export interface EnvironmentCapabilities {
   /** Whether an outbound TCP connection succeeded; null when the probe could not tell. */
   readonly network: boolean | null
   readonly sudo: 'without password' | 'needs a password' | 'unavailable'
+  /**
+   * How long the container has been running, from its own `/proc/uptime`. It dates the boot: a container is recreated
+   * with the image's packages, so anything installed before its boot is gone.
+   */
+  readonly uptimeSeconds: number | null
   /** The tools of `CAPABILITY_TOOLS` that are on PATH. */
   readonly present: readonly string[]
   readonly absent: readonly string[]
@@ -48,6 +53,7 @@ export const CAPABILITY_TOOLS = [
 const PROBE = [
   '. /etc/os-release 2>/dev/null; printf "os=%s\\n" "${PRETTY_NAME:-}"',
   'printf "shell=%s\\n" "$(basename "${SHELL:-sh}")"',
+  'printf "uptime=%s\\n" "$(cut -d. -f1 /proc/uptime 2>/dev/null)"',
   'if command -v sudo >/dev/null 2>&1; then',
   '  if sudo -n true 2>/dev/null; then printf "sudo=nopasswd\\n"; else printf "sudo=password\\n"; fi',
   'else printf "sudo=absent\\n"; fi',
@@ -73,8 +79,11 @@ export const parseCapabilities = (output: string): EnvironmentCapabilities => {
     return match === null ? [] : [{ present: match[1] === 'have', tool: match[2] ?? '' }]
   })
 
+  const uptime = valueOf(lines, 'uptime')
+
   return {
     os: os === undefined || os === '' ? null : os,
+    uptimeSeconds: uptime === undefined || !Number.isFinite(Number(uptime)) ? null : Number(uptime),
     shell: valueOf(lines, 'shell') ?? 'sh',
     network: network === undefined ? null : network === 'yes',
     sudo: sudo === 'nopasswd' ? 'without password' : sudo === 'password' ? 'needs a password' : 'unavailable',

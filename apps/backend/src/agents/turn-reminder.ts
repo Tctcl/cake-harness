@@ -26,6 +26,8 @@ export interface TurnReminderInput {
   readonly skills: readonly ReminderSkill[]
   /** What the workspace container can do, when it has one; absent for General and for a conversation without a thread. */
   readonly environment?: EnvironmentCapabilities | undefined
+  /** Whether the container booted after the last message: a recreate, which dropped everything installed in `/usr`. */
+  readonly environmentRestored?: boolean | undefined
 }
 
 /** How many tools the environment line names on each side before it stops: a list, not an inventory. */
@@ -40,16 +42,31 @@ const environmentList = (tools: readonly string[]): string =>
  * The container's own account of itself. The agent otherwise learns these by failing — an unreachable network, a `sudo`
  * that silently needs a password, a toolchain someone thought was installed — and each wrong guess costs a turn.
  */
-const environmentSection = (environment: EnvironmentCapabilities): string => {
+/** "45s", "12m", "3h 05m": how long the container has been up, short enough to sit in a sentence. */
+const uptimeLabel = (seconds: number): string => {
+  if (seconds < 90) return `${String(Math.max(0, Math.round(seconds)))}s`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${String(minutes)}m`
+
+  return `${String(Math.floor(minutes / 60))}h ${String(minutes % 60).padStart(2, '0')}m`
+}
+
+const environmentSection = (environment: EnvironmentCapabilities, restored: boolean): string => {
   const facts = [
     environment.os === null ? null : environment.os,
     `${environment.shell} shell`,
     environment.network === null ? null : environment.network ? 'network reachable' : 'no network',
     environment.sudo === 'unavailable' ? null : `sudo ${environment.sudo}`,
+    environment.uptimeSeconds === null ? null : `up ${uptimeLabel(environment.uptimeSeconds)}`,
   ].filter((fact): fact is string => fact !== null)
   const lines = [`Environment: ${facts.join(', ')}`]
   if (environment.present.length > 0) lines.push(`Installed: ${environmentList(environment.present)}`)
   if (environment.absent.length > 0) lines.push(`Not installed: ${environmentList(environment.absent)}`)
+  // The one fact that explains a command which worked earlier and is missing now: say it before the agent guesses.
+  if (restored) {
+    lines.push('Restored since your last message: the container was recreated for its image, so everything installed in'
+      + ' /usr is gone. Reinstall what you need; /home/dev survived.')
+  }
   lines.push('Persistence: /home/dev survives a container recreate; packages installed in /usr do not.')
 
   return lines.join('\n')
@@ -103,7 +120,9 @@ export const renderReminder = (input: TurnReminderInput): string | undefined => 
     )
   }
   if (input.skills.length > 0) sections.push(`Skills: ${input.skills.map(skillLine).join(', ')}`)
-  if (input.environment !== undefined) sections.push(environmentSection(input.environment))
+  if (input.environment !== undefined) {
+    sections.push(environmentSection(input.environment, input.environmentRestored === true))
+  }
   if (sections.length === 0) return undefined
 
   return [heading, ...sections].join('\n\n')

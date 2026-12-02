@@ -17,6 +17,7 @@ const CONVERSATION = 7 as ConversationId
 const ordinaryProbe = [
   'os=Debian GNU/Linux 12 (bookworm)',
   'shell=bash',
+  'uptime=3400',
   'sudo=nopasswd',
   'network=yes',
   ...CAPABILITY_TOOLS.map((tool) =>
@@ -48,6 +49,7 @@ describe('parseCapabilities', () => {
     expect(manifest.os).toBe('Debian GNU/Linux 12 (bookworm)')
     expect(manifest.shell).toBe('bash')
     expect(manifest.sudo).toBe('without password')
+    expect(manifest.uptimeSeconds).toBe(3_400)
     expect(manifest.network).toBe(true)
     expect(manifest.present).toContain('git')
     // The probe lists the tools in `CAPABILITY_TOOLS` order: the gap is the same list, not a sorted one.
@@ -62,6 +64,7 @@ describe('parseCapabilities', () => {
       shell: 'sh',
       network: null,
       sudo: 'unavailable',
+      uptimeSeconds: null,
       present: [],
       absent: [],
     })
