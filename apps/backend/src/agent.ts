@@ -86,7 +86,7 @@ import { composeSystemAppend } from './agents/base-prompt.js'
 import { PromptSnapshotRepository } from './agents/prompt-snapshot.js'
 import type { ReminderSkill, PreviousTurn } from './agents/turn-reminder.js'
 import type { TurnReminderInput } from './agents/turn-reminder.js'
-import { reminderBasis, reminderOf, renderReminder, renderUnchangedReminder, restoredSince } from './agents/turn-reminder.js'
+import { offerReminder, reminderOf } from './agents/turn-reminder.js'
 import { readPreviousTurn } from './agents/previous-turn.js'
 import { submitOrSteer } from './agents/steering.js'
 import { createCakeExtension, createSubagentCakeExtension } from './agents/cake-extension.js'
@@ -1293,22 +1293,11 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       environmentRestored: undefined,
       state,
     }
-    const basis = reminderBasis(input)
     const previous = conversationId === undefined
       ? undefined
       : await previousTurnOf(conversationId).catch(() => undefined)
-    // A boot after the conversation's last message means the container was recreated: only /home/dev survived it.
-    const restored = restoredSince(environment?.bootedAt ?? null, previous?.lastUserAt)
-    // The same offer as last turn, still in the context: one line says so, and the facts of this turn follow it.
-    const unchanged = previous !== undefined && previous.basis === basis && !previous.accountGone
 
-    return {
-      selection,
-      basis,
-      reminder: unchanged
-        ? renderUnchangedReminder({ ...input, environmentRestored: restored })
-        : renderReminder({ ...input, environmentRestored: restored }),
-    }
+    return { selection, ...offerReminder(input, previous) }
   }
 
   const updates = createUpdateChecker({

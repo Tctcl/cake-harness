@@ -235,6 +235,26 @@ export const reminderOf = (data: unknown): string | undefined => {
 }
 
 /**
+ * The reminder one turn is given, and the offer text the next turn compares against. Everything that decides its shape
+ * is here rather than in `agent.ts`, so the two turns a person actually sees can be replayed in a test.
+ *
+ * A turn whose offer did not change gets one line instead of the whole account again — but only while the account is
+ * still in the context the model reads. A compaction, a reset, or a log the scan never reached means the full reminder
+ * goes out again: a digest that points at a turn the context no longer holds is worse than no digest at all.
+ */
+export const offerReminder = (
+  input: TurnReminderInput,
+  previous: PreviousTurn | undefined,
+): { readonly reminder: string | undefined; readonly basis: string } => {
+  const basis = reminderBasis(input)
+  const restored = restoredSince(input.environment?.bootedAt ?? null, previous?.lastUserAt)
+  const facts = { ...input, environmentRestored: restored }
+  const unchanged = previous !== undefined && previous.basis === basis && !previous.accountGone
+
+  return { basis, reminder: unchanged ? renderUnchangedReminder(facts) : renderReminder(facts) }
+}
+
+/**
  * Whether the container booted after the person last spoke: only `/home/dev` survives a recreate, so a boot after their
  * message means everything they installed is gone. Undefined when either side is unknown — saying nothing is the honest
  * answer, where a guess sends the agent looking for a recreate that did not happen.

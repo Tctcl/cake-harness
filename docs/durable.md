@@ -152,6 +152,24 @@ words the person typed. A steer joins the run in flight and carries no reminder.
 Sub agents get the same shape — their instructions and their own tools, never
 `ask_user` or `delegate`.
 
+The reminder also carries what is true of this turn and no other: the container's
+own account of itself (its OS, shell, network, `sudo`, uptime, and which of a
+fixed tool list is on PATH, all validated against that list before the model sees
+them) and, when the container booted after the person's last message, a line
+saying it was recreated so `/usr` is gone. The boot instant is absolute and
+recorded with the cached capability manifest, so a stale manifest dates the boot
+correctly rather than claiming a recreate that did not happen; what it cannot
+promise is being current, so a recreate is noticed at the first probe after it,
+at most one manifest TTL (60 s) late.
+
+When the offer is the one the turn before it was given, the reminder is one line
+saying so plus those facts instead of the whole account. That is only safe while
+the turn carrying the account is still in the context durable sends, so the
+decision (`offerReminder()`, fed by `src/agents/previous-turn.ts`) pages the log
+backwards until it finds both the person's last message and that turn's recorded
+basis; a compaction or a reset above it, or a scan that reaches its ceiling
+without finding it, sends the full reminder again.
+
 Tool call arguments and results are clipped to 4,000 characters in stream frames.
 When a reader expands a clipped call, `GET /threads/:threadId/tool-calls/:callId`
 loads the complete recorded arguments and result from the conversation entries.
