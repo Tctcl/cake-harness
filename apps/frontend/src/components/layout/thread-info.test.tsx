@@ -166,4 +166,75 @@ describe('ThreadInfoSidebar', () => {
 
     await waitFor(() => expect(onRenamed).toHaveBeenCalledWith(expect.objectContaining({ title: 'Renamed thread' })))
   })
+
+  /** The panel only offers snapshots where there is a work tree, so the environment has to be there for this one. */
+  const withContainer = () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      let body: unknown = {}
+      if (url.endsWith('/snapshots')) {
+        body = { snapshots: [{ sha: 'abc123', turn: 3, at: '2026-12-02T10:20:00+00:00', diff: { changed: 2, added: 0, deleted: 1 } }] }
+      } else if (url.endsWith('/environment')) {
+        body = {
+          environment: {
+            id: 'environment-1',
+            name: 'Node',
+            image: 'ghcr.io/tctcl/cake-harness/workspace:1.0.0',
+            tooling: [],
+            // A stopped container samples nothing, so the card asks for no metrics in this test.
+            containerId: null,
+            sshPort: 22_000,
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+        }
+      } else if (url.endsWith('/agents')) {
+        body = {
+          agents: [{
+            id: 'agent-1',
+            workspaceId: workspace.id,
+            name: 'Generalist',
+            description: '',
+            isDefault: true,
+            allowAll: true,
+            systemPromptAppend: '',
+            instructions: '',
+            credentialId: null,
+            modelId: null,
+            thinkingLevel: 'low',
+          }],
+        }
+      } else if (url.endsWith('/grants')) body = { tools: [], mcpServers: [], skills: [] }
+      else if (url.endsWith('/ssh')) body = null
+      else if (url.endsWith('/environments')) body = { environments: [] }
+      else if (url.includes('/messages')) body = { messages: [], nextCursor: null }
+
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) })
+    }))
+  }
+
+  it('offers the turns the workspace store holds', async () => {
+    withContainer()
+    openThread(thread.id)
+    render(<ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={() => {}} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /snapshots/iu }))
+
+    expect(await screen.findByText(/turn 3 · /u)).toBeInTheDocument()
+    expect(screen.getByText('2 changed, 1 deleted')).toBeInTheDocument()
+  })
+
+  it('offers no snapshots in General, which runs no shell and has no work tree', async () => {
+    withContainer()
+    openThread(thread.id)
+    render(<ThreadInfoSidebar
+      thread={thread}
+      workspace={{ ...workspace, id: 'general', name: 'General', isDefault: true }}
+      onRenamed={() => {}}
+    />)
+
+    // Wait for the panel to settle: the agent and its environment are read before the sections render.
+    await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
+    expect(screen.queryByRole('button', { name: /snapshots/iu })).not.toBeInTheDocument()
+  })
 })

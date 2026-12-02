@@ -150,7 +150,12 @@ entry's `data` (`kind: cake.turn`), which is what lets the transcript show it as
 collapsed **Reminder** row under the user's line while the bubble keeps only the
 words the person typed. A steer joins the run in flight and carries no reminder.
 Sub agents get the same shape — their instructions and their own tools, never
-`ask_user` or `delegate`.
+`ask_user` or `delegate`. The reminder has two halves, which is what keeps it
+cheap: the offer (instructions, tools, sub agents, skills) is compared with the
+turn before, and only what moves — the container's state and what the workspace
+became since the last reminder — is repeated every time. The snapshot store's
+commit is recorded on the turn's entry beside the reminder for the same reason:
+it is what "since your last turn" measures from.
 
 The reminder also carries what is true of this turn and no other: the container's
 own account of itself (its OS, shell, network, `sudo`, uptime, and which of a
@@ -230,7 +235,9 @@ pi-durable's `coding-tools` extension with the backend's own `bash` in place of
 durable's, the backend's `readonly-tools` extension (`grep`, `find`, `ls`,
 `git`), the backend's container-bound `render` extension (see below), the
 env-free `web` extension (`web_fetch`), pi-durable's `codemode` extension, the
-tasks a background job needs (see [Background jobs](#background-jobs)), and
+`snapshots` extension — whose `afterRun` hook stores one commit per turn and
+whose tool lists and restores them (`docs/workspaces.md`) —, the tasks a
+background job needs (see [Background jobs](#background-jobs)), and
 `capabilities/result-limits.ts`. The last one bounds what a result puts in the
 model's **context**, apart from the view: an `afterTool` hook on any result that
 is exactly one text block above 8 KB collapses runs of three or more identical
@@ -243,8 +250,9 @@ Before conversation creation and every submission, `agents/tool-selection.ts`
 removes every extension in `ENV_EXTENSIONS` when the workspace is General or has
 no environment. General does have a container for skills, MCP servers and user
 terminals; this exclusion keeps its agent's shell and file tools off
-deliberately. Selection then gives an allow-all agent every remaining tool or a
-restricted agent exactly its available grants. The read-only tools resolve
+deliberately, and it is why General is never snapshotted. Selection then gives an
+allow-all agent every remaining tool or a restricted agent exactly its available
+grants. The read-only tools resolve
 canonical paths inside `/home/dev/workspace`, use argv-based execution, cap
 output and time out after 30 seconds. `git` exposes only
 `status`, `log`, `diff`, `show`, `blame`, `branch`, and `remote`, and rejects

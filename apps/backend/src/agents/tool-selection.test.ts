@@ -42,6 +42,7 @@ const catalog = new Map([
   ['git-id', 'git'],
   ['codemode-id', 'codemode'],
   ['state-id', 'state'],
+  ['snapshots-id', 'snapshots'],
   ['ask-user-id', 'ask_user'],
 ])
 
@@ -91,11 +92,13 @@ describe('selectTools', () => {
       'render',
       'codemode',
       'state',
+      'snapshots',
       'ask_user',
     ])
     expect(selection.extensions.map(({ name }) => name)).toEqual([
       'cake',
       'result-limits',
+      'snapshots',
       'coding-tools',
       'readonly-tools',
       'web',
@@ -124,6 +127,28 @@ describe('selectTools', () => {
     expect(names(selectTools(input({ workspace: { isDefault: true } })))).not.toContain('render')
     expect(names(selectTools(input({ hasEnvironment: false })))).not.toContain('render')
     expect(names(selectTools(input()))).toContain('render')
+  })
+
+  it('snapshots every turn of a container workspace, whether or not the agent may read the store', () => {
+    // The hook is what writes the store, so it is selected with the environment rather than with a grant.
+    expect(selectTools(input()).extensions.map(({ name }) => name)).toContain('snapshots')
+    expect(selectTools(input({ agent: { allowAll: false, toolGrants: ['read-id'] } }))
+      .extensions.map(({ name }) => name)).toContain('snapshots')
+    // The tool is a grant like any other.
+    expect(names(selectTools(input({ agent: { allowAll: false, toolGrants: ['read-id'] } })))).toEqual(['read'])
+    expect(names(selectTools(input({ agent: { allowAll: false, toolGrants: ['snapshots-id'] } })))).toEqual([
+      'snapshots',
+    ])
+  })
+
+  it('does not snapshot General, which has no workspace tree to store', () => {
+    const general = selectTools(input({ workspace: { isDefault: true } }))
+
+    expect(general.extensions.map(({ name }) => name)).not.toContain('snapshots')
+    expect(names(general)).not.toContain('snapshots')
+    // A workspace whose environment is gone is the same case: nothing to snapshot until it is attached again.
+    expect(selectTools(input({ hasEnvironment: false })).extensions.map(({ name }) => name))
+      .not.toContain('snapshots')
   })
 
   it('drops environment-backed tools when a non-default workspace has no environment', () => {
@@ -164,7 +189,7 @@ describe('selectTools', () => {
       agent: { allowAll: false, toolGrants: ['missing-id'] },
     }))
 
-    expect(selection.extensions.map(({ name }) => name)).toEqual(['cake', 'result-limits'])
+    expect(selection.extensions.map(({ name }) => name)).toEqual(['cake', 'result-limits', 'snapshots'])
     expect(selection.tools).toEqual([])
   })
 

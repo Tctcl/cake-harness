@@ -28,6 +28,11 @@ export interface TurnReminderInput {
   readonly environment?: EnvironmentCapabilities | undefined
   /** Whether the container booted after the last message: a recreate, which dropped everything installed in `/usr`. */
   readonly environmentRestored?: boolean | undefined
+  /**
+   * One line about what changed in the workspace since the last reminder, read from the snapshot store. Absent when
+   * nothing did, when the conversation has no container, or when the store could not be read.
+   */
+  readonly snapshot?: string | undefined
   /** The block the agent pinned for this conversation; absent when it has pinned nothing. */
   readonly state?: string | undefined
   /** The clock relative facts are rendered with; the wall clock of the turn when the caller has none of its own. */
@@ -42,6 +47,8 @@ export interface PreviousTurn {
   readonly basis: string | undefined
   /** A compaction or a reset landed above it: the model's context no longer holds the account that turn carried. */
   readonly accountGone: boolean
+  /** The snapshot store commit that reminder's change summary ended at, when it had one. */
+  readonly snapshotBase?: string | undefined
 }
 
 /** How many tools the environment line names on each side before it stops: a list, not an inventory. */
@@ -157,13 +164,15 @@ const stableSections = (input: TurnReminderInput): string[] => {
 }
 
 /**
- * What is true of this turn and no other: the container's state, and whether it was recreated since the last message.
- * Always sent, because it is the part that moves.
+ * What is true of this turn and no other: what the workspace became since the last reminder, the container's state, and
+ * whether it was recreated since the last message. Always sent, because it is the part that moves.
  */
-const turnSections = (input: TurnReminderInput, now: number): string[] =>
-  input.environment === undefined
+const turnSections = (input: TurnReminderInput, now: number): string[] => [
+  ...(input.snapshot === undefined ? [] : [input.snapshot]),
+  ...(input.environment === undefined
     ? []
-    : [environmentSection(input.environment, input.environmentRestored === true, now)]
+    : [environmentSection(input.environment, input.environmentRestored === true, now)]),
+]
 
 /**
  * The block the conversation pinned for itself. It belongs to neither half: the agent writes it mid-conversation, so
@@ -207,7 +216,12 @@ export const renderUnchangedReminder = (input: TurnReminderInput): string | unde
  * A message that arrives while a run is working is not this: it is a steer, which carries the words alone — see
  * `steering.ts`.
  */
-export const turnSubmission = (text: string, reminder: string | undefined, basis?: string): InputSubmissionDraft => {
+export const turnSubmission = (
+  text: string,
+  reminder: string | undefined,
+  basis?: string,
+  snapshot?: string,
+): InputSubmissionDraft => {
   if (reminder === undefined) return { type: 'input', content: text }
 
   return {
@@ -216,7 +230,14 @@ export const turnSubmission = (text: string, reminder: string | undefined, basis
       { type: 'text', text },
       { type: 'text', text: reminder },
     ],
-    entry: { kind: TURN_INPUT_KIND, data: { reminder, ...(basis === undefined ? {} : { basis }) } },
+    entry: {
+      kind: TURN_INPUT_KIND,
+      data: {
+        reminder,
+        ...(basis === undefined ? {} : { basis }),
+        ...(snapshot === undefined ? {} : { snapshot }),
+      },
+    },
   }
 }
 
@@ -225,6 +246,13 @@ export const basisOf = (data: unknown): string | undefined => {
   if (typeof data !== 'object' || data === null || Array.isArray(data) || !('basis' in data)) return undefined
 
   return typeof data.basis === 'string' && data.basis !== '' ? data.basis : undefined
+}
+
+/** Snapshot store commit a reminder's change summary was computed from, so the next one starts there. */
+export const snapshotBaseOf = (data: unknown): string | undefined => {
+  if (typeof data !== 'object' || data === null || Array.isArray(data) || !('snapshot' in data)) return undefined
+
+  return typeof data.snapshot === 'string' && data.snapshot !== '' ? data.snapshot : undefined
 }
 
 /** The reminder recorded with a user input, if it carried one. */

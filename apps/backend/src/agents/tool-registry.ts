@@ -10,11 +10,13 @@ import { createAskUserExtension } from '../capabilities/ask-user.js'
 import { createReadonlyToolsExtension } from '../capabilities/readonly-tools.js'
 import { createRenderExtension } from '../capabilities/render.js'
 import { createResultLimitsExtension } from '../capabilities/result-limits.js'
+import { createSnapshotVerifyExtension } from '../capabilities/snapshots.js'
 import { createStateExtension } from '../capabilities/state.js'
 import { createWebExtension } from '../capabilities/web.js'
 import { createDelegateExtension } from '../delegations/delegate.js'
 import type { DelegateExtensionOptions } from '../delegations/delegate.js'
 import { createJobExtension } from '../jobs/job-task.js'
+import { createSnapshotsExtension } from '../snapshots/snapshot-task.js'
 import type { ConversationStateRepository } from '../threads/conversation-state.js'
 
 export interface ToolRegistryOptions {
@@ -57,6 +59,12 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   registry.install(createRenderExtension())
   registry.install(createCodemodeExtension({ sandbox: options.sandbox, models: false }))
   registry.install(createStateExtension({ states: options.states }))
+  // The store, the `snapshots` tool and the per-turn snapshot: installed here so the catalog carries the tool, and
+  // selected by every conversation, because the snapshot is Cake's job and not a grant the agent has to ask for.
+  registry.install(createSnapshotsExtension())
+  // The read-only half of that tool, selected instead by a verify delegation: a wrap by name, because durable stores a
+  // child's tools as names and resolves them here again.
+  registry.install(createSnapshotVerifyExtension())
   registry.install(createAskUserExtension())
   registry.install(createDelegateExtension(options.delegate))
   // Bounds what a tool result puts in the model's context. It rides on every turn's selection rather than on a grant, so

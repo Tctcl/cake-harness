@@ -13,6 +13,7 @@ import {
   SessionFailed,
   UsageDoc,
 } from '@earendil-works/pi-durable'
+import type { ExecutionEnv } from '@earendil-works/pi-durable/env'
 import type {
   Conversation,
   ConversationId,
@@ -99,6 +100,15 @@ import type { DelegationRecord } from './delegations/delegation-repository.js'
 import { environmentBootstrapToken } from './environments/bootstrap-token.js'
 import { AuthService } from './auth/service.js'
 import { ToolRepository } from './capabilities/tool-repository.js'
+import {
+  createSnapshotReports,
+  listSnapshots,
+  restoreSnapshot as restoreFromStore,
+  takeSnapshot,
+} from './snapshots/snapshot-store.js'
+import { snapshotSummary } from './snapshots/snapshot-report.js'
+import type { SnapshotEntry } from './snapshots/snapshot-report.js'
+import { checkedSnapshotPaths } from './snapshots/snapshot-commands.js'
 import { JobEntry, jobLineOf } from './jobs/job-entry.js'
 import { PostgresConversationState } from './threads/conversation-state.js'
 import { ASK_USER_ANSWER } from './capabilities/ask-user.js'
@@ -319,6 +329,13 @@ export interface ArchiveQuery {
   readonly archived?: boolean | undefined
 }
 
+/** What a restore did, and the turn it can be undone with. */
+export interface SnapshotRestoreView {
+  readonly files: number
+  readonly sha: string
+  readonly undo: number | null
+}
+
 export interface ThreadQuery extends ArchiveQuery {
   readonly workspaceId?: string | undefined
 }
@@ -387,6 +404,13 @@ export interface Agent {
   contextUsage(threadId: string): Promise<ContextUsage>
   /** The conversation's context and spend over time, from its transcript and its sub agents'. */
   insights(threadId: string): Promise<ThreadInsights>
+  /** The snapshots this conversation's turns left in its workspace container, newest first; empty without one. */
+  snapshots(threadId: string): Promise<readonly SnapshotEntry[]>
+  /**
+   * Put one snapshot back into the workspace, whole or for the paths named. The state it replaces is snapshotted first,
+   * which is the turn `undo` names.
+   */
+  restoreSnapshot(threadId: string, turn: number, paths?: readonly string[]): Promise<SnapshotRestoreView>
   /** Set a thread's title, or answer `undefined` when the id is unknown. */
   renameThread(id: string, title: string | null): Promise<ChatThread | undefined>
   /** Override this conversation alone, from its next message on. */
@@ -1090,6 +1114,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     },
   })
 
+
   // The catalog is maintained automatically: agent grants and Plan's seeded grants must never need a manual sync.
   await syncToolCatalog(tools, ownerId, registry.snapshot())
   // Every workspace except the default one runs in a container. The image is configuration, so the row is written here
@@ -1144,6 +1169,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   })
   // The same provider the tools run through, so a manifest describes the container the turn will actually use.
   const manifests = createCapabilityManifests({ open: (target, context) => executionEnvironment.open(target, context) })
+  // The same environment again, for one `git diff` before each reminder: the store lives in the container, not here.
+  const reports = createSnapshotReports({ open: (target, context) => executionEnvironment.open(target, context) })
   const supervisor = new Supervisor(async () => {
     const storage = await openDurableStorage()
     try {
@@ -1247,9 +1274,12 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     profile: AgentProfile,
     /** The conversation whose container and pinned state the reminder describes; absent before one exists. */
     conversationId?: number,
-  ): Promise<{ selection: ToolSelection; reminder: string | undefined; basis: string }> => {
+  ): Promise<{ selection: ToolSelection; reminder: string | undefined; basis: string; snapshotBase?: string }> => {
     const callable = profile.kind === 'agent' ? await subagents.callableBy(profile.id) : []
-    const [selection, granted, environment, state] = await Promise.all([
+    const previous = conversationId === undefined
+      ? undefined
+      : await previousTurnOf(conversationId).catch(() => undefined)
+    const [selection, granted, environment, state, report] = await Promise.all([
       toolSelectionOf(profile, callable),
       grantedSkillsOf(profile.id),
       // A manifest that cannot be read is not the user's problem: the turn goes ahead without the environment section.
@@ -1259,7 +1289,14 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       // What the agent pinned for itself, re-stated every turn so it outlives a compaction. A read that fails is not the
       // turn's problem: the reminder simply has no block this time.
       conversationId === undefined ? undefined : states.read(conversationId).catch(() => undefined),
+      // What the workspace became since the last reminder. Reading it writes nothing, so a steer — which carries no
+      // reminder — cannot consume the change the next turn has to see.
+      conversationId === undefined
+        ? undefined
+        : reports.of(idFromNumber<ConversationId>(conversationId), previous?.snapshotBase ?? null, CONTEXT)
+          .catch(() => undefined),
     ])
+    const snapshot = report === undefined ? undefined : snapshotSummary(report)
     const input: TurnReminderInput = {
       instructions: profile.instructions,
       tools: selection.tools,
@@ -1267,12 +1304,32 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       skills: granted,
       environment,
       state,
+      snapshot,
     }
-    const previous = conversationId === undefined
-      ? undefined
-      : await previousTurnOf(conversationId).catch(() => undefined)
 
-    return { selection, ...offerReminder(input, previous) }
+    return {
+      selection,
+      ...offerReminder(input, previous),
+      ...(report?.head === undefined || report.head === null ? {} : { snapshotBase: report.head }),
+    }
+  }
+
+  /**
+   * Where one conversation's snapshots live: its workspace container, and the id the store files them under. General and
+   * a workspace without an environment answer `undefined` — on the host there is nothing to snapshot.
+   */
+  const snapshotTargetOf = async (
+    threadId: string,
+  ): Promise<{ conversationId: number; env: ExecutionEnv | undefined }> => {
+    const thread = await threads.find(threadId)
+    if (thread === undefined) throw threadNotFound()
+    const conversationId = Number(thread.durableConversationId)
+    const env = await executionEnvironment.open(
+      { conversationId: idFromNumber<ConversationId>(conversationId) },
+      CONTEXT,
+    )
+
+    return { conversationId, env }
   }
 
   const updates = createUpdateChecker({
@@ -1605,6 +1662,47 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       }
     },
 
+    async snapshots(threadId) {
+      const { conversationId, env } = await snapshotTargetOf(threadId)
+      if (env === undefined) return []
+
+      return await listSnapshots(env, conversationId, CONTEXT)
+    },
+
+    async restoreSnapshot(threadId, turn, paths) {
+      const { conversationId, env } = await snapshotTargetOf(threadId)
+      if (env === undefined) {
+        throw new AppError('this conversation runs in no container, so it has no workspace to restore', {
+          statusCode: 409,
+          code: 'SNAPSHOT_NO_CONTAINER',
+        })
+      }
+      let checked: readonly string[]
+      try {
+        checked = checkedSnapshotPaths(paths ?? [])
+      } catch (error) {
+        throw new AppError(error instanceof Error ? error.message : String(error), {
+          statusCode: 400,
+          code: 'SNAPSHOT_PATH_INVALID',
+        })
+      }
+
+      // The undo point first: a restore is the one action here that overwrites the person's work.
+      const undo = await takeSnapshot(env, { conversationId, at: Date.now() }, CONTEXT)
+      const outcome = await restoreFromStore(env, { conversationId, turn, paths: checked }, CONTEXT)
+      if (outcome.status === 'missing') {
+        throw new AppError(`there is no snapshot for turn ${String(turn)}`, {
+          statusCode: 404,
+          code: 'SNAPSHOT_NOT_FOUND',
+        })
+      }
+      if (outcome.status === 'failed') {
+        throw new AppError(outcome.reason, { statusCode: 409, code: 'SNAPSHOT_RESTORE_FAILED' })
+      }
+
+      return { files: outcome.files, sha: outcome.sha, undo: undo.status === 'committed' ? undo.turn : null }
+    },
+
     async insights(threadId) {
       try {
         const conversation = await conversationFor(supervisor, threads, threadId)
@@ -1688,7 +1786,14 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         // The reminder rides on an ordinary turn rather than the system message: the model reads it right after the words
         // it describes, and it is rebuilt from the rows above on every turn instead of being patched into the log. A
         // message that arrives while the agent is working becomes a steer instead, which joins the run as it is.
-        const submission = await submitOrSteer(conversation, input, offer.reminder, CONTEXT, offer.basis)
+        const submission = await submitOrSteer(
+          conversation,
+          input,
+          offer.reminder,
+          CONTEXT,
+          offer.basis,
+          offer.snapshotBase,
+        )
 
         return String(submission.id)
       } catch (error) {

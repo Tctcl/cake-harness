@@ -15,6 +15,7 @@ import { createSubagentCakeExtension } from '../agents/cake-extension.js'
 import type { ChatThread } from '../threads/thread-repository.js'
 import type { CallableSubagent, SubagentProfile } from '../subagents/subagent-repository.js'
 import type { DelegationRecord, StartDelegation } from './delegation-repository.js'
+import { createSnapshotVerifyExtension } from '../capabilities/snapshots.js'
 import { createDelegateExtension } from './delegate.js'
 import type { DelegateExtensionOptions } from './delegate.js'
 
@@ -113,6 +114,27 @@ const unknownTool = defineTool({
   },
 })
 
+/**
+ * The store: a verify child may see what changed, never put it back. It is the one grant that is split, so it is a tool
+ * whose own arguments decide what it does.
+ */
+const snapshotsTool = defineTool({
+  name: 'snapshots',
+  description: 'List the per-turn snapshots of this workspace and restore files from one.',
+  parameters: {
+    type: 'object',
+    properties: {
+      mode: { type: 'string', enum: ['list', 'restore'] },
+      turn: { type: 'integer', minimum: 1 },
+    },
+    required: ['mode'],
+    additionalProperties: false,
+  },
+  async execute() {
+    return { output: [{ type: 'text', text: 'restored the tree' }] }
+  },
+})
+
 /** MemoryStorage is retained across Harness close/open; only the harness's own close is intercepted. */
 const persistentMemory = (): { storage: Storage; close: () => Promise<void> } => {
   const memory = new MemoryStorage()
@@ -149,6 +171,8 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
   // that carries it, and these cases read back what the child was actually configured with.
   const fixtureTools = defineExtension({ name: 'fixture-tools', tools: [...(fixtureOptions.tools ?? [])] })
   registry.install(fixtureTools)
+  // The real wrap a verify child is configured with: it is registered here, and the child's selection names it.
+  registry.install(createSnapshotVerifyExtension())
   const profile = subagentProfile(fixtureOptions.instructions)
   const records = new Map<string, DelegationRecord>()
   const runSettingsCalls: { modelId: string; thinkingLevel: ThinkingLevel }[] = []
@@ -502,7 +526,7 @@ describe('delegate with real in-memory pi-durable storage', () => {
         return { output: [{ type: 'text', text: 'ran' }] }
       },
     })
-    const fixture = await setup({ tools: [childTool, writes, shells, stateTool, unknownTool] })
+    const fixture = await setup({ tools: [childTool, writes, shells, stateTool, unknownTool, snapshotsTool] })
     try {
       fixture.faux.setResponses([
         (context) => parentResponse(context, fauxToolCall('delegate', {
@@ -526,8 +550,14 @@ describe('delegate with real in-memory pi-durable storage', () => {
         if (child === undefined) throw new Error('the child conversation is missing')
         const agent = await child.agent(CONTEXT)
         // The child keeps what reads and loses everything else: the allowlist drops a write, a write-shaped tool that is
-        // not named in any denylist (`state`), and a tool nobody classified (`render`).
-        expect((agent.tools ?? []).map((tool) => tool.name).sort()).toEqual(['read'])
+        // not named in any denylist (`state`), and a tool nobody classified (`render`). The store is the exception it
+        // makes on purpose: listing is reading, so `snapshots` stays — with its restore mode taken away.
+        expect((agent.tools ?? []).map((tool) => tool.name).sort()).toEqual(['read', 'snapshots'])
+        const snapshots = (agent.tools ?? []).find((tool) => tool.name === 'snapshots')
+        if (snapshots === undefined) throw new Error('the store is not offered to the verify child')
+        const refused = await snapshots.execute({ mode: 'restore', turn: 1 }, undefined as never, CONTEXT)
+        expect(refused).toMatchObject({ isError: true })
+        expect(JSON.stringify(refused)).toContain('can list what a turn changed, not restore it')
       } finally {
         await harness.close(CONTEXT)
       }

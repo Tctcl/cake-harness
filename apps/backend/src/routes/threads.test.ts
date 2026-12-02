@@ -169,6 +169,7 @@ if (url === undefined) {
     }
     const dividers: string[] = []
     const stopped: string[] = []
+    const restores: { turn: number; paths: readonly string[] | undefined }[] = []
     const auth = new AuthService({ pool, schema, secrets: config.secrets })
     // Registration builds every route, while this suite exercises thread and answer endpoints through inject().
     const agent = {
@@ -211,6 +212,26 @@ if (url === undefined) {
           id,
           agentId,
         ),
+      // The store is the container's; this suite checks the shape the routes carry and what they name.
+      snapshots: async (id: string) => id === thread.id
+        ? [{
+            sha: 'abc123',
+            turn: 2,
+            at: '2026-12-02T10:20:00+00:00',
+            diff: { changed: 12, added: 1, deleted: 1 },
+          }]
+        : [],
+      restoreSnapshot: async (id: string, turn: number, paths?: readonly string[]) => {
+        if (id !== thread.id) {
+          throw new AppError('the thread does not exist', { statusCode: 404, code: 'THREAD_NOT_FOUND' })
+        }
+        if (turn === 9) {
+          throw new AppError('there is no snapshot for turn 9', { statusCode: 404, code: 'SNAPSHOT_NOT_FOUND' })
+        }
+        restores.push({ turn, paths })
+
+        return { files: 3, sha: 'abc123', undo: 4 }
+      },
       // The abort itself is durable's; this suite records that the route reached it, and answers 404 like the others.
       stopThread: async (id: string) => {
         if (id !== thread.id) {
@@ -231,6 +252,7 @@ if (url === undefined) {
       stranger,
       dividers,
       stopped,
+      restores,
     }
   }
 
@@ -493,6 +515,86 @@ if (url === undefined) {
         await expect(threads.find(thread.id)).resolves.toMatchObject({
           overrides: { credentialId: null, modelId: null, thinkingLevel: null },
         })
+      } finally {
+        await server.close()
+      }
+    })
+  })
+
+  describe('thread snapshot routes', () => {
+    it('lists the turns the store holds', async () => {
+      const { server, thread } = await serve()
+      try {
+        const listed = await server.inject({ method: 'GET', url: `/threads/${thread.id}/snapshots` })
+
+        expect(listed.statusCode).toBe(200)
+        expect(listed.json()).toEqual({
+          snapshots: [{
+            sha: 'abc123',
+            turn: 2,
+            at: '2026-12-02T10:20:00+00:00',
+            diff: { changed: 12, added: 1, deleted: 1 },
+          }],
+        })
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('restores one turn, whole or for the paths it names', async () => {
+      const { server, thread, restores } = await serve()
+      try {
+        const whole = await server.inject({
+          method: 'POST',
+          url: `/threads/${thread.id}/snapshots/2/restore`,
+          payload: {},
+        })
+        expect(whole.statusCode).toBe(200)
+        expect(whole.json()).toEqual({ files: 3, sha: 'abc123', undo: 4 })
+
+        const part = await server.inject({
+          method: 'POST',
+          url: `/threads/${thread.id}/snapshots/3/restore`,
+          payload: { paths: ['board/placement.kicad_pcb'] },
+        })
+        expect(part.statusCode).toBe(200)
+        expect(restores).toEqual([
+          { turn: 2, paths: undefined },
+          { turn: 3, paths: ['board/placement.kicad_pcb'] },
+        ])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('refuses a turn that is not a positive number before the store is asked', async () => {
+      const { server, thread, restores } = await serve()
+      try {
+        for (const turn of ['0', '-1', 'two']) {
+          const refused = await server.inject({
+            method: 'POST',
+            url: `/threads/${thread.id}/snapshots/${turn}/restore`,
+            payload: {},
+          })
+          expect(refused.statusCode, turn).toBe(400)
+        }
+        expect(restores).toEqual([])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('answers a refusal the store made with its own code, not a 500', async () => {
+      const { server, thread } = await serve()
+      try {
+        const missing = await server.inject({
+          method: 'POST',
+          url: `/threads/${thread.id}/snapshots/9/restore`,
+          payload: {},
+        })
+
+        expect(missing.statusCode).toBe(404)
+        expect(missing.json()).toMatchObject({ error: { code: 'SNAPSHOT_NOT_FOUND' } })
       } finally {
         await server.close()
       }

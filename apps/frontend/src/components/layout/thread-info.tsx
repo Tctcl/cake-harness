@@ -12,6 +12,7 @@ import { Input } from '../ui/input.tsx'
 import { AgentEnvironment } from './agent-environment.tsx'
 import { EnvironmentCard } from './environment-card.tsx'
 import { InfoSection, SectionRule } from './info-section.tsx'
+import { SnapshotList } from './snapshot-list.tsx'
 import { SshCard } from './ssh-card.tsx'
 
 type ThreadInfoSidebarProps = {
@@ -226,6 +227,17 @@ export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSi
           </Field>
         </dl>
       </InfoSection>
+
+      {workspace === null || workspace.isDefault || environment === null ? null : (
+        <>
+          <SectionRule />
+
+          {/* General runs no shell and file tools, so there is no work tree to snapshot there. */}
+          <InfoSection title="Snapshots" startClosed>
+            <SnapshotList threadId={thread.id} />
+          </InfoSection>
+        </>
+      )}
 
       <SectionRule />
 
