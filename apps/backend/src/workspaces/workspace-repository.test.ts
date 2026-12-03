@@ -293,17 +293,17 @@ if (url === undefined) {
     })
   })
 
+  // Every case creates a whole schema under its own prefix, so this drops on the order of a thousand tables. One
+  // statement instead of one per table, and a longer bound: a statement per table overran the default 10 s hook timeout
+  // on a busy CI runner.
   afterAll(async () => {
     if (created.length === 0) return
     const client = new Client({ connectionString: url })
     await client.connect()
     try {
-      for (const table of created) {
-        const drop = `DROP TABLE IF EXISTS ${table} CASCADE`
-        await client.query(drop)
-      }
+      await client.query(`DROP TABLE IF EXISTS ${created.join(', ')} CASCADE`)
     } finally {
       await client.end()
     }
-  })
+  }, 60_000)
 }
