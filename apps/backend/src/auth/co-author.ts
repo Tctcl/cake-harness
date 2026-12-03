@@ -35,9 +35,42 @@ export const coAuthorTrailer = (settings: CoAuthorSettings): string | undefined 
   return name === '' || email === '' ? DEFAULT_CO_AUTHOR : `${name} <${email}>`
 }
 
-/** The `env` an exec call adds, or nothing: the environment's own variables stay as they are either way. */
-export const coAuthorEnv = (trailer: string | undefined): { readonly env?: Record<string, string> } =>
-  trailer === undefined ? {} : { env: { CAKE_CO_AUTHOR: trailer } }
+/**
+ * Where the workspace image keeps its hook shims, one per client-side hook name. Git is pointed at it by the value below,
+ * never by `/etc/gitconfig`: a system-wide `core.hooksPath` would replace every repository's hooks directory.
+ */
+export const GIT_HOOKS_PATH = '/usr/local/share/cake/git-hooks'
+
+/**
+ * The `env` an exec call adds, or nothing: the environment's own variables stay as they are either way.
+ *
+ * Besides the trailer it carries the git config that reaches the shims, because git reads `GIT_CONFIG_KEY_*` /
+ * `GIT_CONFIG_VALUE_*` pairs from its environment at a scope above the repository's own config. That is what makes an
+ * agent's commit in a repository with a `core.hooksPath` of its own (husky, lefthook) still reach Cake's shims, while no
+ * other process in the workspace has the variable. `existing` is the env the caller is adding to, so a run that already
+ * carries a `GIT_CONFIG_COUNT` gets this pair appended after its own rather than in place of them: `runShell` passes
+ * nothing today, and the value is wrong in a way nothing would notice if that ever stopped being true.
+ */
+export const coAuthorEnv = (
+  trailer: string | undefined,
+  existing: Readonly<Record<string, string>> = {},
+): { readonly env?: Record<string, string> } => {
+  if (trailer === undefined) return {}
+
+  // A count that is absent or unreadable is no pairs at all, which is the case for every run this backend starts. A
+  // container that sets one of its own would have to be a hand-edited image: nothing in the bootstrap writes one.
+  const pairs = Number.parseInt(existing['GIT_CONFIG_COUNT'] ?? '', 10)
+  const index = Number.isSafeInteger(pairs) && pairs > 0 ? pairs : 0
+
+  return {
+    env: {
+      CAKE_CO_AUTHOR: trailer,
+      GIT_CONFIG_COUNT: String(index + 1),
+      [`GIT_CONFIG_KEY_${String(index)}`]: 'core.hooksPath',
+      [`GIT_CONFIG_VALUE_${String(index)}`]: GIT_HOOKS_PATH,
+    },
+  }
+}
 
 /** A trailer value is one line: a newline would start a second trailer, and `<` or `>` would break the address apart. */
 const coAuthorName = z

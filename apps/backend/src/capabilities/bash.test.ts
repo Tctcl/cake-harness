@@ -136,6 +136,17 @@ describe('the co-author a run adds', () => {
     expect(outputText(result)).toBe(trailer)
   })
 
+  it('points git at the image’s hook shims from the same environment, so no repository config is touched', async () => {
+    const { api } = apiOf({ env })
+    const result = await withCoAuthor.execute(
+      { command: 'printf %s "$GIT_CONFIG_COUNT $GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0"' },
+      api,
+      CONTEXT,
+    )
+
+    expect(outputText(result)).toBe('1 core.hooksPath=/usr/local/share/cake/git-hooks')
+  })
+
   it('travels with a job, which runs in another task with its own environment', async () => {
     const { api, started } = apiOf({ env })
     await withCoAuthor.execute({ command: 'printf hi', background: true }, api, CONTEXT)
