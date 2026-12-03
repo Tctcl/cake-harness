@@ -7,6 +7,8 @@ import {
 } from '../../lib/panel-layout.ts'
 import { DelegationsPanel } from '../chat/delegations-panel.tsx'
 import { AgentShellPanel } from './agent-shell-panel.tsx'
+import { FilesPanel } from './files-panel.tsx'
+import type { FileTarget } from './files-panel.tsx'
 import { InsightsPanel } from './insights-panel.tsx'
 import { ScrollArea } from '../ui/scroll-area.tsx'
 import { PANEL_KIND_ICON } from './panel-kinds.tsx'
@@ -26,16 +28,39 @@ type PanelBodyProps = {
   onSelectAgentRun: (runId: string) => void
   /** Opening the agent's shell from a tool call row: the tab is opened and the run selected together. */
   onWatchRun: ((runId: string) => void) | undefined
+  /** A path a link asked the files tab to reveal; the nonce makes the same path open twice. */
+  fileTarget?: FileTarget | null | undefined
 }
 
 /**
  * What one tab holds. The tab's own kind decides, and a terminal may pin the workspace it was opened for; the others
  * follow the open conversation, which is why they are singletons and a terminal is not.
  */
-export function PanelBody({ tab, thread, workspace, onRenamed, agentRun, onSelectAgentRun, onWatchRun }: PanelBodyProps) {
+export function PanelBody({
+  tab,
+  thread,
+  workspace,
+  onRenamed,
+  agentRun,
+  onSelectAgentRun,
+  onWatchRun,
+  fileTarget,
+}: PanelBodyProps) {
   switch (tab.kind) {
     case 'agent-shell':
       return <AgentShellPanel thread={thread} runId={agentRun} onSelectRun={onSelectAgentRun} />
+    case 'files': {
+      // Files belong to a workspace, not to a conversation: a tab that pinned one keeps it, the others follow the chat.
+      const workspaceId = tab.workspaceId ?? workspace?.id ?? null
+
+      return workspaceId === null ? (
+        <p className="px-3 py-2 text-xs text-muted-foreground">
+          Open a conversation or a workspace’s Environment tab to browse its files.
+        </p>
+      ) : (
+        <FilesPanel workspaceId={workspaceId} target={fileTarget ?? null} />
+      )
+    }
     case 'info':
       return (
         <ScrollArea className="min-h-0 flex-1">

@@ -25,6 +25,7 @@ import {
 } from '../ui/dropdown-menu.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip.tsx'
 import { PanelBody, PanelLauncher } from './panel-body.tsx'
+import type { FileTarget } from './files-panel.tsx'
 import { PANEL_KIND_ICON } from './panel-kinds.tsx'
 import { SplitHandle } from './sidebar.tsx'
 
@@ -48,6 +49,8 @@ interface ViewProps {
   agentRun: string | null
   onSelectAgentRun: (runId: string) => void
   onWatchRun: ((runId: string) => void) | undefined
+  /** What the last file link asked the files tab to reveal. */
+  fileTarget?: FileTarget | null | undefined
   /** The tab being dragged, or null: the drop zones only exist while something is in the air. */
   dragging: string | null
   onDragChange: (tabId: string | null) => void
@@ -208,6 +211,7 @@ function GroupView({ group, layout, onChange, dragging, onDragChange, ...rest }:
             agentRun={rest.agentRun}
             onSelectAgentRun={rest.onSelectAgentRun}
             onWatchRun={rest.onWatchRun}
+            {...(rest.fileTarget === undefined ? {} : { fileTarget: rest.fileTarget })}
           />
         )}
 
@@ -309,6 +313,7 @@ export function RightPanel({
   thread,
   workspace,
   onRenamed,
+  fileTarget,
   onHide,
   agentRun = null,
   onSelectAgentRun = () => {},
@@ -319,6 +324,8 @@ export function RightPanel({
   thread: ChatThread | null
   workspace: WorkspaceSummary | null
   onRenamed: (thread: ChatThread) => void
+  /** What the last file link asked the files tab to reveal, when one did. */
+  fileTarget?: FileTarget | null | undefined
   onHide: () => void
   /** The agent shell tab's selected run, and the two ways it changes: the picker, and a tool call's watch button. */
   agentRun?: string | null
@@ -354,6 +361,7 @@ export function RightPanel({
           agentRun={agentRun}
           onSelectAgentRun={onSelectAgentRun}
           onWatchRun={onWatchRun}
+          {...(fileTarget === undefined ? {} : { fileTarget })}
           dragging={dragging}
           onDragChange={setDragging}
         />
