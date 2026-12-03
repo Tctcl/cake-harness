@@ -23,7 +23,9 @@ import {
   send,
   stop,
 } from '../../lib/chat-store.ts'
+import { messageMenu, quoted } from '../../lib/context-menu.ts'
 import { Bubble, BubbleContent } from '../ui/bubble.tsx'
+import { ContextArea } from '../ui/context-area.tsx'
 import { Button } from '../ui/button.tsx'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../ui/empty.tsx'
 import { Message, MessageContent } from '../ui/message.tsx'
@@ -451,6 +453,26 @@ function ContextRow({ summary, text }: { summary: string; text: string }) {
   )
 }
 
+const copyText = (text: string): void => {
+  void navigator.clipboard?.writeText(text).catch(() => {
+    // A clipboard the browser refuses shows nothing: the text is still on screen.
+  })
+}
+
+/** What the two line menus offer: the message as written, or the same text ready to be quoted in a reply. */
+const lineMenuOf = (message: ChatMessage) =>
+  messageMenu(
+    {
+      copy: () => {
+        copyText(message.text)
+      },
+      copyQuote: () => {
+        copyText(quoted(message.text))
+      },
+    },
+    message,
+  )
+
 /** A transcript line: user input, an ordered assistant turn, or a visible context boundary. */
 function Line({
   message,
@@ -471,6 +493,7 @@ function Line({
 }) {
   if (message.role === 'user') {
     return (
+      <ContextArea label="your message" items={lineMenuOf(message)}>
       <Message align="end">
         <MessageContent>
           <Bubble align="end" variant="raised">
@@ -484,6 +507,7 @@ function Line({
           )}
         </MessageContent>
       </Message>
+      </ContextArea>
     )
   }
 
@@ -598,6 +622,7 @@ function Line({
   const turn = turnChanges.get(message.id)
 
   return (
+    <ContextArea label="message" items={lineMenuOf(message)}>
     <Message>
       <MessageContent>
         {message.stopReason === 'error' || message.errorMessage !== null ? (
@@ -649,6 +674,7 @@ function Line({
         {turn === undefined ? null : <TurnChanges threadId={threadId} snapshot={turn} />}
       </MessageContent>
     </Message>
+    </ContextArea>
   )
 }
 
