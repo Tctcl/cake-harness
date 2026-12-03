@@ -7,6 +7,7 @@ import { Harness, MemoryStorage, createRegistry } from '@earendil-works/pi-durab
 import { describe, expect, it } from 'vitest'
 
 import { chatMessages } from '../agent.js'
+import { parseRepoChecks } from '../capabilities/repo-checks.js'
 import type { CallableSubagent } from '../subagents/subagent-repository.js'
 import type { TodoItem } from '../threads/conversation-todos.js'
 import { createCakeExtension } from './cake-extension.js'
@@ -682,7 +683,13 @@ describe('the conversation’s todo list', () => {
       title: 'Fix ERC wiring',
       status: 'in_progress',
       checks: [
-        { name: 'erc', command: 'kicad-cli pcb drc', expect: { kind: 'exit', code: 0 }, timeoutSeconds: 60 },
+        {
+          kind: 'command',
+          name: 'erc',
+          command: 'kicad-cli pcb drc',
+          expect: { kind: 'exit', code: 0 },
+          timeoutSeconds: 60,
+        },
       ],
       results: {
         erc: { passed: false, exitCode: 3, output: '0 unconnected', at: NOW - 120_000, durationMs: 1_000 },
@@ -724,5 +731,47 @@ describe('the conversation’s todo list', () => {
   it('says nothing for an empty list, so a conversation that never uses todos is unchanged', () => {
     expect(renderReminder({ ...plain, tools: [READ], todos: [] })).not.toContain('Todos:')
     expect(renderUnchangedReminder({ ...plain, todos: [] })).toBeUndefined()
+  })
+})
+
+describe('the repository’s checks', () => {
+  const repo = parseRepoChecks(JSON.stringify({
+    checks: {
+      typecheck: { command: 'pnpm typecheck', expect: { kind: 'exit', code: 0 }, timeoutSeconds: 300 },
+      lint: { command: 'pnpm lint', expect: { kind: 'exit', code: 0 } },
+    },
+  }))
+
+  it('names them in the stable half, so an item can reference one instead of guessing a command', () => {
+    const reminder = renderReminder({ ...plain, tools: [READ], repoChecks: repo })
+
+    expect(reminder).toContain('Repo checks (.cake/checks.json): lint, typecheck')
+    expect(reminder).toContain('{"use": "typecheck"}')
+  })
+
+  it('is part of the basis, so a changed file re-buys the offer the way a changed grant does', () => {
+    const before = reminderBasis({ ...plain, tools: [READ], repoChecks: repo })
+    const after = reminderBasis({
+      ...plain,
+      tools: [READ],
+      repoChecks: parseRepoChecks(JSON.stringify({ checks: { lint: { command: 'pnpm lint', expect: { kind: 'exit', code: 0 } } } })),
+    })
+
+    expect(before).not.toBe(after)
+    expect(reminderBasis({ ...plain, tools: [READ], repoChecks: repo })).toBe(before)
+  })
+
+  it('says a file cannot be used, so the model does not reference names that will fail at completion', () => {
+    const reminder = renderReminder({
+      ...plain,
+      tools: [READ],
+      repoChecks: { kind: 'invalid', problem: 'it is not JSON' },
+    })
+
+    expect(reminder).toContain('cannot be used — it is not JSON')
+  })
+
+  it('says nothing for a repository that declares nothing', () => {
+    expect(renderReminder({ ...plain, tools: [READ], repoChecks: { kind: 'absent' } })).not.toContain('Repo checks')
   })
 })
