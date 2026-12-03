@@ -24,6 +24,12 @@ prompt and tool grants.
 - As many agent profiles per workspace as the work needs: model, provider key, thinking
   level, system prompt append, instructions, and either every tool or an explicit grant.
   A new workspace starts with **Build** (everything) and **Plan** (read-only).
+- An approval policy on top of the grants: allow, ask or deny per tool, plus shell
+  patterns for the shapes that destroy work — `rm -rf`, `git push`, a download piped
+  into a shell — and a rule for writes outside the workspace. "Ask" holds the call
+  durably, so a restart does not lose it; the chat card answers it once, for the
+  conversation, or refuses it with a reason the model reads. Every decision is
+  recorded in the transcript ([`docs/approvals.md`](./docs/approvals.md)).
 - Sub agents that an agent delegates to with one call. Calls in the same round run in
   parallel, and `mode: "verify"` gives the child only tools that can look: no write, no
   edit, no shell, no snapshot restore. A child can run in a fresh git worktree.

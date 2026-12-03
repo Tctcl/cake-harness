@@ -37,6 +37,10 @@ daemon, so a workspace without a container can run the first and not the second.
 Neither one passes through the tool catalog, which stays a snapshot of the
 registry taken at startup.
 
+A grant is not the last word on a call: the approval policy decides what happens to
+one call of a granted tool — run it, stop and ask a person, or refuse it — and keeps
+a durable record of every answer. See [`docs/approvals.md`](./approvals.md).
+
 The registry syncs into the tool catalog at startup. Every new non-default
 workspace starts with **Build**, its default allow-all agent, and **Plan**, which
 is granted `read`, `web_fetch`, `todo_update` and the read-and-add half of the project tools
