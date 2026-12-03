@@ -84,6 +84,10 @@ export type PostgresSchema = {
     readonly providerModels: string
     readonly workspaceProviderLogins: string
     readonly workspaceProviderModels: string
+    /** One row per model call: what it used and what it cost, written once and summed by reads. */
+    readonly usageCalls: string
+    /** A workspace's optional monthly ceiling, in one unit. Absent means the workspace has no cap. */
+    readonly workspaceBudgets: string
   }
   readonly indexes: {
     readonly chatThreadsByOwner: string
@@ -115,6 +119,7 @@ export type PostgresSchema = {
     readonly sessionsByUser: string
     readonly usersByUsername: string
     readonly userSshKeysByOwner: string
+    readonly usageCallsByWorkspace: string
   }
 }
 
@@ -167,6 +172,8 @@ const PLATFORM_TABLE_NAMES = {
   providerModels: 'provider_models',
   workspaceProviderLogins: 'workspace_provider_logins',
   workspaceProviderModels: 'workspace_provider_models',
+  usageCalls: 'usage_calls',
+  workspaceBudgets: 'workspace_budgets',
 } as const
 
 const PLATFORM_INDEX_NAMES = {
@@ -206,6 +213,8 @@ const PLATFORM_INDEX_NAMES = {
   sessionsByUser: 'sessions_by_user',
   usersByUsername: 'users_by_username',
   userSshKeysByOwner: 'user_ssh_keys_by_owner',
+  // Every usage read is "this workspace, since the start of the month".
+  usageCallsByWorkspace: 'usage_calls_by_workspace',
 } as const
 
 const PREFIX = /^[a-z0-9_]*$/
@@ -1205,6 +1214,46 @@ const dropDurableLogMigration = (schema: PostgresSchema): readonly string[] => [
   ...conversationRowTables(schema).map((table) => `DELETE FROM ${table}`),
 ]
 
+/**
+ * What every model call used and cost, and the optional monthly cap of a workspace.
+ *
+ * The ledger is keyed by the entry that produced the call, which is what makes writing it idempotent: a commit observed
+ * twice inserts nothing the second time. Cost is stored rather than derived, because a price change must not rewrite
+ * last month's bill, and `cost_usd` is `null` for a call the catalog could not price — a zero would read as "free".
+ * Nothing references `chat_threads`: a conversation keeps its spend when its thread is archived or the log is reset.
+ */
+const usageMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables, indexes } = schema
+
+  return [
+    `CREATE TABLE ${tables.usageCalls} (
+      conversation_id bigint NOT NULL,
+      entry_id bigint NOT NULL,
+      call_index integer NOT NULL,
+      workspace_id uuid NOT NULL REFERENCES ${tables.workspaces} (id) ON DELETE CASCADE,
+      agent_id uuid REFERENCES ${tables.agents} (id) ON DELETE SET NULL,
+      provider text NOT NULL,
+      model text NOT NULL,
+      input bigint NOT NULL,
+      output bigint NOT NULL,
+      cache_read bigint NOT NULL,
+      cache_write bigint NOT NULL,
+      reasoning integer,
+      billed_tokens bigint NOT NULL,
+      cost_usd numeric(16, 8),
+      recorded_at timestamptz NOT NULL,
+      PRIMARY KEY (conversation_id, entry_id, call_index)
+    )`,
+    `CREATE INDEX ${indexes.usageCallsByWorkspace} ON ${tables.usageCalls} (workspace_id, recorded_at)`,
+    `CREATE TABLE ${tables.workspaceBudgets} (
+      workspace_id uuid PRIMARY KEY REFERENCES ${tables.workspaces} (id) ON DELETE CASCADE,
+      kind text NOT NULL CHECK (kind IN ('usd', 'tokens')),
+      amount numeric(18, 4) NOT NULL CHECK (amount > 0),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`,
+  ]
+}
+
 /** Ordered schema history: a released version is never edited, a change appends one. */
 export const MIGRATIONS: readonly { version: number; statements: (schema: PostgresSchema) => readonly string[] }[] = [
   // Versions 1, 3 and 8 created and repaired the durable log's tables, which no longer exist. They are gone from the list
@@ -1241,6 +1290,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   // 33 comes after 32 because the two features merged in that order: a database that applied one must not read the
   // other's version as already applied.
   { version: 33, statements: projectsMigration },
+  { version: 34, statements: usageMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

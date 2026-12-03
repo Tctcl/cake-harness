@@ -110,8 +110,25 @@ describe('chatMessages', () => {
         stopReason: 'stop',
         errorMessage: null,
         reason: null,
+        // The fixture's usage reports no cost, so the line carries tokens and no dollar figure.
+        spend: { input: 1, output: 1, billedTokens: 2, costUsd: null },
       },
     ])
+  })
+
+  it('gives an assistant line the spend of its own answer, and no other line one', () => {
+    const priced = entry(13, 'pi.assistant', {
+      model: [
+        {
+          ...assistant([{ type: 'text', text: 'done' }]),
+          usage: { ...USAGE, totalTokens: 3_000, cost: { ...USAGE.cost, input: 0.002, total: 0.002 } },
+        },
+      ],
+    })
+    const messages = chatMessages([entry(14, 'pi.user', { model: [user('hello')] }), priced])
+
+    expect(messages[1]?.spend).toMatchObject({ input: 1, output: 1, billedTokens: 3_000, costUsd: 0.002 })
+    expect(messages[0]?.spend).toBeUndefined()
   })
 
   it('keeps an assistant entry that contains only a tool call', () => {
@@ -150,6 +167,7 @@ describe('chatMessages', () => {
         stopReason: 'error',
         errorMessage: 'provider disconnected',
         reason: null,
+        spend: { input: 1, output: 1, billedTokens: 2, costUsd: null },
       },
     ])
   })

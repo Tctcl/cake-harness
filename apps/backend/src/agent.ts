@@ -61,6 +61,12 @@ import { CapabilityLinks } from './capabilities/capability-links.js'
 import { WorkspaceMcpServerRepository } from './capabilities/mcp-repository.js'
 import { SkillRepository } from './capabilities/text-repository.js'
 import type { TextEntry } from './capabilities/text-repository.js'
+import { createUsageApi } from './usage/api.js'
+import type { UsageApi } from './usage/api.js'
+import type { TurnSpend } from './usage/accounting.js'
+import { turnSpendOf } from './usage/accounting.js'
+import { createUsageRecorder } from './usage/recorder.js'
+import { UsageRepository } from './usage/usage-repository.js'
 import { createProviderApi } from './providers/api.js'
 import type { ProviderApi } from './providers/api.js'
 import { checkKey, fetchModels } from './providers/provider-client.js'
@@ -217,6 +223,11 @@ export interface ChatMessage {
   readonly sections?: readonly { readonly key: string; readonly text: string | null }[]
   readonly toolsAdded?: readonly string[]
   readonly toolsRemoved?: readonly string[]
+  /**
+   * What the answer cost, from the usage its own message carries: the one figure the transcript can show without
+   * reading the ledger, and the reason the line under an assistant turn needs no second request.
+   */
+  readonly spend?: TurnSpend | undefined
   /** What a job line reports: which job finished and what it ran. */
   readonly job?: { readonly id: number; readonly tool: string; readonly label: string; readonly failed: boolean } | undefined
   /** What a check line reports: the harness-run checks that decided an item's completion. */
@@ -444,6 +455,8 @@ export interface Agent {
   readonly sshKeys: SshKeyApi
   /** The provider keys this user stored, the models they reach, and what each workspace may spend. */
   providers: ProviderApi
+  /** What each workspace has spent this month, per model and per agent, and the cap it may set. */
+  usage: UsageApi
   /** What this install runs and whether a newer release exists, as of the last check. */
   updateStatus(): UpdateStatus
   /** Ask now rather than waiting for the interval. */
@@ -720,6 +733,7 @@ export const chatMessages = (entries: readonly EntryRecord[]): ChatMessage[] =>
         stopReason,
         errorMessage,
         reason: null,
+        spend: turnSpendOf(message.usage),
       },
     ]
   })
@@ -1160,6 +1174,10 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const ownerId = await ensureLocalUser(database.pool, database.schema)
   // Provider keys are credentials of one kind, so they live in the same table and are read through their own api.
   const providerRepository = new ProviderRepository(database.pool, database.schema, config.secrets)
+  // What every model call used and cost, written from the durable commits below and summed by the usage routes.
+  const usageRepository = new UsageRepository(database.pool, database.schema)
+  const usageRecorder = createUsageRecorder({ ledger: usageRepository, log })
+  const usage = createUsageApi({ ownerId, usage: usageRepository })
   const chatModels = new Set(opencodeGoProvider().getModels().map((model) => model.id))
   const providers = createProviderApi({
     ownerId,
@@ -1369,11 +1387,15 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const supervisor = new Supervisor(async () => {
     const storage = await openDurableStorage()
     try {
-      return await Harness.open(
+      const harness = await Harness.open(
         storage,
         { models, registry, env: (target, context) => executionEnvironment.open(target, context) },
         CONTEXT,
       )
+      // The ledger follows the log: every commit of every conversation carries the usage of the answer it committed.
+      usageRecorder.observe(harness)
+
+      return harness
     } catch (error) {
       // `Harness.open` failed, so no Session holds this storage and nothing else will close its pool.
       await storage.close(CONTEXT).catch(() => undefined)
@@ -1656,6 +1678,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     credentials: userCredentials,
     sshKeys,
     providers,
+    usage,
 
     updateStatus() {
       return updates.status()
@@ -2396,6 +2419,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     async close() {
       updates.stop()
       try {
+        // Rows observed but not yet written are flushed with the process that paid for them.
+        await usageRecorder.flush()
         await autoTitles.close()
         await mcpSessions.close()
         await supervisor.close()

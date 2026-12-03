@@ -40,7 +40,7 @@ export interface WorkspaceProviders {
   readonly allowAllModels: boolean
 }
 
-/** What the workspace's providers have been used for. Nothing writes usage yet, so the counters stay zero. */
+/** What the workspace's providers have been used for, summed from the model-call ledger. */
 export interface ProviderUsage {
   readonly provider: string
   readonly loginCount: number
@@ -48,6 +48,15 @@ export interface ProviderUsage {
   readonly inputTokens: number
   readonly outputTokens: number
   readonly costUsd: number
+}
+
+/** One provider's row of the ledger, grouped by the database. Numeric sums arrive as text so nothing is rounded. */
+interface ProviderUsageRow {
+  readonly provider: string
+  readonly requests: string
+  readonly input_tokens: string | null
+  readonly output_tokens: string | null
+  readonly cost_usd: number | string | null
 }
 
 interface LoginRow {
@@ -154,6 +163,12 @@ const statements = (schema: PostgresSchema) => {
       LEFT JOIN ${tables.workspaceProviderLogins} l ON l.workspace_id = w.id
       WHERE w.id = $1 AND w.owner_id = $2
       GROUP BY w.id, w.allow_all`,
+    // Every read of the ledger is "this workspace, since it began"; a month is a filter the usage routes add.
+    usageByProvider: `SELECT provider, count(*)::text AS requests, sum(input)::text AS input_tokens,
+        sum(output)::text AS output_tokens, sum(cost_usd) AS cost_usd
+      FROM ${tables.usageCalls}
+      WHERE workspace_id = $1
+      GROUP BY provider ORDER BY provider`,
   }
 }
 
@@ -277,8 +292,8 @@ export class ProviderRepository {
   }
 
   /**
-   * The counters are zero because nothing records them yet: the row exists so the panel can name the providers the
-   * workspace reaches, and a zero there means "not recorded", not "free".
+   * What the workspace's providers have been used for. A provider with no recorded call has no row until one is spent,
+   * and a workspace that reaches none answers nothing rather than a row of zeroes — a zero here would read as "free".
    */
   async usage(ownerId: string, workspaceId: string): Promise<readonly ProviderUsage[] | undefined> {
     const [counted] = await poolRows<{ readonly login_count: string }>(this.#pool, this.#sql.usage, [
@@ -291,15 +306,20 @@ export class ProviderRepository {
     const loginCount = Number(counted.login_count)
     if (loginCount === 0) return []
 
-    return [
-      {
-        provider: SUPPORTED_PROVIDER,
-        loginCount,
-        requests: 0,
-        inputTokens: 0,
-        outputTokens: 0,
-        costUsd: 0,
-      },
-    ]
+    const rows = await poolRows<ProviderUsageRow>(this.#pool, this.#sql.usageByProvider, [workspaceId])
+    if (rows.length === 0) {
+      // Linked but never used: the panel still names the provider, and every counter says nothing was spent on it.
+      return [{ provider: SUPPORTED_PROVIDER, loginCount, requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 }]
+    }
+
+    return rows.map((row) => ({
+      provider: row.provider,
+      // Only the one provider this build can spend has logins; another one's calls could not have come from a key here.
+      loginCount: row.provider === SUPPORTED_PROVIDER ? loginCount : 0,
+      requests: Number(row.requests),
+      inputTokens: Number(row.input_tokens ?? 0),
+      outputTokens: Number(row.output_tokens ?? 0),
+      costUsd: Number(row.cost_usd ?? 0),
+    }))
   }
 }
