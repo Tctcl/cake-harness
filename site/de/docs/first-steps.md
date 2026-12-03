@@ -58,7 +58,7 @@ Cake lehnt einen Key ab, der nicht mit dem Workspace verknüpft ist, ebenso ein 
 
 Wähle **+** neben dem Workspace. Wenn mehr als ein Agent verfügbar ist, wählst du, welches Profil antworten soll. Enter schickt eine Nachricht ab, Shift+Enter fügt einen Zeilenumbruch ein.
 
-Während die Antwort streamt, zeigt das Transcript Thinking, Tool-Aufrufe mit Ergebnissen innerhalb des Turns und Kompaktierungszeilen. Mit den Steuerelementen der Unterhaltung wechselst du für diesen Chat Modell, Thinking-Level oder Provider-Key, ohne das zugrunde liegende Profil zu ändern.
+Während die Antwort streamt, zeigt das Transcript Thinking, Tool-Aufrufe mit Ergebnissen innerhalb des Turns und Compaction-Zeilen. Mit den Steuerelementen der Unterhaltung wechselst du für diesen Chat Modell, Thinking-Level oder Provider-Key, ohne das zugrunde liegende Profil zu ändern.
 
 Unterhaltungen werden mit pi-durable in Postgres gespeichert. Ein Neuladen der Seite oder ein Neustart des Dienstes verwirft sie nicht.
 

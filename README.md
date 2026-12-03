@@ -4,9 +4,8 @@ Cake is a self-hosted web interface for coding agents built on [Pi](https://pi.d
 workspace is its own Docker container, and every agent profile in it has its own model, key,
 prompt and tool grants.
 
-![A Cake conversation mid-turn in a container-backed workspace, with the todo panel open](./docs/screenshots/landing-chat.png)
+<!-- screenshot pending (./docs/screenshots/landing-chat.png): A Cake conversation mid-turn in a container-backed workspace, with the todo panel open -->
 
-<!-- TODO: the image above does not exist yet. The capture is described in docs/screenshots/README.md. -->
 
 > **Status: pre-1.0.** Routes, schemas and screens still move between minor releases. Follow a
 > released tag rather than `main` when you need something that holds still.
@@ -39,13 +38,13 @@ prompt and tool grants.
   command keeps running, and its output arrives in the chat when it finishes.
 - Provider keys are checked against the provider, encrypted before they are stored, and never
   read back. Deployment secrets live in CipherGate. Sign-in is a password with an optional
-  TOTP second factor, one owner per install.
+  TOTP second factor. An install starts in single-user mode; turning
+  that off adds accounts with roles and permissions.
 
 ## What it does not do yet
 
 - MCP servers and skills can be stored and granted, but no run uses them.
 - There is no web search. `web_fetch` retrieves a URL you already know.
-- One user per install. No admin page, no teams.
 
 ## Try it
 

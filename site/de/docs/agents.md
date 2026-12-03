@@ -77,10 +77,10 @@ Unterhaltung: der Tab **Sub agents** des Workspace legt ihn an, ein Agent ruft i
 | Feld | Was es steuert |
 | --- | --- |
 | Name und Beschreibung | Wie das Profil im Workspace und in der Erinnerung des Kindes erscheint |
-| Modell und Thinking-Level | Worauf das Kind läuft, solange der Aufruf beides nicht überschreibt |
+| Modell und Thinking-Level | Worauf der Sub Agent läuft, solange der Aufruf beides nicht überschreibt |
 | Allowed models | Die Modelle, auf die ein `delegate`-Aufruf wechseln darf |
 | System prompt append, Instructions | Der eigene Text des Kindes, getrennt vom App-Prompt und vom aufrufenden Agent |
-| Tool-Grants | Alle Tools oder genau die, die dieses Kind nutzen darf |
+| Tool-Grants | Alle Tools oder genau die, die dieser Sub Agent nutzen darf |
 | Callable by | Welche Agents des Workspace es in einem `delegate`-Aufruf nennen dürfen |
 
 Was ein `delegate`-Aufruf tut:
@@ -91,18 +91,18 @@ Was ein `delegate`-Aufruf tut:
   `grep`, `find`, `ls`, `git`, `web_fetch` und `snapshots` (nur auflisten; ein Restore wird
   abgelehnt). Ein Tool, das später dazukommt oder dem Profil gewährt wird, gilt nicht als
   lesend, bevor es jemand beurteilt hat; der Modus verengt also, statt zu vertrauen.
-- `worktree: true` startet das Kind in einem neuen Git-Worktree auf einem eigenen Branch. Das
+- `worktree: true` startet den Sub Agent in einem neuen Git-Worktree auf einem eigenen Branch. Das
   Ergebnis nennt Pfad und Branch; gemergt wird von dir.
 - `todoId` hängt den Fortschritt des Kindes unter ein Item der Todo-Liste dieser Unterhaltung,
   sichtbar im Panel **Todos**.
-- Ein Kind bekommt nie `ask_user` oder `delegate`: es kann dich nichts fragen und keine weiteren
+- Ein Sub Agent bekommt nie `ask_user` oder `delegate`: es kann dich nichts fragen und keine weiteren
   Kinder starten. Sein Prompt sagt ihm dasselbe.
 
 Das Panel **Sub agents** einer Unterhaltung listet ihre Kinder mit Modell, Status und bisheriger
 Ausgabe, direkt neben dem Transcript des Parents.
 
-Jedes Kind ist ein eigener Modellaufruf, bezahlt über denselben Key des Workspace. Ein
-Verify-Kind auf einem günstigeren Modell ist der billige Weg zu einem zweiten Blick; es kostet,
+Jeder Sub Agent ist ein eigener Modellaufruf, bezahlt über denselben Key des Workspace. Ein
+Verify-Sub-Agent auf einem günstigeren Modell ist der billige Weg zu einem zweiten Blick; es kostet,
 was dieses Modell kostet.
 
 ## Profile und Überschreibungen pro Unterhaltung

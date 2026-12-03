@@ -21,10 +21,10 @@ Cake wird aktiv entwickelt. APIs und Oberflächen können sich ändern. Wenn du 
 - **Workspaces und Container.** Jeder Workspace mit Container isoliert seine Dateien und Tools. Das Browser-Terminal öffnet ein PTY in diesem Container. Workspace-Container brauchen keine veröffentlichten Ports.
 - **Agent-Profile.** Für jeden Agent in einem Workspace legst du Modell, Provider-Key, Thinking-Level, System-Prompt, Instructions und Tool-Grants fest.
 - **Steuerung pro Unterhaltung.** Wechsle Modell, Thinking-Level oder Provider-Key schnell, ohne das Agent-Profil zu bearbeiten.
-- **Sichtbarer, dauerhafter Chat.** pi-durable legt Unterhaltungen in Postgres ab. Die Oberfläche streamt Thinking, Tool-Aufrufe innerhalb des Turns und Kompaktierungszeilen; Unterhaltungen überstehen Neustarts der Dienste.
+- **Sichtbarer, dauerhafter Chat.** pi-durable legt Unterhaltungen in Postgres ab. Die Oberfläche streamt Thinking, Tool-Aufrufe innerhalb des Turns und Compaction-Zeilen; Unterhaltungen überstehen Neustarts der Dienste.
 - **Provider-Zugänge.** Füge einen OpenCode-Go-Key hinzu, verknüpfe ihn mit ausgewählten Workspaces und erlaube ausgewählte Modelle. Gespeicherte Provider-Keys sind verschlüsselt.
 - **Echte Tool-Grants.** Die Registry wird beim Start synchronisiert. Jeder Agent bekommt alle Tools, die in seinem Workspace laufen können, oder genau die Grants, die du in seinem Profil auswählst. Agents mit Container führen `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `git` und den Rest über einen pi-env-Daemon im Workspace-Container aus.
-- **Sub Agents und eine Todo-Liste.** Ein Agent gibt eine Aufgabe an einen Sub Agent weiter; im Modus `verify` bekommt das Kind nur Tools zum Nachsehen. Jede Unterhaltung hat eine Aufgabenliste, und ein Item wird erst `done`, wenn das Harness seine Checks im Container ausgeführt hat.
+- **Sub Agents und eine Todo-Liste.** Ein Agent gibt eine Aufgabe an einen Sub Agent weiter; im Modus `verify` bekommt der Sub Agent nur Tools zum Nachsehen. Jede Unterhaltung hat eine Aufgabenliste, und ein Item wird erst `done`, wenn das Harness seine Checks im Container ausgeführt hat.
 - **Snapshots.** Jeder Turn, der Dateien geändert hat, ist ein Commit in einem Shadow-Git-Store im Workspace-Container, und jeder davon lässt sich zurückholen, ganz oder nach Pfad.
 
 Der Workspace **General** ist bewusst anders: Sein Container dient Skills, MCP-Servern und Benutzer-Terminals, sein Agent bekommt nur Tools ohne Umgebung und keine Shell- oder Datei-Tools.

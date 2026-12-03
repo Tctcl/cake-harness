@@ -24,7 +24,7 @@ Während des Streamings enthält das Transcript:
 - **Thinking**, wenn das gewählte Modell und Thinking-Level es erzeugen;
 - **Tool-Aufrufe innerhalb des Turns**, inklusive der Operation und ihres Ergebnisses oder ihres laufenden Zustands;
 - **Kontext-Zeilen** mit den Abschnitten des System-Prompts und den Tools, die dem Modell angeboten wurden; klappe eine Zeile auf, um den genauen aufgezeichneten Text zu sehen;
-- **Kompaktierungszeilen**, die markieren, wo früherer Kontext kompaktiert wurde, damit die Unterhaltung weitergehen konnte.
+- **Compaction-Zeilen**, die markieren, wo früherer Kontext per Compaction zusammengefasst wurde, damit die Unterhaltung weitergehen konnte.
 
 Das sind Teile desselben Turns und keine getrennten versteckten Logs. Du kannst nachsehen, welche Datei ein Agent gelesen, welche Änderung er gemacht oder welchen Befehl er ausgeführt hat, bevor du seine Zusammenfassung akzeptierst.
 Argumente und Ergebnisse von Tool-Aufrufen werden im Stream auf 4.000 Zeichen gekürzt. Klappe einen gekürzten Aufruf auf, um die vollständige aufgezeichnete Ausgabe zu laden.
@@ -55,7 +55,7 @@ Der Button neben dem Senden stoppt den Run. Alles, was bis dahin passiert ist, b
 Transcript, und der Run steht als **Stopped** da, nicht als Fehler.
 
 `state` pinnt einen kurzen Block aus Entscheidungen, offenen Fragen und Sackgassen. Cake stellt
-ihn in jedem Turn erneut hin, deshalb übersteht er eine Kompaktierung, die die Mitte einer langen
+ihn in jedem Turn erneut hin, deshalb übersteht er eine Compaction, die die Mitte einer langen
 Unterhaltung zusammenfasst. Ein leerer String löscht ihn; der Block gehört zu einer Unterhaltung.
 
 ## Todo-Liste und Snapshots
@@ -102,7 +102,7 @@ Container. Das Tool `snapshots` listet diese Turns und holt einen davon zurück;
 
 ## Live-Updates und Dauerhaftigkeit
 
-Der Browser bekommt den Run, während er läuft. Thinking, Tool-Aktivität und Kompaktierung bleiben im Transcript sichtbar und verschwinden nicht, wenn die endgültige Antwort eintrifft.
+Der Browser bekommt den Run, während er läuft. Thinking, Tool-Aktivität und Compactions bleiben im Transcript sichtbar und verschwinden nicht, wenn die endgültige Antwort eintrifft.
 
 Postgres ist der dauerhafte Speicher. Das unterscheidet sich vom Scrollback eines Terminals im Arbeitsspeicher und vom Dateisystem eines Workspace-Containers: Der Chat-Verlauf kann einen Neustart überstehen, auch wenn eine laufende Terminal-Verbindung das nicht kann. Ebenso die Todo-Liste, der gepinnte State-Block und eine `ask_user`-Frage, die noch wartet. Ein Run, den ein Neustart unterbrochen hat, wird nicht fortgesetzt.
 

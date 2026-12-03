@@ -8,7 +8,7 @@ Pi gibt dir einen Agent im Terminal. Cake bringt ihn in den Browser, gibt jeder 
 eigenen Docker-Container, und ein Workspace kann mehrere Agent-Profile mit eigenem Modell, Key,
 Prompt und eigenen Tools halten.
 
-![Eine Cake-Unterhaltung mitten im Turn in einem Workspace mit Container, daneben das Todo-Panel](../assets/landing-chat.png)
+<!-- screenshot pending (../assets/landing-chat.png): Eine Cake-Unterhaltung mitten im Turn in einem Workspace mit Container, daneben das Todo-Panel -->
 
 Der Container ist die Grenze: `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls` und `git`
 laufen darin über einen pi-env-Daemon, ohne veröffentlichten Port pro Tool, und derselbe
@@ -18,13 +18,13 @@ in Postgres, nicht im Container — ein Neustart nimmt das Transcript also nicht
 ## Was du bekommst
 
 - Einen Chat, der den Turn streamt: Thinking, jeden Tool-Aufruf mit Ergebnis, die Kontext-Zeilen,
-  die das Modell bekommen hat, und Kompaktierungszeilen. Du kannst einen Run stoppen oder ihn
+  die das Modell bekommen hat, und Compaction-Zeilen. Du kannst einen Run stoppen oder ihn
   mitten in der Arbeit mit einer Nachricht in eine andere Richtung schicken.
 - Agent-Profile pro Workspace. **Build** startet mit allen Tools, **Plan** mit den rein lesenden.
   Jedes Profil setzt Modell, Provider-Key, Thinking-Level, Prompt-Append, Instructions und
   Tool-Grants selbst.
 - Sub Agents, an die ein Agent delegiert. Aufrufe in einer Runde laufen parallel, und der Modus
-  `verify` gibt dem Kind nur Tools zum Nachsehen: kein `write`, kein `edit`, keine Shell, kein
+  `verify` gibt dem Sub Agent nur Tools zum Nachsehen: kein `write`, kein `edit`, keine Shell, kein
   Restore eines Snapshots.
 - Eine Todo-Liste pro Unterhaltung. Der Agent schreibt sie, und ein Item wird erst `done`, wenn
   das Harness seine Checks im Container ausgeführt hat: Exit-Code, Ausgabe enthält, oder ein
@@ -33,15 +33,15 @@ in Postgres, nicht im Container — ein Neustart nimmt das Transcript also nicht
   zurückholen oder einzelne Pfade; vorher wird ein Undo-Punkt gespeichert.
 - Provider-Keys werden beim Provider geprüft, vor dem Speichern verschlüsselt und nie
   zurückgegeben. Deployment-Secrets liegen in CipherGate. Anmeldung per Passwort mit optionalem
-  TOTP, ein Owner pro Installation.
+  TOTP. Eine Installation startet im Single-User-Modus; schaltest du ihn
+  ab, bekommst du Accounts mit Rollen und Permissions.
 
-![Das Todo-Panel mit einem Item in Arbeit und seinem aufgeklappten, fehlgeschlagenen Check](../assets/todos-gate.png)
+<!-- screenshot pending (../assets/todos-gate.png): Das Todo-Panel mit einem Item in Arbeit und seinem aufgeklappten, fehlgeschlagenen Check -->
 
 ## Was noch nicht geht
 
 - MCP-Server und Skills lassen sich speichern und gewähren, aber kein Run nutzt sie.
 - Es gibt keine Websuche. `web_fetch` ruft eine URL ab, die du schon kennst.
-- Ein Benutzer pro Installation, keine Admin-Seite.
 
 Cake ist vor 1.0, seine Oberflächen und APIs ändern sich zwischen Minor-Releases. Wenn du eine
 Installation willst, die stillhält, folge einem veröffentlichten Release statt dem

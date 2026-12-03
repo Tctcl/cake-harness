@@ -8,7 +8,7 @@ you an agent in a terminal. Cake puts it in the browser, gives every piece of wo
 Docker container, and lets one workspace hold several agent profiles with their own model, key,
 prompt and tools.
 
-![A Cake conversation mid-turn in a container-backed workspace, with the todo panel open](./assets/landing-chat.png)
+<!-- screenshot pending (./assets/landing-chat.png): A Cake conversation mid-turn in a container-backed workspace, with the todo panel open -->
 
 The container is the boundary: `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls` and `git`
 run inside it through a pi-env daemon, with no port published per tool, and the same container
@@ -29,16 +29,15 @@ in the container, so a restart does not take the transcript with it.
 - A snapshot after every turn that changed files. Restore the whole tree or single paths; a
   restore stores an undo point first.
 - Keys validated against the provider, encrypted before they are stored, and never read back.
-  Deployment secrets live in CipherGate. Sign-in is a password with optional TOTP, one owner
-  per install.
+  Deployment secrets live in CipherGate. Sign-in is a password with optional TOTP. An install starts in single-user mode;
+  turning that off adds accounts with roles and permissions.
 
-![The Todos panel with one item in progress and its failed check expanded](./assets/todos-gate.png)
+<!-- screenshot pending (./assets/todos-gate.png): The Todos panel with one item in progress and its failed check expanded -->
 
 ## What it does not do yet
 
 - MCP servers and skills can be stored and granted, but no run uses them.
 - There is no web search. `web_fetch` retrieves a URL you already know.
-- One user per install, no admin page.
 
 Cake is pre-1.0 and its screens and APIs change between minor releases. Follow a released
 version rather than the `staging` channel when you want an install that holds still.
