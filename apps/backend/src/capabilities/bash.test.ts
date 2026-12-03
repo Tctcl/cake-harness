@@ -163,7 +163,7 @@ describe('the output a bash call keeps', () => {
     const result = await bashTool.execute({ command: 'curl -o /dev/null https://example.com' }, api, CONTEXT)
 
     expect(outputText(result)).toBe('100% [##########]')
-    // Two frames of output became one line: the model pays for the state the bar finished in, not every frame.
+    // The old path kept every frame; the reducer keeps the state the bar finished in, so the result cannot grow.
     expect(Buffer.byteLength(outputText(result))).toBeLessThan(Buffer.byteLength(frames.join('')))
   })
 })

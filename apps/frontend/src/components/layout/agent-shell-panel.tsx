@@ -17,6 +17,10 @@ import { Badge } from '../ui/badge.tsx'
  * a resize would reach the program and change the output the model already read.
  */
 
+/** The pty's fixed size (`apps/backend/src/shells/runs.ts`): the tab draws it and cannot ask for another. */
+const RUN_COLS = 120
+const RUN_ROWS = 32
+
 /** How often the run list is re-read while the tab is open: the registry is in memory, so this is cheap. */
 const REFRESH_MS = 4000
 
@@ -83,6 +87,10 @@ function RunTerminal({ threadId, runId, onExit }: { readonly threadId: string; r
       fontSize: 12,
       // The one setting that makes this a viewer: no key ever reaches the socket, and the socket takes none.
       disableStdin: true,
+      // The pty's own size, from the first frame onwards: a replay is a screen's worth of cursor-addressed output, and
+      // starting at another width would wrap the lines the command already laid out.
+      cols: RUN_COLS,
+      rows: RUN_ROWS,
       cursorBlink: false,
       scrollback: 5000,
       theme: palette(),

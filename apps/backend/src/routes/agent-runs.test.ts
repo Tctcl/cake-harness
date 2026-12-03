@@ -1,5 +1,6 @@
+import websocket from '@fastify/websocket'
 import fastify from 'fastify'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { Agent } from '../agent.js'
 import { AppError } from '../errors.js'
@@ -301,23 +302,47 @@ describe('the agent run socket', () => {
 })
 
 describe('the run socket route', () => {
-  it('registers no frame the client can send: v1 is a viewer, and the size is the agent’s', async () => {
-    const harness = await harnessOf()
-    try {
-      const routes = harness.server.printRoutes()
-      expect(routes).toContain('agent-runs')
+  it('streams a real socket, and ignores anything the client sends', async () => {
+    const server = fastify()
+    registerErrorHandling(server, { exposeDetails: true, sendIndex: undefined })
+    // The plugin the process registers before its routes: the upgrade listener has to exist first.
+    await server.register(websocket)
+    const runs = new ShellRuns({ now: () => 1000 })
+    const handle = startRun(runs)
+    await server.register(agentRunRoutes, { agent: agentOf(runs, []) })
+    await server.listen({ host: '127.0.0.1', port: 0 })
+    const address = server.server.address()
+    if (address === null || typeof address === 'string') throw new Error('the server did not listen on a port')
 
-      // A body on a GET is not read, and the pump never registers a message listener: there is no path from a client
-      // frame to the run, which is what "no resize frame is accepted" means at the route level.
-      const response = await harness.server.inject({
-        method: 'GET',
-        url: `/threads/${THREAD_ID}/agent-runs`,
-        payload: { type: 'resize', cols: 40, rows: 10 },
-      })
+    const socket = new WebSocket(
+      `ws://127.0.0.1:${String(address.port)}/threads/${THREAD_ID}/agent-runs/call-1/live`,
+    )
+    socket.binaryType = 'arraybuffer'
+    const frames: string[] = []
+    const bytes: string[] = []
+    const ready = Promise.withResolvers<void>()
+    socket.addEventListener('message', (event: MessageEvent) => {
+      if (typeof event.data === 'string') {
+        frames.push(event.data)
+        if ((JSON.parse(event.data) as { type: string }).type === 'ready') ready.resolve()
 
-      expect(response.statusCode).toBe(200)
-    } finally {
-      await harness.close()
-    }
+        return
+      }
+      bytes.push(new TextDecoder().decode(event.data as ArrayBuffer))
+    })
+    await ready.promise
+
+    // A viewer that tries to resize the agent's program: nothing in this route reads a frame from the client.
+    socket.send(JSON.stringify({ type: 'resize', cols: 40, rows: 10 }))
+    handle.output(new TextEncoder().encode('still streaming'))
+    await vi.waitFor(() => {
+      expect(bytes).toEqual(['still streaming'])
+    })
+
+    expect(runs.view('call-1')).toMatchObject({ cols: 120, rows: 32 })
+    expect(frames.map((frame) => (JSON.parse(frame) as { type: string }).type)).toEqual(['ready'])
+
+    socket.close()
+    await server.close()
   })
 })
