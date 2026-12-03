@@ -671,12 +671,14 @@ const todoExpectationSchema = {
 const todoCheckSchema = {
   type: 'object',
   properties: {
+    // `repo` names a check `.cake/checks.json` declares: it has no command, expectation or timeout of its own.
+    kind: { type: 'string', enum: ['command', 'repo'] },
     name: { type: 'string' },
     command: { type: ['string', 'null'] },
-    expect: todoExpectationSchema,
-    timeoutSeconds: { type: 'integer' },
+    expect: { anyOf: [todoExpectationSchema, { type: 'null' }] },
+    timeoutSeconds: { type: ['integer', 'null'] },
   },
-  required: ['name', 'command', 'expect', 'timeoutSeconds'],
+  required: ['kind', 'name', 'command', 'expect', 'timeoutSeconds'],
   additionalProperties: false,
 } as const
 

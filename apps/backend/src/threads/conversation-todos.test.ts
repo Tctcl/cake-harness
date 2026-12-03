@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { PostgresConversationTodos } from './conversation-todos.js'
-import type { TodoCheck, TodoItemDraft } from './conversation-todos.js'
+import type { TodoCommandCheck, TodoItemDraft } from './conversation-todos.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 
 /**
@@ -35,13 +35,14 @@ if (url === undefined) {
     }
   }
 
-  const erc: TodoCheck = {
+  const erc: TodoCommandCheck = {
+    kind: 'command',
     name: 'erc',
     command: 'kicad-cli pcb drc',
     expect: { kind: 'exit', code: 0 },
     timeoutSeconds: 60,
   }
-  const checks: readonly TodoCheck[] = [erc]
+  const checks: readonly TodoCommandCheck[] = [erc]
 
   const draft = (overrides: Partial<TodoItemDraft> & Pick<TodoItemDraft, 'title' | 'status'>): TodoItemDraft => ({
     checks: [],

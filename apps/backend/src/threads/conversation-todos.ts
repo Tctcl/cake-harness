@@ -31,13 +31,27 @@ export type TodoExpectation =
   | { readonly kind: 'contains'; readonly text: string }
   | { readonly kind: 'regex'; readonly pattern: string; readonly flags: string }
 
-/** One acceptance check: a command the harness runs in the workspace container, and what its result must show. */
-export interface TodoCheck {
+/** One acceptance check the harness can run: a command, and what its result must show. */
+export interface TodoCommandCheck {
+  readonly kind: 'command'
   readonly name: string
   readonly command: string
   readonly expect: TodoExpectation
   readonly timeoutSeconds: number
 }
+
+/**
+ * A check the repository declares in `.cake/checks.json`, referenced by name. The command, its expectation and its
+ * timeout are read from the file when the item is completed, not when it was written: the file is the definition, and an
+ * item that went stale against it has to fail rather than pass on a copy.
+ */
+export interface TodoRepoCheck {
+  readonly kind: 'repo'
+  readonly name: string
+}
+
+/** One acceptance check as an item carries it: a command spelled out here, or a name the repository declares. */
+export type TodoCheck = TodoCommandCheck | TodoRepoCheck
 
 /** What one run of one check produced. Output is clipped to `TODO_OUTPUT_LIMIT` when it is stored. */
 export interface TodoCheckResult {
@@ -131,16 +145,20 @@ const expectationKey = (expect: TodoExpectation): string => {
   }
 }
 
-/** Whether two check lists describe the same checks. Unexported data comes back from jsonb with its keys reordered. */
+/**
+ * One check as an ordered tuple: jsonb stores object keys sorted, so comparing serialized specs would lie. A reference
+ * compares by the name it resolves through, which is all it says.
+ */
+const checkKey = (check: TodoCheck): string => check.kind === 'repo'
+  ? `repo:${check.name}`
+  : `command:${check.name}:${check.timeoutSeconds}:${expectationKey(check.expect)}:${check.command}`
+
+/** Whether two check lists describe the same checks. */
 export const checksMatch = (left: readonly TodoCheck[], right: readonly TodoCheck[]): boolean =>
   left.length === right.length && left.every((check, index) => {
     const other = right[index]
 
-    return other !== undefined
-      && check.name === other.name
-      && check.command === other.command
-      && check.timeoutSeconds === other.timeoutSeconds
-      && expectationKey(check.expect) === expectationKey(other.expect)
+    return other !== undefined && checkKey(check) === checkKey(other)
   })
 
 /** Results this run no longer covers: its check list changed, so the old evidence is about a different item. */

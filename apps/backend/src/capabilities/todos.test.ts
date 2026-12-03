@@ -4,10 +4,11 @@ import { describe, expect, it } from 'vitest'
 
 import type {
   ConversationTodosRepository,
-  TodoCheck,
+  TodoCommandCheck,
   TodoCompletion,
   TodoItem,
   TodoItemDraft,
+  TodoRepoCheck,
 } from '../threads/conversation-todos.js'
 import { executeTodoComplete, executeTodoUpdate } from './todos.js'
 import type { CheckEnvironment } from './todo-checks.js'
@@ -15,12 +16,21 @@ import type { CheckEnvironment } from './todo-checks.js'
 const CONTEXT = undefined as unknown as Context
 const NOW = 1_700_000_000_000
 
-const erc: TodoCheck = {
+const erc: TodoCommandCheck = {
+  kind: 'command',
   name: 'erc',
   command: 'kicad-cli pcb drc',
   expect: { kind: 'exit', code: 0 },
   timeoutSeconds: 60,
 }
+
+/** A stored check as `todo_update` takes it: the same fields, without the discriminator the row keeps. */
+const submitted = (check: TodoCommandCheck): { readonly name: string; readonly command: string; readonly expect: TodoCommandCheck['expect']; readonly timeoutSeconds: number } => ({
+  name: check.name,
+  command: check.command,
+  expect: check.expect,
+  timeoutSeconds: check.timeoutSeconds,
+})
 
 const item = (overrides: Partial<TodoItem> & Pick<TodoItem, 'id' | 'title' | 'status'>): TodoItem => ({
   position: overrides.id,
@@ -88,6 +98,27 @@ const environment = (outcomes: readonly ({ exitCode: number; output?: string } |
     },
   } as unknown as CheckEnvironment
 }
+
+/** The container a reference is resolved in: the checks file it carries, and the exit code its commands answer with. */
+const repoEnvironment = (
+  file: { readonly text: string } | { readonly error: { readonly code: string; readonly message: string } },
+  exitCode = 0,
+  commands: string[] = [],
+): CheckEnvironment => ({
+  cwd: '/home/dev/workspace',
+  async exec(command: string) {
+    commands.push(command)
+
+    return { ok: true, value: { exitCode } }
+  },
+  async readTextFile() {
+    return 'text' in file
+      ? { ok: true, value: file.text }
+      : { ok: false, error: { code: file.error.code, message: file.error.message } }
+  },
+}) as unknown as CheckEnvironment
+
+const checksFile = (checks: unknown): { readonly text: string } => ({ text: JSON.stringify({ checks }) })
 
 /** The handle a check entry is written through; the count is what proves one was or was not written. */
 const conversation = () => {
@@ -157,7 +188,7 @@ describe('todo_update', () => {
     const result = await executeTodoUpdate({
       items: [
         { title: 'BOM', status: 'pending' },
-        { title: 'Fix ERC wiring', status: 'in_progress', checks: [erc] },
+        { title: 'Fix ERC wiring', status: 'in_progress', checks: [submitted(erc)] },
       ],
     }, api(), { todos })
 
@@ -171,7 +202,7 @@ describe('todo_update', () => {
     const { todos, state } = repository([item({ id: 1, title: 'BOM', status: 'done', checks: [erc] })])
     const result = await executeTodoUpdate({
       items: [
-        { id: 1, title: 'BOM', status: 'done', checks: [erc] },
+        { id: 1, title: 'BOM', status: 'done', checks: [submitted(erc)] },
         { title: 'Fix ERC wiring', status: 'in_progress' },
       ],
     }, api(), { todos })
@@ -183,7 +214,7 @@ describe('todo_update', () => {
   it('rejects a done item whose checks changed, because its evidence no longer covers it', async () => {
     const { todos } = repository([item({ id: 1, title: 'BOM', status: 'done', checks: [erc] })])
     const result = await executeTodoUpdate({
-      items: [{ id: 1, title: 'BOM', status: 'done', checks: [{ ...erc, command: 'other' }] }],
+      items: [{ id: 1, title: 'BOM', status: 'done', checks: [{ ...submitted(erc), command: 'other' }] }],
     }, api(), { todos })
 
     expect(result.isError).toBe(true)
@@ -242,7 +273,7 @@ describe('todo_complete', () => {
   })
 
   it('is not done when one check of several fails, even though the others passed', async () => {
-    const checks: TodoCheck[] = [
+    const checks: TodoCommandCheck[] = [
       { ...erc, name: 'build', command: 'pnpm build' },
       { ...erc, name: 'erc', command: 'kicad-cli pcb drc' },
     ]
@@ -280,7 +311,7 @@ describe('todo_complete', () => {
   })
 
   it('turns a timeout and an exit 127 into recorded failures', async () => {
-    const checks: TodoCheck[] = [
+    const checks: TodoCommandCheck[] = [
       { ...erc, name: 'test', command: 'pnpm test', timeoutSeconds: 5 },
       { ...erc, name: 'cli', command: 'kicad-cli --version' },
     ]
@@ -322,5 +353,111 @@ describe('todo_complete', () => {
     expect(entries.written).toEqual([])
     expect(completions[0]?.completion.verifiedEntry).toBeNull()
     expect(text(completed)).toContain('same as the last recorded run')
+  })
+})
+
+describe('repository checks', () => {
+  const typecheck = checksFile({
+    typecheck: { command: 'pnpm typecheck', expect: { kind: 'exit', code: 0 }, timeoutSeconds: 300 },
+  })
+
+  it('takes a check by name, and stores the reference rather than a copy of the command', async () => {
+    const { todos, state } = repository()
+    const result = await executeTodoUpdate(
+      { items: [{ title: 'Type the API', status: 'pending', checks: [{ use: 'typecheck' }] }] },
+      api(),
+      { todos },
+    )
+
+    expect(result.isError).toBeUndefined()
+    expect(state.items[0]?.checks).toEqual([{ kind: 'repo', name: 'typecheck' }])
+    expect(text(result)).toContain('Type the API')
+  })
+
+  it('refuses a check it cannot read, naming the item, instead of storing something it will not run', async () => {
+    const { todos, state } = repository()
+    const result = await executeTodoUpdate(
+      {
+        items: [{
+          title: 'Type the API',
+          status: 'pending',
+          // The model's JSON Schema says otherwise, but a tool argument is untrusted data like any other input.
+          checks: [{ use: 'typecheck', command: 'pnpm typecheck' }] as never,
+        }],
+      },
+      api(),
+      { todos },
+    )
+
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('invalid check 0')
+    expect(state.items).toEqual([])
+  })
+
+  it('completes an item through the repository’s definition, resolved at completion time', async () => {
+    const reference: TodoRepoCheck = { kind: 'repo', name: 'typecheck' }
+    const { todos, completions } = repository([
+      item({ id: 1, title: 'Type the API', status: 'in_progress', checks: [reference] }),
+    ])
+    const commands: string[] = []
+    const result = await executeTodoComplete(
+      { id: 1 },
+      api({ env: repoEnvironment(typecheck, 0, commands) }),
+      { todos },
+      CONTEXT,
+    )
+
+    expect(result.isError).toBeUndefined()
+    expect(commands).toEqual(['pnpm typecheck'])
+    expect(completions[0]?.completion).toMatchObject({ status: 'done' })
+    expect(text(result)).toContain('"Type the API" is done: typecheck passed')
+  })
+
+  it('fails the item when the file it references is not there, and says which file', async () => {
+    const reference: TodoRepoCheck = { kind: 'repo', name: 'typecheck' }
+    const { todos, completions } = repository([
+      item({ id: 1, title: 'Type the API', status: 'in_progress', checks: [reference] }),
+    ])
+    const result = await executeTodoComplete(
+      { id: 1 },
+      api({ env: repoEnvironment({ error: { code: 'not_found', message: 'no such file' } }) }),
+      { todos },
+      CONTEXT,
+    )
+
+    expect(result.isError).toBe(true)
+    expect(completions[0]?.completion.status).toBe('in_progress')
+    expect(text(result)).toContain('is not done')
+    expect(text(result)).toContain('there is no .cake/checks.json in this work tree')
+  })
+
+  it('fails the item when the name is not one the repository declares', async () => {
+    const reference: TodoRepoCheck = { kind: 'repo', name: 'tests' }
+    const { todos } = repository([
+      item({ id: 1, title: 'Type the API', status: 'in_progress', checks: [reference] }),
+    ])
+    const result = await executeTodoComplete(
+      { id: 1 },
+      api({ env: repoEnvironment(typecheck) }),
+      { todos },
+      CONTEXT,
+    )
+
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('declares no check named "tests"')
+    expect(text(result)).toContain('typecheck')
+  })
+
+  it('carries a completed item’s reference forward, so the evidence survives an unrelated edit', async () => {
+    const reference: TodoRepoCheck = { kind: 'repo', name: 'typecheck' }
+    const { todos } = repository([item({ id: 1, title: 'Type the API', status: 'done', checks: [reference] })])
+    const result = await executeTodoUpdate({
+      items: [
+        { id: 1, title: 'Type the API', status: 'done', checks: [{ use: 'typecheck' }] },
+        { title: 'Lint the API', status: 'in_progress' },
+      ],
+    }, api(), { todos })
+
+    expect(result.isError).toBeUndefined()
   })
 })

@@ -1,12 +1,14 @@
 import type { Context } from '@earendil-works/chord/context'
 import { defineExtension, defineTool } from '@earendil-works/pi-durable'
 import type { ToolExecutionApi, ToolExecutionResult } from '@earendil-works/pi-durable'
+import { z } from 'zod'
 
 import { submitNotice } from '../agents/steering.js'
 import type {
   ConversationTodosRepository,
   TodoCheck,
   TodoCheckResult,
+  TodoExpectation,
   TodoItemDraft,
   TodoStatus,
 } from '../threads/conversation-todos.js'
@@ -23,9 +25,10 @@ import {
   TODO_TITLE_LIMIT,
 } from '../threads/conversation-todos.js'
 import { renderTodoSection } from '../threads/todo-render.js'
+import { todoExpectationSchema } from './repo-checks.js'
 import { TodoCheckEntry, todoCheckEntryData, todoCheckMessage } from './todo-entry.js'
 import type { TodoCheckLine } from './todo-entry.js'
-import { runTodoChecks } from './todo-checks.js'
+import { resolveTodoChecks, runTodoChecks } from './todo-checks.js'
 import type { CheckEnvironment } from './todo-checks.js'
 
 const expectationParameters = {
@@ -56,34 +59,51 @@ const expectationParameters = {
 } as const
 
 const checkParameters = {
-  type: 'object',
-  properties: {
-    name: {
-      type: 'string',
-      minLength: 1,
-      maxLength: TODO_CHECK_NAME_LIMIT,
-      description: 'A short name for the check, unique within the item; results are recorded under it.',
+  oneOf: [
+    {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          minLength: 1,
+          maxLength: TODO_CHECK_NAME_LIMIT,
+          description: 'A short name for the check, unique within the item; results are recorded under it.',
+        },
+        command: {
+          type: 'string',
+          minLength: 1,
+          maxLength: TODO_COMMAND_LIMIT,
+          description: 'The command the harness runs in the workspace container.',
+        },
+        expect: {
+          ...expectationParameters,
+          description: 'exit: the exit code must equal it. contains: the output must contain the text. regex: the output must match.',
+        },
+        timeoutSeconds: {
+          type: 'integer',
+          minimum: 1,
+          maximum: TODO_CHECK_TIMEOUT_MAX_SECONDS,
+          default: TODO_CHECK_TIMEOUT_SECONDS,
+          description: 'How long the command may run. Default 60, maximum 600.',
+        },
+      },
+      required: ['name', 'command', 'expect'],
+      additionalProperties: false,
     },
-    command: {
-      type: 'string',
-      minLength: 1,
-      maxLength: TODO_COMMAND_LIMIT,
-      description: 'The command the harness runs in the workspace container.',
+    {
+      type: 'object',
+      properties: {
+        use: {
+          type: 'string',
+          minLength: 1,
+          maxLength: TODO_CHECK_NAME_LIMIT,
+          description: 'The name of a check the repository declares in .cake/checks.json, as the reminder lists it.',
+        },
+      },
+      required: ['use'],
+      additionalProperties: false,
     },
-    expect: {
-      ...expectationParameters,
-      description: 'exit: the exit code must equal it. contains: the output must contain the text. regex: the output must match.',
-    },
-    timeoutSeconds: {
-      type: 'integer',
-      minimum: 1,
-      maximum: TODO_CHECK_TIMEOUT_MAX_SECONDS,
-      default: TODO_CHECK_TIMEOUT_SECONDS,
-      description: 'How long the command may run. Default 60, maximum 600.',
-    },
-  },
-  required: ['name', 'command', 'expect'],
-  additionalProperties: false,
+  ],
 } as const
 
 const itemParameters = {
@@ -101,7 +121,8 @@ const itemParameters = {
       type: 'array',
       maxItems: TODO_CHECK_LIMIT,
       items: checkParameters,
-      description: 'Acceptance checks the harness runs before the item may become done.',
+      description: 'Acceptance checks the harness runs before the item may become done. Either spell one out with'
+        + ' name, command and expect, or name a check the repository declares in .cake/checks.json as {"use": "name"}.',
     },
   },
   required: ['title', 'status'],
@@ -131,18 +152,62 @@ const completeParameters = {
   additionalProperties: false,
 } as const
 
+/**
+ * One check as `todo_update` takes it: a reference to a check the repository declares, or a command spelled out. The
+ * discriminator the stored form carries is written here, so the model never has to say it.
+ */
+type TodoCheckInput =
+  | { readonly use: string }
+  | {
+    readonly name: string
+    readonly command: string
+    readonly expect: TodoExpectation
+    readonly timeoutSeconds?: number | undefined
+  }
+
 interface TodoUpdateInput {
   readonly items: readonly {
     readonly id?: number | undefined
     readonly title: string
     readonly detail?: string | undefined
     readonly status: TodoStatus
-    readonly checks?: readonly TodoCheck[] | undefined
+    readonly checks?: readonly TodoCheckInput[] | undefined
   }[]
 }
 
 interface TodoCompleteInput {
   readonly id: number
+}
+
+/**
+ * The shape of one submitted check, validated at the edge. The JSON Schema above is what the model is shown; this is what
+ * the process believes, because a tool argument arrives as untrusted data like any other input.
+ */
+const checkInputSchema = z.union([
+  z.strictObject({ use: z.string().min(1).max(TODO_CHECK_NAME_LIMIT) }),
+  z.strictObject({
+    name: z.string().min(1).max(TODO_CHECK_NAME_LIMIT),
+    command: z.string().min(1).max(TODO_COMMAND_LIMIT),
+    expect: todoExpectationSchema,
+    timeoutSeconds: z.int().min(1).max(TODO_CHECK_TIMEOUT_MAX_SECONDS).optional(),
+  }),
+])
+
+/** One item's checks as it was submitted, or the first thing about them that is not a check. */
+const parsedChecks = (
+  item: TodoUpdateInput['items'][number],
+): { readonly checks: readonly TodoCheckInput[] } | { readonly problem: string } => {
+  const raw = item.checks ?? []
+  for (const [index, check] of raw.entries()) {
+    const outcome = checkInputSchema.safeParse(check)
+    if (!outcome.success) {
+      const [issue] = outcome.error.issues
+
+      return { problem: `Item "${item.title}" has an invalid check ${String(index)}: ${issue?.message ?? 'it is not a check'}.` }
+    }
+  }
+
+  return { checks: raw }
 }
 
 export interface TodosExtensionOptions {
@@ -170,16 +235,27 @@ const outcomeChanged = (
   return [...after].some(([name, value]) => before.get(name) !== value)
 }
 
-const normalizeChecks = (checks: readonly TodoCheck[] | undefined): TodoCheck[] =>
-  (checks ?? []).map((check) => ({
+/** The stored form of one submitted check: limits applied, and the discriminator the item rows carry. */
+const normalizeCheck = (check: TodoCheckInput): TodoCheck => 'use' in check
+  ? { kind: 'repo', name: check.use.slice(0, TODO_CHECK_NAME_LIMIT) }
+  : {
+    kind: 'command',
     name: check.name.slice(0, TODO_CHECK_NAME_LIMIT),
     command: check.command.slice(0, TODO_COMMAND_LIMIT),
     expect: check.expect,
     timeoutSeconds: Math.min(
-      check.timeoutSeconds > 0 ? check.timeoutSeconds : TODO_CHECK_TIMEOUT_SECONDS,
+      check.timeoutSeconds !== undefined && check.timeoutSeconds > 0
+        ? check.timeoutSeconds
+        : TODO_CHECK_TIMEOUT_SECONDS,
       TODO_CHECK_TIMEOUT_MAX_SECONDS,
     ),
-  }))
+  }
+
+const normalizeChecks = (checks: readonly TodoCheckInput[] | undefined): TodoCheck[] =>
+  (checks ?? []).map(normalizeCheck)
+
+/** The name a submitted check answers to: the repository's, or the one it was given. */
+const checkName = (check: TodoCheckInput): string => 'use' in check ? check.use : check.name
 
 const countsLine = (items: readonly TodoItemDraft[]): string => {
   const count = (status: TodoStatus): number => items.filter((item) => item.status === status).length
@@ -201,6 +277,11 @@ export const executeTodoUpdate = async (
 ): Promise<ToolExecutionResult> => {
   if (input.items.length > TODO_ITEM_LIMIT) {
     return answer(`A list holds at most ${String(TODO_ITEM_LIMIT)} items; this one has ${String(input.items.length)}.`, true)
+  }
+  // Before anything is read or run: a check the harness cannot read is the model's mistake to fix, said so plainly.
+  for (const item of input.items) {
+    const outcome = parsedChecks(item)
+    if ('problem' in outcome) return answer(outcome.problem, true)
   }
   const existingItems = await options.todos.read(Number(api.conversationId))
   const known = new Set(existingItems.map((item) => item.id))
@@ -238,7 +319,7 @@ export const executeTodoUpdate = async (
     )
   }
   for (const item of input.items) {
-    const names = (item.checks ?? []).map((check) => check.name)
+    const names = (item.checks ?? []).map(checkName)
     const duplicate = names.find((name, index) => names.indexOf(name) !== index)
     if (duplicate !== undefined) {
       return answer(
@@ -344,11 +425,15 @@ export const executeTodoComplete = async (
     )
   }
 
-  const now = api.now()
-  const { results, ran } = await runTodoChecks(item.checks, env as CheckEnvironment, context, {
+  // A reference is read from the repository now, not when the item was written: the file is the definition, and an item
+  // that went stale against it must fail rather than pass on the copy it was created from.
+  const resolved = await resolveTodoChecks(item.checks, env, context, () => api.now())
+  const run = await runTodoChecks(resolved.runnable, env as CheckEnvironment, context, {
     now: () => api.now(),
-    deadline: now + TODO_COMPLETE_BUDGET_MS,
+    deadline: api.now() + TODO_COMPLETE_BUDGET_MS,
   })
+  const { ran } = run
+  const results: Readonly<Record<string, TodoCheckResult>> = { ...resolved.failed, ...run.results }
   const passed = ran && item.checks.every((check) => results[check.name]?.passed === true)
   const line: TodoCheckLine = {
     itemId: item.id,
@@ -412,7 +497,8 @@ export const createTodosExtension = (options: TodosExtensionOptions) =>
       defineTool({
         name: 'todo_update',
         description: 'Write this conversation\'s whole task list, in order; items omitted are deleted. Each item can carry'
-          + ' checks that the harness runs before it may become done. It cannot set done: use todo_complete.',
+          + ' checks that the harness runs before it may become done, either spelled out or ({"use": "name"}) named from'
+          + ' the repository\'s .cake/checks.json. It cannot set done: use todo_complete.',
         parameters: updateParameters,
         async execute(args, api) {
           return await executeTodoUpdate(args as unknown as TodoUpdateInput, api, options)

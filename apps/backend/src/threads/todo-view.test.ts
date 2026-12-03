@@ -19,6 +19,7 @@ const items: readonly TodoItem[] = [
     title: 'Fix ERC wiring',
     status: 'in_progress',
     checks: [{
+      kind: 'command',
       name: 'erc',
       command: 'kicad-cli pcb drc',
       expect: { kind: 'exit', code: 0 },
@@ -37,6 +38,7 @@ describe('todoViewOf', () => {
 
     expect(view).toMatchObject({ done: 1, total: 2, failingChecks: 1 })
     expect(view.items[0]?.checks[0]).toEqual({
+      kind: 'command',
       name: 'erc',
       command: null,
       expect: { kind: 'exit', code: 0 },
@@ -56,5 +58,28 @@ describe('todoViewOf', () => {
 
     expect(view.items[0]?.checks[0]?.command).toBe('kicad-cli pcb drc')
     expect(view.items[0]?.results['erc']?.output).toBe('3 unconnected pads')
+  })
+})
+
+describe('a repository check', () => {
+  it('carries its name and no command of its own: the file declares what to run', () => {
+    const view = todoViewOf([
+      item({
+        id: 1,
+        title: 'Type the API',
+        status: 'in_progress',
+        checks: [{ kind: 'repo', name: 'typecheck' }],
+        results: { typecheck: { passed: true, exitCode: 0, output: 'clean', at: 1_000, durationMs: 2_000 } },
+      }),
+    ], { outputs: true, commands: true })
+
+    expect(view.items[0]?.checks[0]).toEqual({
+      kind: 'repo',
+      name: 'typecheck',
+      command: null,
+      expect: null,
+      timeoutSeconds: null,
+    })
+    expect(view.items[0]?.results['typecheck']?.passed).toBe(true)
   })
 })

@@ -1,4 +1,4 @@
-import type { TodoCheck, TodoCheckResult, TodoItem, TodoStatus } from './conversation-todos.js'
+import type { TodoCheck, TodoCheckResult, TodoExpectation, TodoItem, TodoStatus } from './conversation-todos.js'
 import { TODO_OUTPUT_LIMIT } from './conversation-todos.js'
 
 /** One check result as a frame or a route carries it. Output is only there when the reader asked for it. */
@@ -11,12 +11,16 @@ export interface TodoResultView {
   readonly output: string | null
 }
 
-/** A check as a client reads it; the command is null in the stream frame, which carries status only. */
+/**
+ * A check as a client reads it. A repository reference has no command of its own — the file declares it — and is null
+ * where the command, its expectation and its timeout would be; the stream frame is null in `command` for its own reason.
+ */
 export interface TodoCheckView {
+  readonly kind: TodoCheck['kind']
   readonly name: string
   readonly command: string | null
-  readonly expect: TodoCheck['expect']
-  readonly timeoutSeconds: number
+  readonly expect: TodoExpectation | null
+  readonly timeoutSeconds: number | null
 }
 
 export interface TodoItemView {
@@ -68,13 +72,16 @@ export const todoViewOf = (
     title: item.title,
     detail: item.detail,
     status: item.status,
-    checks: item.checks.map((check) => ({
-      name: check.name,
-      // A forty-item list of thousand-character commands would ride every frame; the routes carry them.
-      command: options.commands ? check.command : null,
-      expect: check.expect,
-      timeoutSeconds: check.timeoutSeconds,
-    })),
+    checks: item.checks.map((check): TodoCheckView => check.kind === 'repo'
+      ? { kind: 'repo', name: check.name, command: null, expect: null, timeoutSeconds: null }
+      : {
+        kind: 'command',
+        name: check.name,
+        // A forty-item list of thousand-character commands would ride every frame; the routes carry them.
+        command: options.commands ? check.command : null,
+        expect: check.expect,
+        timeoutSeconds: check.timeoutSeconds,
+      }),
     results: Object.fromEntries(
       Object.entries(item.results).map(([name, result]) => [name, resultView(result, options.outputs)]),
     ),

@@ -51,6 +51,7 @@ const parentList: ChatTodoList = {
       detail: '',
       status: 'in_progress',
       checks: [{
+        kind: 'command',
         name: 'erc',
         command: 'kicad-cli pcb drc',
         expect: { kind: 'exit', code: 0 },
