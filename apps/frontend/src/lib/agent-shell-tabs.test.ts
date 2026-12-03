@@ -13,6 +13,7 @@ const tool = (id: string, status: ChatLiveTool['status'], name = 'bash'): ChatLi
   droppedLines: 0,
   diagnostics: [],
   question: null,
+  approval: null,
 })
 
 beforeEach(() => {

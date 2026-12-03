@@ -35,6 +35,7 @@ const workspace: WorkspaceSummary = {
   isDefault: false,
   allowAll: true,
   position: 0,
+  approvalPolicy: { tools: {}, commands: [] },
 }
 
 const thread: ChatThread = {
@@ -142,6 +143,7 @@ describe('the watch button in the sub agents panel', () => {
         droppedLines: 0,
         diagnostics: [],
         question: null,
+        approval: null,
       }],
       turns: 1,
       compacting: 0,
@@ -194,6 +196,7 @@ describe('DelegationsPanel', () => {
         droppedLines: 0,
         diagnostics: [],
         question: null,
+        approval: null,
       }],
       turns: 1,
       compacting: 0,

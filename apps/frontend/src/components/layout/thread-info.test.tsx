@@ -35,6 +35,7 @@ const workspace: WorkspaceSummary = {
   isDefault: false,
   allowAll: true,
   position: 0,
+  approvalPolicy: { tools: {}, commands: [] },
 }
 
 const thread: ChatThread = {

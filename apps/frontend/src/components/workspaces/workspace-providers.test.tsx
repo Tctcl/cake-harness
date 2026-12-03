@@ -11,6 +11,7 @@ const workspace = {
   isDefault: false,
   allowAll: false,
   position: 0,
+  approvalPolicy: { tools: {}, commands: [] },
 }
 
 const catalog = (overrides: Partial<ProviderDescriptor> = {}): ProviderDescriptor => ({

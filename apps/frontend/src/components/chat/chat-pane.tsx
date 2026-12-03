@@ -541,6 +541,18 @@ function Line({
     )
   }
 
+  // A decision at a tool call's gate: a divider, like a switch, because it is neither the person's words nor the
+  // model's, and the transcript is where the audit trail is readable.
+  if (message.role === 'approval') {
+    return (
+      <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <hr className="flex-1 border-border" />
+        <span className="text-center">{message.text}</span>
+        <hr className="flex-1 border-border" />
+      </div>
+    )
+  }
+
   // A job posted its result back into the conversation, so the model read it as an input. It is not the person's words:
   // it shows as a card naming the job, with the output it brought collapsed under it.
   if (message.role === 'job') {

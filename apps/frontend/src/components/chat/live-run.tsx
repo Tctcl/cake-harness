@@ -2,6 +2,7 @@ import { AlertTriangleIcon, LoaderCircleIcon, MonitorPlayIcon, WrenchIcon } from
 import { useState } from 'react'
 
 import { runIdOfCall } from '../../lib/agent-runs-api.ts'
+import { ApprovalCard } from './approval-card.tsx'
 import { answerQuestion } from '../../lib/chat-api.ts'
 import type { ChatLive, ChatLiveBlock, ChatLiveTool, ChatRunFailure } from '../../lib/chat-api.ts'
 import { elapsedLabel } from '../../lib/elapsed.ts'
@@ -179,6 +180,11 @@ const ToolSlot = ({
     (tool.status === 'sleeping' || tool.status === 'waiting')
   ) {
     return <QuestionCard threadId={threadId} callId={tool.id} question={tool.question} />
+  }
+
+  // A call stopped by the approval policy is a question too, and the only one that can stop the shell from running.
+  if (tool.approval !== null && (tool.status === 'sleeping' || tool.status === 'waiting')) {
+    return <ApprovalCard threadId={threadId} callId={tool.id} card={tool.approval} />
   }
 
   const running = tool.status !== 'done'

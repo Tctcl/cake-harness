@@ -10,6 +10,7 @@ const general = {
   isDefault: true,
   allowAll: true,
   position: 0,
+  approvalPolicy: { tools: {}, commands: [] },
 }
 
 afterEach(() => vi.unstubAllGlobals())

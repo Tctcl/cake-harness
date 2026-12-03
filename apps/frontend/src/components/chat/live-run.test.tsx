@@ -13,6 +13,7 @@ const tool = (overrides: Partial<ChatLiveTool> = {}): ChatLiveTool => ({
   droppedLines: 0,
   diagnostics: [],
   question: null,
+  approval: null,
   ...overrides,
 })
 
@@ -75,6 +76,49 @@ describe('the watch button on a live bash call', () => {
     fireEvent.click(screen.getByRole('button', { name: WATCH }))
 
     expect(onWatchRun).toHaveBeenCalledWith('call-bash-1')
+  })
+})
+
+describe('a call waiting at its approval gate', () => {
+  it('shows the approval card in place of the tool row, and the card is where the answer goes', () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ approved: true, decision: 'once' }),
+    })))
+    render(
+      <LiveRun
+        live={liveOf([
+          tool({
+            status: 'sleeping',
+            approval: { tool: 'bash', arguments: '{"command":"rm -rf build"}', reason: 'deletes a tree recursively' },
+          }),
+        ])}
+        streaming
+        threadId="thread-1"
+      />,
+    )
+
+    expect(screen.getByRole('region', { name: 'Approval needed for bash' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: WATCH })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve once' }))
+    expect(fetch).toHaveBeenCalledWith(
+      '/threads/thread-1/approvals/bash-1',
+      expect.objectContaining({ method: 'POST' }),
+    )
+  })
+
+  it('is an ordinary tool row again once the call runs', () => {
+    render(
+      <LiveRun
+        live={liveOf([tool({ approval: { tool: 'bash', arguments: '{}', reason: 'pushes to a remote' } })])}
+        streaming
+        threadId="thread-1"
+      />,
+    )
+
+    expect(screen.queryByRole('region', { name: 'Approval needed for bash' })).toBeNull()
   })
 })
 

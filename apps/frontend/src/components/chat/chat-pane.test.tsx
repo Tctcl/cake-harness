@@ -323,6 +323,7 @@ describe('ChatPane', () => {
             droppedLines: 0,
             diagnostics: [],
             question: null,
+        approval: null,
           },
         ],
         turns: 1,
@@ -443,6 +444,35 @@ describe('ChatPane', () => {
     expect(await screen.findByText('Switched to Reviewer')).toBeInTheDocument()
     // The divider is its own line: no bubble, and nothing the transcript shows as typed or answered.
     expect(screen.queryByText('Reviewer')).not.toBeInTheDocument()
+  })
+
+  it('shows a decision at a tool gate as its own divider, in the transcript the decision was made in', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await screen.findByRole('button', { name: 'Agent: General' })
+
+    stream()?.emit(
+      STREAM_EVENT,
+      frame([
+        chatMessage(5, 'user', 'push the branch'),
+        {
+          ...chatMessage(6, 'approval', 'Denied bash · that remote is a mirror'),
+          approval: { tool: 'bash', decision: 'deny', reason: 'that remote is a mirror' },
+        },
+        chatMessage(7, 'assistant', 'I will not push there'),
+      ]),
+    )
+
+    expect(await screen.findByText('Denied bash · that remote is a mirror')).toBeInTheDocument()
+    const transcript = screen.getByLabelText('Transcript')
+    // The audit line sits where it happened: after the ask, before the answer that worked around it.
+    expect(transcript.textContent?.indexOf('push the branch')).toBeLessThan(
+      transcript.textContent?.indexOf('Denied bash') ?? -1,
+    )
+    expect(transcript.textContent?.indexOf('Denied bash')).toBeLessThan(
+      transcript.textContent?.indexOf('I will not push there') ?? -1,
+    )
   })
 
   it('shows a finished job as a card, not as words the person typed', async () => {
@@ -678,6 +708,7 @@ describe('ChatPane', () => {
             droppedLines: 0,
             diagnostics: [],
             question: null,
+        approval: null,
           },
         ],
         turns: 1,
@@ -880,6 +911,7 @@ describe('ChatPane', () => {
             droppedLines: 0,
             diagnostics: [],
             question: null,
+        approval: null,
           },
         ],
         turns: 1,
