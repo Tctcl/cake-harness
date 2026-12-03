@@ -37,6 +37,11 @@ export interface ToolSelectionInput {
   readonly subagent?: boolean
   /** Ordinary agents get delegate only when at least one live sub agent names them as a caller. */
   readonly canDelegate?: boolean
+  /**
+   * Whether a web-search backend is configured. `web_search` is installed always, so its catalog row and its grants
+   * outlive a backend being switched off and on; it is offered only when a call could actually search.
+   */
+  readonly webSearch?: boolean
 }
 
 export interface ToolSelection {
@@ -77,6 +82,7 @@ export const selectTools = (input: ToolSelectionInput): ToolSelection => {
     ? undefined
     : grantedNames(input.agent.toolGrants, input.catalog)
   const selected = available.filter(({ tool }) => {
+    if (tool.name === 'web_search' && input.webSearch !== true) return false
     if (tool.name === 'delegate' && (input.subagent === true || input.canDelegate !== true)) return false
     if (input.subagent === true && tool.name === 'ask_user') return false
 

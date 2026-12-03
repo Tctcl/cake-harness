@@ -16,6 +16,7 @@ import { createProjectToolsExtension } from '../capabilities/project-tools.js'
 import type { ProjectToolsPort } from '../capabilities/project-tools.js'
 import { createTodosExtension } from '../capabilities/todos.js'
 import { createWebExtension } from '../capabilities/web.js'
+import type { WebSearchResolver } from '../capabilities/web.js'
 import { createDelegateExtension } from '../delegations/delegate.js'
 import type { DelegateExtensionOptions } from '../delegations/delegate.js'
 import { createJobExtension } from '../jobs/job-task.js'
@@ -42,6 +43,8 @@ export interface ToolRegistryOptions {
   readonly coAuthor: () => Promise<string | undefined>
   /** What a conversation's project tracks: the `project_*` tools read and write those rows and nothing else. */
   readonly projects: ProjectToolsPort
+  /** The web-search backend `web_search` spends, read per call; `undefined` until one is configured. */
+  readonly webSearch: WebSearchResolver
 }
 
 /**
@@ -71,7 +74,7 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   })
   registry.install(createJobExtension({ runs: options.runs }))
   registry.install(createReadonlyToolsExtension())
-  registry.install(createWebExtension())
+  registry.install(createWebExtension({ webSearch: options.webSearch }))
   registry.install(createRenderExtension())
   registry.install(createCodemodeExtension({ sandbox: options.sandbox, models: false }))
   registry.install(createStateExtension({ states: options.states }))

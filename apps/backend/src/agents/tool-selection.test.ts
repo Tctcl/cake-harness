@@ -33,6 +33,8 @@ const registry = createToolRegistry({
   },
   sandbox,
   coAuthor: async () => undefined,
+  // No backend until a case configures one: the tool is installed, and withheld by `selectTools` without a backend.
+  webSearch: async () => undefined,
   runs,
   delegate: {
     threads: { findByConversation: unused },
@@ -52,6 +54,7 @@ const catalog = new Map([
   ['edit-id', 'edit'],
   ['bash-id', 'bash'],
   ['web-id', 'web_fetch'],
+  ['web-search-id', 'web_search'],
   ['render-id', 'render'],
   ['grep-id', 'grep'],
   ['find-id', 'find'],
@@ -71,6 +74,7 @@ const input = (overrides: {
   hasEnvironment?: boolean
   subagent?: boolean
   canDelegate?: boolean
+  webSearch?: boolean
 } = {}): ToolSelectionInput => ({
   workspace: { isDefault: false, ...overrides.workspace },
   agent: { allowAll: true, toolGrants: [], ...overrides.agent },
@@ -79,6 +83,7 @@ const input = (overrides: {
   registry: snapshot,
   ...(overrides.subagent === undefined ? {} : { subagent: overrides.subagent }),
   ...(overrides.canDelegate === undefined ? {} : { canDelegate: overrides.canDelegate }),
+  ...(overrides.webSearch === undefined ? {} : { webSearch: overrides.webSearch }),
 })
 
 const names = (selection: ReturnType<typeof selectTools>): string[] =>
@@ -289,6 +294,19 @@ describe('selectTools', () => {
 
     expect(names(selection)).toContain('delegate')
     expect(selection.extensions.map(({ name }) => name)).toContain('delegate')
+  })
+
+  it('withholds web_search until a backend is configured, and offers it as any other grant once one is', () => {
+    // The tool is installed in the registry either way: it is the offer that depends on a backend that can search.
+    expect(snapshot.tools().map(({ tool }) => tool.name)).toContain('web_search')
+    expect(names(selectTools(input()))).not.toContain('web_search')
+    expect(names(selectTools(input({ webSearch: false })))).not.toContain('web_search')
+    expect(names(selectTools(input({ webSearch: true })))).toContain('web_search')
+    // Offered by name, so a grant that names it is the same grant as any other; and General can use it, having no shell.
+    expect(names(selectTools(input({ webSearch: true, agent: { allowAll: false, toolGrants: ['web-search-id'] } }))))
+      .toEqual(['web_search'])
+    expect(names(selectTools(input({ webSearch: true, workspace: { isDefault: true } })))).toContain('web_search')
+    expect(names(selectTools(input({ webSearch: false, workspace: { isDefault: true } })))).not.toContain('web_search')
   })
 
   it('uses the subagent prompt and strips ask_user and delegate even when granted', () => {
