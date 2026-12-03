@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 
 import type { ChatLiveTool } from './chat-api.ts'
 import { runIdOfCall } from './agent-runs-api.ts'
+import { useNarrowScreen } from './use-narrow-screen.ts'
 
 /**
  * The agent shell tab opening itself.
@@ -10,6 +11,9 @@ import { runIdOfCall } from './agent-runs-api.ts'
  * going after a few seconds: then something is worth watching, and the chat alone would not show it. Once per
  * conversation: closing the tab is an answer, and reopening it on the next call would ignore that. After that the tab
  * only follows the agent if it is already open.
+ *
+ * A narrow screen never opens it: there the panel covers the conversation rather than sitting beside it, so a tab
+ * nobody asked for would hide the chat for as long as the command runs. The Watch button is the way in there.
  */
 
 /** How long a run has to still be running before its output is worth a tab. */
@@ -43,6 +47,7 @@ export interface AgentShellAutoOpenOptions {
  */
 export const useAgentShellAutoOpen = (options: AgentShellAutoOpenOptions): void => {
   const { threadId, runId, open, onOpen, delayMs = AUTO_OPEN_MS } = options
+  const narrow = useNarrowScreen()
   const latest = useRef(onOpen)
   const followed = useRef<string | null>(null)
 
@@ -61,6 +66,8 @@ export const useAgentShellAutoOpen = (options: AgentShellAutoOpenOptions): void 
 
       return
     }
+    // Opening is the only thing a narrow screen forbids: the panel would cover the chat instead of joining it.
+    if (narrow) return
     if (autoOpened.has(threadId)) return
 
     const timer = setTimeout(() => {
@@ -71,5 +78,5 @@ export const useAgentShellAutoOpen = (options: AgentShellAutoOpenOptions): void 
     return () => {
       clearTimeout(timer)
     }
-  }, [threadId, runId, open, delayMs])
+  }, [threadId, runId, open, narrow, delayMs])
 }

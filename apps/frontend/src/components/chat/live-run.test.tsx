@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChatLive, ChatLiveTool } from '../../lib/chat-api.ts'
 import { LiveRun } from './live-run.tsx'
@@ -61,4 +61,23 @@ describe('the watch button on a live bash call', () => {
 
     expect(screen.queryByRole('button', { name: WATCH })).toBeNull()
   })
+
+  it('still opens the run on a narrow screen, where the tab never opens itself', () => {
+    // The media query the layout reads, answered as a phone would: the auto-open hook leaves the tab closed there.
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+    const onWatchRun = vi.fn()
+    render(<LiveRun live={liveOf([tool()])} streaming threadId="thread-1" onWatchRun={onWatchRun} />)
+
+    fireEvent.click(screen.getByRole('button', { name: WATCH }))
+
+    expect(onWatchRun).toHaveBeenCalledWith('call-bash-1')
+  })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
 })

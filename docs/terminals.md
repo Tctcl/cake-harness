@@ -174,6 +174,13 @@ concerned: no keystrokes, and no resize, so a narrow panel never makes the
 command the agent is running wrap differently from the text the model already
 read. The tab creates its emulator at the pty's 120×32 and scrolls.
 
+Two ways in. Every running `bash` call carries a Watch button, in the transcript
+and in the Sub agents panel, and it opens the tab on that run. The tab also
+opens itself the first time a run is still going after three seconds, and after
+that only follows the agent when it is already open. On a narrow screen — below
+the layout's `md` breakpoint, where the panel covers the chat instead of sitting
+beside it — it never opens itself: there the Watch button is the only way in.
+
 `lagged` means this client could not keep up and output was dropped
 (`socket.bufferedAmount` past 1 MiB); the client reattaches, and the ring
 replays the screen as it stands. That is why the producer never waits for a

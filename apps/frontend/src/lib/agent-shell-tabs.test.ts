@@ -143,3 +143,63 @@ describe('the agent shell tab opening itself', () => {
     expect(opened).toEqual(['call-1', 'call-2'])
   })
 })
+
+describe('the agent shell tab on a narrow screen', () => {
+  /** What the media query the layout reads answers: only `matches` matters to `useNarrowScreen`. */
+  const narrowScreen = (matches: boolean): void => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+  }
+
+  const run = (options: { readonly open?: boolean; readonly onOpen?: (runId: string) => void }) =>
+    renderHook(
+      (props: { readonly open: boolean }) =>
+        useAgentShellAutoOpen({
+          threadId: 'thread-1',
+          runId: 'call-1',
+          open: props.open,
+          onOpen: options.onOpen ?? (() => {}),
+        }),
+      { initialProps: { open: options.open ?? false } },
+    )
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('never opens itself, because the panel would cover the conversation it took over', () => {
+    narrowScreen(true)
+    const opened: string[] = []
+    run({ onOpen: (runId) => opened.push(runId) })
+
+    act(() => {
+      vi.advanceTimersByTime(AUTO_OPEN_MS * 4)
+    })
+
+    expect(opened).toEqual([])
+  })
+
+  it('still follows the agent once the Watch button has opened the tab', () => {
+    narrowScreen(true)
+    const opened: string[] = []
+    run({ open: true, onOpen: (runId) => opened.push(runId) })
+
+    // The tab is open because someone asked for it: following a run is not opening one.
+    expect(opened).toEqual(['call-1'])
+  })
+
+  it('opens itself again on a wide screen, which is where a tab beside the chat fits', () => {
+    narrowScreen(false)
+    const opened: string[] = []
+    run({ onOpen: (runId) => opened.push(runId) })
+
+    act(() => {
+      vi.advanceTimersByTime(AUTO_OPEN_MS)
+    })
+
+    expect(opened).toEqual(['call-1'])
+  })
+})
