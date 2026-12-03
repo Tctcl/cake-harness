@@ -18,14 +18,22 @@ const credentialIdParams = {
  * The secret is a required field and never part of a response, so it is declared here and only here. `expiresAt: null`
  * is a key that does not expire; omitting it is the same thing.
  */
+const KINDS = ['provider', 'mcp', 'github-token'] as const
+
+/**
+ * The secret is a required field and never part of a response, so it is declared here and only here. `expiresAt: null`
+ * is a key that does not expire; omitting it is the same thing. A provider key names its provider and carries that
+ * provider's non-secret settings, which `providers/catalog.ts` validates in full.
+ */
 const createBody = {
   type: 'object',
   properties: {
-    kind: { type: 'string', enum: ['opencode-go', 'mcp', 'github-token'] },
+    kind: { type: 'string', enum: [...KINDS] },
     name: { type: 'string', minLength: 1, maxLength: 200 },
     value: { type: 'string', minLength: 1, maxLength: 4096 },
     expiresAt: { type: ['string', 'null'], format: 'date-time' },
-    email: { type: ['string', 'null'], minLength: 3, maxLength: 320 },
+    provider: { type: ['string', 'null'], minLength: 1, maxLength: 60 },
+    config: { type: 'object', additionalProperties: { type: 'string' } },
     note: { type: ['string', 'null'], maxLength: 2000 },
     mcpId: { type: ['string', 'null'], maxLength: 200 },
   },
@@ -35,10 +43,12 @@ const createBody = {
 
 const credentialProperties = {
   id: { type: 'string' },
-  kind: { type: 'string', enum: ['opencode-go', 'mcp', 'github-token'] },
+  kind: { type: 'string', enum: [...KINDS] },
   name: { type: 'string' },
   expiresAt: { type: ['string', 'null'] },
-  email: { type: ['string', 'null'] },
+  provider: { type: ['string', 'null'] },
+  config: { type: 'object', additionalProperties: { type: 'string' } },
+  billing: { type: ['string', 'null'] },
   note: { type: ['string', 'null'] },
   mcpId: { type: ['string', 'null'] },
   createdAt: { type: 'string' },
@@ -48,7 +58,7 @@ const credentialProperties = {
 const credentialSchema = {
   type: 'object',
   properties: credentialProperties,
-  required: ['id', 'kind', 'name', 'expiresAt', 'email', 'note', 'mcpId', 'createdAt', 'updatedAt'],
+  required: ['id', 'kind', 'name', 'expiresAt', 'provider', 'config', 'billing', 'note', 'mcpId', 'createdAt', 'updatedAt'],
 } as const
 
 const credentialListSchema = {
@@ -69,26 +79,29 @@ const toInput = (body: {
   name: string
   value: string
   expiresAt?: string | null
-  email?: string | null
+  provider?: string | null
+  config?: Readonly<Record<string, string>>
   note?: string | null
   mcpId?: string | null
 }): CredentialInput => {
   const base = { kind: body.kind, name: body.name, value: body.value, expiresAt: body.expiresAt ?? null }
 
-  if (body.kind === 'opencode-go') {
-    // The account email is a note for the person telling keys apart, not something the provider needs.
-    const email = typeof body.email === 'string' && body.email.trim() !== '' ? body.email.trim() : null
-
-    return { ...base, email }
-  }
-
   if (body.kind === 'github-token') return base
 
-  if (typeof body.mcpId !== 'string' || body.mcpId.trim() === '') {
-    throw badRequest('an mcp key names the server it answers for', 'CREDENTIAL_MCP_REQUIRED')
+  if (body.kind === 'mcp') {
+    if (typeof body.mcpId !== 'string' || body.mcpId.trim() === '') {
+      throw badRequest('an mcp key names the server it answers for', 'CREDENTIAL_MCP_REQUIRED')
+    }
+
+    return { ...base, mcpId: body.mcpId.trim(), note: body.note ?? null }
   }
 
-  return { ...base, mcpId: body.mcpId.trim(), note: body.note ?? null }
+  // Which fields a provider takes, and whether the key is accepted, is the provider catalogue's business.
+  if (typeof body.provider !== 'string' || body.provider.trim() === '') {
+    throw badRequest('a provider key names the provider it belongs to', 'CREDENTIAL_PROVIDER_REQUIRED')
+  }
+
+  return { ...base, provider: body.provider.trim(), config: body.config ?? {} }
 }
 
 export const credentialRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, options) => {
@@ -104,7 +117,8 @@ export const credentialRoutes: FastifyPluginAsync<{ agent: Agent }> = async (ser
       name: string
       value: string
       expiresAt?: string | null
-      email?: string | null
+      provider?: string | null
+      config?: Readonly<Record<string, string>>
       note?: string | null
       mcpId?: string | null
     }

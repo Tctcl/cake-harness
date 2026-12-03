@@ -77,7 +77,9 @@ if (url === undefined) {
       const database = await openCakeDatabase(scratch.url)
       const credentials = new CredentialRepository(database.pool, database.schema, config.secrets)
       await credentials.create(LOCAL_USER_ID, {
-        kind: 'opencode-go',
+        kind: 'provider',
+        provider: 'opencode-go',
+        billing: 'subscription',
         name: 'chord-postgres',
         value: 'sk-not-a-real-key',
       })

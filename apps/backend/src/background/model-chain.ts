@@ -5,6 +5,7 @@ import { THINKING_LEVELS } from '../agents/agent-repository.js'
 import type { ThinkingLevel } from '../agents/agent-repository.js'
 import { providerIdFor, validateRunSettings } from '../agents/run-settings.js'
 import type { KeyCatalog } from '../agents/run-settings.js'
+import { splitModel } from '../providers/model-id.js'
 
 /** One background job's model choice. Unlike a run, it may move down this list when its key is exhausted. */
 export interface BackgroundModelEntry {
@@ -81,7 +82,10 @@ export const completeWithBackgroundChain = async (
   let exhausted: unknown
   for (const entry of chain) {
     try {
-      const model = models.getModel(providerIdFor(entry.credentialId), entry.modelId)
+      // The provider family comes from the qualified model id: the key pays for one provider's endpoint.
+      const provider = splitModel(entry.modelId)?.provider
+      const model =
+        provider === undefined ? undefined : models.getModel(providerIdFor(provider, entry.credentialId), entry.modelId)
       if (model === undefined) throw new Error(`Background model is not installed: ${entry.modelId}`)
       const options = entry.thinkingLevel === 'off' ? {} : { reasoning: entry.thinkingLevel }
       const result = await models.completeSimple(model, context, options)

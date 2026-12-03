@@ -56,8 +56,9 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   ...overrides,
 })
 
-const reach: WorkspaceReach = { allowAll: false, loginIds: [KEY_ID], allowAllModels: false, allowedModels: ['kimi-k3'] }
-const keys: KeyCatalog = { loginIds: [KEY_ID], modelIds: new Set(['kimi-k3', 'deepseek-v4.1-flash']) }
+const reach: WorkspaceReach = { allowAll: false, loginIds: [KEY_ID], allowAllModels: false, allowedModels: ['opencode-go/kimi-k3'] }
+const logins = [{ id: KEY_ID, provider: 'opencode-go', config: {} }]
+const keys: KeyCatalog = { logins, modelIds: new Set(['opencode-go/kimi-k3', 'opencode-go/deepseek-v4.1-flash']) }
 
 const setup = (options: {
   readonly thread?: ChatThread
@@ -160,14 +161,14 @@ describe('switchThreadAgent', () => {
   it('keeps the overrides that still hold and drops the ones the workspace no longer honours', async () => {
     const fixture = setup({
       thread: threadOf({
-        overrides: { credentialId: 'a-key-that-left', modelId: 'kimi-k3', thinkingLevel: null },
+        overrides: { credentialId: 'a-key-that-left', modelId: 'opencode-go/kimi-k3', thinkingLevel: null },
       }),
     })
 
     const switched = await switchThreadAgent(fixture.stores, fixture.thread().id, REVIEWER_ID)
 
     expect(switched?.clearedOverrides).toEqual(['credentialId'])
-    expect(switched?.thread.overrides).toEqual({ credentialId: null, modelId: 'kimi-k3', thinkingLevel: null })
+    expect(switched?.thread.overrides).toEqual({ credentialId: null, modelId: 'opencode-go/kimi-k3', thinkingLevel: null })
     expect(fixture.recorded).toHaveLength(1)
   })
 
@@ -175,9 +176,9 @@ describe('switchThreadAgent', () => {
     const fixture = setup({
       thread: threadOf({
         // A row edited by hand: the column's check constraint is what normally keeps the level in its list.
-        overrides: { credentialId: KEY_ID, modelId: 'retired-model', thinkingLevel: 'enormous' as never },
+        overrides: { credentialId: KEY_ID, modelId: 'opencode-go/retired-model', thinkingLevel: 'enormous' as never },
       }),
-      keys: { loginIds: [KEY_ID], modelIds: new Set(['kimi-k3']) },
+      keys: { logins, modelIds: new Set(['opencode-go/kimi-k3']) },
     })
 
     const switched = await switchThreadAgent(fixture.stores, fixture.thread().id, REVIEWER_ID)

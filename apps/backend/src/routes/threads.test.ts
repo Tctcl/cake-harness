@@ -191,7 +191,9 @@ if (url === undefined) {
     if (stranger === undefined) throw new Error('the second workspace was created without its default agent')
 
     const key = await credentials.create(LOCAL_USER_ID, {
-      kind: 'opencode-go',
+      kind: 'provider',
+      provider: 'opencode-go',
+      billing: 'subscription',
       name: 'Workspace key',
       value: 'sk-route-test',
     })
@@ -216,8 +218,12 @@ if (url === undefined) {
       agents,
       reachOf,
       keyCatalog: async () => ({
-        loginIds: (await providers.logins(LOCAL_USER_ID)).map((login) => login.id),
-        modelIds: new Set([DEFAULT_MODEL_ID, 'kimi-k3']),
+        logins: (await providers.logins(LOCAL_USER_ID)).map((login) => ({
+          id: login.id,
+          provider: login.provider,
+          config: login.config,
+        })),
+        modelIds: new Set([DEFAULT_MODEL_ID, 'opencode-go/kimi-k3']),
       }),
     }
     const dividers: string[] = []
@@ -632,7 +638,7 @@ if (url === undefined) {
         const refused = await server.inject({
           method: 'PATCH',
           url: `/threads/${thread.id}/run-settings`,
-          payload: { modelId: 'kimi-k3' },
+          payload: { modelId: 'opencode-go/kimi-k3' },
         })
         expect(refused.statusCode).toBe(400)
         expect(refused.json()).toMatchObject({ error: { code: 'AGENT_MODEL_NOT_ALLOWED' } })

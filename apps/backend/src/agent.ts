@@ -2,7 +2,6 @@ import { Buffer } from 'node:buffer'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Context } from '@earendil-works/chord/context'
 import { createModels } from '@earendil-works/pi-ai/models'
-import { opencodeGoProvider } from '@earendil-works/pi-ai/providers/opencode-go'
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import {
   CompactionEntry,
@@ -71,11 +70,12 @@ import { createUsageRecorder } from './usage/recorder.js'
 import { UsageRepository } from './usage/usage-repository.js'
 import { createProviderApi } from './providers/api.js'
 import type { ProviderApi } from './providers/api.js'
-import { checkKey, fetchMeters, fetchModels } from './providers/provider-client.js'
+import { catalogModelIds } from './providers/catalog.js'
+import { createProviderLogins } from './providers/login-service.js'
+import { fetchMeters } from './providers/provider-client.js'
 import { ProviderRepository } from './providers/provider-repository.js'
 import { registerKeyProvider, storedCredentials } from './providers/stored-credentials.js'
 import {
-  PROVIDER,
   mergeRunSettings,
   resolveRunSettings,
   validateRunSettings,
@@ -1190,32 +1190,25 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   // The plan's windows are read through when a workspace asks; nothing about them is stored (see `usage/meters.ts`).
   const meters = createMeterReader({ ownerId, providers: providerRepository, workspaces, fetchMeters })
   const usage = createUsageApi({ ownerId, usage: usageRepository, meters })
-  const chatModels = new Set(opencodeGoProvider().getModels().map((model) => model.id))
-  const providers = createProviderApi({
-    ownerId,
-    providers: providerRepository,
-    runnable: (modelId) => chatModels.has(modelId),
-  })
+  // Every provider the installed catalog knows is runnable, so the api needs no third opinion on it.
+  const providers = createProviderApi({ ownerId, providers: providerRepository })
   // Chats authenticate with the keys stored on the credentials page, each registered as its own provider so an agent's
-  // model reference names the key that pays for it. The bare provider serves conversations from before per-agent keys.
+  // model reference names the key that pays for it. A bare provider id serves conversations written before per-key ones.
   const models = createModels({ credentials: storedCredentials(providerRepository, ownerId) })
-  models.setProvider(opencodeGoProvider())
-  for (const login of await providerRepository.logins(ownerId)) registerKeyProvider(models, login.id)
+  const logins = await providerRepository.logins(ownerId)
+  for (const login of logins) registerKeyProvider(models, login)
+  /** Every provider-qualified model id the installed pi-ai catalog serves, which is what a saved setting is checked on. */
+  const modelIds = catalogModelIds()
   // The user's own keys, apart from the MCP credentials a server definition carries: a key outlives the server it serves.
-  // A provider key is checked upstream before it is stored, and its models are loaded from it.
+  // A provider key is proven upstream before it is stored, and its provider's catalog is cached with it.
   const credentialRepository = new CredentialRepository(database.pool, database.schema, config.secrets)
   const userCredentials = createCredentialApi({
     ownerId,
     credentials: credentialRepository,
-    providerKeys: {
-      check: checkKey,
-      stored: async (credentialId, key) => {
-        registerKeyProvider(models, credentialId)
-        const upstream = await fetchModels(key)
-        if (upstream !== undefined) await providerRepository.replaceModels(PROVIDER, upstream)
-      },
-    },
+    providerLogins: createProviderLogins({ models, providers: providerRepository }),
   })
+  // The catalog the pages read is the installed one: a stale or missing cache is refreshed at boot rather than served.
+  await providers.refresh()
 
   /** The settings a run of `profile` uses right now, registering its key's provider on the way. */
   const runSettingsOf = async (
@@ -1224,7 +1217,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   ): Promise<RunSettings> => {
     const [reach, keys] = await Promise.all([reachOf(profile.workspaceId), keyCatalog()])
     const settings = resolveRunSettings(mergeRunSettings(profile, overrides), reach, keys)
-    registerKeyProvider(models, settings.credentialId)
+    const login = keys.logins.find((candidate) => candidate.id === settings.credentialId)
+    if (login !== undefined) registerKeyProvider(models, login)
 
     return settings
   }
@@ -1242,8 +1236,12 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   }
 
   const keyCatalog = async (): Promise<KeyCatalog> => ({
-    loginIds: (await providerRepository.logins(ownerId)).map((login) => login.id),
-    modelIds: chatModels,
+    logins: (await providerRepository.logins(ownerId)).map((login) => ({
+      id: login.id,
+      provider: login.provider,
+      config: login.config,
+    })),
+    modelIds,
   })
   const validateSubagentSettings = async (
     workspaceId: string,
@@ -1438,7 +1436,11 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       return titleTranscript(chatMessages(page.items.toReversed()))
     },
     complete: async (chain, context) => {
-      for (const entry of chain) registerKeyProvider(models, entry.credentialId)
+      const logins = await providerRepository.logins(ownerId)
+      for (const entry of chain) {
+        const login = logins.find((candidate) => candidate.id === entry.credentialId)
+        if (login !== undefined) registerKeyProvider(models, login)
+      }
 
       return completeWithBackgroundChain(models, chain, context)
     },

@@ -117,7 +117,7 @@ export const settingsRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serve
           options.agent.providers.models(),
         ])
         validateBackgroundModel(request.body.backgroundModel, {
-          loginIds: logins.map((login) => login.id),
+          logins: logins.map((login) => ({ id: login.id, provider: login.provider, config: login.config })),
           modelIds: new Set(models.map((model) => model.id)),
         })
       }

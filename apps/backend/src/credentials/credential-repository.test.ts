@@ -50,10 +50,11 @@ if (url === undefined) {
     it('stores the value sealed, and a provider key added here is the key a chat runs with', async () => {
       await withCredentials(async (credentials, ownerId, providers, read) => {
         const created = await credentials.create(ownerId, {
-          kind: 'opencode-go',
+          kind: 'provider',
+          provider: 'anthropic',
+          billing: 'metered',
           name: 'work',
           value: 'sk-live-sealed',
-          email: 'me@example.com',
         })
 
         const [row] = (await read('SELECT value FROM {credentials}')) as { value: string }[]
@@ -62,19 +63,23 @@ if (url === undefined) {
       })
     })
 
-    it('records a provider key with its account and no expiry', async () => {
+    it('records a provider key with its provider, settings, billing kind and no expiry', async () => {
       await withCredentials(async (credentials, ownerId) => {
         const created = await credentials.create(ownerId, {
-          kind: 'opencode-go',
+          kind: 'provider',
+          provider: 'cloudflare-workers-ai',
+          billing: 'metered',
+          config: { accountId: 'acct-1' },
           name: 'work',
           value: 'sk-live-1',
-          email: 'me@example.com',
         })
 
         expect(created).toMatchObject({
-          kind: 'opencode-go',
+          kind: 'provider',
+          provider: 'cloudflare-workers-ai',
+          config: { accountId: 'acct-1' },
+          billing: 'metered',
           name: 'work',
-          email: 'me@example.com',
           mcpId: null,
           note: null,
           expiresAt: null,
@@ -130,10 +135,11 @@ if (url === undefined) {
 
     it('lists newest first and removes only the key it was given', async () => {      await withCredentials(async (credentials, ownerId) => {
         const first = await credentials.create(ownerId, {
-          kind: 'opencode-go',
+          kind: 'provider',
+          provider: 'opencode-go',
+          billing: 'subscription',
           name: 'first',
           value: 'a',
-          email: 'me@example.com',
         })
         const second = await credentials.create(ownerId, {
           kind: 'mcp',

@@ -1,20 +1,16 @@
-import { keyProblem } from '../providers/api.js'
-import type { ProviderKeyCheck } from '../providers/provider-client.js'
+import { AppError } from '../errors.js'
+import type { ProviderLogins } from '../providers/login-service.js'
 import type { Credential, CredentialInput, CredentialRepository } from './credential-repository.js'
 
 /**
- * What happens to an OpenCode Go key around storing it: it is checked against the provider first, so a mistyped key is
+ * What happens to a provider key around storing it: it is proven against the provider it names, so a mistyped key is
  * refused on the page that took it, and once stored it becomes a provider the model runtime can use.
  */
-export interface ProviderKeyHooks {
-  check(key: string): Promise<ProviderKeyCheck>
-  stored(credentialId: string, key: string): Promise<void>
-}
-
 export interface CredentialApiOptions {
   readonly ownerId: string
   readonly credentials: CredentialRepository
-  readonly providerKeys?: ProviderKeyHooks
+  /** Absent only in a build that does not serve provider logins; a `provider` key is then refused rather than stored. */
+  readonly providerLogins?: ProviderLogins
 }
 
 /**
@@ -32,14 +28,19 @@ export const createCredentialApi = (options: CredentialApiOptions): CredentialAp
   list: () => options.credentials.list(options.ownerId),
 
   create: async (input) => {
-    const hooks = input.kind === 'opencode-go' ? options.providerKeys : undefined
-    if (hooks !== undefined) {
-      const check = await hooks.check(input.value)
-      if (!check.ok) throw keyProblem(check)
+    if (input.kind !== 'provider') return options.credentials.create(options.ownerId, input)
+
+    const logins = options.providerLogins
+    if (logins === undefined) {
+      throw new AppError('provider logins are not configured on this server', {
+        statusCode: 503,
+        code: 'PROVIDER_LOGINS_UNAVAILABLE',
+      })
     }
 
-    const created = await options.credentials.create(options.ownerId, input)
-    await hooks?.stored(created.id, input.value)
+    const verified = await logins.verify(input)
+    const created = await options.credentials.create(options.ownerId, verified)
+    await logins.added(created)
 
     return created
   },

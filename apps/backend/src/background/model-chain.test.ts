@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { BackgroundModelChain, BackgroundModels } from './model-chain.js'
 import { completeWithBackgroundChain, isOutOfUsageFailure, validateBackgroundModel } from './model-chain.js'
 
-const FIRST = { credentialId: 'first', modelId: 'model-one', thinkingLevel: 'low' } as const
-const SECOND = { credentialId: 'second', modelId: 'model-two', thinkingLevel: 'high' } as const
+const FIRST = { credentialId: 'first', modelId: 'opencode-go/model-one', thinkingLevel: 'low' } as const
+const SECOND = { credentialId: 'second', modelId: 'opencode-go/model-two', thinkingLevel: 'high' } as const
 const CHAIN: BackgroundModelChain = [FIRST, SECOND]
 
 const answer = (stopReason: AssistantMessage['stopReason'] = 'stop', errorMessage?: string): AssistantMessage => ({
@@ -87,11 +87,12 @@ describe('completeWithBackgroundChain', () => {
 
 describe('background model settings', () => {
   it('validates keys and models against the install catalog', () => {
-    const keys = { loginIds: ['first'], modelIds: new Set(['model-one']) }
+    const logins = [{ id: 'first', provider: 'opencode-go', config: {} }]
+    const keys = { logins, modelIds: new Set(['opencode-go/model-one']) }
     expect(() => validateBackgroundModel([FIRST], keys)).not.toThrow()
     expect(() => validateBackgroundModel([SECOND], keys)).toThrow(/key|linked/i)
     expect(() => validateBackgroundModel(
-      [{ credentialId: 'first', modelId: 'unknown', thinkingLevel: 'low' }],
+      [{ credentialId: 'first', modelId: 'opencode-go/unknown', thinkingLevel: 'low' }],
       keys,
     )).toThrow(/not a model/i)
   })
