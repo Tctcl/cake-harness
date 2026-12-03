@@ -110,6 +110,8 @@ import {
 import { snapshotSummary } from './snapshots/snapshot-report.js'
 import type { SnapshotEntry } from './snapshots/snapshot-report.js'
 import { checkedSnapshotPaths } from './snapshots/snapshot-commands.js'
+import { readTurnDiff, revertSnapshotPath as revertPath } from './snapshots/snapshot-diff-store.js'
+import type { SnapshotDiffView } from './snapshots/snapshot-diff.js'
 import { JobEntry, jobLineOf } from './jobs/job-entry.js'
 import { ShellRuns, agentRunViewOf } from './shells/runs.js'
 import type { AgentRunView, ShellRunSink } from './shells/runs.js'
@@ -356,6 +358,14 @@ export interface SnapshotRestoreView {
   readonly undo: number | null
 }
 
+/** What a revert of one path or one hunk of it did, and the turn that holds the state before it. */
+export interface SnapshotRevertView {
+  readonly path: string
+  /** The hunk put back, by its order in the file's diff; null when the whole path went back. */
+  readonly hunk: number | null
+  readonly undo: number | null
+}
+
 export interface ThreadQuery extends ArchiveQuery {
   readonly workspaceId?: string | undefined
 }
@@ -438,6 +448,18 @@ export interface Agent {
    * which is the turn `undo` names.
    */
   restoreSnapshot(threadId: string, turn: number, paths?: readonly string[]): Promise<SnapshotRestoreView>
+  /** What one of those snapshots changed: the files, each with its unified diff, capped and parsed. */
+  snapshotDiff(threadId: string, turn: number): Promise<SnapshotDiffView>
+  /**
+   * Put one path back the way the snapshot before `turn` had it, or one hunk of it. The state it replaces is snapshotted
+   * first, so a revert is undone by restoring the turn `undo` names, as a restore is.
+   */
+  revertSnapshotPath(
+    threadId: string,
+    turn: number,
+    path: string,
+    hunk: number | null,
+  ): Promise<SnapshotRevertView>
   /** The conversation's task list with each check's clipped output, for the Todos tab and its expanded rows. */
   todos(threadId: string): Promise<TodoView>
   /** One item of that list, or `undefined` when the thread or the item is unknown. */
@@ -1870,6 +1892,72 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       }
 
       return { files: outcome.files, sha: outcome.sha, undo: undo.status === 'committed' ? undo.turn : null }
+    },
+
+    async snapshotDiff(threadId, turn) {
+      const { conversationId, env } = await snapshotTargetOf(threadId)
+      if (env === undefined) {
+        throw new AppError('this conversation runs in no container, so it has no workspace to diff', {
+          statusCode: 409,
+          code: 'SNAPSHOT_NO_CONTAINER',
+        })
+      }
+      const outcome = await readTurnDiff(env, conversationId, turn, CONTEXT)
+      if (outcome.status === 'failed') {
+        throw new AppError(outcome.reason, { statusCode: 409, code: 'SNAPSHOT_DIFF_FAILED' })
+      }
+      // A store with nothing in it and a conversation without that turn read the same way to the person asking.
+      if (outcome.status !== 'ok') {
+        throw new AppError(`there is no snapshot for turn ${String(turn)}`, {
+          statusCode: 404,
+          code: 'SNAPSHOT_NOT_FOUND',
+        })
+      }
+
+      return outcome.diff
+    },
+
+    async revertSnapshotPath(threadId, turn, path, hunk) {
+      const { conversationId, env } = await snapshotTargetOf(threadId)
+      if (env === undefined) {
+        throw new AppError('this conversation runs in no container, so it has no workspace to revert', {
+          statusCode: 409,
+          code: 'SNAPSHOT_NO_CONTAINER',
+        })
+      }
+      let checked: readonly string[]
+      try {
+        checked = checkedSnapshotPaths([path])
+      } catch (error) {
+        throw new AppError(error instanceof Error ? error.message : String(error), {
+          statusCode: 400,
+          code: 'SNAPSHOT_PATH_INVALID',
+        })
+      }
+      const target = checked[0]
+      if (target === undefined) {
+        throw new AppError('a revert names exactly one path', { statusCode: 400, code: 'SNAPSHOT_PATH_INVALID' })
+      }
+      // The undo point first, exactly as a restore takes one: a revert overwrites the person's work too.
+      const undo = await takeSnapshot(env, { conversationId, at: Date.now() }, CONTEXT)
+      const outcome = await revertPath(env, { conversationId, turn, path: target, hunk }, CONTEXT)
+      if (outcome.status === 'missing') {
+        throw new AppError(`there is no snapshot for turn ${String(turn)}`, {
+          statusCode: 404,
+          code: 'SNAPSHOT_NOT_FOUND',
+        })
+      }
+      if (outcome.status === 'missing-hunk') {
+        throw new AppError(`the diff of turn ${String(turn)} holds no hunk ${hunk === null ? '' : String(hunk)} for ${target}`, {
+          statusCode: 409,
+          code: 'SNAPSHOT_HUNK_NOT_FOUND',
+        })
+      }
+      if (outcome.status === 'failed') {
+        throw new AppError(outcome.reason, { statusCode: 409, code: 'SNAPSHOT_REVERT_FAILED' })
+      }
+
+      return { path: outcome.path, hunk: outcome.hunk, undo: undo.status === 'committed' ? undo.turn : null }
     },
 
     async insights(threadId) {

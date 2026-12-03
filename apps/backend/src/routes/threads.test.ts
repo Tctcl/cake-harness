@@ -93,6 +93,22 @@ const insightsFixture: ThreadInsights = {
   truncated: false,
 }
 
+/** One turn's diff, shaped exactly as the store parser and the route carry it. */
+const diffFixture = {
+  turn: 2,
+  sha: 'abc123',
+  base: 'def456',
+  truncated: false,
+  files: [{
+    path: 'board/placement.kicad_pcb',
+    status: 'modified' as const,
+    added: 1,
+    deleted: 1,
+    binary: false,
+    hunks: [{ header: '@@ -1,2 +1,2 @@', lines: [' placed', '-old', '+new'] }],
+  }],
+}
+
 /** One conversation's task list, shaped exactly as the frame and the routes carry it. */
 const todosFixture = {
   items: [
@@ -207,6 +223,8 @@ if (url === undefined) {
     const dividers: string[] = []
     const stopped: string[] = []
     const restores: { turn: number; paths: readonly string[] | undefined }[] = []
+    const diffed: number[] = []
+    const reverted: { turn: number; path: string; hunk: number | null }[] = []
     const auth = new AuthService({ pool, schema, secrets: config.secrets })
     // Registration builds every route, while this suite exercises thread and answer endpoints through inject().
     const agent = {
@@ -259,6 +277,32 @@ if (url === undefined) {
             diff: { changed: 12, added: 1, deleted: 1 },
           }]
         : [],
+      // The store is the container's; this suite checks what the route carries and what it refuses before asking.
+      snapshotDiff: async (id: string, turn: number) => {
+        if (id !== thread.id) {
+          throw new AppError('the thread does not exist', { statusCode: 404, code: 'THREAD_NOT_FOUND' })
+        }
+        if (turn === 9) {
+          throw new AppError('there is no snapshot for turn 9', { statusCode: 404, code: 'SNAPSHOT_NOT_FOUND' })
+        }
+        diffed.push(turn)
+
+        return diffFixture
+      },
+      revertSnapshotPath: async (id: string, turn: number, path: string, hunk: number | null) => {
+        if (id !== thread.id) {
+          throw new AppError('the thread does not exist', { statusCode: 404, code: 'THREAD_NOT_FOUND' })
+        }
+        if (path === 'binary.zip') {
+          throw new AppError('the diff of turn 2 holds no hunk for binary.zip', {
+            statusCode: 409,
+            code: 'SNAPSHOT_HUNK_NOT_FOUND',
+          })
+        }
+        reverted.push({ turn, path, hunk })
+
+        return { path, hunk, undo: 5 }
+      },
       todos: async (id: string) => {
         if (id !== thread.id) {
           throw new AppError('the thread does not exist', { statusCode: 404, code: 'THREAD_NOT_FOUND' })
@@ -300,6 +344,8 @@ if (url === undefined) {
       stranger,
       dividers,
       stopped,
+      diffed,
+      reverted,
       restores,
     }
   }
@@ -675,6 +721,102 @@ if (url === undefined) {
           expect(refused.statusCode, turn).toBe(400)
         }
         expect(restores).toEqual([])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('carries the changed files of one turn and their hunks', async () => {
+      const { server, thread, diffed } = await serve()
+      try {
+        const diff = await server.inject({ method: 'GET', url: `/threads/${thread.id}/snapshots/2/diff` })
+
+        expect(diff.statusCode).toBe(200)
+        expect(diff.json()).toEqual(diffFixture)
+        expect(diffed).toEqual([2])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('answers a turn the store does not hold with its own code, and a malformed turn before it is asked', async () => {
+      const { server, thread, diffed } = await serve()
+      try {
+        const missing = await server.inject({ method: 'GET', url: `/threads/${thread.id}/snapshots/9/diff` })
+        expect(missing.statusCode).toBe(404)
+        expect(missing.json()).toMatchObject({ error: { code: 'SNAPSHOT_NOT_FOUND' } })
+
+        for (const turn of ['0', '-1', 'two']) {
+          const refused = await server.inject({ method: 'GET', url: `/threads/${thread.id}/snapshots/${turn}/diff` })
+          expect(refused.statusCode, turn).toBe(400)
+        }
+        // The malformed turns never reached the container.
+        expect(diffed).toEqual([])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('reverts one path, or one hunk of it, and names the turn that holds the state before it', async () => {
+      const { server, thread, reverted } = await serve()
+      try {
+        const whole = await server.inject({
+          method: 'POST',
+          url: `/threads/${thread.id}/snapshots/2/revert`,
+          payload: { path: 'board/placement.kicad_pcb' },
+        })
+        expect(whole.statusCode).toBe(200)
+        expect(whole.json()).toEqual({ path: 'board/placement.kicad_pcb', hunk: null, undo: 5 })
+
+        const hunk = await server.inject({
+          method: 'POST',
+          url: `/threads/${thread.id}/snapshots/2/revert`,
+          payload: { path: 'board/placement.kicad_pcb', hunk: 0 },
+        })
+        expect(hunk.statusCode).toBe(200)
+        expect(hunk.json()).toEqual({ path: 'board/placement.kicad_pcb', hunk: 0, undo: 5 })
+        expect(reverted).toEqual([
+          { turn: 2, path: 'board/placement.kicad_pcb', hunk: null },
+          { turn: 2, path: 'board/placement.kicad_pcb', hunk: 0 },
+        ])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('refuses a revert that names no path, or a hunk that is not a count, before the work tree is touched', async () => {
+      const { server, thread, reverted } = await serve()
+      try {
+        const noPath = await server.inject({
+          method: 'POST',
+          url: `/threads/${thread.id}/snapshots/2/revert`,
+          payload: {},
+        })
+        expect(noPath.statusCode).toBe(400)
+
+        const badHunk = await server.inject({
+          method: 'POST',
+          url: `/threads/${thread.id}/snapshots/2/revert`,
+          payload: { path: 'board/placement.kicad_pcb', hunk: -1 },
+        })
+        expect(badHunk.statusCode).toBe(400)
+        expect(reverted).toEqual([])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('answers a hunk the diff does not hold with its own code', async () => {
+      const { server, thread } = await serve()
+      try {
+        const refused = await server.inject({
+          method: 'POST',
+          url: `/threads/${thread.id}/snapshots/2/revert`,
+          payload: { path: 'binary.zip', hunk: 0 },
+        })
+
+        expect(refused.statusCode).toBe(409)
+        expect(refused.json()).toMatchObject({ error: { code: 'SNAPSHOT_HUNK_NOT_FOUND' } })
       } finally {
         await server.close()
       }
