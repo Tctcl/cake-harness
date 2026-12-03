@@ -39,7 +39,11 @@ src/terminal/         PTY sessions: spawn, size, replay, reap
 src/routes/me.ts      GET /me, the identity the sessions belong to
 src/routes/threads.ts /threads, /threads/:threadId/messages, /threads/:threadId/agent,
                       /threads/:threadId/context, /threads/:threadId/insights,
-                      /threads/:threadId/snapshots and /threads/:threadId/todos
+                      /threads/:threadId/snapshots, /threads/:threadId/todos and
+                      /threads/:threadId/resume
+src/threads/resume-runs.ts the pass at startup that resumes the runs a restart cut off, or ends them with a reason
+src/threads/stop-reason.ts why a conversation is not moving, derived per frame: durable's `runFailure`, a parked
+                      call, a failing check, and the reason Cake recorded itself
 src/snapshots/        the shadow git store: one commit per turn, the reminder's change line, restore, a
                       turn's diff and reverting a file or one hunk of it
 src/capabilities/snapshots.ts the `snapshots` tool: list a turn or put one back
@@ -339,6 +343,7 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `POST /threads/:threadId/snapshots/:turn/revert` | `{ "path", "hunk"? }` | `{ "path", "hunk", "undo" }`: what went back to the parent's version, and the turn the pre-revert state was stored as; the patch is rebuilt from the store, so a client never sends one. `409 SNAPSHOT_HUNK_NOT_FOUND` / `SNAPSHOT_REVERT_FAILED` |
 | `GET/PUT /settings` | `{ "systemPrompt"?, "subagentSystemPrompt"?, "backgroundModel"?, "addCoAuthor"?, "coAuthorName"?, "coAuthorEmail"? }` | application settings and the built-in `defaultSystemPrompt`; the co-author pair is validated (`400 settings.invalid_co_author`) |
 | `POST /threads/:threadId/messages` | `{ "message": "..." }` | `{ "reply": "..." }` |
+| `POST /threads/:threadId/resume` | — | `202 { "resumed": true }`: a run on the context as it is, without a new message; `409 RUN_IN_PROGRESS` while a run is going, `409 THREAD_ARCHIVED` |
 | `PATCH /threads/:threadId/agent` | `{ "agentId" }` | the thread from its next message on, plus `clearedOverrides` for any override the workspace no longer honours |
 | `GET /workspaces?archived=` | — | `{ "workspaces": [...] }`, in the user's stored order |
 | `PUT /workspaces/order` | `{ "order": [workspaceId, …] }` | the whole list renumbered; `400` unless the ids are exactly the live workspaces |
