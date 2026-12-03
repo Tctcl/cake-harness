@@ -53,13 +53,14 @@ const snapshotEntrySchema = {
     sha: { type: 'string' },
     turn: { type: 'integer' },
     at: { type: 'string' },
+    answer: { type: ['integer', 'null'] },
     diff: {
       type: 'object',
       properties: { changed: { type: 'integer' }, added: { type: 'integer' }, deleted: { type: 'integer' } },
       required: ['changed', 'added', 'deleted'],
     },
   },
-  required: ['sha', 'turn', 'at', 'diff'],
+  required: ['sha', 'turn', 'at', 'answer', 'diff'],
 } as const
 
 const snapshotListSchema = {

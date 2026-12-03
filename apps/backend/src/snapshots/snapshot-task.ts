@@ -8,12 +8,15 @@ import { takeSnapshot } from './snapshot-store.js'
 export const TURN_SNAPSHOT_TASK = 'cake.turn-snapshot'
 
 /**
- * One turn, identified by the conversation it ran in and when it ended. A type alias rather than an interface: durable
- * types a task's input as `JsonValue`, and only an alias satisfies that without an index signature.
+ * One turn, identified by the conversation it ran in, when it ended, and the answer it ended with. A type alias rather
+ * than an interface: durable types a task's input as `JsonValue`, and only an alias satisfies that without an index
+ * signature.
  */
 export type TurnSnapshotInput = {
   readonly conversationId: number
   readonly at: number
+  /** The answer entry, so the turn's diff can be shown under the line that produced it. */
+  readonly answer: number
 }
 
 /**
@@ -49,11 +52,16 @@ export const createSnapshotsExtension = () =>
     tasks: [TurnSnapshot],
     hooks: [
       hook(GenerationTask, {
-        afterRun(_run, api) {
+        afterRun(run, api) {
           // The hook's job is to name the work, not to do it: durable creates the task as the run's child, so the
-          // snapshot it fails to take is a failed task rather than a failed answer.
+          // snapshot it fails to take is a failed task rather than a failed answer. The answer entry travels with it
+          // because it is what the diff of this turn is shown under; nothing else identifies that line.
           return {
-            tasks: [hookTask(TurnSnapshot, { conversationId: Number(api.conversationId), at: api.now() })],
+            tasks: [hookTask(TurnSnapshot, {
+              conversationId: Number(api.conversationId),
+              at: api.now(),
+              answer: Number(run.answer),
+            })],
           }
         },
       }),

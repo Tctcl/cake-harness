@@ -255,6 +255,7 @@ if (url === undefined) {
             sha: 'abc123',
             turn: 2,
             at: '2026-12-02T10:20:00+00:00',
+            answer: 45,
             diff: { changed: 12, added: 1, deleted: 1 },
           }]
         : [],
@@ -626,6 +627,8 @@ if (url === undefined) {
             sha: 'abc123',
             turn: 2,
             at: '2026-12-02T10:20:00+00:00',
+            // The answer entry is how the transcript knows which line the turn's diff belongs under.
+            answer: 45,
             diff: { changed: 12, added: 1, deleted: 1 },
           }],
         })
