@@ -12,4 +12,4 @@ allowBuilds:
   cpu-features: false
 
 minimumReleaseAgeExclude:
-  - chord-postgres@0.1.0
+  - chord-postgres@0.1.1
