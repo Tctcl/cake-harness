@@ -53,6 +53,32 @@ export interface BudgetAssessment {
   readonly share: number | null
 }
 
+/** One allowance window of a subscription plan: a percentage of it, and when it resets. */
+export interface AllowanceMeter {
+  /** `rolling` (five hours), `weekly` or `monthly`. */
+  readonly meter: string
+  readonly percent: number
+  /** `ok` or `rate-limited`. */
+  readonly status: string
+  readonly resetsAt: string | null
+}
+
+/** What one key's plan reports. `meters` is empty when the endpoint could not be read. */
+export interface CredentialMeters {
+  readonly loginId: string
+  readonly label: string
+  readonly meters: readonly AllowanceMeter[]
+}
+
+/**
+ * The subscription allowances behind the workspace's keys, read when the panel asks rather than stored. Empty for a
+ * workspace whose keys are all metered, and `unread` counts the keys the provider did not answer for.
+ */
+export interface MeterReport {
+  readonly credentials: readonly CredentialMeters[]
+  readonly unread: number
+}
+
 export interface WorkspaceUsage {
   readonly workspaceId: string
   /** The first instant of the month the figures count, in UTC. */
@@ -62,6 +88,7 @@ export interface WorkspaceUsage {
   readonly agents: readonly AgentSpend[]
   readonly budget: WorkspaceBudget | null
   readonly assessment: BudgetAssessment
+  readonly allowance: MeterReport
 }
 
 const json = (method: string, body: unknown): RequestInit => ({

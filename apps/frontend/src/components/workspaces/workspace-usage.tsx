@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 import type { BudgetKind, WorkspaceUsage } from '../../lib/usage-api.ts'
 import { readWorkspaceUsage, setWorkspaceBudget } from '../../lib/usage-api.ts'
-import { formatCap, formatCost, formatTokens } from '../../lib/usage-format.ts'
+import { formatCap, formatCost, formatMeter, formatReset, formatTokens } from '../../lib/usage-format.ts'
 import { Button } from '../ui/button.tsx'
 import { Spinner } from '../ui/spinner.tsx'
 
@@ -124,6 +124,43 @@ export function WorkspaceUsagePanel({ workspaceId }: { workspaceId: string }) {
           </p>
         )}
       </section>
+
+      {usage.allowance.credentials.length === 0 && usage.allowance.unread === 0 ? null : (
+        <section aria-labelledby="usage-allowance" className="flex flex-col gap-2">
+          <h2 id="usage-allowance" className="font-medium">
+            Plan allowances
+          </h2>
+          <p className="text-muted-foreground">
+            Read from each key’s plan just now, not stored. A window is a percentage of the plan, so it proves a limit
+            without billing a request; a rate-limited window still serves when Extra Usage is on in the provider’s
+            console.
+          </p>
+          <ul className="flex flex-col gap-1">
+            {usage.allowance.credentials.map((credential) => (
+              <li key={credential.loginId} className="flex flex-col gap-0.5 rounded-md border px-3 py-2">
+                <span className="font-medium">{credential.label}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {credential.meters.length === 0
+                    ? 'this key’s plan meters no windows'
+                    : credential.meters
+                      .map((meter) => {
+                        const reset = formatReset(meter.resetsAt)
+                        const state = meter.status === 'ok' ? '' : ` · ${meter.status}`
+
+                        return `${formatMeter(meter.meter, meter.percent)}${state}${reset === null ? '' : ` · ${reset}`}`
+                      })
+                      .join(' / ')}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {usage.allowance.unread === 0 ? null : (
+            <p className="text-xs text-muted-foreground">
+              {usage.allowance.unread} {usage.allowance.unread === 1 ? 'key' : 'keys'} could not be read.
+            </p>
+          )}
+        </section>
+      )}
 
       <section aria-labelledby="usage-budget" className="flex flex-col gap-2">
         <h2 id="usage-budget" className="font-medium">

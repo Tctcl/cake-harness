@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatCap, formatCost, formatTokens, formatTurnSpend } from './usage-format.ts'
+import { formatCap, formatCost, formatMeter, formatReset, formatTokens, formatTurnSpend } from './usage-format.ts'
 
 describe('formatTokens', () => {
   it('abbreviates only once a digit stops being read', () => {
@@ -31,6 +31,23 @@ describe('formatTurnSpend', () => {
   it('says a call was unpriced rather than calling it free', () => {
     expect(formatTurnSpend({ input: 1_200, output: 340, billedTokens: 1_540, costUsd: null }))
       .toBe('1.2k in · 340 out · unpriced')
+  })
+})
+
+describe('formatMeter', () => {
+  it('names the window and its percentage, never a dollar figure', () => {
+    expect(formatMeter('rolling', 30)).toBe('5-hour 30%')
+    expect(formatMeter('weekly', 100)).toBe('Weekly 100%')
+    expect(formatMeter('monthly', 47.6)).toBe('Monthly 48%')
+    // A window this code has not met is passed through rather than guessed at.
+    expect(formatMeter('daily', 5)).toBe('daily 5%')
+  })
+})
+
+describe('formatReset', () => {
+  it('writes the reset instant in UTC, and nothing when the provider did not say', () => {
+    expect(formatReset('2026-11-21T15:00:00.000Z')).toBe('resets 2026-11-21 15:00 UTC')
+    expect(formatReset(null)).toBeNull()
   })
 })
 

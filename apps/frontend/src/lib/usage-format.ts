@@ -42,6 +42,24 @@ export const formatTurnSpend = (spend: TurnSpend): string => {
   return `${formatTokens(spend.input)} in · ${formatTokens(spend.output)} out · ${cost}`
 }
 
+/** The window names a subscription plan meters, as a reader thinks of them. */
+const METER_LABELS: Readonly<Record<string, string>> = {
+  rolling: '5-hour',
+  weekly: 'Weekly',
+  monthly: 'Monthly',
+}
+
+/** `5-hour 30%`: one window of a plan. Never a dollar figure — the meter is a percentage of an allowance. */
+export const formatMeter = (meter: string, percent: number): string =>
+  `${METER_LABELS[meter] ?? meter} ${Math.round(percent)}%`
+
+/**
+ * `resets 2026-11-21 15:00 UTC`, from the endpoint's ISO string. UTC is written out rather than converted: a window
+ * resets at one instant everywhere, and a panel that showed it in the reader's zone would look like a different reset.
+ */
+export const formatReset = (resetsAt: string | null): string | null =>
+  resetsAt === null ? null : `resets ${resetsAt.slice(0, 16).replace('T', ' ')} UTC`
+
 /** `$12.40 of $20.00`, or `1.2M of 2M tokens`: how a cap is written in a sentence. */
 export const formatCap = (kind: 'usd' | 'tokens', used: number, limit: number): string =>
   kind === 'usd'

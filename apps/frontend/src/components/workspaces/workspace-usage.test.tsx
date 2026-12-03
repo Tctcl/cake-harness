@@ -46,6 +46,19 @@ const usage = {
   ],
   budget: { kind: 'usd', limit: 20 },
   assessment: { level: 'warn', kind: 'usd', limit: 20, used: 16.8, share: 0.84 },
+  allowance: {
+    credentials: [
+      {
+        loginId: 'key-1',
+        label: 'Work key',
+        meters: [
+          { meter: 'rolling', percent: 30, status: 'ok', resetsAt: '2026-11-21T15:00:00.000Z' },
+          { meter: 'weekly', percent: 100, status: 'rate-limited', resetsAt: '2026-11-23T00:00:00.000Z' },
+        ],
+      },
+    ],
+    unread: 1,
+  },
 }
 
 const stubFetch = (body: unknown, ok = true) =>
@@ -106,6 +119,24 @@ describe('WorkspaceUsagePanel', () => {
     await vi.waitFor(() => {
       expect(calls).toContainEqual({ kind: null, limit: null })
     })
+  })
+
+  it('shows each key’s plan windows as percentages, and names the keys it could not read', async () => {
+    stubFetch(usage)
+    render(<WorkspaceUsagePanel workspaceId="workspace-1" />)
+
+    expect(await screen.findByText('Work key')).toBeInTheDocument()
+    expect(screen.getByText(/5-hour 30% · resets 2026-11-21 15:00 UTC/)).toBeInTheDocument()
+    expect(screen.getByText(/Weekly 100% · rate-limited/)).toBeInTheDocument()
+    expect(screen.getByText('1 key could not be read.')).toBeInTheDocument()
+  })
+
+  it('says nothing about allowances when no key has windows to report', async () => {
+    stubFetch({ ...usage, allowance: { credentials: [], unread: 0 } })
+    render(<WorkspaceUsagePanel workspaceId="workspace-1" />)
+
+    await screen.findByText('$16.80')
+    expect(screen.queryByText('Plan allowances')).toBeNull()
   })
 
   it('reports a failed read', async () => {
