@@ -1,4 +1,5 @@
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
+import { defineExtension, defineTool } from '@earendil-works/pi-durable'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { ShellRuns } from '../shells/runs.js'
@@ -119,6 +120,37 @@ describe('selectTools', () => {
       'todos',
       'ask-user',
     ])
+  })
+
+  it('never offers an MCP server’s tools through a tool grant: the server grant is what selects them', () => {
+    // A server installed into the registry after startup is what the process does as a turn dials one. Its tools are
+    // added to the selection by that turn, never by the catalog: the catalog is a startup snapshot of the registry, so a
+    // row per server would be a row the catalog sync cannot see.
+    const server = defineExtension({
+      name: 'mcp:6c1a0f7e-0a1b-4c2d-8e3f-0a1b2c3d4e5f',
+      tools: [
+        defineTool({
+          name: 'mcp__github__search',
+          description: 'Search issues.',
+          parameters: { type: 'object' },
+          async execute() {
+            return { output: [{ type: 'text' as const, text: 'none' }] }
+          },
+        }),
+      ],
+    })
+    registry.install(server)
+    try {
+      const live = registry.snapshot()
+      expect(names(selectTools({ ...input(), registry: live }))).not.toContain('mcp__github__search')
+      expect(names(selectTools({
+        ...input({ agent: { allowAll: false, toolGrants: ['mcp__github__search'] } }),
+        registry: live,
+        catalog: new Map([['server-tool', 'mcp__github__search']]),
+      }))).not.toContain('mcp__github__search')
+    } finally {
+      registry.uninstall(server)
+    }
   })
 
   it('keeps code mode in General but drops environment tools even though its container exists', () => {

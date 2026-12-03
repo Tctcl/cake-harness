@@ -139,6 +139,20 @@ export class CredentialRepository {
     return row === undefined ? undefined : this.secrets.open(row.value)
   }
 
+  /**
+   * The secret behind one credential, for the caller that is about to hand it to what it authenticates — currently an MCP
+   * server launched for a run. `undefined` for an id that is unknown or somebody else's, which are the same answer here.
+   */
+  async readValue(ownerId: string, id: string): Promise<string | undefined> {
+    const { rows } = await this.pool.query<{ readonly value: string }>(
+      `SELECT value FROM ${this.schema.tables.userCredentials} WHERE owner_id = $1 AND id = $2`,
+      [ownerId, id],
+    )
+    const row = rows[0]
+
+    return row === undefined ? undefined : this.secrets.open(row.value)
+  }
+
   /** `false` when the id is unknown or belongs to somebody else, which are the same answer at this layer. */
   async remove(ownerId: string, id: string): Promise<boolean> {
     const text = `DELETE FROM ${this.schema.tables.userCredentials} WHERE owner_id = $1 AND id = $2`

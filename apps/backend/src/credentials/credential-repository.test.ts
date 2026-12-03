@@ -113,8 +113,22 @@ if (url === undefined) {
       })
     })
 
-    it('lists newest first and removes only the key it was given', async () => {
+    it('opens an mcp key for the run that names it, and for nobody else', async () => {
       await withCredentials(async (credentials, ownerId) => {
+        const created = await credentials.create(ownerId, {
+          kind: 'mcp',
+          name: 'github-pat',
+          value: 'ghp_sealed',
+          mcpId: 'github',
+        })
+
+        await expect(credentials.readValue(ownerId, created.id)).resolves.toBe('ghp_sealed')
+        // An id that is not this owner's is the same answer as one that does not exist: the read never crosses owners.
+        await expect(credentials.readValue('00000000-0000-0000-0000-000000000000', created.id)).resolves.toBeUndefined()
+      })
+    })
+
+    it('lists newest first and removes only the key it was given', async () => {      await withCredentials(async (credentials, ownerId) => {
         const first = await credentials.create(ownerId, {
           kind: 'opencode-go',
           name: 'first',

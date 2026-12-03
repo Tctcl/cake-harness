@@ -17,7 +17,7 @@ export interface ReminderTool {
   readonly description: string
 }
 
-/** A skill the agent is granted. Nothing runs one yet; the reminder only says it exists. */
+/** A skill the agent is granted: the reminder names it, and the body behind the name is what the `skill` tool loads. */
 export interface ReminderSkill {
   readonly name: string
   readonly description: string
