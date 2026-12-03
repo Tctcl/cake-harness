@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChatDelegation, ChatLive, ChatMessage, ChatThread, WorkspaceSummary } from '../../lib/chat-api.ts'
@@ -120,6 +120,38 @@ beforeEach(() => {
 afterEach(() => {
   resetThreads()
   vi.unstubAllGlobals()
+})
+
+describe('the watch button in the sub agents panel', () => {
+  it('offers the agent terminal on a child’s running bash call, and names its run', async () => {
+    openThread(thread.id)
+    const onWatchRun = vi.fn()
+    render(<DelegationsPanel thread={thread} workspace={workspace} onWatchRun={onWatchRun} />)
+    await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
+
+    const live: ChatLive = {
+      blocks: [{ type: 'toolCall', callId: 'bash-1', name: 'bash', arguments: '{"command":"pnpm test"}' }],
+      tools: [{
+        id: 'bash-1',
+        name: 'bash',
+        status: 'running',
+        output: 'running tests',
+        droppedBytes: 0,
+        droppedLines: 0,
+        diagnostics: [],
+        question: null,
+      }],
+      turns: 1,
+      compacting: 0,
+      failure: null,
+    }
+    FakeStream.opened[0]?.emit(frame([{ ...delegation('running', 'Runner', 'running'), live }]))
+
+    const card = await screen.findByRole('region', { name: 'Delegation to Runner' })
+    fireEvent.click(within(card).getByRole('button', { name: 'Watch this run in the agent terminal' }))
+
+    expect(onWatchRun).toHaveBeenCalledWith('call-bash-1')
+  })
 })
 
 describe('DelegationsPanel', () => {

@@ -22,9 +22,11 @@ import {
   PANEL_WIDTH,
   firstGroupId,
   makeTab,
+  openAgentShell,
   openTab,
   readChrome,
   readLayout,
+  tabsOf,
   writeChrome,
   writeLayout,
 } from './lib/panel-layout.ts'
@@ -91,6 +93,9 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   // The columns' geometry and the panels' tree are per-browser state, so both are read once and written back on change.
   const [chrome, setChrome] = useState<PanelChrome>(() => readChrome())
   const [layout, setLayout] = useState<PanelNode>(() => readLayout())
+  // Which of the agent's shell runs the Agent tab shows. It outlives the tab, so closing and reopening it comes back to
+  // the same run rather than to whatever started last.
+  const [agentRun, setAgentRun] = useState<string | null>(null)
   // A new conversation in a workspace with several agents waits here for the user to pick one.
   const [picking, setPicking] = useState<{ readonly workspace: WorkspaceSummary; readonly agents: ChatAgent[] } | null>(
     null,
@@ -208,6 +213,16 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     // Closing the workspace window by this route has the same refresh semantics as its Close button.
     loadWorkspaces()
     loadThreads()
+  }
+
+  /**
+   * Show one of the agent's runs: the tab is opened where it is not, and the run selected where it is. Both entries — the
+   * watch button on a tool call and the tab opening itself — come through here, so they cannot disagree about the tab.
+   */
+  const watchRun = (runId: string): void => {
+    setAgentRun(runId)
+    setLayout((current) => openAgentShell(current))
+    showRight(true)
   }
 
   const renameInList = (renamed: ChatThread): void =>
@@ -346,6 +361,8 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     />
   )
 
+  const agentShellOpen = tabsOf(layout).some((tab) => tab.kind === 'agent-shell')
+
   const panels = (
     <RightPanel
       layout={layout}
@@ -354,6 +371,9 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       workspace={selectedWorkspace}
       onRenamed={renameInList}
       onHide={() => showRight(false)}
+      agentRun={agentRun}
+      onSelectAgentRun={setAgentRun}
+      onWatchRun={watchRun}
     />
   )
 
@@ -400,6 +420,8 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
           threadId={threadId}
           onSetUpKeys={() => setUpKeys(selectedWorkspace?.id ?? null)}
           onOpenTodos={() => addTab('todos')}
+          onWatchRun={watchRun}
+          agentShellOpen={agentShellOpen}
         />
       </div>
     </main>

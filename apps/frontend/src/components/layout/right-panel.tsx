@@ -45,6 +45,9 @@ interface ViewProps {
   thread: ChatThread | null
   workspace: WorkspaceSummary | null
   onRenamed: (thread: ChatThread) => void
+  agentRun: string | null
+  onSelectAgentRun: (runId: string) => void
+  onWatchRun: ((runId: string) => void) | undefined
   /** The tab being dragged, or null: the drop zones only exist while something is in the air. */
   dragging: string | null
   onDragChange: (tabId: string | null) => void
@@ -197,7 +200,15 @@ function GroupView({ group, layout, onChange, dragging, onDragChange, ...rest }:
         {active === null ? (
           <PanelLauncher onOpen={(kind) => onChange(openTab(layout, group.id, makeTab(kind)))} />
         ) : (
-          <PanelBody tab={active} thread={rest.thread} workspace={rest.workspace} onRenamed={rest.onRenamed} />
+          <PanelBody
+            tab={active}
+            thread={rest.thread}
+            workspace={rest.workspace}
+            onRenamed={rest.onRenamed}
+            agentRun={rest.agentRun}
+            onSelectAgentRun={rest.onSelectAgentRun}
+            onWatchRun={rest.onWatchRun}
+          />
         )}
 
         {dragging === null
@@ -299,6 +310,9 @@ export function RightPanel({
   workspace,
   onRenamed,
   onHide,
+  agentRun = null,
+  onSelectAgentRun = () => {},
+  onWatchRun,
 }: {
   layout: PanelNode
   onChange: (layout: PanelNode) => void
@@ -306,6 +320,10 @@ export function RightPanel({
   workspace: WorkspaceSummary | null
   onRenamed: (thread: ChatThread) => void
   onHide: () => void
+  /** The agent shell tab's selected run, and the two ways it changes: the picker, and a tool call's watch button. */
+  agentRun?: string | null
+  onSelectAgentRun?: (runId: string) => void
+  onWatchRun?: ((runId: string) => void) | undefined
 }) {
   const [dragging, setDragging] = useState<string | null>(null)
 
@@ -333,6 +351,9 @@ export function RightPanel({
           thread={thread}
           workspace={workspace}
           onRenamed={onRenamed}
+          agentRun={agentRun}
+          onSelectAgentRun={onSelectAgentRun}
+          onWatchRun={onWatchRun}
           dragging={dragging}
           onDragChange={setDragging}
         />

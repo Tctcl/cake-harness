@@ -17,9 +17,12 @@ const oneLine = (value: string): string => value.replaceAll(/\s+/g, ' ').trim()
 export function DelegationsPanel({
   thread,
   workspace,
+  onWatchRun,
 }: {
   readonly thread: ChatThread | null
   readonly workspace: WorkspaceSummary | null
+  /** Opens the agent terminal on one of a child's running commands: a sub agent's shell is worth watching too. */
+  readonly onWatchRun?: ((runId: string) => void) | undefined
 }) {
   const state = useThreadSnapshot(thread?.id ?? null)
   const [models, setModels] = useState<{
@@ -81,6 +84,7 @@ export function DelegationsPanel({
               delegation={delegation}
               defaultModel={modelMap.get(delegation.subagentId)}
               threadId={thread.id}
+              onWatchRun={onWatchRun}
             />
           ))
         )}
@@ -93,10 +97,12 @@ function DelegationCard({
   delegation,
   defaultModel,
   threadId,
+  onWatchRun,
 }: {
   readonly delegation: ChatDelegation
   readonly defaultModel: string | undefined
   readonly threadId: string
+  readonly onWatchRun: ((runId: string) => void) | undefined
 }) {
   return (
     <section
@@ -131,7 +137,7 @@ function DelegationCard({
       )}
       {delegation.status === 'running' ? (
         <div className="min-w-0 border-t border-border/60 pt-2 text-xs [&_pre]:text-[10px]">
-          <LiveRun live={delegation.live} streaming threadId={threadId} compact />
+          <LiveRun live={delegation.live} streaming threadId={threadId} compact onWatchRun={onWatchRun} />
         </div>
       ) : null}
     </section>

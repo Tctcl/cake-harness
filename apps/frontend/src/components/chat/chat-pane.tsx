@@ -34,6 +34,7 @@ import {
   useMessageScroller,
 } from '../ui/message-scroller.tsx'
 import { Spinner } from '../ui/spinner.tsx'
+import { runningBashRuns, useAgentShellAutoOpen } from '../../lib/agent-shell-tabs.ts'
 import { Markdown } from './markdown.tsx'
 import { PromptInput } from './prompt-input.tsx'
 import { LiveRun } from './live-run.tsx'
@@ -69,12 +70,18 @@ export function ChatPane({
   threadId,
   onSetUpKeys,
   onOpenTodos,
+  onWatchRun,
+  agentShellOpen = false,
 }: {
   threadId: string | null
   /** Where the fix for a missing key or model lives: the workspace manager. */
   onSetUpKeys?: (() => void) | undefined
   /** Opens (or focuses) the Todos tab without moving the chat. */
   onOpenTodos?: (() => void) | undefined
+  /** Opens the agent terminal on one of this conversation's runs, and selects it. */
+  onWatchRun?: ((runId: string) => void) | undefined
+  /** Whether the agent terminal is already open, which decides whether the pane follows a run or waits first. */
+  agentShellOpen?: boolean
 }) {
   const state = useThreadSnapshot(threadId)
   const [runControls, setRunControls] = useState<RunControlState | null>(null)
@@ -86,6 +93,15 @@ export function ChatPane({
   useEffect(() => {
     if (threadId !== null) openThread(threadId)
   }, [threadId])
+
+  // A run that is still going after a few seconds is worth watching, so the tab opens itself the first time in a
+  // conversation; afterwards it only follows the agent if it is already open.
+  useAgentShellAutoOpen({
+    threadId,
+    runId: runningBashRuns(state.live.tools)[0] ?? null,
+    open: agentShellOpen,
+    onOpen: onWatchRun ?? (() => {}),
+  })
 
   useEffect(() => {
     if (threadId === null) return
@@ -150,6 +166,7 @@ export function ChatPane({
             state={state}
             streaming={streaming}
             subagentNames={visibleRunControls?.subagentNames ?? EMPTY_SUBAGENT_NAMES}
+            onWatchRun={onWatchRun}
           />
         </MessageScroller>
       </MessageScrollerProvider>
@@ -244,11 +261,13 @@ function Transcript({
   state,
   streaming,
   subagentNames,
+  onWatchRun,
 }: {
   threadId: string
   state: ThreadSnapshot
   streaming: boolean
   subagentNames: ReadonlyMap<string, string>
+  onWatchRun: ((runId: string) => void) | undefined
 }) {
   const { scrollToEnd } = useMessageScroller()
   const [pinned, setPinned] = useState(true)
@@ -365,6 +384,7 @@ function Transcript({
               threadId={threadId}
               failureShown={newestLineFailed(state.messages)}
               toolStartedAt={state.toolStartedAt}
+              onWatchRun={onWatchRun}
             />
           </MessageScrollerItem>
           </div>
