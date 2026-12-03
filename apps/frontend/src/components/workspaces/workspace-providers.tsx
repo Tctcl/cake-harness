@@ -1,11 +1,18 @@
 import { useEffect, useState } from 'react'
 
 import type { WorkspaceSummary } from '../../lib/chat-api.ts'
-import type { ProviderLogin, ProviderModel, WorkspaceProviders as WorkspaceProvidersState } from '../../lib/provider-api.ts'
+import type {
+  ProviderDescriptor,
+  ProviderLogin,
+  ProviderModel,
+  WorkspaceProviders as WorkspaceProvidersState,
+} from '../../lib/provider-api.ts'
 import {
   getWorkspaceProviders,
   listProviderLogins,
   listProviderModels,
+  listProviders,
+  refreshProviderModels,
   setWorkspaceProviders,
 } from '../../lib/provider-api.ts'
 import { Button } from '../ui/button.tsx'
@@ -20,6 +27,9 @@ const tokens = (value: number | null): string =>
  * Which of the user's keys a workspace may spend, and which models its agents may pick. Keys are added once, in
  * Settings → Credentials; this tab only links them. A workspace that reaches everything uses every key and model
  * without linking, so the tab says so rather than drawing choices that change nothing.
+ *
+ * Keys and models arrive from every provider the user has a login on, so each is labelled with the provider that serves
+ * it: two providers may both offer a model called `claude-sonnet-4`, and the ids are provider-qualified.
  */
 export function WorkspaceProviders({
   workspace,
@@ -30,6 +40,7 @@ export function WorkspaceProviders({
 }) {
   const [logins, setLogins] = useState<ProviderLogin[] | null>(null)
   const [models, setModels] = useState<ProviderModel[] | null>(null)
+  const [providers, setProviders] = useState<readonly ProviderDescriptor[]>([])
   const [draft, setDraft] = useState<WorkspaceProvidersState | null>(null)
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -37,11 +48,17 @@ export function WorkspaceProviders({
 
   useEffect(() => {
     let cancelled = false
-    void Promise.all([listProviderLogins(), listProviderModels(), getWorkspaceProviders(workspace.id)]).then(
-      ([loadedLogins, loadedModels, state]) => {
+    void Promise.all([
+      listProviderLogins(),
+      listProviderModels(),
+      listProviders(),
+      getWorkspaceProviders(workspace.id),
+    ]).then(
+      ([loadedLogins, loadedModels, catalog, state]) => {
         if (cancelled) return
         setLogins(loadedLogins)
         setModels(loadedModels)
+        setProviders(catalog)
         setDraft(state)
         setError(null)
       },
@@ -71,13 +88,17 @@ export function WorkspaceProviders({
     )
   }
 
+  const providerName = (id: string): string => providers.find((provider) => provider.id === id)?.name ?? id
+  const addable = providers.filter((provider) => provider.login.kind === 'api-key')
+
   if (logins.length === 0) {
     return (
       <div className="flex max-w-2xl flex-col items-start gap-3 rounded-md border border-dashed p-4 text-sm">
-        <p className="font-medium">No OpenCode Go key yet</p>
+        <p className="font-medium">No provider key yet</p>
         <p className="text-muted-foreground">
-          Agents need a key to answer. Add one in Settings → Credentials; it is checked against OpenCode and its models are
-          loaded. Then come back here to link it to this workspace.
+          Agents need a key to answer. Add one in Settings → Credentials; it is checked against its provider and its models
+          are loaded. Then come back here to link it to this workspace. {addable.length} providers can be added — OpenCode,
+          Anthropic, OpenAI, Google, OpenRouter and Bedrock among them.
         </p>
         <Button size="sm" onClick={onOpenCredentials}>
           Add a key
@@ -93,6 +114,20 @@ export function WorkspaceProviders({
 
   const toggle = (list: readonly string[], id: string): string[] =>
     list.includes(id) ? list.filter((entry) => entry !== id) : [...list, id]
+
+  /** Re-reads every configured provider's catalog, so a model or a price that changed upstream appears here. */
+  async function refresh(): Promise<void> {
+    setBusy(true)
+    try {
+      await refreshProviderModels()
+      setModels(await listProviderModels())
+      setError(null)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'the models could not be refreshed')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function save(): Promise<void> {
     if (draft === null) return
@@ -146,7 +181,7 @@ export function WorkspaceProviders({
                   onChange={() => change({ loginIds: toggle(draft.loginIds, login.id) })}
                 />
                 <span className="min-w-0 flex-1 truncate font-medium">{login.label}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">OpenCode Go</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{providerName(login.provider)}</span>
               </label>
             </li>
           ))}
@@ -158,20 +193,32 @@ export function WorkspaceProviders({
           <h2 id="providers-models" className="font-medium">
             Models
           </h2>
-          <label className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              aria-label="Allow every model"
-              className="size-4 accent-foreground"
-              disabled={everything}
-              checked={everything || draft.allowAllModels}
-              onChange={(event) => change({ allowAllModels: event.target.checked })}
-            />
-            Allow every model
-          </label>
+          <div className="flex items-center gap-3">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                void refresh()
+              }}
+            >
+              Refresh from providers
+            </Button>
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                aria-label="Allow every model"
+                className="size-4 accent-foreground"
+                disabled={everything}
+                checked={everything || draft.allowAllModels}
+                onChange={(event) => change({ allowAllModels: event.target.checked })}
+              />
+              Allow every model
+            </label>
+          </div>
         </div>
         {models.length === 0 ? (
-          <p className="text-muted-foreground">OpenCode reported no models for your keys.</p>
+          <p className="text-muted-foreground">No provider reported models for your keys yet.</p>
         ) : (
           <ul className="flex flex-col gap-1">
             {models.map((model) => {
@@ -191,6 +238,7 @@ export function WorkspaceProviders({
                     <span className="flex min-w-0 flex-col gap-1">
                       <span className="font-medium">{model.name}</span>
                       <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span>{providerName(model.provider)}</span>
                         <span className="font-mono">{model.id}</span>
                         <span>context {tokens(model.contextWindow)}</span>
                         <span>

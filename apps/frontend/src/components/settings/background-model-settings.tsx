@@ -103,7 +103,7 @@ export function BackgroundModelSettings({
       {draft.length === 0 ? <p className="text-muted-foreground">No background model configured.</p> : (
         <ol className="flex flex-col gap-3">
           {draft.map((entry, index) => {
-            // Every key is an OpenCode Go key, so its catalog is the install's catalog; no key means no model choices.
+            // The models list is every provider the owner has a login on; a key that left leaves no choices.
             const availableModels = logins.some((login) => login.id === entry.credentialId) ? models : []
             const position = index + 1
 
