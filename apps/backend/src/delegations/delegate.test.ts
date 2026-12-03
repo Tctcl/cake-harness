@@ -187,6 +187,8 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
     autoTitleEntryId: null,
     workspaceId: WORKSPACE_ID,
     agentId: PARENT_AGENT_ID,
+    projectId: null,
+    areaId: null,
     durableConversationId: parentConversationId,
     overrides: { credentialId: null, modelId: null, thinkingLevel: null },
     archivedAt: null,

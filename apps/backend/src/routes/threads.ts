@@ -159,6 +159,8 @@ const threadProperties = {
   titleSource: { type: 'string', enum: ['user', 'auto'] },
   workspaceId: { type: 'string' },
   agentId: { type: 'string' },
+  projectId: { type: ['string', 'null'] },
+  areaId: { type: ['string', 'null'] },
   overrides: overridesSchema,
   archivedAt: { type: ['string', 'null'] },
   createdAt: { type: 'string' },
@@ -171,6 +173,8 @@ const threadRequired = [
   'titleSource',
   'workspaceId',
   'agentId',
+  'projectId',
+  'areaId',
   'overrides',
   'archivedAt',
   'createdAt',
@@ -208,6 +212,8 @@ const createThreadBody = {
     title: { type: ['string', 'null'], minLength: 1 },
     workspaceId: { type: 'string', pattern: uuid },
     agentId: { type: 'string', pattern: uuid },
+    projectId: { type: 'string', pattern: uuid },
+    areaId: { type: 'string', pattern: uuid },
   },
   additionalProperties: false,
 } as const
@@ -602,6 +608,8 @@ interface CreateThreadBody {
   title?: string | null
   workspaceId?: string
   agentId?: string
+  projectId?: string
+  areaId?: string
 }
 
 interface MessageListQuery {
@@ -663,6 +671,8 @@ const toThread = (thread: ChatThread) => ({
   titleSource: thread.titleSource,
   workspaceId: thread.workspaceId,
   agentId: thread.agentId,
+  projectId: thread.projectId,
+  areaId: thread.areaId,
   overrides: thread.overrides,
   archivedAt: thread.archivedAt === null ? null : thread.archivedAt.toISOString(),
   createdAt: thread.createdAt.toISOString(),
@@ -839,6 +849,8 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
         title: request.body.title ?? null,
         workspaceId: request.body.workspaceId,
         agentId: request.body.agentId,
+        ...(request.body.projectId === undefined ? {} : { projectId: request.body.projectId }),
+        ...(request.body.areaId === undefined ? {} : { areaId: request.body.areaId }),
       })
       threadListChanged()
 

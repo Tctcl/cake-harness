@@ -92,6 +92,8 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   autoTitleEntryId: null,
   workspaceId: WORKSPACE_ID,
   agentId: AGENT_ID,
+  projectId: null,
+  areaId: null,
   durableConversationId: 1,
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
   archivedAt: null,
@@ -191,10 +193,41 @@ const authOf = (overrides: Partial<AuthService> = {}): AuthService =>
     ...overrides,
   }) as unknown as AuthService
 
+/** Only what the project routes need to register: the real repository suites own the behaviour. */
+const projectsOf = (): Agent['projects'] => ({
+  list: async () => [],
+  find: async () => undefined,
+  create: unused,
+  update: async () => undefined,
+  archive: async () => undefined,
+  restore: async () => undefined,
+  areas: async () => [],
+  createArea: unused,
+  updateArea: async () => undefined,
+  removeArea: async () => false,
+  items: async () => [],
+  addItem: unused,
+  updateItem: async () => undefined,
+  removeItem: async () => false,
+  overview: async () => undefined,
+  locationOf: async () => undefined,
+  instructionsFor: async () => undefined,
+  tools: {
+    targetOf: async () => undefined,
+    list: async () => [],
+    areas: async () => [],
+    add: unused,
+    update: unused,
+    link: unused,
+    record: unused,
+  },
+})
+
 function stubAgent(overrides: Partial<Agent> = {}): Agent {
   return {
     auth: authOf(),
     capabilities: capabilitiesOf(),
+    projects: projectsOf(),
     environments: environmentsOf(),
     // Only the credential routes read a key; a test that needs another store stubs that one instead.
     credentials: { list: async () => [], create: unused, remove: unused },
@@ -266,6 +299,8 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
       autoTitleEntryId: null,
       workspaceId: input.workspaceId ?? WORKSPACE_ID,
       agentId: input.agentId ?? AGENT_ID,
+      projectId: input.projectId ?? null,
+      areaId: input.areaId ?? null,
       durableConversationId: 1,
       overrides: { credentialId: null, modelId: null, thinkingLevel: null },
       archivedAt: null,
@@ -541,6 +576,8 @@ describe('thread routes', () => {
             titleSource: 'user',
             workspaceId: WORKSPACE_ID,
             agentId: AGENT_ID,
+            projectId: null,
+            areaId: null,
             overrides: { credentialId: null, modelId: null, thinkingLevel: null },
             archivedAt: null,
             createdAt: '2026-01-01T00:00:00.000Z',

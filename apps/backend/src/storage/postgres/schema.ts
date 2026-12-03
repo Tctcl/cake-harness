@@ -50,6 +50,10 @@ export type PostgresSchema = {
     readonly agents: string
     readonly subagentCallers: string
     readonly delegations: string
+    /** What a conversation is about: one git repo, its areas, and the items tracked against it. */
+    readonly projects: string
+    readonly projectAreas: string
+    readonly projectItems: string
     readonly devEnvironments: string
     readonly workspaceEnvironments: string
     readonly agentEnvironments: string
@@ -92,6 +96,10 @@ export type PostgresSchema = {
     readonly subagentCallersByAgent: string
     readonly delegationsByThread: string
     readonly delegationsByStatus: string
+    readonly projectsByWorkspace: string
+    readonly projectsBySlug: string
+    readonly projectAreasBySlug: string
+    readonly projectItemsByProject: string
     readonly devEnvironmentsByOwner: string
     readonly agentEnvironmentsOnePerAgent: string
     readonly workspaceEnvironmentsOnePerWorkspace: string
@@ -126,6 +134,9 @@ const PLATFORM_TABLE_NAMES = {
   agents: 'agents',
   subagentCallers: 'subagent_callers',
   delegations: 'delegations',
+  projects: 'projects',
+  projectAreas: 'project_areas',
+  projectItems: 'project_items',
   devEnvironments: 'dev_environments',
   workspaceEnvironments: 'workspace_environments',
   agentEnvironments: 'agent_environments',
@@ -170,6 +181,12 @@ const PLATFORM_INDEX_NAMES = {
   subagentCallersByAgent: 'subagent_callers_by_agent',
   delegationsByThread: 'delegations_by_thread',
   delegationsByStatus: 'delegations_by_status',
+  projectsByWorkspace: 'projects_by_workspace',
+  // The slug is the folder, so two projects of one workspace may not share one: the container would not know which.
+  projectsBySlug: 'projects_by_workspace_slug',
+  projectAreasBySlug: 'project_areas_by_project_slug',
+  // The overview reads "everything in this area" and "everything of this kind" from the one index.
+  projectItemsByProject: 'project_items_by_project_area_kind',
   devEnvironmentsByOwner: 'dev_environments_by_owner',
   // One environment per agent, for now: the index is the constraint, so lifting it later drops the index and
   // nothing else. The model beneath it is already many-to-many, which is what the composite primary key says.
@@ -651,6 +668,78 @@ const threadStopReasonsMigration = (schema: PostgresSchema): readonly string[] =
     recorded_at timestamptz NOT NULL DEFAULT now()
   )`,
 ]
+
+/**
+ * What a conversation is about. A project is one git repo in the workspace container plus the state tracked against it:
+ * the areas that label a subtree, and one typed item table that carries goals, backlog, ideas, notes, releases and test
+ * results alike. `kind` is a filter, not a table, so the overview is a query rather than a `UNION` of six.
+ *
+ * `folder` is environment-relative and `chat_threads.project_id` is the binding: the cwd seam reads it, so a conversation
+ * in a project starts its tools in that folder. Both thread columns are nullable — a conversation without a project is
+ * the ordinary case, not an error — and the item's `thread_id` is a soft link, like `delegations.todo_item_id`, because
+ * an item outlives the conversation it came from.
+ */
+const projectsMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables, indexes } = schema
+
+  return [
+    `CREATE TABLE ${tables.projects} (
+      id uuid PRIMARY KEY,
+      owner_id uuid NOT NULL REFERENCES ${tables.users} (id),
+      workspace_id uuid NOT NULL REFERENCES ${tables.workspaces} (id) ON DELETE CASCADE,
+      name text NOT NULL,
+      slug text NOT NULL,
+      folder text NOT NULL,
+      remote_url text,
+      default_branch text NOT NULL DEFAULT 'main',
+      -- The GitHub credential a clone used, when it named one; NULL means the owner's latest token.
+      credential_id uuid REFERENCES ${tables.userCredentials} (id) ON DELETE SET NULL,
+      archived_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`,
+    `CREATE UNIQUE INDEX ${indexes.projectsBySlug} ON ${tables.projects} (workspace_id, slug)`,
+    `CREATE INDEX ${indexes.projectsByWorkspace} ON ${tables.projects} (workspace_id, archived_at, name)`,
+    `CREATE TABLE ${tables.projectAreas} (
+      id uuid PRIMARY KEY,
+      project_id uuid NOT NULL REFERENCES ${tables.projects} (id) ON DELETE CASCADE,
+      name text NOT NULL,
+      -- Unique per project: an area is addressed by its slug in a tool argument, and a folder path is not a name.
+      slug text NOT NULL,
+      path text NOT NULL DEFAULT '',
+      created_at timestamptz NOT NULL DEFAULT now()
+    )`,
+    `CREATE UNIQUE INDEX ${indexes.projectAreasBySlug} ON ${tables.projectAreas} (project_id, slug)`,
+    `CREATE TABLE ${tables.projectItems} (
+      id uuid PRIMARY KEY,
+      project_id uuid NOT NULL REFERENCES ${tables.projects} (id) ON DELETE CASCADE,
+      area_id uuid REFERENCES ${tables.projectAreas} (id) ON DELETE SET NULL,
+      kind text NOT NULL CHECK (kind IN ('goal', 'backlog', 'idea', 'note', 'release', 'test')),
+      status text NOT NULL,
+      title text NOT NULL,
+      body text NOT NULL DEFAULT '',
+      -- No foreign key: an item outlives a deleted conversation, and the link then simply resolves to nothing.
+      thread_id uuid,
+      external_url text,
+      metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+      created_by_agent_id uuid REFERENCES ${tables.agents} (id) ON DELETE SET NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      closed_at timestamptz
+    )`,
+    // One status vocabulary per kind of work, so a release cannot be "failing" and a test cannot be "shipped".
+    `ALTER TABLE ${tables.projectItems} ADD CONSTRAINT ${schema.prefix}project_items_status CHECK (
+      (kind IN ('goal', 'backlog', 'idea', 'note') AND status IN ('open', 'active', 'done', 'dropped'))
+      OR (kind = 'test' AND status IN ('ok', 'failing'))
+      OR (kind = 'release' AND status = 'shipped')
+    )`,
+    `CREATE INDEX ${indexes.projectItemsByProject}
+      ON ${tables.projectItems} (project_id, area_id, kind, status)`,
+    `ALTER TABLE ${tables.chatThreads}
+      ADD COLUMN project_id uuid REFERENCES ${tables.projects} (id) ON DELETE SET NULL,
+      ADD COLUMN area_id uuid REFERENCES ${tables.projectAreas} (id) ON DELETE SET NULL`,
+  ]
+}
 
 /**
  * What the container reported about itself. Beside the environment rather than in a table of its own: there is one report
@@ -1149,6 +1238,9 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 30, statements: conversationStateMigration },
   { version: 31, statements: conversationTodosMigration },
   { version: 32, statements: threadStopReasonsMigration },
+  // 33 comes after 32 because the two features merged in that order: a database that applied one must not read the
+  // other's version as already applied.
+  { version: 33, statements: projectsMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

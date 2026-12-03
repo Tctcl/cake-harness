@@ -22,6 +22,8 @@ const thread: ChatThread = {
   autoTitleEntryId: null,
   workspaceId: 'workspace-1',
   agentId: 'agent-1',
+  projectId: null,
+  areaId: null,
   durableConversationId: 42,
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
   archivedAt: null,

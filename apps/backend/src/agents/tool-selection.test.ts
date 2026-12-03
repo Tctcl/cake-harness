@@ -22,6 +22,15 @@ const registry = createToolRegistry({
   subagentSystemPrompt: async () => 'Subagent prompt',
   states: { write: unused },
   todos: { read: unused, replace: unused, record: unused },
+  projects: {
+    targetOf: unused,
+    list: unused,
+    areas: unused,
+    add: unused,
+    update: unused,
+    link: unused,
+    record: unused,
+  },
   sandbox,
   coAuthor: async () => undefined,
   runs,
@@ -104,6 +113,11 @@ describe('selectTools', () => {
       'state',
       'todo_update',
       'todo_complete',
+      'project_read',
+      'project_item_add',
+      'project_item_update',
+      'project_link',
+      'project_record',
       'snapshots',
       'ask_user',
     ])
@@ -118,6 +132,7 @@ describe('selectTools', () => {
       'codemode',
       'state',
       'todos',
+      'project-tools',
       'ask-user',
     ])
   })
@@ -156,7 +171,20 @@ describe('selectTools', () => {
   it('keeps code mode in General but drops environment tools even though its container exists', () => {
     const selection = selectTools(input({ workspace: { isDefault: true } }))
 
-    expect(names(selection)).toEqual(['web_fetch', 'codemode', 'state', 'todo_update', 'todo_complete', 'ask_user'])
+    expect(names(selection)).toEqual([
+      'web_fetch',
+      'codemode',
+      'state',
+      'todo_update',
+      'todo_complete',
+      'project_read',
+      'project_item_add',
+      'project_item_update',
+      'project_link',
+      'project_record',
+      'ask_user',
+    ])
+    // The project tools need no container, so General keeps them: the tracking is rows, not files.
     expect(selection.extensions.map(({ name }) => name)).toEqual([
       'cake',
       'result-limits',
@@ -164,6 +192,7 @@ describe('selectTools', () => {
       'codemode',
       'state',
       'todos',
+      'project-tools',
       'ask-user',
     ])
   })
@@ -203,6 +232,11 @@ describe('selectTools', () => {
       'state',
       'todo_update',
       'todo_complete',
+      'project_read',
+      'project_item_add',
+      'project_item_update',
+      'project_link',
+      'project_record',
       'ask_user',
     ])
   })
