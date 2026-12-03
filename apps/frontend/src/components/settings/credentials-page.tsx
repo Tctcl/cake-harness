@@ -22,6 +22,11 @@ const OTHER_KINDS: readonly { readonly id: CredentialKind; readonly label: strin
     label: 'GitHub tokens',
     description: 'Tokens delivered to workspace containers for gh and Git HTTPS authentication.',
   },
+  {
+    id: 'brave-search',
+    label: 'Brave Search keys',
+    description: 'Keys for the search backend. A key is checked against Brave before it is stored.',
+  },
 ]
 
 const PROVIDER_KIND = { id: 'provider', label: 'Provider keys' } as const
@@ -30,6 +35,16 @@ const PROVIDER_KIND = { id: 'provider', label: 'Provider keys' } as const
 const firstSupported = (providers: readonly ProviderDescriptor[]): ProviderDescriptor | undefined =>
   providers.find((provider) => provider.id === 'opencode-go') ??
   providers.find((provider) => provider.login.kind === 'api-key')
+
+/** What the form says about a kind that asks for nothing else: the hidden ones differ only in where they apply. */
+const HINT: Readonly<Record<'github-token' | 'brave-search', string>> = {
+  'github-token': 'The newest GitHub token is used by newly started containers.',
+  'brave-search': 'The newest Brave key is what web_search spends, once Brave is chosen in Application settings.',
+}
+
+/** The hint for a kind the form asks no fields for; a provider and an MCP key describe themselves below. */
+const hintOf = (kind: CredentialKind): string =>
+  kind === 'github-token' || kind === 'brave-search' ? HINT[kind] : ''
 
 interface Draft {
   readonly kind: CredentialKind
@@ -88,7 +103,8 @@ const toInput = (draft: Draft): CredentialInput => {
   if (draft.kind === 'provider') {
     return { ...base, provider: draft.provider, config: configOf(draft) }
   }
-  if (draft.kind === 'github-token') return base
+  // Neither of these carries a field of its own: a GitHub token serves containers, a Brave key the search backend.
+  if (draft.kind === 'github-token' || draft.kind === 'brave-search') return base
 
   return { ...base, mcpId: draft.mcpId.trim(), note: draft.note.trim() === '' ? null : draft.note.trim() }
 }
@@ -96,7 +112,7 @@ const toInput = (draft: Draft): CredentialInput => {
 const isComplete = (draft: Draft, providers: readonly ProviderDescriptor[]): boolean => {
   if (draft.name.trim() === '' || draft.value.trim() === '') return false
 
-  if (draft.kind === 'github-token') return true
+  if (draft.kind === 'github-token' || draft.kind === 'brave-search') return true
   if (draft.kind === 'mcp') return draft.mcpId.trim() !== ''
 
   const provider = providers.find((candidate) => candidate.id === draft.provider)
@@ -203,7 +219,7 @@ function DraftForm({
           value={draft.kind}
           onChange={(event) => {
             const kind = event.target.value
-            if (kind === 'mcp' || kind === 'github-token') {
+            if (kind === 'mcp' || kind === 'github-token' || kind === 'brave-search') {
               onChange({ kind })
 
               return
@@ -325,7 +341,7 @@ function DraftForm({
           </div>
         </>
       ) : (
-        <span className="text-xs text-muted-foreground">The newest GitHub token is used by newly started containers.</span>
+        <span className="text-xs text-muted-foreground">{hintOf(draft.kind)}</span>
       )}
 
       <div className="flex flex-col gap-1">

@@ -18,6 +18,8 @@ const settingsOf = (overrides: Partial<ApplicationSettings> = {}): ApplicationSe
   addCoAuthor: false,
   coAuthorName: '',
   coAuthorEmail: '',
+  webSearchBackend: 'none',
+  webSearchUrl: '',
   ...overrides,
 })
 

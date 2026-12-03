@@ -241,6 +241,29 @@ describe('CredentialsPage', () => {
     expect(JSON.parse(String(posted?.init?.body))).not.toHaveProperty('mcpId')
   })
 
+  it('adds a Brave Search key without asking for anything but the key itself', async () => {
+    const calls = stubFetch([])
+    render(<CredentialsPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'New credential' }))
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'brave-search' } })
+    expect(screen.queryByLabelText('MCP id')).toBeNull()
+    expect(screen.queryByLabelText('Account email')).toBeNull()
+    expect(screen.getByText(/The newest Brave key is what web_search spends/)).toBeDefined()
+    fireEvent.change(screen.getByLabelText('Key name'), { target: { value: 'search' } })
+    fireEvent.change(screen.getByLabelText('Key'), { target: { value: 'brave_secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add credential' }))
+
+    await waitFor(() => expect(calls.some((call) => call.init?.method === 'POST')).toBe(true))
+    const posted = calls.find((call) => call.init?.method === 'POST')
+    expect(JSON.parse(String(posted?.init?.body))).toEqual({
+      kind: 'brave-search',
+      name: 'search',
+      value: 'brave_secret',
+      expiresAt: null,
+    })
+  })
+
   it('deletes a key from its own row', async () => {
     const calls: { url: string; init?: RequestInit }[] = []
     vi.stubGlobal(

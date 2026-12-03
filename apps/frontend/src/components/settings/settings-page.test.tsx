@@ -49,6 +49,8 @@ const settings = () => ({
   addCoAuthor: false,
   coAuthorName: '',
   coAuthorEmail: '',
+  webSearchBackend: 'none',
+  webSearchUrl: '',
 })
 
 beforeEach(() => {

@@ -5,8 +5,8 @@
 
 import { request } from './http.ts'
 
-/** What a credential is for. A provider key names one pi-ai provider; the other two kinds ask for their own fields. */
-export type CredentialKind = 'provider' | 'mcp' | 'github-token'
+/** What a credential is for. A provider key names one pi-ai provider, a Brave Search key configures the search backend; the kinds carry different fields and the form asks for whichever applies. */
+export type CredentialKind = 'provider' | 'mcp' | 'github-token' | 'brave-search'
 
 /** How a provider login is accounted for, which the usage panel reports in. Two currencies, never summed. */
 export type BillingKind = 'metered' | 'subscription'
