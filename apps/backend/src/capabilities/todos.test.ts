@@ -381,10 +381,23 @@ describe('repository checks', () => {
         items: [{
           title: 'Type the API',
           status: 'pending',
-          // The model's JSON Schema says otherwise, but a tool argument is untrusted data like any other input.
-          checks: [{ use: 'typecheck', command: 'pnpm typecheck' }] as never,
+          // The model was shown the schema, but a tool argument arrives as data: what it says is parsed, not trusted.
+          checks: JSON.parse('[{"use": "typecheck", "command": "pnpm typecheck"}]'),
         }],
       },
+      api(),
+      { todos },
+    )
+
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('invalid check 0')
+    expect(state.items).toEqual([])
+  })
+
+  it('refuses an empty name, which is not a reference to anything', async () => {
+    const { todos, state } = repository()
+    const result = await executeTodoUpdate(
+      { items: [{ title: 'Type the API', status: 'pending', checks: [{ use: '' }] }] },
       api(),
       { todos },
     )
