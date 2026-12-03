@@ -44,6 +44,8 @@ export type PostgresSchema = {
     readonly conversationState: string
     /** The task list a conversation's agent owns, one row per item. */
     readonly conversationTodoItems: string
+    /** Why Cake itself ended a conversation's run: a restart it could not pick up, or a session that died. */
+    readonly threadStopReasons: string
     readonly workspaces: string
     readonly agents: string
     readonly subagentCallers: string
@@ -119,6 +121,7 @@ const PLATFORM_TABLE_NAMES = {
   conversationAgentPrompts: 'conversation_agent_prompts',
   conversationState: 'conversation_state',
   conversationTodoItems: 'conversation_todo_items',
+  threadStopReasons: 'thread_stop_reasons',
   workspaces: 'workspaces',
   agents: 'agents',
   subagentCallers: 'subagent_callers',
@@ -635,6 +638,21 @@ const conversationTodosMigration = (schema: PostgresSchema): readonly string[] =
 ]
 
 /**
+ * Why Cake, rather than durable, says a run stopped. One row per thread, replaced by the next reason: durable's
+ * `pi.live.runFailure` carries why a run itself ended, and this carries the parts only Cake knows — a restart that did or
+ * did not pick the run up, and the error that killed the session the pane was following.
+ */
+const threadStopReasonsMigration = (schema: PostgresSchema): readonly string[] => [
+  `CREATE TABLE ${schema.tables.threadStopReasons} (
+    thread_id uuid PRIMARY KEY,
+    kind text NOT NULL CHECK (kind IN ('restarted', 'session-failed')),
+    resumed boolean NOT NULL DEFAULT false,
+    detail text,
+    recorded_at timestamptz NOT NULL DEFAULT now()
+  )`,
+]
+
+/**
  * What the container reported about itself. Beside the environment rather than in a table of its own: there is one report
  * per environment, each boot replaces it, and nothing reads it by anything but the environment id. `reported_at` is the
  * report's own instant, so it survives being stored in a different timezone than it was produced in.
@@ -1130,6 +1148,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 29, statements: dropDurableLogMigration },
   { version: 30, statements: conversationStateMigration },
   { version: 31, statements: conversationTodosMigration },
+  { version: 32, statements: threadStopReasonsMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

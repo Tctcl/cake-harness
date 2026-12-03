@@ -375,6 +375,7 @@ describe('failedUpdate', () => {
     },
     delegations: [],
     todos: { items: [], done: 0, total: 0, failingChecks: 0 },
+    stop: null,
   })
 
   it('keeps the transcript and says why the run stopped', () => {
