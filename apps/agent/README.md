@@ -61,6 +61,7 @@ src/credentials/parse.ts     runtime validation
 src/credentials/apply.ts     writes env file and credential files
 docker/entrypoint.sh      host keys, authorized keys, bootstrap, then sshd as PID 1
 docker/sshd_config        public key only, root login off
+docker/git-hooks/prepare-commit-msg   the machine-wide commit hook (see below)
 Dockerfile                universal development image
 compose.dev.yml           local harness: build, run, port 2222
 ```
@@ -83,6 +84,29 @@ compose.dev.yml           local harness: build, run, port 2222
   installs SSH authorized keys with `docker exec` after the container starts;
   the standalone `compose.dev.yml` harness has no backend key delivery, so it
   does not accept SSH connections until a key is manually installed.
+
+## The commit hook
+
+The image installs one `prepare-commit-msg` hook for the whole machine and points `core.hooksPath` at it from
+`/etc/gitconfig`:
+
+```text
+COPY docker/git-hooks /usr/local/share/cake/git-hooks
+git config --system core.hooksPath /usr/local/share/cake/git-hooks
+```
+
+It adds a co-author line to a commit — `Co-Authored-By: …` — and it does that only when `CAKE_CO_AUTHOR` is in the
+environment of the `git` process, holding the whole trailer value (`Name <email>`). The backend sets that variable on
+the `bash` calls it runs for a conversation, from the install's setting, so the commits an agent makes carry it and the
+commits a person makes over SSH do not: the hook is installed either way, and exits when the variable is absent. The
+address itself is not in the image; `docs/workspaces.md` describes the setting and its default.
+
+Two behaviours come from git rather than from the script, and are tested against a real repository
+(`src/git-hooks.test.ts`): `git interpret-trailers --if-exists addIfDifferent` is what keeps an amend from adding the
+line twice, and the hook chains to the repository's own `.git/hooks/prepare-commit-msg` (or a repo-local
+`core.hooksPath`) so a project keeps whatever it had. A repository that sets its own `core.hooksPath` never reaches the
+machine hook at all — git reads one hooks directory per repository — so its own hooks run untouched and no trailer is
+added there.
 
 ## Running from the repo root
 

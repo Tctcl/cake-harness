@@ -66,6 +66,12 @@ RUN printf 'prefix=/home/dev/.local\n' > /home/dev/.npmrc \
 
 COPY docker/sshd_config /etc/ssh/sshd_config
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+# One global hook for the whole machine, in `/etc/gitconfig`: a `prepare-commit-msg` that adds a co-author trailer only
+# when `CAKE_CO_AUTHOR` is in the environment of the commit, which is a Cake run's shell and nothing else. A person's own
+# commit goes through the same hook and leaves no trace, because the variable is not there. See docs/workspaces.md.
+COPY docker/git-hooks /usr/local/share/cake/git-hooks
+RUN chmod 0755 /usr/local/share/cake/git-hooks/prepare-commit-msg \
+ && git config --system core.hooksPath /usr/local/share/cake/git-hooks
 RUN chmod 0755 /usr/local/bin/entrypoint.sh \
  && mkdir -p /run/sshd /etc/dev-env /var/lib/cake/ssh /home/dev/workspace /home/dev/.local/share/cake \
  && chown -R dev:dev /home/dev

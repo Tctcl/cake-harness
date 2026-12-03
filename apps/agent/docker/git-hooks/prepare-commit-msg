@@ -1,0 +1,36 @@
+#!/bin/sh
+# Cake's global prepare-commit-msg hook, installed as /etc/gitconfig's `core.hooksPath` by the workspace image.
+#
+# It exists for one thing: the commits an agent makes carry Cake as a co-author when the install asks for it. The variable
+# below is set in the environment of the agent's own shell calls and nowhere else, so a commit a person makes in their
+# own terminal is their own even though it runs this same hook.
+set -eu
+
+# Off unless a run set it. `interpret-trailers` would otherwise add an empty trailer to every commit in the machine.
+if [ -z "${CAKE_CO_AUTHOR:-}" ]; then
+  exit 0
+fi
+
+# `addIfDifferent` is what makes an amend idempotent: the message already carries this exact trailer, so it is left
+# alone, while a different Co-Authored-By line — a person's, or a second agent's — is kept and this one added beside it.
+git interpret-trailers --in-place --if-exists addIfDifferent \
+  --trailer "Co-Authored-By: ${CAKE_CO_AUTHOR}" "${1:-}"
+
+# A repository that ships its own hook still gets it: this file is the machine's hook, not the project's. A repository
+# with a repo-local `core.hooksPath` (husky, lefthook) would not reach this file at all, because git reads one hooks
+# directory; when one is set anyway it is honoured here, which keeps the chain honest if that changes.
+local_path="$(git config --local --get core.hooksPath 2>/dev/null || true)"
+if [ -n "$local_path" ]; then
+  case "$local_path" in
+    /*) hooks_dir="$local_path" ;;
+    *) hooks_dir="$(git rev-parse --show-toplevel)/$local_path" ;;
+  esac
+else
+  hooks_dir="$(git rev-parse --git-dir)/hooks"
+fi
+
+project_hook="${hooks_dir}/prepare-commit-msg"
+# `-ef` is the guard against recursion: without a repo-local path this directory can be the one being run from.
+if [ -f "$project_hook" ] && [ -x "$project_hook" ] && ! [ "$project_hook" -ef "$0" ]; then
+  exec "$project_hook" "$@"
+fi
