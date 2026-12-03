@@ -15,14 +15,27 @@ export interface ApplicationSettings {
   readonly subagentSystemPrompt: string
   readonly defaultSubagentSystemPrompt: string
   readonly backgroundModel: readonly BackgroundModelEntry[]
+  readonly addCoAuthor: boolean
+  readonly coAuthorName: string
+  readonly coAuthorEmail: string
 }
+
+export type SettingsPatch = Partial<
+  Pick<
+    ApplicationSettings,
+    | 'systemPrompt'
+    | 'subagentSystemPrompt'
+    | 'backgroundModel'
+    | 'addCoAuthor'
+    | 'coAuthorName'
+    | 'coAuthorEmail'
+  >
+>
 
 export const readSettings = async (): Promise<ApplicationSettings> =>
   await request<ApplicationSettings>('/settings')
 
-export const updateSettings = async (
-  patch: Partial<Pick<ApplicationSettings, 'systemPrompt' | 'subagentSystemPrompt' | 'backgroundModel'>>,
-): Promise<ApplicationSettings> =>
+export const updateSettings = async (patch: SettingsPatch): Promise<ApplicationSettings> =>
   await request<ApplicationSettings>('/settings', {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },

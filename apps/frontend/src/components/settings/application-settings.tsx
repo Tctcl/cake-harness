@@ -6,6 +6,7 @@ import { Button } from '../ui/button.tsx'
 import { Label } from '../ui/label.tsx'
 import { Textarea } from '../ui/textarea.tsx'
 import { BackgroundModelSettings } from './background-model-settings.tsx'
+import { CoAuthorSettings } from './co-author-settings.tsx'
 
 type PromptField = 'systemPrompt' | 'subagentSystemPrompt'
 
@@ -88,6 +89,14 @@ export function ApplicationSettings() {
         onSave={(value) => void save('systemPrompt', value)}
       />
       <BackgroundModelSettings initialChain={settings.backgroundModel ?? []} />
+      <CoAuthorSettings
+        initial={{
+          addCoAuthor: settings.addCoAuthor,
+          coAuthorName: settings.coAuthorName,
+          coAuthorEmail: settings.coAuthorEmail,
+        }}
+        onSaved={setSettings}
+      />
       <PromptEditor
         label="Sub agent system prompt"
         headingId="subagent-system-prompt-heading"
