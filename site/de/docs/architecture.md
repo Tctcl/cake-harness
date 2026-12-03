@@ -44,10 +44,10 @@ Postgres speichert den Zustand der Plattform und die pi-durable-Unterhaltungen. 
 
 | Dienst | Image | Rolle |
 | --- | --- | --- |
-| `traefik` | `traefik:v3.6` | Veröffentlicht 80/443, leitet auf HTTPS um, holt Let's-Encrypt-Zertifikate |
+| `traefik` | `traefik:v3.8` | Veröffentlicht 80/443, leitet auf HTTPS um, holt Let's-Encrypt-Zertifikate |
 | `socket-proxy-ro` | `tecnativa/docker-socket-proxy` | Rein lesende Sicht auf containers/networks/info/events für Traefik; `POST` deaktiviert |
 | `socket-proxy-rw` | `tecnativa/docker-socket-proxy` | Begrenzter Zugriff des Backends auf Container, exec, Images, Volumes und Netze |
-| `postgres` | `postgres:18-alpine` | Dauerhafte Unterhaltungen und Tabellen der Plattform |
+| `postgres` | `postgres:19-alpine` | Dauerhafte Unterhaltungen und Tabellen der Plattform |
 | `ciphergate` | `${CAKE_CIPHERGATE_IMAGE}` | Verschlüsselter Secrets-Store in einem internen Netz |
 | `app` | `${CAKE_IMAGE}` | Fastify und die kompilierte Browser-Oberfläche des Produkts unter einer Origin |
 

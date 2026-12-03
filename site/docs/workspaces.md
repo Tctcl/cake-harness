@@ -17,7 +17,7 @@ A workspace is the boundary around a piece of work. It groups conversations and 
 | Environment-free tools | `web_fetch`, `codemode`, `ask_user` | Available when granted |
 | Browser terminal | PTY inside General's container | PTY inside the workspace container |
 | Provider setup | Can use the owner's stored provider access | Link keys and allow models explicitly |
-| Initial agents | **General**, allow-all (environment-free tools only) | **Build**, allow-all; **Plan**, with `read` and `web_fetch` |
+| Initial agents | **General**, allow-all (environment-free tools only) | **Build**, allow-all; **Plan**, with the read-only tools |
 
 `web_fetch` retrieves public HTTP(S) resources and refuses private addresses. It is not web search and does not turn General into a shell on the host.
 
@@ -48,7 +48,7 @@ The tool catalog syncs from the harness registry automatically at startup. On th
 Every new workspace starts with:
 
 - **Build**, the default agent, with every available tool;
-- **Plan**, a read-only agent granted exactly `read` and `web_fetch`.
+- **Plan**, a read-only agent granted exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user` and `todo_update`.
 
 You can rename and reconfigure these profiles or add others, such as a **Review** agent with only `read`. Tools that need a container are marked unavailable in General. See [Agents](../agents/) for the profile fields and planning instructions.
 

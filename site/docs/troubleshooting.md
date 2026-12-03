@@ -59,11 +59,11 @@ Related errors:
 | `AGENT_KEY_NOT_LINKED` | The selected key is not linked to this workspace |
 | `AGENT_MODEL_UNKNOWN` | The provider does not serve the selected model |
 | `AGENT_MODEL_NOT_ALLOWED` | The workspace does not allow the selected model |
-| `CAPABILITY_NOT_ALLOWED` | A selected capability exceeds the workspace ceiling |
+| `CAPABILITY_NOT_ALLOWED` | An agent names a skill or MCP server its workspace does not own |
 
 ## An agent cannot use a tool
 
-For a new workspace, open **Tools** and select **Sync from registry**. A new workspace has no tool grants until you select tools or enable **Reach every capability**. Then check the individual agent's grants.
+A new workspace needs no sync: the catalog is filled from the registry at startup, **Build** starts with every tool that can run in that workspace, and **Plan** starts with the read-only eight. Check the profile's grants under **Agents**: either **All tools available here** is on, or the individual tools are ticked.
 
 If `read`, `write`, `edit`, or `bash` is expected, use a non-General workspace and make sure its container is running. General's agent has no shell or file tools even though its container exists; private-address URLs are refused by `web_fetch` there and anywhere else.
 

@@ -45,10 +45,65 @@ The conversation controls provide a quick switch for:
 
 These controls change the conversation without redefining the reusable agent profile. They do not expand the workspace's model allow-list, link a new key, or add tool grants. Configure those boundaries in the workspace first.
 
+## Stop, steer, and pin
+
+Sending while a run is working does not queue behind the answer it has not given yet. Durable
+places the message at the run's next boundary — after the tool round it is waiting on, before the
+request that follows — so the correction reaches this turn.
+
+The button beside send stops the run. Everything that happened before the stop stays in the
+transcript and the run is marked **Stopped**, not failed.
+
+`state` pins a short block of decisions, open questions and dead ends. Cake restates it in every
+turn, so it survives a compaction that summarizes the middle of a long conversation. Writing an
+empty string clears it; the block belongs to one conversation.
+
+## Todo list and snapshots
+
+The conversation has a task list, and the agent writes it with `todo_update`. An item becomes
+`done` only through `todo_complete`, which runs the item's checks in the workspace container
+and is refused where there is no container. A check is a shell command plus one expectation:
+exit code, output contains a text, or output matches a regex.
+
+- At most 40 items, 8 checks per item, one completion run within ten minutes in total, and the
+  stored output of a check is clipped to 4,096 characters.
+- Only one item is `in_progress` at a time. Parallel work belongs to sub agents, each with its
+  own list.
+- A failing check leaves the item `in_progress` with the exit code and the tail of the output.
+  A check line appears in the transcript only when the checks ran and the outcome differs from
+  the last recorded run.
+- An item without checks is taken at the agent's word; Cake says so instead of writing evidence
+  it does not have.
+
+Snapshots are the other half. After every turn that changed something under
+`/home/dev/workspace`, Cake commits the tree to a shadow git store at `/home/dev/.cake/snapshots`
+inside the container. The `snapshots` tool lists those turns and restores one; the **Snapshots**
+section of **Conversation info** does the same by hand.
+
+- A restore stores the current tree as its own turn first, so it can be undone by restoring that
+  turn.
+- `paths` restores a subtree instead of the whole tree. A path that leaves the workspace or is a
+  symlink out of it is refused.
+- Nothing outside `/home/dev/workspace` is snapshotted, and the General workspace has no tree to
+  snapshot.
+
+## The panels
+
+Right panel **+** opens a view. Several can sit in tabs or a split.
+
+| Panel | What it shows |
+| --- | --- |
+| Conversation info | The conversation, its **Snapshots**, the environment and its SSH details |
+| Insights | Context composition, tokens and cost over the turns, spend per model and per agent, tool time |
+| Sub agents | The children of this conversation: model, status, output so far |
+| Todos | The task list, each item's checks and results, the children working under it |
+| Terminal | A PTY inside the workspace container |
+| Provider usage | The providers this workspace reaches. The counters still read zero: nothing records usage yet |
+
 ## Live updates and durability
 
 The browser receives the run as it happens. Thinking, tool activity, and compaction remain visible in the transcript rather than disappearing when the final response arrives.
 
-Postgres is the durable store. This is different from a terminal's in-memory scrollback and different from a workspace container's filesystem: chat history can survive a restart even when a live terminal attachment cannot.
+Postgres is the durable store. This is different from a terminal's in-memory scrollback and different from a workspace container's filesystem: chat history can survive a restart even when a live terminal attachment cannot. So do the todo list, the pinned state block, and an `ask_user` question that is still waiting. A run that a restart interrupted is not resumed.
 
-MCP servers, skills/prompt grants reaching runs, and web search are planned. Do not read their presence in configuration as evidence that a run used them.
+MCP servers and skills reaching runs, and web search, are planned. Saving a server or a skill grant is not evidence that a run used it.

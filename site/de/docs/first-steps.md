@@ -22,7 +22,7 @@ Akzeptierte Keys werden verschlüsselt, bevor sie in die Datenbank gelangen. Ein
 
 ## 3. Einen Workspace anlegen
 
-Nutze **New workspace…** in der Seitenleiste. Cake legt den Workspace, seinen Container-Eintrag und einen ersten Agent **Assistant** an.
+Nutze **New workspace…** in der Seitenleiste. Cake legt den Workspace, seinen Container-Eintrag und zwei Agents an: **Build** (alle Tools) und **Plan** (rein lesend).
 
 Der mitgelieferte Workspace **General** ist anders. Sein Container ist für Skills, MCP-Server und Benutzer-Terminals reserviert; sein Agent hat nur Tools ohne Umgebung und keine Shell- oder Datei-Tools. Für projektbezogenes Lesen, Ändern oder Shell-Befehle durch den Agent nimmst du einen anderen Workspace.
 
@@ -37,7 +37,7 @@ Nutzbar sind die Modelle, die die verknüpften Keys anbieten, eingeschränkt dur
 
 ## 5. Tools der Agents prüfen
 
-Ein neuer Workspace startet mit **Build**, einem Standard-Agent, dem alle Tools erlaubt sind, und **Plan**, der genau `read` und `web_fetch` hat. Der Tool-Katalog wird beim Start automatisch synchronisiert.
+Ein neuer Workspace startet mit **Build**, einem Standard-Agent, dem alle Tools erlaubt sind, und **Plan**, der genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user` und `todo_update` hat. Der Tool-Katalog wird beim Start automatisch synchronisiert.
 
 Öffne **Agents**, um die Tools eines Profils zu ändern. Lass **All tools available here** für einen normalen Coding-Agent eingeschaltet oder schalte es aus und wähle nur die Tools, die das Profil nutzen soll. Eine Tool-Obergrenze im Workspace musst du vorher nicht konfigurieren.
 
@@ -58,7 +58,7 @@ Cake lehnt einen Key ab, der nicht mit dem Workspace verknüpft ist, ebenso ein 
 
 Wähle **+** neben dem Workspace. Wenn mehr als ein Agent verfügbar ist, wählst du, welches Profil antworten soll. Enter schickt eine Nachricht ab, Shift+Enter fügt einen Zeilenumbruch ein.
 
-Während die Antwort streamt, zeigt das Transcript Thinking, Tool-Aufrufe mit Ergebnissen innerhalb des Turns und Kompaktierungszeilen. Mit den Steuerelementen der Unterhaltung wechselst du für diesen Chat Modell, Thinking-Level oder Provider-Key, ohne das zugrunde liegende Profil zu ändern.
+Während die Antwort streamt, zeigt das Transcript Thinking, Tool-Aufrufe mit Ergebnissen innerhalb des Turns und Compaction-Zeilen. Mit den Steuerelementen der Unterhaltung wechselst du für diesen Chat Modell, Thinking-Level oder Provider-Key, ohne das zugrunde liegende Profil zu ändern.
 
 Unterhaltungen werden mit pi-durable in Postgres gespeichert. Ein Neuladen der Seite oder ein Neustart des Dienstes verwirft sie nicht.
 

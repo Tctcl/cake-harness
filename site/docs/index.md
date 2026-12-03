@@ -23,13 +23,15 @@ Cake is under active development. Its APIs and screens are expected to change. F
 - **Per-conversation controls.** Quickly switch model, thinking level, or provider key without editing the agent profile.
 - **Visible, durable chat.** pi-durable stores conversations in Postgres. The interface streams thinking, tool calls within the turn, and compaction lines; conversations survive service restarts.
 - **Provider credentials.** Add an OpenCode Go key, link it to selected workspaces, and allow selected models. Stored provider keys are encrypted.
-- **Real tool grants.** Sync the registry on a workspace's **Tools** tab, choose its ceiling, and grant capabilities to agents. Container-backed agents run `read`, `write`, `edit`, and `bash` through a pi-env daemon in the workspace container.
+- **Real tool grants.** The registry syncs at startup. Each agent gets every tool that can run in its workspace, or exactly the grants you pick on its profile. Container-backed agents run `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `git`, and the rest through a pi-env daemon in the workspace container.
+- **Sub agents and a todo list.** An agent can hand a task to a sub agent; `verify` mode gives the child only tools that can look. Each conversation has a task list, and an item becomes `done` only when the harness has run its checks in the container.
+- **Snapshots.** Every turn that changed files is a commit in a shadow git store inside the workspace container, and any of them can be restored, whole or by path.
 
 The **General** workspace is deliberately different: its container serves skills, MCP servers and user terminals, while its agent receives only environment-free tools and no shell or file tools.
 
 ## What is not wired up yet
 
-- MCP servers and skills/prompt grants do not reach runs yet. This is planned.
+- MCP servers and skills do not reach runs yet. This is planned.
 - Web search is planned. `web_fetch` retrieves a URL; it is not a search engine.
 - Multi-user and an admin page are planned. Cake is single-user by default.
 

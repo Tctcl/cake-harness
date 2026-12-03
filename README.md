@@ -1,182 +1,125 @@
 # Cake
 
-Cake is an agent harness built on top of Pi, the coding agent by Earendil
-(`pi-durable`, `pi-ai`, `pi-env`). It adds a web interface, workspaces that each
-run in an isolated Docker container, and multiple agent profiles per workspace.
-Each profile has its own model, thinking level, key, prompt and tool grants.
+Cake is a self-hosted web interface for coding agents built on [Pi](https://pi.dev): every
+workspace is its own Docker container, and every agent profile in it has its own model, key,
+prompt and tool grants.
 
-This pnpm + turbo monorepo contains a Node/TypeScript backend, a React frontend
-and a long-running agent process, sharing TypeScript and lint configuration.
+<!-- screenshot pending (./docs/screenshots/landing-chat.png): A Cake conversation mid-turn in a container-backed workspace, with the todo panel open -->
 
-> **Status: early, and expected to change.** The repository contains build
-> tooling, shared configuration and a working vertical slice: a person signs in,
-> creates a workspace, an agent and the container it builds in, edits in a
-> terminal attached to that container, grants the agent tools, prompts, skills
-> and MCP servers, points it at an LLM provider, and chats with it through a
-> pi-durable session in Postgres. Every route, schema and screen in it is
-> expected to change, and the agent process is a workspace bootstrap, not a
-> long-running agent yet. Which slices are which is in
-> [docs/durable.md](docs/durable.md), [docs/auth.md](docs/auth.md),
-> [docs/workspaces.md](docs/workspaces.md), [docs/terminals.md](docs/terminals.md)
-> and [docs/providers.md](docs/providers.md). What each slice knowingly left out is
-> tracked in [docs/deferred.md](docs/deferred.md).
 
-## Requirements
+> **Status: pre-1.0.** Routes, schemas and screens still move between minor releases. Follow a
+> released tag rather than `main` when you need something that holds still.
 
-- Node.js `26.13.1` (see `.node-version`)
-- pnpm `12.16.1` (pinned via `packageManager` in `package.json`)
+## What it does
 
-## Getting started
+- A chat over a durable Pi conversation: thinking, every tool call with its result, the
+  context rows the model was given, and compaction lines. A run can be stopped, or steered
+  with a message while it is working.
+- A workspace is a Docker container. `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`
+  and `git` run inside it through a pi-env daemon, and no port is published per tool. The
+  same container has a browser terminal and an SSH port for VS Code Remote-SSH.
+- As many agent profiles per workspace as the work needs: model, provider key, thinking
+  level, system prompt append, instructions, and either every tool or an explicit grant.
+  A new workspace starts with **Build** (everything) and **Plan** (read-only).
+- Sub agents that an agent delegates to with one call. Calls in the same round run in
+  parallel, and `mode: "verify"` gives the child only tools that can look: no write, no
+  edit, no shell, no snapshot restore. A child can run in a fresh git worktree.
+- A todo list per conversation. The agent writes it with `todo_update`, and the only way to
+  `done` is `todo_complete`, which runs the item's checks in the workspace container: exit
+  code, output contains, or regex, with a timeout up to ten minutes. The **Todos** panel
+  shows each item, its checks and the sub agents working under it.
+- A snapshot after every turn that changed files. A shadow git store in the container takes a
+  commit each time; the whole tree or single paths go back from the `snapshots` tool or from
+  **Conversation info → Snapshots**. A restore stores an undo point first.
+- Conversations live in Postgres through pi-durable. Reload, restart the stack, reopen the
+  tab: transcript, an open `ask_user` question, the pinned state block and the todo list are
+  still there. A run that a restart interrupted is not resumed.
+- Long shell commands can become a background job. `bash` answers with a job id at once, the
+  command keeps running, and its output arrives in the chat when it finishes.
+- Provider keys are checked against the provider, encrypted before they are stored, and never
+  read back. Deployment secrets live in CipherGate. Sign-in is a password with an optional
+  TOTP second factor. An install starts in single-user mode; turning
+  that off adds accounts with roles and permissions.
+
+## What it does not do yet
+
+- MCP servers and skills can be stored and granted, but no run uses them.
+- There is no web search. `web_fetch` retrieves a URL you already know.
+
+## Try it
+
+A Linux server on `amd64` with Docker 27+, Docker Compose v2, 2 vCPU, 4 GB RAM, 20 GB disk
+and a hostname that resolves to it. Then:
 
 ```bash
-pnpm install      # installs all workspaces and the git hooks
-pnpm dev          # runs the backend and frontend dev tasks through turbo
-pnpm build        # builds every workspace
-pnpm typecheck    # type-checks every workspace
-pnpm lint         # lints every workspace
-pnpm test         # runs the Vitest suites
+curl -fsSL https://github.com/Tctcl/cake-harness/releases/latest/download/install.sh -o install.sh
+less install.sh                                   # the next line runs it as root; read it first
+sudo bash install.sh --with-proxy --domain chat.example.com --acme-email you@example.com
+sudo cat /var/lib/cake-harness/first-run-credentials   # the owner password, then delete the file
 ```
 
-Run a single app instead of what `pnpm dev` starts:
+The installer writes `.env` with generated secrets, starts the stack (app, Postgres,
+CipherGate secrets store, Docker socket proxy, and Traefik with a Let's Encrypt certificate
+when `--with-proxy` is given), and creates the owner account. `bash install.sh --help` lists
+every flag and `--dry-run` prints the changes without making them.
 
-```bash
-pnpm dev:agent
-pnpm dev:backend
-pnpm dev:frontend
-```
+The second path is a **Coolify** server: add `deploy/coolify/compose.yaml` as a Docker Compose
+resource, point a domain at it, let Coolify's proxy terminate TLS.
 
-The agent is not part of `pnpm dev`: it is a container entrypoint, not a host
-process, and the container it starts is one the backend neither created nor knows
-about. Start it with `pnpm dev:agent` when you want that box.
+Both paths give Cake the Docker socket, and that is root on the host. The proxy narrows the
+API surface; it is not an isolation boundary. Run Cake on a machine you are willing to lose,
+or not at all. [docs/deployment.md](./docs/deployment.md) is the contract: requirements, both
+install paths step by step, every environment variable, upgrades, rollback, backups and the
+security model.
 
-## Workspaces
-
-| Path | Package name | Purpose |
-| --- | --- | --- |
-| `apps/agent` | `@cake-harness/agent` | Workspace development image and its bootstrap |
-| `apps/backend` | `backend` | Fastify HTTP service: identity, workspaces, agents, environments, terminals, capabilities and providers over Postgres |
-| `apps/frontend` | `frontend` | React + Vite web client: conversations, workspace settings, credentials and a container terminal |
-| `packages/typescript-config` | `@cake-harness/typescript-config` | Shared `tsconfig` presets |
-| `packages/oxlint-config` | `@cake-harness/oxlint-config` | Shared oxlint presets |
-| `packages/vitest-config` | `@cake-harness/vitest-config` | Shared Vitest presets |
-
-`pnpm-workspace.yaml` includes `apps/*` and `packages/*`; turbo orchestrates the
-`build`, `dev`, `typecheck`, `lint` and `test` tasks defined in `turbo.json`.
-
-The pages on tctcl.de/apps/cake come from `site/` (contract:
-[tctcl.de project contract](https://github.com/Tctcl/tctcl.de/blob/main/docs/project-contract.md)).
-It holds content only — Markdown, `project.json` and assets — and is not a pnpm
-workspace; tctcl.de renders it.
-
-## Root scripts
-
-| Script | Command |
-| --- | --- |
-| `dev` | `turbo run dev --filter=backend --filter=frontend` |
-| `dev:agent` | `turbo run dev --filter=@cake-harness/agent` |
-| `dev:backend` | `turbo run dev --filter=backend` |
-| `dev:frontend` | `turbo run dev --filter=frontend` |
-| `build` | `turbo run build` |
-| `typecheck` | `turbo run typecheck` |
-| `lint` | `turbo run lint` |
-| `test` | `turbo run test` |
-| `prepare` | `husky` (runs on `pnpm install`, installs the commit-msg hook) |
-
-## Repository layout
+## How it fits together
 
 ```text
-.github/         CI workflows, issue and pull request templates, Dependabot
-apps/            runnable applications (see each app's README)
-packages/        shared configuration consumed by the apps
-docs/            cross-cutting notes (architecture, data flow, decisions)
-site/            the Cake pages published on tctcl.de
-deploy/          the production Compose stack and the installer, plus the Coolify variant
+browser ──── HTTP/WS ────► Cake app (Fastify serving the API and the React SPA, one origin)
+                             ├── Postgres: pi-durable conversations, todos, Cake's tables
+                             ├── CipherGate: environment secrets, on an internal network
+                             └── socket proxy ──► workspace containers (one per workspace)
+                                                   └── pi-env daemon: file/shell tools, terminals
 ```
 
-## Shared configuration
+The harness and the conversation live in the app; the container is where work happens. Tools
+are handed to the container's daemon, so stopping or restarting a container does not touch the
+transcript. Workspace containers join one network with the app and nothing else: no database,
+no secrets store, no Docker socket.
 
-Apps do not define TypeScript or lint settings inline; they extend the packages
-in `packages/` so a change lands everywhere at once.
+## Work on it
 
-- `@cake-harness/typescript-config` provides `base.json`, `typescript.json`,
-  `fastify.json` and `vite.json`.
-- `@cake-harness/oxlint-config` provides `base.json` (Node/TypeScript) and `react.json`
-  (adds React and browser environments).
-- `@cake-harness/vitest-config` provides `base` (Node environment) and `react` (jsdom
-  plus Testing Library setup).
-
-## Testing
-
-Vitest runs in every app; `pnpm test` executes all suites through turbo.
+Requirements are pinned: Node.js `26.13.1` (`.node-version`) and pnpm `12.16.1` (the
+`packageManager` field).
 
 ```bash
-pnpm test                         # every workspace
-pnpm --filter backend test        # one workspace
-pnpm --filter frontend test:watch # watch mode
+corepack enable
+pnpm install      # installs every workspace and the git hooks
+pnpm dev          # backend and frontend, through turbo
+pnpm typecheck && pnpm lint && pnpm test && pnpm build
 ```
 
-Tests are colocated with the code they cover (`src/**/*.test.ts[x]`) and import
-`describe`, `it` and `expect` from `vitest` — globals are off. Node packages run
-in the Node environment; `apps/frontend` runs in jsdom with Testing Library and
-`@testing-library/jest-dom` matchers. There is no coverage provider installed
-yet.
+| Path | What it is |
+| --- | --- |
+| `apps/backend` | Fastify service: auth, workspaces, agents, containers, terminals, providers, chat, tools |
+| `apps/frontend` | React + Vite client: chat, workspace settings, credentials, terminal |
+| `apps/agent` | Workspace image and its bootstrap (not part of `pnpm dev`) |
+| `packages/*` | Shared TypeScript, oxlint and Vitest presets |
+| `deploy/` | The Compose stack, the Coolify variant, the installer |
+| `docs/` | Deployment, architecture notes, use cases, screenshot plan |
+| `site/` | The pages published on tctcl.de/apps/cake |
 
-## Versioning and releases
+`pnpm typecheck && pnpm lint && pnpm test && pnpm build` has to pass before a commit;
+[CONTRIBUTING.md](./CONTRIBUTING.md) describes the workflow and
+[AGENTS.md](./AGENTS.md) the conventions. [docs/use-cases.md](./docs/use-cases.md) walks
+through what a person actually does in the UI, and what would prove each flow works.
 
-The repository uses [Semantic Versioning](https://semver.org/) with a single
-version for every workspace, and releases are automated so nobody has to
-remember bumping a version or writing a changelog:
+## Help
 
-- Every change lands on `main` as a Conventional Commit (squash merge); the pull
-  request title is validated in CI and commit messages are validated locally.
-- [release-please](https://github.com/googleapis/release-please) keeps an open
-  release pull request that bumps the version everywhere and writes
-  `CHANGELOG.md` from those commits.
-- Merging that pull request tags `vX.Y.Z` and publishes the GitHub Release.
-
-There is no `dev` or `staging` branch: this is trunk-based, and stability is
-carried by tags (and, later, by deployments), not by long-lived branches. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for the full flow.
-
-## Deployment
-
-Two supported install paths, both a self-hosted Docker host:
-
-- **Docker Compose** — `deploy/compose.yaml`, any host you control, everything set
-  through environment variables, and the bundled Traefik optional behind a `proxy`
-  profile. `deploy/install.sh` generates the secrets and starts it, if you want the
-  convenience.
-- **Coolify** — `deploy/coolify/compose.yaml`, added to a Coolify project as a Docker
-  Compose resource from this repository, routed by Coolify's own proxy.
-
-In both, the backend creates its workspace containers itself through a Docker socket
-proxy, so both need the Docker socket — which is root on that host. Installs follow a
-channel: `production` pins a release tag, and `staging` follows every push to `main`.
-
-[docs/deployment.md](docs/deployment.md) is the contract: requirements, both install
-paths step by step, every environment variable, upgrade and rollback, backups, and
-the Docker access model with the warning it deserves.
-
-## Getting help
-
-- **Questions and ideas** — GitHub Discussions.
-- **Bugs and feature requests** — the issue templates.
-- **Security problems** — privately, per [SECURITY.md](SECURITY.md). Never a
-  public issue.
-- **Anything else** — open an issue and say so.
-
-## Contributing
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and [AGENTS.md](AGENTS.md)
-for the coding style, conventions and non-negotiables. All participation is
-covered by the [Code of Conduct](CODE_OF_CONDUCT.md).
-
-In short: branch from `main`, keep the change scoped to one workspace where
-possible, write a Conventional Commit pull request title, run
-`pnpm typecheck && pnpm lint && pnpm test && pnpm build` before opening it, and
-update the relevant README when you add a script, workspace or environment
-variable.
+Questions and ideas go to GitHub Discussions, bugs and feature requests to the issue
+templates, security problems privately per [SECURITY.md](./SECURITY.md) and never into a
+public issue.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Copyright 2026 Luke Hohlin (tctcl).
+MIT — see [LICENSE](./LICENSE). Copyright 2026 Luke Hohlin (tctcl).

@@ -24,7 +24,7 @@ Während des Streamings enthält das Transcript:
 - **Thinking**, wenn das gewählte Modell und Thinking-Level es erzeugen;
 - **Tool-Aufrufe innerhalb des Turns**, inklusive der Operation und ihres Ergebnisses oder ihres laufenden Zustands;
 - **Kontext-Zeilen** mit den Abschnitten des System-Prompts und den Tools, die dem Modell angeboten wurden; klappe eine Zeile auf, um den genauen aufgezeichneten Text zu sehen;
-- **Kompaktierungszeilen**, die markieren, wo früherer Kontext kompaktiert wurde, damit die Unterhaltung weitergehen konnte.
+- **Compaction-Zeilen**, die markieren, wo früherer Kontext per Compaction zusammengefasst wurde, damit die Unterhaltung weitergehen konnte.
 
 Das sind Teile desselben Turns und keine getrennten versteckten Logs. Du kannst nachsehen, welche Datei ein Agent gelesen, welche Änderung er gemacht oder welchen Befehl er ausgeführt hat, bevor du seine Zusammenfassung akzeptierst.
 Argumente und Ergebnisse von Tool-Aufrufen werden im Stream auf 4.000 Zeichen gekürzt. Klappe einen gekürzten Aufruf auf, um die vollständige aufgezeichnete Ausgabe zu laden.
@@ -45,10 +45,65 @@ Die Steuerelemente der Unterhaltung schalten schnell um:
 
 Diese Steuerelemente ändern die Unterhaltung, ohne das wiederverwendbare Agent-Profil neu zu definieren. Die Modell-Allow-List des Workspace erweitern sie nicht, sie verknüpfen keinen neuen Key und fügen keine Tool-Grants hinzu. Diese Grenzen richtest du zuerst im Workspace ein.
 
+## Stoppen, Steuern, Pinnen
+
+Eine Nachricht während eines laufenden Runs reiht sich nicht hinter der Antwort ein, die es noch
+nicht gibt. Durable legt sie an der nächsten Grenze des Runs ab — nach der Tool-Runde, auf die er
+wartet, vor der Anfrage, die folgt — damit die Korrektur diesen Turn noch erreicht.
+
+Der Button neben dem Senden stoppt den Run. Alles, was bis dahin passiert ist, bleibt im
+Transcript, und der Run steht als **Stopped** da, nicht als Fehler.
+
+`state` pinnt einen kurzen Block aus Entscheidungen, offenen Fragen und Sackgassen. Cake stellt
+ihn in jedem Turn erneut hin, deshalb übersteht er eine Compaction, die die Mitte einer langen
+Unterhaltung zusammenfasst. Ein leerer String löscht ihn; der Block gehört zu einer Unterhaltung.
+
+## Todo-Liste und Snapshots
+
+Die Unterhaltung hat eine Aufgabenliste, und der Agent schreibt sie mit `todo_update`. Ein Item
+wird nur über `todo_complete` zu `done`, und das führt die Checks des Items im
+Workspace-Container aus und wird ohne Container abgelehnt. Ein Check ist ein Shell-Befehl plus
+eine Erwartung: Exit-Code, Ausgabe enthält einen Text, oder Ausgabe passt auf ein Regex.
+
+- Höchstens 40 Items, 8 Checks pro Item, ein Completion-Lauf in insgesamt zehn Minuten, und die
+  gespeicherte Ausgabe eines Checks wird auf 4.096 Zeichen gekürzt.
+- Nur ein Item ist gleichzeitig `in_progress`. Parallele Arbeit gehört an Sub Agents, jedes mit
+  eigener Liste.
+- Ein fehlgeschlagener Check lässt das Item `in_progress`, mit Exit-Code und dem Ende der
+  Ausgabe. Eine Check-Zeile erscheint im Transcript nur, wenn die Checks gelaufen sind und das
+  Ergebnis vom zuletzt aufgezeichneten abweicht.
+- Ein Item ohne Checks wird dem Agent geglaubt; Cake sagt das auch und schreibt keine Evidenz,
+  die es nicht hat.
+
+Snapshots sind die andere Hälfte. Nach jedem Turn, der etwas unter `/home/dev/workspace` geändert
+hat, committet Cake den Tree in einen Shadow-Git-Store unter `/home/dev/.cake/snapshots` im
+Container. Das Tool `snapshots` listet diese Turns und holt einen davon zurück; der Abschnitt
+**Snapshots** unter **Conversation info** macht dasselbe von Hand.
+
+- Ein Restore speichert den aktuellen Tree vorher als eigenen Turn, ist also durch das
+  Zurückholen dieses Turns umkehrbar.
+- `paths` holt einen Teilbaum statt des ganzen Trees zurück. Ein Pfad, der den Workspace verlässt
+  oder ein Symlink nach draußen ist, wird abgelehnt.
+- Nichts außerhalb von `/home/dev/workspace` wird gesnapshottet, und der Workspace General hat
+  keinen Tree dafür.
+
+## Die Panels
+
+**+** im rechten Panel öffnet eine Ansicht. Mehrere davon sitzen in Tabs oder in einem Split.
+
+| Panel | Was es zeigt |
+| --- | --- |
+| Conversation info | Die Unterhaltung, ihre **Snapshots**, die Umgebung und ihre SSH-Daten |
+| Insights | Zusammensetzung des Kontexts, Tokens und Kosten über die Turns, Verbrauch pro Modell und Agent, Tool-Zeit |
+| Sub agents | Die Kinder dieser Unterhaltung: Modell, Status, bisherige Ausgabe |
+| Todos | Die Aufgabenliste, die Checks und Ergebnisse jedes Items, die Kinder darunter |
+| Terminal | Ein PTY im Workspace-Container |
+| Provider usage | Die Provider, die dieser Workspace erreicht. Die Zähler stehen noch auf null: bisher schreibt nichts Usage mit |
+
 ## Live-Updates und Dauerhaftigkeit
 
-Der Browser bekommt den Run, während er läuft. Thinking, Tool-Aktivität und Kompaktierung bleiben im Transcript sichtbar und verschwinden nicht, wenn die endgültige Antwort eintrifft.
+Der Browser bekommt den Run, während er läuft. Thinking, Tool-Aktivität und Compactions bleiben im Transcript sichtbar und verschwinden nicht, wenn die endgültige Antwort eintrifft.
 
-Postgres ist der dauerhafte Speicher. Das unterscheidet sich vom Scrollback eines Terminals im Arbeitsspeicher und vom Dateisystem eines Workspace-Containers: Der Chat-Verlauf kann einen Neustart überstehen, auch wenn eine laufende Terminal-Verbindung das nicht kann.
+Postgres ist der dauerhafte Speicher. Das unterscheidet sich vom Scrollback eines Terminals im Arbeitsspeicher und vom Dateisystem eines Workspace-Containers: Der Chat-Verlauf kann einen Neustart überstehen, auch wenn eine laufende Terminal-Verbindung das nicht kann. Ebenso die Todo-Liste, der gepinnte State-Block und eine `ask_user`-Frage, die noch wartet. Ein Run, den ein Neustart unterbrochen hat, wird nicht fortgesetzt.
 
-MCP-Server, Skill- und Prompt-Grants, die Runs erreichen, sowie die Websuche sind geplant. Dass sie in der Konfiguration stehen, ist kein Beleg dafür, dass ein Run sie genutzt hat.
+Dass MCP-Server und Skills Runs erreichen, und die Websuche sind geplant. Ein gespeicherter Server oder ein Skill-Grant ist kein Beleg dafür, dass ein Run ihn genutzt hat.
