@@ -914,11 +914,21 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     // Frames are held until the headers are out, so a thread that does not exist is still a JSON 404.
     let write: (frame: string) => void = (bytes) => queued.push(bytes)
     let detach: StopWatch | undefined
+    // The watcher can end before the response is set up; that ending is answered once there is a socket to close.
+    let ended = false
+    let endStream = (): void => {
+      ended = true
+    }
 
     try {
-      detach = await options.agent.watch(request.params.threadId, (update: ThreadUpdate) => {
-        write(frame('update', update))
-      })
+      detach = await options.agent.watch(
+        request.params.threadId,
+        (update: ThreadUpdate) => {
+          write(frame('update', update))
+        },
+        // Read through the binding, not copied: until the response is set up this only records the ending.
+        () => endStream(),
+      )
     } catch (error) {
       detach?.().catch(() => undefined)
 
@@ -958,6 +968,15 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
         request.log.error({ err: error }, 'failed to detach a closed thread stream')
       })
     })
+
+    // A watcher that ended (its Session failed) gives up its socket too: the browser reconnects, and the next watch opens
+    // on the Session the next request rebuilt, so the pane is never left following a stream that cannot speak again.
+    endStream = () => {
+      void close().catch((error: unknown) => {
+        request.log.error({ err: error }, 'failed to close an ended thread stream')
+      })
+    }
+    if (ended) endStream()
   })
 
   server.post<{ Params: ThreadIdParams; Body: SendMessageBody }>(

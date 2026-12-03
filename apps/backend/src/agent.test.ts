@@ -3,7 +3,8 @@ import { CompactionEntry, ResetEntry, SystemEntry } from '@earendil-works/pi-dur
 import type { AssistantMessage, Message } from '@earendil-works/pi-ai'
 import { describe, expect, it } from 'vitest'
 
-import { chatMessages, contextSizeOf, resolveThreadTarget, toolCalls } from './agent.js'
+import { chatMessages, contextSizeOf, failedUpdate, resolveThreadTarget, toolCalls } from './agent.js'
+import type { ThreadUpdate } from './agent.js'
 import { TodoCheckEntry } from './capabilities/todo-entry.js'
 
 const USAGE = {
@@ -341,6 +342,64 @@ describe('toolCalls', () => {
       fullByteLength: Buffer.byteLength(JSON.stringify({ path: output })) + Buffer.byteLength(output),
       arguments: `${JSON.stringify({ path: output }).slice(0, 4000)}…`,
       result: `${output.slice(0, 4000)}…`,
+    })
+  })
+})
+
+describe('failedUpdate', () => {
+  const frame = (): ThreadUpdate => ({
+    title: 'A thread',
+    sequence: 1,
+    emittedAt: 1_000,
+    messages: [
+      {
+        id: 1,
+        role: 'assistant',
+        text: 'half an answer',
+        blocks: [{ type: 'text', text: 'half an answer' }],
+        stopReason: null,
+        errorMessage: null,
+        reason: null,
+      },
+    ],
+    tools: [],
+    run: null,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 },
+    context: null,
+    live: {
+      blocks: [{ type: 'text', text: 'half an answer' }],
+      tools: [],
+      turns: 2,
+      compacting: 0,
+      failure: null,
+    },
+    delegations: [],
+    todos: { items: [], done: 0, total: 0, failingChecks: 0 },
+  })
+
+  it('keeps the transcript and says why the run stopped', () => {
+    const last = frame()
+    const failure = new Error('Session failed after a storage error; close and reopen it')
+
+    const failed = failedUpdate(last, failure, 9)
+
+    // The reader keeps what it already had: only the run's own state changes.
+    expect(failed.messages).toBe(last.messages)
+    expect(failed.title).toBe(last.title)
+    expect(failed.sequence).toBe(9)
+    expect(failed.live).toEqual({
+      blocks: [],
+      tools: [],
+      turns: 0,
+      compacting: 0,
+      failure: { reason: 'faulted', detail: failure.message },
+    })
+  })
+
+  it('reports a failure that is not an Error as its text', () => {
+    expect(failedUpdate(frame(), 'the store refused', 2).live.failure).toEqual({
+      reason: 'faulted',
+      detail: 'the store refused',
     })
   })
 })
