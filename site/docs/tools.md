@@ -29,12 +29,30 @@ Each agent either receives every tool available in its workspace or exactly its 
 | `render` | Turns an image, an SVG or a PDF page from the workspace into something the model can look at | Unavailable |
 | `state` | Pins a short block of decisions, open questions and dead ends that is restated every turn | Available as the environment-free tool |
 | `delegate` | Hands one self-contained task to a sub agent of the workspace and waits for its answer | Available; the child has only what its own workspace offers |
+| `skill` | Reads the full instructions of a skill this agent was granted, by name | Available; a skill is text, not a container operation |
+
+The tools of a granted MCP server appear under `mcp__<server>__<tool>` and are described in the next section.
 
 A pi-env daemon inside the workspace container performs file and shell operations. The read-only `grep`, `find`, `ls`, and `git` tools resolve paths inside `/home/dev/workspace`, use argv rather than interpolated shell commands, and cap their output. `git` accepts only `status`, `log`, `diff`, `show`, `blame`, `branch`, and `remote`; it rejects options that can write, access outside paths, or execute commands. Branch and remote operations are restricted to read-only listing and lookup. Cake does not publish a container port for each tool call. The workspace container does not join the database, Docker socket proxy, or secrets networks.
 
 `bash` has two modes. By default it waits for the command and returns its output. With `background: true` the command becomes a job: the call answers with a job id at once, the command keeps running, and its output arrives in the chat as a message when it finishes. A job is not resumed after a backend restart, because re-running a command whose side effects already happened is worse than losing its output.
 
 General has a container for skills, MCP servers and user terminals, but its agent receives only environment-free tools, currently `web_fetch`, `codemode` and `ask_user`; it is not a host or container shell and cannot use coding tools against either filesystem. Code mode itself has no filesystem, shell, or network access: JavaScript can only call the conversation's offered tools as `tools.<name>(args)`. It cannot call a tool the agent was not granted or that is unavailable in General. Code mode cannot make model calls. `web_fetch` refuses private addresses to keep it from becoming a proxy into the install's private network. It fetches known URLs rather than performing web search.
+
+## Skills
+
+A skill is a name, one line about it, and the text itself. Granting one to an agent is what makes it usable: the name and the line ride in the turn's reminder, and the agent reads the instructions with the `skill` tool when it needs them, so a long skill costs nothing until it is used. The tool is built from the granted rows, so an ungraded skill is refused rather than looked up, and an empty skill answers with its description.
+
+## MCP servers
+
+A workspace owns its MCP servers; each agent selects which of them it may use, the same way it selects tools. A granted server's tools are offered to the run as `mcp__<server>__<tool>`, with the server's own input schema and description, and a call is a JSON-RPC request to that server.
+
+- An **http** server is reached from the backend: one POST per message, answered either as JSON or as an event stream, with the session id the server hands out at the handshake. It works in every workspace, including General.
+- A **stdio** server is a command started inside the workspace's container through the pi-env daemon, with the row's working directory and variables. It needs a container, so General cannot run one.
+
+A server that cannot be reached is not hidden: a tool it last advertised stays offered, and every call answers `the MCP server "<name>" is not reachable` with the reason. A server that has never been reached contributes nothing that turn, and the log records why. Tool results are capped before they reach the model, and anything long is elided by the same bound every other tool result goes through.
+
+Credentials: a server's **Variables** are literal and stored with the server. To keep a secret out of the database, choose a credential filed on the credentials page under the same **MCP id**; its value reaches a stdio server as the variable `MCP_CREDENTIAL` and an http server as `Authorization: Bearer <value>`. Anything more specific — a variable name your server actually reads — belongs in the literal variables.
 
 ## Configure agents
 
@@ -63,4 +81,4 @@ Provider permissions are separate: the **Providers** tab controls keys and model
 
 ## What is not connected yet
 
-MCP servers and skill grants reaching runs are planned. Web search is also planned. Saving related configuration is not a claim that today's run consumed it. The implemented tools above execute as described and appear in the chat transcript.
+Web search is planned. A delegated sub agent runs with its own tools but not with its own skill or MCP server grants, and a credential is passed to a server under one fixed name rather than mapped per variable.

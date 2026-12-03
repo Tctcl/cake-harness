@@ -128,4 +128,4 @@ The browser receives the run as it happens. Thinking, tool activity, and compact
 
 Postgres is the durable store. This is different from a terminal's in-memory scrollback and different from a workspace container's filesystem: chat history can survive a restart even when a live terminal attachment cannot. So do the todo list, the pinned state block, and an `ask_user` question that is still waiting. A run that a restart interrupted is not resumed.
 
-MCP servers and skills reaching runs, and web search, are planned. Saving a server or a skill grant is not evidence that a run used it.
+A granted skill's instructions and a granted MCP server's tools reach the run: skills are read with the `skill` tool, and a server's tools appear under `mcp__<server>__<tool>`. Web search is planned.

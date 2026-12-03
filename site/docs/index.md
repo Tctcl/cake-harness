@@ -27,11 +27,10 @@ Cake is under active development. Its APIs and screens are expected to change. F
 - **Sub agents and a todo list.** An agent can hand a task to a sub agent; `verify` mode gives the child only tools that can look. Each conversation has a task list, and an item becomes `done` only when the harness has run its checks in the container.
 - **Snapshots.** Every turn that changed files is a commit in a shadow git store inside the workspace container, and any of them can be restored, whole or by path.
 
-The **General** workspace is deliberately different: its container serves skills, MCP servers and user terminals, while its agent receives only environment-free tools and no shell or file tools.
+The **General** workspace is deliberately different: its container serves skills, MCP servers and user terminals, while its agent receives only environment-free tools and no shell or file tools. A granted skill's instructions load on demand through the `skill` tool, and a granted MCP server's tools reach the run as `mcp__<server>__<tool>` — from an endpoint, or from a process inside the workspace container.
 
 ## What is not wired up yet
 
-- MCP servers and skills do not reach runs yet. This is planned.
 - Web search is planned. `web_fetch` retrieves a URL; it is not a search engine.
 - Multi-user and an admin page are planned. Cake is single-user by default.
 
