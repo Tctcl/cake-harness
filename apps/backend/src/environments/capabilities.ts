@@ -200,6 +200,12 @@ export interface CapabilityManifestOptions {
 }
 
 /**
+ * How many environments' answers the process keeps. Nothing tells a cache that a workspace was deleted, so the map is
+ * bounded rather than trusted to hold exactly the environments in use: the entry probed longest ago goes first.
+ */
+export const MAX_CACHED_MANIFESTS = 64
+
+/**
  * Manifests for the life of the process, one per environment and refreshed on a short interval rather than per turn: a
  * probe is one exec, and a turn should not pay for it when nothing has changed.
  *
@@ -217,12 +223,22 @@ export const createCapabilityManifests = (options: CapabilityManifestOptions): C
     async of(conversationId, context) {
       const env = await options.open({ conversationId }, context)
       if (env === undefined) return undefined
-      const fresh = cached.get(env.id)
-      if (fresh !== undefined && now() - fresh.at < ttlMs) return fresh.manifest
+      const remembered = cached.get(env.id)
+      if (remembered !== undefined) {
+        if (now() - remembered.at < ttlMs) return remembered.manifest
+        // A stale entry is dropped before the probe, so an environment that never answers again does not keep it alive.
+        cached.delete(env.id)
+      }
 
       const probedAt = now()
       const manifest = await readCapabilities(env, context, probedAt)
+      // Re-inserting makes this the newest entry, so the cap below drops the environment probed longest ago.
       cached.set(env.id, { at: probedAt, manifest })
+      while (cached.size > MAX_CACHED_MANIFESTS) {
+        const oldest = cached.keys().next()
+        if (oldest.done === true) break
+        cached.delete(oldest.value)
+      }
 
       return manifest
     },

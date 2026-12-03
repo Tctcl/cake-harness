@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   CAPABILITY_TOOLS,
+  MAX_CACHED_MANIFESTS,
   createCapabilityManifests,
   parseCapabilities,
   readCapabilities,
@@ -211,6 +212,36 @@ describe('createCapabilityManifests', () => {
     // age of the cache into claiming a recreate that did not happen.
     expect(cached?.bootedAt).toBe(first?.bootedAt)
     expect(cached?.bootedAt).toBe(NOW - 3_400_000)
+  })
+
+  it('drops the environment probed longest ago once the cache is full', async () => {
+    const environments = new Map<number, FakeEnvironment>()
+    const environmentOfNumber = (n: number): FakeEnvironment => {
+      const existing = environments.get(n)
+      if (existing !== undefined) return existing
+      const created = { ...environmentOf(ordinaryProbe), id: `pi-env:environment-${String(n)}` }
+      environments.set(n, created)
+
+      return created
+    }
+    const manifests = createCapabilityManifests({
+      open: async (target) => environmentOfNumber(target.conversationId as number),
+      ttlMs: 60_000,
+      now: () => NOW,
+    })
+
+    // One more environment than the cache holds: the first one is now the oldest entry, and a workspace that was
+    // deleted would otherwise sit in the map for the life of the process.
+    for (let n = 0; n <= MAX_CACHED_MANIFESTS; n += 1) {
+      await manifests.of(n as ConversationId, CONTEXT)
+    }
+    expect(environmentOfNumber(0).execs).toHaveLength(1)
+
+    await manifests.of(0 as ConversationId, CONTEXT)
+    expect(environmentOfNumber(0).execs).toHaveLength(2)
+    // The newest one is still cached, so the cap evicted the oldest entry rather than flushing the map.
+    await manifests.of(MAX_CACHED_MANIFESTS as ConversationId, CONTEXT)
+    expect(environmentOfNumber(MAX_CACHED_MANIFESTS).execs).toHaveLength(1)
   })
 
   it('has no manifest for a conversation without an environment', async () => {
