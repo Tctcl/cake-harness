@@ -145,6 +145,19 @@ export class ThreadRepository {
   }
 
   /**
+   * Who owns a thread, or `undefined` when it is gone. A share link is created for its owner alone, so the check names the
+   * owner rather than loading a whole thread to compare one column.
+   */
+  async ownerOf(id: string): Promise<string | undefined> {
+    const rows = await this.#pool.query<{ owner_id: string }>(
+      `SELECT owner_id FROM ${this.#schema.tables.chatThreads} WHERE id = $1`,
+      [id],
+    )
+
+    return rows.rows[0]?.owner_id
+  }
+
+  /**
    * Record a thread for a conversation the durable log has already created. The id is minted here: the conversation is
    * what has to exist first, so its creator has nothing to name the row with until it returns.
    */

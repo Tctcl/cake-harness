@@ -5,6 +5,9 @@ import type { Agent } from '../agent.js'
 import type { Config } from '../config.js'
 import { registerErrorHandling } from '../error-handler.js'
 import { accountRoutes } from '../routes/account.js'
+import { artifactRoutes } from '../routes/artifacts.js'
+import { publicShareRoutes } from '../routes/public-share.js'
+import { shareRoutes } from '../routes/shares.js'
 import { agentRunRoutes } from '../routes/agent-runs.js'
 import { authRoutes } from '../routes/auth.js'
 import { roleRoutes } from '../routes/roles.js'
@@ -89,4 +92,8 @@ export async function registerPlugins(
   await server.register(environmentRoutes, { agent: options.agent, terminals })
   await server.register(terminalRoutes, { environments: options.agent.environments, terminals })
   await server.register(updateRoutes, { agent: options.agent })
+  await server.register(artifactRoutes, { agent: options.agent })
+  await server.register(shareRoutes, { agent: options.agent })
+  // Last, and public by route: the signed-out surface never sees the session hook, so nothing it answers depends on one.
+  await server.register(publicShareRoutes, { agent: options.agent, sendIndex })
 }

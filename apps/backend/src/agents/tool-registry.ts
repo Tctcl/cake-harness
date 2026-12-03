@@ -7,6 +7,8 @@ import type { Registry } from '@earendil-works/pi-durable'
 import { gateTool } from '../approvals/approval-gate.js'
 import type { ApprovalGateOptions } from '../approvals/approval-gate.js'
 import { createCakeExtension, createSubagentCakeExtension } from './cake-extension.js'
+import type { ArtifactSummary, SendArtifactInput } from '../artifacts/api.js'
+import { createArtifactsExtension } from '../capabilities/artifacts.js'
 import { createBashTool } from '../capabilities/bash.js'
 import { createAskUserExtension } from '../capabilities/ask-user.js'
 import { createReadonlyToolsExtension } from '../capabilities/readonly-tools.js'
@@ -49,6 +51,8 @@ export interface ToolRegistryOptions {
   readonly webSearch: WebSearchResolver
   /** Where the approval policy of a conversation comes from; every tool call passes through it. */
   readonly approvals: ApprovalGateOptions
+  /** Where `artifact_send` puts the file it was given: the conversation's own collection. */
+  readonly artifacts: { readonly send: (input: SendArtifactInput) => Promise<ArtifactSummary> }
 }
 
 /**
@@ -80,6 +84,9 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   registry.install(createReadonlyToolsExtension())
   registry.install(createWebExtension({ webSearch: options.webSearch }))
   registry.install(createRenderExtension())
+  // The one tool that puts a file in front of the person rather than in front of the model. Selected by grant like the
+  // others, and only where a workspace tree exists, because its path mode reads through the same environment.
+  registry.install(createArtifactsExtension(options.artifacts))
   registry.install(createCodemodeExtension({ sandbox: options.sandbox, models: false }))
   registry.install(createStateExtension({ states: options.states }))
   // The list the agent writes and the harness verifies: selecting it by grant, not with the prompt section, is what keeps
