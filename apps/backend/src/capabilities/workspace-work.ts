@@ -9,7 +9,8 @@ const WORKSPACE_ROOT = '/home/dev/workspace'
 const OUTPUT_LIMIT_BYTES = 50 * 1024
 const DEFAULT_MAX_RESULTS = 200
 const MAX_RESULTS = 1000
-const TIMEOUT_MS = 30_000
+/** `env.exec` reads `timeout` as seconds; the abort signal that bounds a whole tool call takes milliseconds. */
+const TIMEOUT_SECONDS = 30
 const EXT_DIFF_SUBCOMMANDS = new Set(['log', 'diff', 'show'])
 const OUTPUT_FILE_SUBCOMMANDS = new Set(['log', 'diff', 'show'])
 const FORBIDDEN_GIT_PREFIXES = [
@@ -111,7 +112,7 @@ const collectCommand = async (
   const captured: CapturedOutput = { stdout: '', stderr: '', bytes: 0, omittedBytes: 0 }
   const result = await env.exec(argv, {
     cwd: options.cwd,
-    timeout: TIMEOUT_MS,
+    timeout: TIMEOUT_SECONDS,
     ...(options.env === undefined ? {} : { env: { ...options.env } }),
     onOutput(text, _context, { stream }) {
       appendCapped(captured, stream, text)
@@ -172,7 +173,7 @@ const checkedMaxResults = (maxResults: number | undefined): number => {
 const checkedPath = (inputPath: string | undefined): string => inputPath ?? '.'
 
 const withToolTimeout = (context: Context): Context =>
-  withAbortSignal(AbortSignal.timeout(TIMEOUT_MS), context)
+  withAbortSignal(AbortSignal.timeout(TIMEOUT_SECONDS * 1_000), context)
 
 export const buildGrepArgv = (
   input: GrepInput,
