@@ -75,6 +75,28 @@ exit code, output contains a text, or output matches a regex.
 - An item without checks is taken at the agent's word; Cake says so instead of writing evidence
   it does not have.
 
+A repository can declare its checks once, in `.cake/checks.json` at the root of the work tree,
+and an item can name one instead of spelling the command out:
+
+```json
+{
+  "checks": {
+    "typecheck": { "command": "pnpm typecheck", "expect": { "kind": "exit", "code": 0 }, "timeoutSeconds": 300 },
+    "lint": { "command": "pnpm lint", "expect": { "kind": "exit", "code": 0 } }
+  }
+}
+```
+
+An item then carries `"checks": [{"use": "typecheck"}]`. The file is read when the item is
+completed, not when it was written, so an item is held to the file as it is then.
+
+- Names are identifiers: letters, digits, `.`, `:`, `_` or `-`, at most 60 characters.
+- A file that is not there, cannot be read, is not valid JSON or does not match the format is a
+  failed check with the reason — never a silently passing item.
+- So is a name the file does not declare; the failure lists the ones it does.
+- The agent's reminder names the declared checks, so it can pick one without guessing. It also
+  says when the file cannot be used, because otherwise it would reference names that fail.
+
 Snapshots are the other half. After every turn that changed something under
 `/home/dev/workspace`, Cake commits the tree to a shadow git store at `/home/dev/.cake/snapshots`
 inside the container. The `snapshots` tool lists those turns and restores one; the **Snapshots**

@@ -171,6 +171,100 @@ Staleness is not built in this version: a passed check stays evidence after the
 workspace moves on. Detecting that needs a tree identity per item, which is deferred
 until workspace snapshots are the normal way a turn starts.
 
+### Repository checks
+
+A repository declares its own checks once, at the root of the work tree, and an item
+may name one instead of spelling out a command:
+
+```json
+{
+  "checks": {
+    "typecheck": {
+      "command": "pnpm typecheck",
+      "expect": { "kind": "exit", "code": 0 },
+      "timeoutSeconds": 300
+    },
+    "lint": { "command": "pnpm lint", "expect": { "kind": "exit", "code": 0 } }
+  }
+}
+```
+
+JSON rather than YAML or TOML because it needs a parser Cake already has: a dependency
+for a file of five command lines would be the wrong trade. The file is written by hand
+and validated with zod at the edge, so a typo is refused with the field named instead
+of being dropped — a silently ignored `timeoutSeconds` is a check that times out at
+60 s and looks like a flaky build. Its shape, as JSON Schema:
+
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["checks"],
+  "properties": {
+    "checks": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$", "maxLength": 60 },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "expect"],
+        "properties": {
+          "command": { "type": "string", "minLength": 1, "maxLength": 1000 },
+          "expect": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "code"],
+                "properties": { "kind": { "const": "exit" }, "code": { "type": "integer" } }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "text"],
+                "properties": { "kind": { "const": "contains" }, "text": { "type": "string", "minLength": 1 } }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "pattern"],
+                "properties": {
+                  "kind": { "const": "regex" },
+                  "pattern": { "type": "string", "minLength": 1 },
+                  "flags": { "type": "string", "default": "" }
+                }
+              }
+            ]
+          },
+          "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600, "default": 60 }
+        }
+      }
+    }
+  }
+}
+```
+
+A name is an identifier (`^[A-Za-z0-9][A-Za-z0-9_.:-]*$`, at most 60 characters), because
+it is what an item writes in `{"use": "typecheck"}` and what a result is keyed by. In
+`todo_update` a check is either that reference or the spelled-out form it already took;
+the discriminator the item rows carry (`kind: command` or `kind: repo`) is written by
+the tool, so the model never has to say it. A reference is stored as a reference: at
+`todo_complete` the file is read through the workspace environment and the name is
+resolved against it, so an item is held to the file as it is when it is completed, not
+as it was when the item was written.
+
+Every way that can go wrong is a failed check with the reason, never a silently passing
+item and never a thrown tool error: no `.cake/checks.json` in the work tree, a file Cake
+cannot read, a file that is not valid JSON or does not match the schema, and a name the
+file does not declare (the failure names the ones it does). The file is read only when
+an item actually references it — a check spelled out costs no extra round trip.
+
+The reminder names the declared checks in its **stable** half, the half a turn compares
+against the turn before it: the list is the offer the model picks from, so a changed file
+re-buys the account the way a changed tool grant does, and an unchanged one costs the
+digest line. A file that cannot be used is stated there too — `Repo checks: .cake/checks.json
+cannot be used — …` — because otherwise the model references names that will fail.
+
 ## Switching the agent
 
 `PATCH /threads/:id/agent` points a conversation at another live agent of the
