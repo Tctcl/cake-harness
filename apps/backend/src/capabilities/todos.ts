@@ -193,21 +193,17 @@ const checkInputSchema = z.union([
   }),
 ])
 
-/** One item's checks as it was submitted, or the first thing about them that is not a check. */
-const parsedChecks = (
-  item: TodoUpdateInput['items'][number],
-): { readonly checks: readonly TodoCheckInput[] } | { readonly problem: string } => {
-  const raw = item.checks ?? []
-  for (const [index, check] of raw.entries()) {
+/** Why one item's submitted checks cannot be read, naming the item and the position — or undefined when they can. */
+const checkProblem = (item: TodoUpdateInput['items'][number]): string | undefined => {
+  for (const [index, check] of (item.checks ?? []).entries()) {
     const outcome = checkInputSchema.safeParse(check)
-    if (!outcome.success) {
-      const [issue] = outcome.error.issues
+    if (outcome.success) continue
+    const [issue] = outcome.error.issues
 
-      return { problem: `Item "${item.title}" has an invalid check ${String(index)}: ${issue?.message ?? 'it is not a check'}.` }
-    }
+    return `Item "${item.title}" has an invalid check ${String(index)}: ${issue?.message ?? 'it is not a check'}.`
   }
 
-  return { checks: raw }
+  return undefined
 }
 
 export interface TodosExtensionOptions {
@@ -280,8 +276,8 @@ export const executeTodoUpdate = async (
   }
   // Before anything is read or run: a check the harness cannot read is the model's mistake to fix, said so plainly.
   for (const item of input.items) {
-    const outcome = parsedChecks(item)
-    if ('problem' in outcome) return answer(outcome.problem, true)
+    const problem = checkProblem(item)
+    if (problem !== undefined) return answer(problem, true)
   }
   const existingItems = await options.todos.read(Number(api.conversationId))
   const known = new Set(existingItems.map((item) => item.id))
@@ -428,12 +424,12 @@ export const executeTodoComplete = async (
   // A reference is read from the repository now, not when the item was written: the file is the definition, and an item
   // that went stale against it must fail rather than pass on the copy it was created from.
   const resolved = await resolveTodoChecks(item.checks, env, context, () => api.now())
-  const run = await runTodoChecks(resolved.runnable, env as CheckEnvironment, context, {
+  const { ran, results: runResults } = await runTodoChecks(resolved.runnable, env as CheckEnvironment, context, {
     now: () => api.now(),
     deadline: api.now() + TODO_COMPLETE_BUDGET_MS,
   })
-  const { ran } = run
-  const results: Readonly<Record<string, TodoCheckResult>> = { ...resolved.failed, ...run.results }
+  // A reference that did not resolve has a result of its own: the run never saw it, but the item has to answer for it.
+  const results: Readonly<Record<string, TodoCheckResult>> = { ...resolved.failed, ...runResults }
   const passed = ran && item.checks.every((check) => results[check.name]?.passed === true)
   const line: TodoCheckLine = {
     itemId: item.id,
