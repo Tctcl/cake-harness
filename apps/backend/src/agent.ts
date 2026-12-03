@@ -457,8 +457,16 @@ export interface Agent {
    * conversation is idle; an idle conversation is left as it is.
    */
   stopThread(threadId: string): Promise<void>
-  /** Follow the thread until the returned function is called; `onChange` gets the whole current window. */
-  watch(threadId: string, onChange: (update: ThreadUpdate) => void): Promise<StopWatch>
+  /**
+   * Follow the thread until the returned function is called; `onChange` gets the whole current window. `onEnd` is called
+   * when the watcher stops on its own — the Session under it failed — so a reader can reconnect on a fresh one instead of
+   * holding a stream that will never speak again.
+   */
+  watch(
+    threadId: string,
+    onChange: (update: ThreadUpdate) => void,
+    onEnd?: () => void,
+  ): Promise<StopWatch>
   close(): Promise<void>
 }
 
@@ -866,6 +874,31 @@ const unavailable = (error: unknown): AppError =>
 
 const threadNotFound = (): AppError =>
   new AppError('the thread does not exist', { statusCode: 404, code: 'THREAD_NOT_FOUND' })
+
+/**
+ * The last frame again, saying why the run under it stopped.
+ *
+ * A storage failure kills the Session, and the Session is what would have committed a run failure into `pi.live`: after
+ * it, nothing durable can tell the reader that the run died. The stream is still open, so the reason goes out on it — in
+ * the field the pane already renders for a run that ended without an answer — and the work slots are cleared, because
+ * nothing is working any more.
+ */
+export const failedUpdate = (last: ThreadUpdate, failure: unknown, sequence: number): ThreadUpdate => ({
+  ...last,
+  sequence,
+  emittedAt: Date.now(),
+  live: {
+    blocks: [],
+    tools: [],
+    turns: 0,
+    compacting: 0,
+    failure: {
+      // `faulted` is durable's own reason for a run that ended on an error, so the pane's existing notice shows it.
+      reason: 'faulted',
+      detail: failure instanceof Error ? failure.message : String(failure),
+    },
+  },
+})
 
 /**
  * Owns the harness and reopens it when its Session fails. Durable is explicit that this is the recovery: a `SessionFailed`
@@ -1945,7 +1978,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       }
     },
 
-    async watch(threadId, onChange) {
+    async watch(threadId, onChange, onEnd) {
       try {
         const conversation = await conversationFor(supervisor, threads, threadId)
         const harness = await supervisor.harness()
@@ -1961,6 +1994,10 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         let stopped = false
         let draining: Promise<void> | undefined
         let running = false
+        // The newest frame built, so a failure can be reported on top of the transcript the reader already has.
+        let last: ThreadUpdate | undefined
+        // One notice is enough: a later `schedule()` on a dead Session would fail again and repeat it.
+        let failureReported = false
         // A frame carries the whole window, and durable commits tool output about every 100 ms: sending one per commit
         // saturates a browser during a chatty command. Two frames a second keep the run visibly alive at a fair cost.
         const frames = createFrameLimiter<ThreadUpdate>({
@@ -1971,6 +2008,21 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
           key: stableFrameKey,
         })
 
+        /**
+         * Nothing durable will ever record this run's end: the Session that would have is gone, and the reader is on the
+         * stream right now. The reason goes out on it — in the field the pane shows for a run that ended without an
+         * answer — and the stream is ended, so the client reconnects on the reopened Session instead of holding a
+         * transcript that can no longer change.
+         */
+        const reportFailure = (failure: unknown): void => {
+          if (last === undefined || stopped || failureReported) return
+          failureReported = true
+          // Straight out, not through the limiter: the stream ends behind this frame, and a held one would be lost.
+          frames.stop()
+          frameSequence += 1
+          onChange(failedUpdate(last, failure, frameSequence))
+          onEnd?.()
+        }
         // Parent and child commits share one serialized frame queue, so a fast child cannot emit an older parent frame
         // after a newer one. Child watches are attached as delegation rows appear in the parent's tool traffic.
         const emit = async (): Promise<void> => {
@@ -2006,7 +2058,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
           const activity = liveActivity(live)
           frameSequence += 1
-          frames.push({
+          const update: ThreadUpdate = {
             title: currentThread?.title ?? null,
             sequence: frameSequence,
             emittedAt: Date.now(),
@@ -2021,7 +2073,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
             live: activity,
             delegations: children,
             todos: todoViewOf(todoItems, { outputs: false, commands: false }),
-          })
+          }
+          last = update
+          frames.push(update)
           // The raw run marker covers a run that fails before publishing its first text, tool or turn.
           const active = live?.run !== undefined || runIsActive(activity)
           if (running && !active) autoTitles.runFinished(threadId)
@@ -2040,6 +2094,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
             } while (pending && !stopped)
           })().catch((error: unknown) => {
             if (error instanceof SessionFailed) supervisor.discard(threadId, error)
+            reportFailure(error)
           }).finally(() => {
             draining = undefined
           })

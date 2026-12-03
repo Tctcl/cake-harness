@@ -4,6 +4,7 @@ import fastify from 'fastify'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { failedUpdate } from '../agent.js'
 import type { Agent, StopWatch, ThreadUpdate } from '../agent.js'
 import { threadRoutes } from './threads.js'
 
@@ -146,6 +147,36 @@ describe('GET /threads/:threadId/stream', () => {
 
       await waitFor(() => subscriber.chunks.join('').includes('event: ping'))
       expect(subscriber.chunks.join('')).toContain('event: ping\ndata: {"time":')
+    } finally {
+      subscriber.destroy()
+      await server.close()
+    }
+  })
+
+  it('ends the stream when the watcher reports the Session failed, after the frame that says so', async () => {
+    let report!: () => void
+    const ended = new Promise<void>((resolve) => {
+      report = resolve
+    })
+    const detach = vi.fn(async () => undefined)
+    const watch: Agent['watch'] = async (_threadId, onChange, onEnd) => {
+      onChange(updateOf(1, 'the window'))
+      // The failure is the last word: a run whose Session died cannot commit anything more, and the client reconnects.
+      onChange(failedUpdate(updateOf(1, 'the window'), new Error('store: storage failed'), 2))
+      onEnd?.()
+      report()
+
+      return detach
+    }
+    const server = await serve(watch)
+    const subscriber = subscribe(portOf(server), true)
+    try {
+      await ended
+      // The socket goes away, so the browser's EventSource reconnects on the Session the next request rebuilds.
+      await subscriber.closed
+      const body = subscriber.chunks.join('')
+      expect(body).toContain('"detail":"store: storage failed"')
+      await waitFor(() => detach.mock.calls.length > 0)
     } finally {
       subscriber.destroy()
       await server.close()
