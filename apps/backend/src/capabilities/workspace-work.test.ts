@@ -239,6 +239,21 @@ describe('read-only workspace operations', () => {
     expect(Buffer.byteLength(result)).toBeLessThanOrEqual(50 * 1024 + 128)
   })
 
+  it('asks exec for a timeout in seconds, not milliseconds', async () => {
+    const timeouts: (number | undefined)[] = []
+    const env = environment(async (command, options) => {
+      if (typeof command === 'string') throw new Error('test expected argv execution')
+      timeouts.push(options?.timeout)
+
+      return successful()
+    })
+
+    await grepInWorkspace({ pattern: 'needle' }, env, BACKGROUND_CONTEXT)
+
+    // `env.exec` reads `timeout` as seconds: 30_000 here would be eight hours, not thirty seconds.
+    expect(timeouts).toEqual([30, 30])
+  })
+
   it('does not resolve branch patterns as filesystem paths', async () => {
     const canonicalPaths: string[] = []
     const commands: string[][] = []
