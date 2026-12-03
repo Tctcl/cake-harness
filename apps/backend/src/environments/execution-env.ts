@@ -11,7 +11,7 @@ import type { DaemonInstaller } from './daemon-installer.js'
 import { watchLiveness } from './liveness.js'
 import type { Liveness } from './liveness.js'
 import type { ThreadRepository } from '../threads/thread-repository.js'
-import type { WorkspaceRepository } from '../workspaces/workspace-repository.js'
+import type { Workspace, WorkspaceRepository } from '../workspaces/workspace-repository.js'
 import type { DelegationRepository } from '../delegations/delegation-repository.js'
 
 const WORKSPACE_CWD = '/home/dev/workspace'
@@ -109,6 +109,11 @@ export type EnvironmentTarget = Pick<EnvTarget, 'conversationId' | 'cwd'>
 
 export interface ExecutionEnvironmentProvider {
   open(target: EnvironmentTarget, context: Context): Promise<ExecutionEnv | undefined>
+  /**
+   * The same environment, reached by workspace instead of conversation: the file browser has no conversation to start
+   * from, and a workspace with no container (General) has nothing to read.
+   */
+  openWorkspace(workspaceId: string, context: Context): Promise<ExecutionEnv | undefined>
   close(): Promise<void>
 }
 
@@ -171,6 +176,17 @@ export const createExecutionEnvironment = (
     return created
   }
 
+  const openFor = async (workspace: Workspace, cwd: string, context: Context): Promise<ExecutionEnv | undefined> => {
+    // General's container runs skills and MCP servers, never the agent's own shell or file tools.
+    if (workspace.isDefault) return undefined
+    const environment = (await options.environments.ofWorkspace(workspace.id))[0]
+    if (environment === undefined) return undefined
+
+    const { connection } = await forEnvironment(environment.id, context)
+
+    return new RemoteExecutionEnv({ connection, id: `pi-env:${environment.id}`, cwd })
+  }
+
   return {
     async open(target, context) {
       if (closed) return undefined
@@ -184,19 +200,17 @@ export const createExecutionEnvironment = (
       if (thread === undefined) return undefined
       const workspace = await options.workspaces.find(thread.workspaceId)
       if (workspace === undefined) return undefined
-      // General's container runs skills and MCP servers, never the agent's own shell or file tools.
-      if (workspace.isDefault) return undefined
-      const environment = (await options.environments.ofWorkspace(workspace.id))[0]
-      if (environment === undefined) return undefined
-
-      const { connection } = await forEnvironment(environment.id, context)
 
       // cwd is per conversation, not per container: a shared mutable env would race parallel worktree delegations.
-      return new RemoteExecutionEnv({
-        connection,
-        id: `pi-env:${environment.id}`,
-        cwd: target.cwd ?? WORKSPACE_CWD,
-      })
+      return openFor(workspace, target.cwd ?? WORKSPACE_CWD, context)
+    },
+
+    async openWorkspace(workspaceId, context) {
+      if (closed) return undefined
+      const workspace = await options.workspaces.find(workspaceId)
+      if (workspace === undefined) return undefined
+
+      return openFor(workspace, WORKSPACE_CWD, context)
     },
 
     async close() {

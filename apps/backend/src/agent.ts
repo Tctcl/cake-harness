@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import type { Context } from '@earendil-works/chord/context'
 import { createModels } from '@earendil-works/pi-ai/models'
 import { opencodeGoProvider } from '@earendil-works/pi-ai/providers/opencode-go'
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
@@ -409,6 +410,11 @@ export interface Agent {
   capabilities: CapabilityApi
   /** The containers a workspace can run in, and which of them an agent works in. */
   environments: EnvironmentApi
+  /**
+   * A workspace's container opened for reading its files, or `undefined` when it has none: General's container runs
+   * skills and MCP servers and has no file browser, the same reason its terminal tab is empty.
+   */
+  openWorkspaceEnv(workspaceId: string, context: Context): Promise<ExecutionEnv | undefined>
   /** The keys this user owns: provider accounts and MCP credentials, listed without their secrets. */
   credentials: CredentialApi
   /** Public keys authorized in every workspace container; generated private material is returned only at creation. */
@@ -1514,6 +1520,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     auth,
     capabilities,
     environments,
+    openWorkspaceEnv: (workspaceId, context) => executionEnvironment.openWorkspace(workspaceId, context),
     credentials: userCredentials,
     sshKeys,
     providers,

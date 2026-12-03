@@ -52,7 +52,7 @@ const startsWith = (bytes: Uint8Array, magic: readonly number[]): boolean =>
  * What the bytes are, not what the name says: a `board.png` that a tool exported as JPEG is an ordinary mistake, and a
  * provider rejects the wrong label or reads the image as garbage.
  */
-const sniffImage = (bytes: Uint8Array): 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | undefined => {
+export const sniffImage = (bytes: Uint8Array): 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | undefined => {
   if (startsWith(bytes, PNG_MAGIC)) return 'image/png'
   if (startsWith(bytes, JPEG_MAGIC)) return 'image/jpeg'
   if (startsWith(bytes, GIF_MAGIC)) return 'image/gif'

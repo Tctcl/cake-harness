@@ -126,19 +126,41 @@ const collectCommand = async (
 const isInside = (root: string, candidate: string): boolean =>
   candidate === root || candidate.startsWith(root === '/' ? '/' : `${root}/`)
 
+/**
+ * Why a path could not be turned into something inside the workspace. The message is what a tool reports; the code is
+ * what an HTTP route maps to a status, so neither has to parse the other.
+ *
+ * - `outside`: the path resolves to something outside `/home/dev/workspace`;
+ * - `unresolved`: the environment could not canonicalise it (usually it does not exist);
+ * - `unavailable`: the workspace root itself is missing, which is a broken container rather than a bad request.
+ */
+export class WorkspacePathError extends Error {
+  readonly code: 'outside' | 'unresolved' | 'unavailable'
+
+  constructor(code: WorkspacePathError['code'], message: string, cause?: unknown) {
+    super(message, { cause })
+    this.name = 'WorkspacePathError'
+    this.code = code
+  }
+}
+
 export const resolveWorkspacePath = async (
   env: ReadonlyEnvironment,
   inputPath: string,
   context: Context,
 ): Promise<{ readonly root: string; readonly path: string }> => {
   const workspace = await env.canonicalPath(WORKSPACE_ROOT, context)
-  if (!workspace.ok) throw new Error(`Workspace directory is unavailable: ${workspace.error.code}`)
+  if (!workspace.ok) {
+    throw new WorkspacePathError('unavailable', `Workspace directory is unavailable: ${workspace.error.code}`)
+  }
 
   const canonicalRoot = workspace.value.replace(/\/+$/, '') || '/'
   const canonical = await env.canonicalPath(inputPath, context)
-  if (!canonical.ok) throw new Error(`Cannot resolve path: ${canonical.error.code}`)
+  if (!canonical.ok) {
+    throw new WorkspacePathError('unresolved', `Cannot resolve path: ${canonical.error.code}`)
+  }
   if (!isInside(canonicalRoot, canonical.value)) {
-    throw new Error('Path must remain inside /home/dev/workspace')
+    throw new WorkspacePathError('outside', 'Path must remain inside /home/dev/workspace')
   }
 
   return { root: canonicalRoot, path: canonical.value }

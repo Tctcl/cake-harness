@@ -202,4 +202,16 @@ describe('createExecutionEnvironment', () => {
     expect(start).not.toHaveBeenCalled()
     await provider.close()
   })
+
+  it('opens by workspace for the file browser, and refuses General and an unknown id the same way', async () => {
+    const general = createExecutionEnvironment(options(workspace(true), [attachedEnvironment]).value)
+    await expect(general.openWorkspace('workspace-1', BACKGROUND_CONTEXT)).resolves.toBeUndefined()
+    await general.close()
+
+    const unknown = options(workspace(false), [attachedEnvironment])
+    const provider = createExecutionEnvironment({ ...unknown.value, workspaces: { find: async () => undefined } })
+    await expect(provider.openWorkspace('nope', BACKGROUND_CONTEXT)).resolves.toBeUndefined()
+    expect(unknown.start).not.toHaveBeenCalled()
+    await provider.close()
+  })
 })
