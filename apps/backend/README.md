@@ -58,12 +58,12 @@ src/insights.ts       a thread's context and spend over time, derived from its t
 src/routes/workspaces.ts /workspaces and /workspaces/:workspaceId/agents
 src/routes/capabilities.ts /tools, /skills, /workspaces/:workspaceId/mcp/servers and the grants of a workspace
                       or an agent
-src/routes/providers.ts   /providers/logins, /providers/models and what each workspace may spend
+src/routes/providers.ts   the provider catalog, /providers/logins, /providers/models and what each workspace may spend
 src/agent.ts          harness, one conversation per thread, the model it runs
 src/threads/          users/chat_threads rows: local-user bootstrap and repository
 src/capabilities/     the catalogs (tools synced from the registry, skills, the MCP servers of a workspace), the
                       link tables that grant them, and the ceiling check
-src/providers/        the OpenCode Go client, the model cache and the keys a workspace may spend
+src/providers/        the pi-ai provider catalog, key probes, the model cache and the logins a workspace may spend
 src/environments/     dev environment rows, Docker runtime, pi-env daemon delivery and stdio bridge
 src/workspaces/       workspaces rows and the seeded defaults (fixed ids, `allow_all`, no container)
 src/agents/           agents rows, the container ceiling no longer lives here
@@ -207,11 +207,13 @@ Tool configuration:
 `src/agent.ts` opens a pi-durable `Harness` and serves one conversation per
 thread:
 
-- provider `opencode-go` (from `@earendil-works/pi-ai`), model
-  `deepseek-v4.1-flash`, thinking level `low`
-- the provider key is the newest OpenCode Go key stored on the credentials page
-  (`src/providers/stored-credentials.ts`); `OPENCODE_API_KEY` is read by pi-ai, not
-  by `src/config.ts`, and only answers when no key is stored
+- any provider `@earendil-works/pi-ai` ships (`src/providers/catalog.ts`); the
+  default model is `opencode-go/deepseek-v4.1-flash` at thinking level `low`
+- model ids are provider-qualified, and every stored login is registered as its
+  own provider (`<provider>~<credential id>`) so a conversation names the key that
+  pays for it (`src/providers/stored-credentials.ts`); a bare provider id answers
+  the newest login on that provider, and `OPENCODE_API_KEY` is pi-ai's own
+  fallback, read there and not by `src/config.ts`
 - one harness serves every thread: a harness is a Session over the whole log, not
   one conversation, so a thread's conversation is looked up by id
 - a `SessionFailed` discards the harness and the next request reopens it, which is
@@ -321,8 +323,8 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `PUT /users/:id/disabled` | `{ "disabled" }` | `204` |
 | `GET /settings`, `PUT /settings` | `{ "singleUser"?, "requireTwoFactor"? }` | the two switches on an install; needs `settings.manage` |
 | `GET /settings/public` | — | `{ "singleUser" }`: the only unauthenticated read, so a client knows whether to draw a login screen |
-| `GET /credentials` | — | `{ "credentials": [{ "id", "kind", "name", "expiresAt", "email", "note", "mcpId", "createdAt", "updatedAt" }] }`; the value never comes back |
-| `POST /credentials` | `{ "kind", "name", "value", "expiresAt"?, "email"?, "note"?, "mcpId"? }` | `201` and the credential; `opencode-go` needs `email`, `mcp` needs `mcpId` |
+| `GET /credentials` | — | `{ "credentials": [{ "id", "kind", "name", "expiresAt", "provider", "config", "billing", "note", "mcpId", "createdAt", "updatedAt" }] }`; the value never comes back |
+| `POST /credentials` | `{ "kind", "name", "value", "expiresAt"?, "provider"?, "config"?, "note"?, "mcpId"? }` | `201` and the credential; a `provider` key needs `provider` and is proved against it first, so `400 PROVIDER_KEY_INVALID` / `400 PROVIDER_KEY_NOT_ENTITLED` / `502 PROVIDER_UNAVAILABLE` / `400 PROVIDER_UNSUPPORTED` / `400 PROVIDER_CONFIG_INVALID`; `mcp` needs `mcpId` |
 | `DELETE /credentials/:credentialId` | — | `204`, or `409` while an MCP server still names it |
 | `GET /workspaces/:workspaceId/environments/:environmentId/terminals` | — | `{ "terminals": [...] }`, oldest first |
 | `POST /workspaces/:workspaceId/environments/:environmentId/terminals` | `{ "label"?, "size"?: { "cols", "rows" } }` | `201` and the session; `409 ENVIRONMENT_STOPPED` / `TERMINAL_LIMIT_REACHED` |
@@ -365,11 +367,12 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `POST /workspaces/:workspaceId/agents/:agentId/archive` | — | the agent, stamped |
 | `POST /workspaces/:workspaceId/agents/:agentId/restore` | — | the agent, unstamped |
 | `DELETE /workspaces/:workspaceId/agents/:agentId` | — | `204` |
-| `GET /providers/logins` | — | `{ "logins": [{ "id", "provider", "label", "createdAt" }] }`, newest first; the key itself never comes back |
-| `POST /providers/logins` | `{ "provider", "label", "key" }` | `201` and the login; the key is proved against the provider first, so `400 PROVIDER_KEY_INVALID` / `PROVIDER_KEY_NOT_ENTITLED` / `400 PROVIDER_UNSUPPORTED` / `502 PROVIDER_UNAVAILABLE` |
-| `GET /providers/models` | — | `{ "models": [...] }`, the catalog cached by the last successful refresh |
+| `GET /providers` | — | `{ "providers": [{ "id", "name", "login", "oauth", "billing", "fields", "modelCount" }] }`: every provider pi-ai ships, unsupported ones carrying the reason; `oauth` is the sign-in pi-ai offers and Cake does not start yet |
+| `GET /providers/logins` | — | `{ "logins": [{ "id", "provider", "label", "config", "billing", "createdAt" }] }`, newest first; the key itself never comes back |
+| `GET /providers/models` | — | `{ "models": [...] }`, provider-qualified ids of every provider the owner has a login on |
+| `POST /providers/refresh` | — | `204`, after re-reading the installed catalog of every provider with a login |
 | `GET/PUT /workspaces/:workspaceId/providers` | `{ "loginIds", "allowedModels", "allowAllModels" }` | what the workspace may spend; `404 WORKSPACE_NOT_FOUND` |
-| `GET /workspaces/:workspaceId/providers/usage` | — | `{ "usage": [{ "provider", "loginCount", "requests", "inputTokens", "outputTokens", "costUsd" }] }`, the counters still zero |
+| `GET /workspaces/:workspaceId/providers/usage` | — | `{ "usage": [{ "provider", "billing", "loginCount", "requests", "inputTokens", "outputTokens", "costUsd" }] }`, one row per provider and billing kind, the counters summed from the usage ledger |
 | `GET /environments/:environmentId/ssh` | — | `{ "command", "host", "port", "user", "running" }` using the configured public host and stored port |
 | `GET /environments/:environmentId/ports` | — | `{ "ports": [{ "port", "command" }] }` for listening TCP ports, excluding SSH |
 | `GET /account/ssh-keys` | — | `{ "keys": [...] }`, public keys and fingerprints only |

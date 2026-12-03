@@ -16,7 +16,7 @@ Cake supports one fresh server running one Cake stack. It is not a cluster, a mu
 | Architecture | `linux/amd64`; published images are amd64 only |
 | Docker | Installed by the installer if `docker compose version` does not already work |
 | Access | Root through `sudo` for installation and upgrades |
-| Provider | An OpenCode Go API key for model calls |
+| Provider | An API key for any provider `pi-ai` supports, e.g. OpenCode Go, Anthropic or OpenAI |
 
 The installer checks `uname -m` and refuses architectures other than amd64. It reads `/etc/os-release` and warns on distributions other than Ubuntu; those systems may need a different Docker repository.
 

@@ -2,7 +2,7 @@
 title: Accounts and security
 description: Operate Cake's single-owner sign-in, sessions, TOTP, encrypted credentials, and Docker access.
 sidebar:
-  order: 11
+  order: 12
   label: Accounts and security
 ---
 
@@ -36,7 +36,7 @@ TOTP secrets are encrypted with AES-256-GCM using the key derived from `SECRET_K
 
 ## Provider credentials
 
-OpenCode Go keys are validated before storage and encrypted at rest. A workspace receives access by linking a stored key on its **Providers** tab, not by copying plaintext into a profile.
+Provider keys are validated before storage and encrypted at rest. A workspace receives access by linking a stored key on its **Providers** tab, not by copying plaintext into a profile.
 
 The same `SECRET_KEY` protects stored provider keys. Losing or rotating it without a migration makes those keys unreadable. Back up the installation environment securely and restrict access to it.
 

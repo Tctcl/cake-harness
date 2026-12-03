@@ -4,18 +4,23 @@ How a workspace decides which credentials it may spend, which models an agent ma
 pick, and how Cake accounts for what was spent.
 
 Status: **a slice is built, and it is accounted for.** `apps/backend/src/providers/`
-stores a key as a `user_credentials` row of kind `opencode-go`, proves it against the
-usage endpoint before writing anything, caches the model list the key returns, and
-answers which keys and models a workspace may spend through `/providers/*` and
-`/workspaces/:workspaceId/providers`. `apps/backend/src/usage/` records one row per
-model call from the durable log, sums it per workspace, model and agent, and enforces
-an optional monthly cap; `providers/usage` answers those numbers instead of zeroes.
-The three allowance meters of a subscription key are read on demand when a
-workspace's Usage tab asks — nothing is stored, so nothing is stale. What is still
-deliberately not built: the credential dimensions in their full shape (a budget
-belongs to a workspace here, not to a credential), meter snapshots and polling, and
-the per-credential spend curve. Sources are listed at the end; everything about OpenCode Go
-is from their documentation read on 2026-11-24.
+stores a login as a `user_credentials` row of kind `provider`, proves the key against
+its provider where the provider has an endpoint that can be read without a model call,
+caches the model list pi-ai ships for that provider, and answers which logins and
+models a workspace may spend through `/providers/*` and
+`/workspaces/:workspaceId/providers`. **Every provider `@earendil-works/pi-ai` ships
+can be added as a login** — 41 of its 43 entries are API-key providers, and the two
+that are not are listed with the reason they cannot be added yet. OAuth/subscription
+logins are listed and not built; pi-ai has no non-interactive flow for them.
+`apps/backend/src/usage/` records one row per model call from the durable log, sums it
+per workspace, model and agent, and enforces an optional monthly cap; `providers/usage`
+answers those numbers grouped per provider and billing kind. The three allowance meters
+of a subscription key are read on demand when a workspace's Usage tab asks — nothing is
+stored, so nothing is stale. What is still deliberately not built: the credential
+dimensions in their full shape (a budget belongs to a workspace here, not to a
+credential), meter snapshots and polling, and the per-credential spend curve. Sources
+are listed at the end; everything about OpenCode Go is from their documentation read on
+2026-11-24.
 
 ## Why
 
@@ -29,8 +34,106 @@ Two questions that look like one but are not:
   pay-per-token key meters tokens. Both must produce one number, or the stats
   screen lies.
 
-## Credentials belong to the store, workspaces allow a subset
+## Every provider pi-ai ships
 
+The provider catalogue is read from the installed `@earendil-works/pi-ai`
+(`builtinProviders()`), not kept by hand: a provider upstream adds is describable
+without editing Cake, and one it drops leaves the catalogue with it.
+`apps/backend/src/providers/catalog.ts` adds only what pi-ai does not say — which
+settings a login needs, how the login is billed, and where a key can be proven.
+
+Three auth shapes, of which one is built:
+
+| shape | what it is | today |
+| --- | --- | --- |
+| **API key** | a pasteable secret, sometimes with a provider setting beside it | built for 41 providers |
+| **Base URL** | the same key pointed at a gateway, a regional proxy or a self-hosted endpoint | built: `baseUrl` on any provider that takes it |
+| **OAuth / subscription** | Claude Pro/Max, ChatGPT, SuperGrok, Copilot, Kimi Code, OpenRouter, Radius | not built: pi-ai’s flows all need an interactive prompt channel and Cake has no login session |
+
+Two entries cannot be added at all, and say so on the page:
+
+- **OpenAI Codex** is OAuth only; pi-ai offers no API key for it.
+- **TypeSafe** is a structured-classifier provider in pi-ai: it lists no chat
+  model an agent could run.
+
+A login for a provider that needs more than a secret asks for it, and the fields
+are validated with zod at the route edge
+(`providerConfigOf` in `providers/catalog.ts`), unknown fields refused rather than
+dropped:
+
+| field | provider | read by pi-ai as |
+| --- | --- | --- |
+| `baseUrl` | any, required on Azure | the endpoint of every model of that login |
+| `region` | Amazon Bedrock, required | `AWS_REGION`, and the models’ regional endpoint |
+| `project`, `location` | Google Vertex, required | `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` |
+| `accountId` | Cloudflare Workers AI and AI Gateway, required | `CLOUDFLARE_ACCOUNT_ID` |
+| `gatewayId` | Cloudflare AI Gateway, required | `CLOUDFLARE_GATEWAY_ID` |
+| `deployment` | Azure, optional | `AZURE_OPENAI_DEPLOYMENT_NAME_MAP` for every model of the login |
+
+A `baseUrl` is stored in the clear next to the sealed key, so it may not be a
+place to hide one: it is an `http(s)` URL, without credentials, query or
+fragment, and plain `http` only for a loopback address. That is also how a
+self-hosted OpenAI-compatible endpoint is reached — point a provider that speaks
+the same API at it and its models use that address. pi-ai itself ships no Ollama
+or LM Studio provider, so those are not in the catalogue.
+
+### A key stored before this change
+
+Before logins were generic, the only kind of provider row was OpenCode Go and it
+carried the account email in a column of its own. The migration that added
+`provider`, `config` and `billing` converts those rows in place rather than
+leaving them to fail the new check: `kind` becomes `provider`, `provider` becomes
+`opencode-go`, `billing` becomes `subscription`, and the email moves into
+`config.email` — login metadata, not something the page asks for again, because
+the account is the provider's to know. The sealed key is not touched, so every
+converted key still opens to what was stored. Conversion runs before the new
+constraints are added, which is why a database that already held an
+`opencode-go` key migrates instead of refusing to start.
+
+### Proving a key before storing it
+
+A key is checked before it is written, so a mistyped or uncovered key is refused
+on the page that took it. Which read proves a key is a property of the provider’s
+chat API family (`providers/provider-client.ts`):
+
+| family | read |
+| --- | --- |
+| OpenAI-compatible, Responses | `GET {base}/models` with `Authorization: Bearer` |
+| Anthropic-compatible | `GET {base}/v1/models` with `x-api-key` and `anthropic-version` |
+| Google Generative AI | `GET {base}/models?key=…` |
+| curated | OpenCode Go’s `/usage`, OpenRouter’s `/key`, Hugging Face’s `/whoami-v2`, Mistral’s `/v1/models` |
+| none | Azure, Bedrock, GitHub Copilot — the token is exchanged, signed, or sent to a deployment |
+
+`200` means verified, `401` a refused key, `403` an entitlement, `429`/`5xx` a
+provider problem. `404`, `405` and `501` mean "there is no probe here" and the
+key is stored **unverified**: a wrong guess must never refuse a key the provider
+accepts, so "validated where possible" is the rule and the answer says which it
+was.
+
+### Model ids are provider-qualified
+
+Model ids are unique only within a provider — `openrouter` and `opencode-go` both
+serve a `claude-sonnet-5` — so everything a workspace allows and an agent runs
+names the provider: `anthropic/claude-sonnet-5`
+(`providers/model-id.ts`, split on the first `/`, which a provider id never
+contains). One flat allow-list stays unambiguous, and a key of another provider
+cannot be selected to pay for a model it does not serve
+(`AGENT_MODEL_PROVIDER_MISMATCH`).
+
+### The catalog people read is pi-ai’s
+
+Adding a login caches that provider’s chat models from the installed pi-ai
+catalog: name, context window, maximum output, input and output price, and
+whether it reasons. `POST /providers/refresh` re-reads every provider with a
+login, so a model or a price that changed in a pi-ai upgrade lands without
+re-entering a key. Nothing calls a provider to list models: the prices come from
+the same place `Usage.cost` is computed, and the one dynamic provider (Radius)
+refreshes through pi-ai’s own `refreshModels`.
+
+A model that leaves the catalog stops being selectable; an agent still set to it
+is refused at save rather than at the first message.
+
+## Credentials belong to the store, workspaces allow a subset
 Credentials already live in the store, encrypted with the `SECRET_KEY`-derived
 key used for TOTP secrets (`apps/backend/src/auth/secret-box.ts`). What changes
 is that a workspace names which of them it may use:
@@ -47,31 +150,33 @@ An agent then narrows further, inside the workspace's set:
 
 | column on `agents` | meaning |
 | --- | --- |
-| `allowed_models` | provider-qualified ids (`opencode-go/claude-haiku-5-5`) the agent may run |
-| `model` | the one it runs now |
+| `allowed_models` | provider-qualified ids (`opencode-go/claude-haiku-5-5`) the agent may run || `model` | the one it runs now |
 | `thinking_level` | `off`/`low`/`medium`/`high`/`xhigh`/`max`, as the catalog names them |
 
 The UI order follows from this: pick credentials for the workspace once, then the
 agent screen offers only the models those credentials can serve. A model whose
 credential is removed from the workspace stops being selectable; an agent running
 it is refused at harness open with a message that names the missing credential
-rather than falling back to something else.
+rather than falling back to something else. The refusal names the provider, so
+"no Anthropic key reaches this agent" says which key to add.
 
 ## Two billing kinds, one accounting shape
 
-Every provider credential carries exactly one of two shapes. There is no third,
-and no "unknown":
+Every provider **login** carries exactly one of two shapes, decided by the
+provider and stored on the row (`user_credentials.billing`) so accounting never
+derives it from an id later. There is no third, and no "unknown":
 
 **`subscription`** — a fixed price buys an allowance measured in **dollars in
-windows**. OpenCode Go is this kind.
+windows**. OpenCode Go’s plan keys and GitHub Copilot’s subscription token are
+this kind.
 
 - `plan` (`go`, `go-plus`, `go-teams`), `monthly_allowance_usd`;
 - meters: `rolling` (5 hours), `weekly`, `monthly`;
 - usage is reported by the provider as a percentage of the allowance, not as
   tokens.
 
-**`metered`** — pay per token, no windows. OpenCode Zen and most direct provider
-keys are this kind.
+**`metered`** — pay per token, no windows. An API key on Anthropic, OpenAI,
+OpenRouter, Bedrock and the rest is this kind.
 
 - `unit_prices` come from the model catalog (input, output, cache read, cache
   write, per million tokens, with tiered prices above a token threshold);
@@ -116,7 +221,9 @@ key; on Go Teams any member's personal key works.
 model list with metadata including each model's monthly usage limit. The local
 catalog already carries the per-token prices
 (`node_modules/@earendil-works/pi-ai/dist/providers/data/opencode-go.json`), so
-prices do not need to be fetched at runtime; the monthly limits do.
+Cake reads the model list from pi-ai rather than from this endpoint, and does not
+read the monthly limits yet. The usage endpoint above is what proves a Go key
+before it is stored.
 
 **Exactness, stated plainly.**
 
@@ -168,8 +275,9 @@ counted. Its complement, `pricedCalls`, is what lets a total say "2 of 3 calls h
 no catalog price".
 
 Two things this deliberately does not do yet: write `allowance_usd` (`pi-ai` does
-not surface `opencode.allowance`, and the billing kind is not on the credential row),
-and keep meter snapshots. Both stay open below.
+not surface `opencode.allowance`), and keep meter snapshots. Both stay open below. The
+billing kind is not in this ledger at all: it lives on the login
+(`user_credentials.billing`), so a row's provider is joined to it rather than copied.
 
 ## Budgets
 
@@ -191,16 +299,17 @@ in flight) is spend the cap cannot see. Pre-release that is accepted and written
 down here, rather than repaired with a reconciliation pass.
 
 ## Where this plugs into the client
-
 Four facts from `@earendil-works/pi-ai`, checked in `apps/backend/node_modules/@earendil-works/pi-ai/dist/types.d.ts`,
 because they decide how much of this is configuration and how much is a fork:
 
 1. **`StreamOptions.apiKey`** (types.d.ts:52) — the key can be passed per request, so
    "which credential pays" needs no environment variable and no process restart.
-   Today `apps/backend/src/agent.ts` opens the provider once, with a credential store
-   (`providers/stored-credentials.ts`) that answers the owner's newest stored OpenCode
-   Go key; `OPENCODE_API_KEY` is only the fallback when none is stored. One key serves
-   every chat. Choosing the key per workspace is still to come.
+   Today `apps/backend/src/agent.ts` opens every stored login as its own provider
+   (`<provider>~<credential id>`, `providers/stored-credentials.ts`) so a
+   conversation’s model reference names the key that pays for it; a bare provider
+   id answers the newest login on that provider, which is what a conversation
+   written before per-key providers names. One workspace’s key per turn is still
+   a routing decision Cake makes at open, not per request.
 2. **`StreamOptions.sessionId`** (types.d.ts:144) becomes the `x-opencode-session`
    header (`dist/providers/opencode-headers.js`), which Go asks every client to send
    so it can route and cache per conversation. We pass nothing today, so every
@@ -245,7 +354,7 @@ number a cap would count does not live on the workspace.
 
 ## Schema
 
-Built (migration 34), plus what the design still wants.
+Built (migrations 34 and 35), plus what the design still wants.
 
 ```sql
 usage_calls                        -- one row per model call, written from the commit
@@ -260,14 +369,16 @@ usage_calls                        -- one row per model call, written from the c
 workspace_budgets                 -- optional: no row means no cap
   workspace_id, kind ('usd' | 'tokens'), amount, updated_at
 
+user_credentials                  -- a provider login, built: migration 35
+  provider text not null           -- the pi-ai provider id, e.g. 'anthropic'
+  config jsonb                     -- validated non-secret settings, see the table above
+  billing text not null            -- 'subscription' | 'metered'
+
 -- designed, not built
-provider_credentials              -- widen the existing encrypted credential row
-  billing text not null           -- 'subscription' | 'metered'
-  plan text                       -- 'go' | 'go-plus' | 'go-teams', null for metered
-  monthly_allowance_usd           -- null for metered
-workspace_credentials              -- workspace_id, credential_id
-meter_snapshot                     -- one row per credential per poll:
-                                   -- meter, status, percent, resets_at, fetched_at
+provider_plan                     -- plan text ('go' | 'go-plus' | 'go-teams'),
+                                  -- monthly_allowance_usd; null for metered
+meter_snapshot                    -- one row per credential per poll:
+                                  -- meter, status, percent, resets_at, fetched_at
 ```
 
 Two choices here are the load-bearing ones. **The primary key on
@@ -301,9 +412,10 @@ Built:
 
 Not built, and why a static figure would lie if it were drawn from this:
 
-- **Per credential:** a cap or a spend curve per key needs the credential's billing
-  kind on its row, which is the schema change listed below. What exists instead is
-  one cap per workspace and the plan's own percentages.
+- **Per credential:** the billing kind is on the login, so dollars per key can be
+  summed from the ledger. A *cap* per key needs a place to write it, and a spend curve
+  per key needs the allowance figure below; what exists instead is one cap per
+  workspace and the plan's own percentages.
 - **Across time:** the rows carry `recorded_at`, so dollars per day/week/month is a
   query rather than a spreadsheet — no screen asks it yet.
 
@@ -332,10 +444,13 @@ meter.
 
 ## Open
 
-- **Scope of the first implementation is OpenCode Go only.** The two billing kinds
-  and the usage tables are written to hold any provider, but only Go has a usage
-  endpoint this design reads. A metered key is accounted from token counts alone
-  until someone needs more; no other provider's balance API is polled.
+- **Scope of the first implementation is API-key logins.** Every pi-ai provider
+  that takes a key can be added; OAuth/subscription logins (Claude Pro/Max,
+  ChatGPT, SuperGrok, Copilot, Kimi Code, OpenRouter, Radius) are listed with the
+  reason they are not built. Building them needs a login session: a pending flow
+  in the backend, a device code or URL delivered to the page, and a credential
+  store that can be written back when pi-ai refreshes a token — which the current
+  read-only `CredentialStore` deliberately refuses.
 - **`opencode.allowance` is not surfaced by `pi-ai`.** Reading it means either an
   upstream change to `@earendil-works/pi-ai` (report the field alongside `Usage`)
   or a second reader of the raw provider response, which would mean bypassing the

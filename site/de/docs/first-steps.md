@@ -14,9 +14,9 @@ Melde dich mit Benutzername und Passwort des Owners an, die der Installer angele
 
 Für einen zweiten Faktor öffnest du **Settings → Account**, richtest einen Authenticator mit der angezeigten TOTP-URI ein und bestätigst einen Code. Die Zwei-Faktor-Authentifizierung ist erst nach dieser Bestätigung aktiv.
 
-## 2. Einen OpenCode-Go-Key hinzufügen
+## 2. Einen Provider-Key hinzufügen
 
-Öffne **Settings → Credentials** und füge einen **OpenCode Go API key** hinzu. Cake prüft den Key gegen den Usage-Endpunkt des Providers, bevor es ihn speichert, und lädt danach die Modelle, die dieser Key anbietet. Ungültige Keys und Keys ohne Abdeckung werden abgelehnt statt gespeichert.
+Öffne **Settings → Credentials** und füge einen **Provider-Key** hinzu. Cake bietet jeden Provider an, den `pi-ai` mitbringt — Anthropic, OpenAI, Google, OpenRouter, Bedrock, OpenCode und weitere — und prüft den Key gegen seinen Provider, bevor es ihn speichert, und lädt danach die Modelle, die er anbietet. Ein abgelehnter Key und ein Key ohne Abdeckung werden abgelehnt statt gespeichert; wo ein Provider keinen Lesezugriff bietet, der einen Key beweisen kann, wird er ungeprüft gespeichert und sagt das auch. Welche Einstellungen manche Provider brauchen, steht unter [Provider](../providers/).
 
 Akzeptierte Keys werden verschlüsselt, bevor sie in die Datenbank gelangen. Ein hier hinzugefügter Key steht nicht automatisch jedem neuen Workspace zur Verfügung; du verknüpfst ihn im nächsten Schritt ausdrücklich.
 
@@ -30,7 +30,7 @@ Der mitgelieferte Workspace **General** ist anders. Sein Container ist für Skil
 
 Öffne den Tab **Providers** des Workspace:
 
-1. Verknüpfe unter **Keys** jeden OpenCode-Go-Key, den dieser Workspace ausgeben darf.
+1. Verknüpfe unter **Keys** jeden Provider-Key, den dieser Workspace ausgeben darf.
 2. Erlaube unter **Models** die Modelle, die seine Agents nutzen dürfen, oder wähle **Allow every model**.
 
 Nutzbar sind die Modelle, die die verknüpften Keys anbieten, eingeschränkt durch die Modell-Allow-List des Workspace. Wenn du einen Key entfernst, wird einem Agent, der ihn ausdrücklich verwendet hat, nicht stillschweigend ein anderer Key untergeschoben.

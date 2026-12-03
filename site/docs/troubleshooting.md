@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Diagnose Cake startup, certificates, providers, tools, terminals, secrets, and upgrades.
 sidebar:
-  order: 13
+  order: 14
   label: Troubleshooting
 ---
 
@@ -44,7 +44,7 @@ Removing `acme.json` discards the certificates Traefik holds and forces re-issua
 
 ## An agent has no provider access
 
-The error **“No OpenCode Go key reaches this agent”** means the provider chain is incomplete:
+The error **“No _Provider_ key reaches this agent”** means the provider chain is incomplete:
 
 1. Add the key under **Settings → Credentials**. Validation must succeed before it is stored.
 2. Link the key on the workspace's **Providers** tab.

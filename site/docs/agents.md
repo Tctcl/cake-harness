@@ -2,7 +2,7 @@
 title: Agents
 description: Configure Cake agent profiles and build a read-only Plan agent with its own prompt append and tool grants.
 sidebar:
-  order: 7
+  order: 8
   label: Agents
 ---
 
@@ -14,7 +14,7 @@ An agent is a reusable profile inside a workspace. Profiles let the same Pi harn
 | --- | --- |
 | Name and description | How the profile appears when starting a conversation |
 | Model | The model the profile uses; it must be allowed by the workspace and served by a linked provider key |
-| Provider key | The OpenCode Go key that pays for calls, or the workspace default |
+| Provider key | The [provider](../providers/) key that pays for calls, or the workspace default |
 | Thinking level | `off`, `low`, `medium`, `high`, `xhigh`, or `max` |
 | System prompt append | Extra context or personality added after Cake's base system prompt |
 | Instructions | Standing instructions for its work |

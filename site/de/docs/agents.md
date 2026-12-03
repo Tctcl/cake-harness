@@ -2,7 +2,7 @@
 title: Agents
 description: Agent-Profile in Cake konfigurieren und einen rein lesenden Plan-Agent mit eigenem System prompt append und eigenen Tool-Grants bauen.
 sidebar:
-  order: 7
+  order: 8
   label: Agents
 ---
 
@@ -14,7 +14,7 @@ Ein Agent ist ein wiederverwendbares Profil in einem Workspace. Mit Profilen kan
 | --- | --- |
 | Name und Beschreibung | Wie das Profil beim Start einer Unterhaltung erscheint |
 | Modell | Das Modell, das das Profil nutzt; es muss vom Workspace erlaubt und von einem verknüpften Provider-Key angeboten werden |
-| Provider-Key | Der OpenCode-Go-Key, der Aufrufe bezahlt, oder der Standard des Workspace |
+| Provider-Key | Der [Provider](../providers/)-Key, der Aufrufe bezahlt, oder der Standard des Workspace |
 | Thinking-Level | `off`, `low`, `medium`, `high`, `xhigh` oder `max` |
 | System prompt append | Zusätzlicher Kontext oder eine Persönlichkeit, die nach Cakes Basis-System-Prompt angehängt wird |
 | Instructions | Dauerhafte Anweisungen für die Arbeit des Agent |

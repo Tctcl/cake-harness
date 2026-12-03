@@ -14,9 +14,9 @@ Use the owner username and password created by the installer. Cake is single-use
 
 For another factor, open **Settings → Account**, enrol an authenticator with the displayed TOTP URI, and confirm a code. Two-factor authentication is active only after that confirmation.
 
-## 2. Add an OpenCode Go key
+## 2. Add a provider key
 
-Open **Settings → Credentials** and add an **OpenCode Go API key**. Cake validates the key against the provider's usage endpoint before storing it, then loads the models that key serves. Invalid or uncovered keys are rejected rather than saved.
+Open **Settings → Credentials** and add a **provider key**. Cake offers every provider `pi-ai` ships — Anthropic, OpenAI, Google, OpenRouter, Bedrock, OpenCode and the rest — and proves the key against its provider before storing it, then loads the models it serves. A rejected or uncovered key is refused rather than saved; where a provider offers no read that can prove a key, it is stored unverified and says so. See [Providers](../providers/) for the settings some providers need.
 
 Accepted keys are encrypted before they reach the database. A key added here is not automatically available to every new workspace; link it explicitly in the next step.
 
@@ -30,7 +30,7 @@ The built-in **General** workspace is different. Its container is reserved for s
 
 Open the workspace's **Providers** tab:
 
-1. Under **Keys**, link each OpenCode Go key this workspace may spend.
+1. Under **Keys**, link each provider key this workspace may spend.
 2. Under **Models**, allow the models its agents may use, or choose **Allow every model**.
 
 A workspace's usable models are the union of the models offered by its linked keys, narrowed by its model allow-list. Removing a key does not silently substitute another key for an agent that explicitly used it.

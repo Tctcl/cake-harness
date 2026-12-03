@@ -54,7 +54,7 @@ Du kannst diese Profile umbenennen und neu konfigurieren oder weitere hinzufüge
 
 ## Provider und Modelle
 
-Der Tab **Providers** verknüpft gespeicherte OpenCode-Go-Keys mit dem Workspace und führt eine Allow-List für Modelle. Modell- und Key-Wahl der Agents müssen dazu passen. Ein neuer Workspace startet leer, statt standardmäßig alle Credentials zu erben.
+Der Tab **Providers** verknüpft gespeicherte [Provider](../providers/)-Keys mit dem Workspace und führt eine Allow-List für Modelle — Modell-IDs nennen den Provider, der sie anbietet, damit zwei Provider mit gleichnamigem Modell auseinanderbleiben. Modell- und Key-Wahl der Agents müssen dazu passen, und ein Key muss zum Provider des Modells gehören, das er bezahlt. **Refresh from providers** liest den Katalog neu ein. Ein neuer Workspace startet leer, statt standardmäßig alle Credentials zu erben.
 
 Der Provider-Key bleibt ein gespeichertes Credential; beim Verknüpfen wird sein Klartext nicht in die Konfiguration des Workspace kopiert. Gespeicherte Provider-Keys sind mit dem Secret-Box-Key der Installation verschlüsselt.
 

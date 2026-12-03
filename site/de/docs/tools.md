@@ -2,7 +2,7 @@
 title: Tools
 description: Wo Cake-Tools ausgeführt werden und wie die Grants eines Agent funktionieren.
 sidebar:
-  order: 9
+  order: 10
   label: Tools
 ---
 

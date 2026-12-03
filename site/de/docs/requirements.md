@@ -16,7 +16,7 @@ Cake ist für einen frischen Server mit einem Cake-Stack ausgelegt. Es ist kein 
 | Architektur | `linux/amd64`; veröffentlichte Images gibt es nur für amd64 |
 | Docker | Wird vom Installer installiert, wenn `docker compose version` noch nicht funktioniert |
 | Zugriff | Root über `sudo` für Installation und Upgrades |
-| Provider | Ein OpenCode-Go-API-Key für Modellaufrufe |
+| Provider | Ein API-Key für einen von `pi-ai` unterstützten Provider, z. B. OpenCode Go, Anthropic oder OpenAI |
 
 Der Installer prüft `uname -m` und lehnt andere Architekturen als amd64 ab. Er liest `/etc/os-release` und warnt bei anderen Distributionen als Ubuntu; diese Systeme brauchen unter Umständen ein anderes Docker-Repository.
 

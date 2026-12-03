@@ -2,7 +2,7 @@
 title: Chat
 description: Read Cake's streamed transcript and switch model, thinking level, or provider key per conversation.
 sidebar:
-  order: 8
+  order: 9
   label: Chat
 ---
 
@@ -41,7 +41,7 @@ The conversation controls provide a quick switch for:
 | --- | --- |
 | Model | Use another model allowed by the workspace and available through its provider access |
 | Thinking level | Change the reasoning level for this chat |
-| Provider key | Use another linked OpenCode Go key to pay for this chat |
+| Provider key | Use another linked provider key to pay for this chat |
 
 These controls change the conversation without redefining the reusable agent profile. They do not expand the workspace's model allow-list, link a new key, or add tool grants. Configure those boundaries in the workspace first.
 

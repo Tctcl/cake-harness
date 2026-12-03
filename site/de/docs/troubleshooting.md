@@ -2,7 +2,7 @@
 title: Fehlersuche
 description: Start, Zertifikate, Provider, Tools, Terminals, Secrets und Upgrades von Cake diagnostizieren.
 sidebar:
-  order: 13
+  order: 14
   label: Fehlersuche
 ---
 
@@ -44,7 +44,7 @@ Wenn du `acme.json` löschst, sind die Zertifikate von Traefik weg und müssen n
 
 ## Ein Agent hat keinen Provider-Zugang
 
-Der Fehler **„No OpenCode Go key reaches this agent“** heißt, dass die Provider-Kette unvollständig ist:
+Der Fehler **„No _Provider_ key reaches this agent“** heißt, dass die Provider-Kette unvollständig ist:
 
 1. Füge den Key unter **Settings → Credentials** hinzu. Die Validierung muss gelingen, bevor er gespeichert wird.
 2. Verknüpfe den Key im Tab **Providers** des Workspace.
