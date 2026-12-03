@@ -272,3 +272,22 @@ surface out of reach; it does not stop a privileged container create, and
 **What it would take:** rootless Docker on the host, or a provisioning path that
 never creates privileged containers and is enforced somewhere the backend cannot
 edit. Both are architecture decisions, not follow-ups.
+
+## 17. The file browser is read-only
+
+**Missing:** a file cannot be uploaded, renamed, moved or deleted from the app, and a file's diff cannot be previewed.
+
+**Where it stands:** the Files tab and its routes (`docs/files.md`) read. Every route is a `GET`, and the tab offers
+open, download, copy path, copy relative path and copy link. Writes are a different problem from reads: they need a
+confirmation step, an answer for a write that fails halfway, and a permission story — reading a workspace is what owning
+it already means, but writing one is not obviously the same grant.
+
+**What it would take:** `PUT`/`DELETE` routes over the same `ExecutionEnv` (`writeFile`, `renameFile`, `remove` are all
+already there), a `files.write` permission in `auth/permissions.ts` if it should not follow workspace ownership, and a
+confirmation UI for anything destructive. Git diff per file would need the porcelain status the tab already fetches plus
+one `git diff -- <path>` through `buildGitArgv`.
+
+**Also deferred in the same slice:** the remaining `cake://` targets — `snapshot/<turn>`, `subagent/<id>`,
+`run/<threadId>`, `file/<path>#L10` for a line *range* highlight — and "reveal in terminal", which needs a way to send a
+command to an open terminal session rather than a panel to switch to. A workspace-wide search belongs to
+`ExecutionEnv.listFiles` and not to the `grep` tool; the tree's filter only searches what it has loaded.
