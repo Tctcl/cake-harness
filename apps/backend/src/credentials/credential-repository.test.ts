@@ -133,7 +133,23 @@ if (url === undefined) {
       })
     })
 
-    it('lists newest first and removes only the key it was given', async () => {      await withCredentials(async (credentials, ownerId) => {
+    it('stores a Brave Search key sealed, and opens only the newest one for the search tool', async () => {
+      await withCredentials(async (credentials, ownerId, _providers, read) => {
+        await credentials.create(ownerId, { kind: 'brave-search', name: 'old', value: 'brave_old' })
+        const created = await credentials.create(ownerId, { kind: 'brave-search', name: 'current', value: 'brave_new' })
+
+        const [row] = (await read('SELECT value FROM {credentials}')) as { value: string }[]
+        expect(row?.value).not.toContain('brave_old')
+        expect(created).toMatchObject({ kind: 'brave-search', provider: null, billing: null, mcpId: null })
+        expect(JSON.stringify(await credentials.list(ownerId))).not.toContain('brave_new')
+        await expect(credentials.readBraveSearchKey(ownerId)).resolves.toBe('brave_new')
+        // A GitHub token is a different kind: one is never read as the other.
+        await expect(credentials.readGithubToken(ownerId)).resolves.toBeUndefined()
+      })
+    })
+
+    it('lists newest first and removes only the key it was given', async () => {
+      await withCredentials(async (credentials, ownerId) => {
         const first = await credentials.create(ownerId, {
           kind: 'provider',
           provider: 'opencode-go',

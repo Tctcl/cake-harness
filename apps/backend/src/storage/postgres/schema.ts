@@ -1082,6 +1082,32 @@ const sshAccessMigration = (schema: PostgresSchema): readonly string[] => [
     ON ${schema.tables.userSshKeys} (owner_id, created_at)`,
 ]
 
+/**
+ * A Brave Search key is a credential kind of its own: it belongs to the install's search backend, not to a provider
+ * account or an MCP server, so it names no other field. The kind and field lists are rewritten rather than extended
+ * because they are check constraints, and a released migration is never edited. The `provider` clauses are migration
+ * 35's, carried forward verbatim: replacing a constraint replaces all of it, so the kinds that were legal before stay
+ * legal after.
+ */
+const searchKeyMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables } = schema
+
+  return [
+    // Both constraints are named without the schema prefix: migration 24 re-added them that way, so that is the name
+    // this one has to drop.
+    `ALTER TABLE ${tables.userCredentials} DROP CONSTRAINT user_credentials_kind_check`,
+    `ALTER TABLE ${tables.userCredentials} ADD CONSTRAINT user_credentials_kind_check
+      CHECK (kind IN ('provider', 'mcp', 'github-token', 'brave-search'))`,
+    `ALTER TABLE ${tables.userCredentials} DROP CONSTRAINT user_credentials_fields`,
+    `ALTER TABLE ${tables.userCredentials} ADD CONSTRAINT user_credentials_fields CHECK (
+      (kind = 'provider' AND provider IS NOT NULL AND billing IS NOT NULL AND email IS NULL AND mcp_id IS NULL)
+      OR (kind = 'mcp' AND provider IS NULL AND billing IS NULL AND email IS NULL AND mcp_id IS NOT NULL)
+      OR (kind = 'github-token' AND provider IS NULL AND billing IS NULL AND email IS NULL AND mcp_id IS NULL)
+      OR (kind = 'brave-search' AND provider IS NULL AND billing IS NULL AND email IS NULL AND mcp_id IS NULL)
+    )`,
+  ]
+}
+
 /** Desired apt/npm packages, edited independently of the container's last reported state. */
 const persistentToolingMigration = (schema: PostgresSchema): readonly string[] => [
   `ALTER TABLE ${schema.tables.devEnvironments} ADD COLUMN tooling jsonb NOT NULL DEFAULT '[]'::jsonb`,
@@ -1340,6 +1366,9 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 33, statements: projectsMigration },
   { version: 34, statements: usageMigration },
   { version: 35, statements: providerLoginMigration },
+  // 36 comes after 35 because the two features merged in that order: a database that applied one must not read the
+  // other's version as already applied.
+  { version: 36, statements: searchKeyMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

@@ -168,3 +168,58 @@ describe('the co-author settings', () => {
     }
   })
 })
+
+describe('the web-search settings', () => {
+  it('start with no backend, so web_search is not offered until an admin chooses one', async () => {
+    const { server } = serverOf(OWNER)
+    try {
+      const loaded = await server.inject({ method: 'GET', url: '/settings' })
+
+      expect(loaded.json()).toMatchObject({ webSearchBackend: 'none', webSearchUrl: '' })
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('store the chosen backend and the SearXNG base URL', async () => {
+    const { server, settings } = serverOf(OWNER)
+    try {
+      const saved = await put(server, { webSearchBackend: 'searxng', webSearchUrl: 'https://search.example.com' })
+
+      expect(saved.statusCode).toBe(200)
+      expect(saved.json()).toMatchObject({ webSearchBackend: 'searxng', webSearchUrl: 'https://search.example.com' })
+      expect(settings()).toMatchObject({ webSearchBackend: 'searxng' })
+
+      const brave = await put(server, { webSearchBackend: 'brave' })
+      expect(brave.statusCode).toBe(200)
+      // The URL survives switching away: switching back must not mean typing it again.
+      expect(settings()).toMatchObject({ webSearchBackend: 'brave', webSearchUrl: 'https://search.example.com' })
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('refuse a SearXNG URL the tool could not call, and store nothing', async () => {
+    const { server, settings } = serverOf(OWNER)
+    try {
+      for (const webSearchUrl of ['', 'search.example.com', 'ftp://search.example.com']) {
+        const refused = await put(server, { webSearchBackend: 'searxng', webSearchUrl })
+
+        expect(refused.statusCode).toBe(400)
+        expect(refused.json()).toMatchObject({ error: { code: 'WEB_SEARCH_URL_INVALID' } })
+      }
+      expect(settings()).toMatchObject({ webSearchBackend: 'none', webSearchUrl: '' })
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('refuses a backend it does not know', async () => {
+    const { server } = serverOf(OWNER)
+    try {
+      expect((await put(server, { webSearchBackend: 'bing' })).statusCode).toBe(400)
+    } finally {
+      await server.close()
+    }
+  })
+})

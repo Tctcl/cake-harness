@@ -18,7 +18,7 @@ const credentialIdParams = {
  * The secret is a required field and never part of a response, so it is declared here and only here. `expiresAt: null`
  * is a key that does not expire; omitting it is the same thing.
  */
-const KINDS = ['provider', 'mcp', 'github-token'] as const
+const KINDS = ['provider', 'mcp', 'github-token', 'brave-search'] as const
 
 /**
  * The secret is a required field and never part of a response, so it is declared here and only here. `expiresAt: null`
@@ -86,7 +86,8 @@ const toInput = (body: {
 }): CredentialInput => {
   const base = { kind: body.kind, name: body.name, value: body.value, expiresAt: body.expiresAt ?? null }
 
-  if (body.kind === 'github-token') return base
+  // Neither of these carries a field of its own: a GitHub token serves containers, a Brave key the search backend.
+  if (body.kind === 'github-token' || body.kind === 'brave-search') return base
 
   if (body.kind === 'mcp') {
     if (typeof body.mcpId !== 'string' || body.mcpId.trim() === '') {
