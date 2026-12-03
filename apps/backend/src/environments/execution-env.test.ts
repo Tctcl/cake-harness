@@ -12,6 +12,7 @@ import {
 import type { CachedEnvironment, ExecutionEnvironmentOptions } from './execution-env.js'
 import type { DevEnvironment } from './environment-repository.js'
 import type { ChatThread } from '../threads/thread-repository.js'
+import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 import type { Workspace } from '../workspaces/workspace-repository.js'
 import type { DelegationRecord } from '../delegations/delegation-repository.js'
 
@@ -39,6 +40,7 @@ const workspace = (isDefault: boolean): Workspace => ({
   allowAll: true,
   archivedAt: null,
   position: 0,
+  approvalPolicy: EMPTY_APPROVAL_POLICY,
   createdAt: new Date(0),
   updatedAt: new Date(0),
 })

@@ -1,5 +1,8 @@
 import type { LiveState } from '@earendil-works/pi-durable'
 
+import { approvalOf } from './approvals/approval-gate.js'
+import type { ApprovalCard } from './approvals/approval-gate.js'
+
 /** Cap on the argument and result text one tool call carries: a transcript is a view, not the record. */
 export const TOOL_TEXT_LIMIT = 4000
 
@@ -34,6 +37,11 @@ export interface LiveToolCall {
   readonly droppedLines: number
   readonly diagnostics: readonly string[]
   readonly question: { readonly text: string; readonly options: readonly string[]; readonly allowFreeText: boolean } | null
+  /**
+   * What the call is waiting to be allowed to do, when it waits at an approval gate. Null for every other call: a card
+   * is about a call a person has to answer, not about one that already ran.
+   */
+  readonly approval: ApprovalCard | null
 }
 
 /** Why a run ended without an answer, kept until a later run starts, so a dead run is not just a stale spinner. */
@@ -95,12 +103,16 @@ export const liveActivity = (state: Readonly<LiveState> | undefined): LiveActivi
       droppedLines: slot.droppedLines ?? 0,
       diagnostics: (slot.diagnostics ?? []).map((diagnostic) => diagnostic.message),
       question: questionOf(slot.name, slot.details),
+      approval: waiting(slot.status) ? approvalOf(slot.details) ?? null : null,
     })),
     turns: state?.run?.turns ?? 0,
     compacting: state?.compactions?.length ?? 0,
     failure: failure === undefined ? null : { reason: failure.reason, detail: failure.detail ?? null },
   }
 }
+
+/** Whether a slot is parked, which is the only time a card describes it rather than something it already did. */
+const waiting = (status: LiveToolCall['status']): boolean => status === 'sleeping' || status === 'waiting'
 
 const questionOf = (
   name: string,

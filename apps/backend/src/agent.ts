@@ -104,6 +104,14 @@ import { ProjectItemRepository } from './projects/item-repository.js'
 import { ProjectRepository } from './projects/project-repository.js'
 import { probeBraveKey, resolveWebSearchBackend } from './capabilities/web-search.js'
 import type { WebSearchBackend } from './capabilities/web-search.js'
+import {
+  ToolApprovalEntry,
+  approvalRecordOf,
+  approvalSummary,
+  decideApproval,
+} from './approvals/approval-gate.js'
+import type { ApprovalAnswer } from './approvals/approval-gate.js'
+import { ApprovalRepository } from './approvals/approval-repository.js'
 import type { PreviousTurn } from './agents/turn-reminder.js'
 import type { TurnReminderInput } from './agents/turn-reminder.js'
 import { offerReminder, reminderOf } from './agents/turn-reminder.js'
@@ -208,7 +216,16 @@ export type ChatBlock =
 export interface ChatMessage {
   /** Entry id, stable within the conversation and the handle a client keys and merges on. */
   readonly id: number
-  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch' | 'job' | 'check'
+  readonly role:
+    | 'user'
+    | 'assistant'
+    | 'compaction'
+    | 'reset'
+    | 'context'
+    | 'switch'
+    | 'job'
+    | 'check'
+    | 'approval'
   /**
    * Concatenated text blocks, kept for callers that only render plain text; a switch line carries the agent's name and a
    * job line the result Cake posted back.
@@ -236,6 +253,14 @@ export interface ChatMessage {
   readonly job?: { readonly id: number; readonly tool: string; readonly label: string; readonly failed: boolean } | undefined
   /** What a check line reports: the harness-run checks that decided an item's completion. */
   readonly check?: TodoCheckLine | undefined
+  /** What an approval line reports: one decision a person made at a tool call's gate. */
+  readonly approval?:
+    | {
+        readonly tool: string
+        readonly decision: 'once' | 'conversation' | 'deny'
+        readonly reason: string | null
+      }
+    | undefined
 }
 
 /**
@@ -488,6 +513,15 @@ export interface Agent {
     callId: string,
     answer: string,
   ): Promise<'answered' | 'already-answered' | 'not-found'>
+  /**
+   * Decide a tool call waiting at its approval gate: let this call run, let every later call of that tool in this
+   * conversation run, or refuse it with a reason the model reads. Every decision is left in the transcript.
+   */
+  approveToolCall(
+    threadId: string,
+    callId: string,
+    answer: ApprovalAnswer,
+  ): Promise<'approved' | 'denied' | 'already-decided' | 'not-found'>
   /** What the thread's next request would carry, split by where its tokens go. */
   contextUsage(threadId: string): Promise<ContextUsage>
   /** The conversation's context and spend over time, from its transcript and its sub agents'. */
@@ -701,6 +735,24 @@ export const chatMessages = (entries: readonly EntryRecord[]): ChatMessage[] =>
 
     const check = entry.kind === TodoCheckEntry.kind ? todoCheckLineOf(entry.data) : undefined
     if (check !== undefined) return [{ ...textLine(entry, 'check'), check }]
+
+    // An approval is the person's, not the model's: a divider naming the decision, so the audit trail is readable in
+    // the transcript it decided calls in, and never a message the model reads as something typed to it.
+    if (entry.kind === ToolApprovalEntry.kind) {
+      const record = approvalRecordOf(entry.data)
+      if (record === undefined) return []
+
+      return [{
+        id: entry.id,
+        role: 'approval',
+        text: approvalSummary(record),
+        blocks: [],
+        stopReason: null,
+        errorMessage: null,
+        reason: null,
+        approval: { tool: record.tool, decision: record.decision, reason: record.reason ?? null },
+      }]
+    }
 
     if (entry.kind === CompactionEntry.kind) return [textLine(entry, 'compaction')]
     if (entry.kind === ResetEntry.kind) return [textLine(entry, 'reset')]
@@ -1281,6 +1333,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   // The agent's shell runs live in this process, like terminal sessions: they are what the agent shell tab watches, and
   // a run that outlived the process would be a second history that could disagree with the transcript.
   const shellRuns = new ShellRuns()
+  // What each tool call may do, resolved per conversation from the agent that runs it and the workspace it runs in.
+  const approvals = new ApprovalRepository(database.pool, database.schema)
   const prompts = new PromptSnapshotRepository(database.pool, database.schema)
   // The block a conversation pins for itself, read for every reminder and written by the `state` tool.
   const states = new PostgresConversationState(database.pool, database.schema)
@@ -1338,6 +1392,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     coAuthor: async () => coAuthorTrailer(await auth.currentSettings()),
     projects: projects.tools,
     webSearch: webSearchBackend,
+    // Read per call as well, so an edited policy decides the next call rather than the next conversation.
+    approvals: { policy: (conversationId) => approvals.policyFor(conversationId) },
   })
 
 
@@ -1957,6 +2013,27 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
             code: 'QUESTION_ANSWER_INVALID',
           })
         }
+
+        return 'not-found'
+      } catch (error) {
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
+
+        throw error instanceof AppError ? error : unavailable(error)
+      }
+    },
+
+    async approveToolCall(threadId, callId, answer) {
+      try {
+        const conversation = await conversationFor(supervisor, threads, threadId)
+        const harness = await supervisor.harness()
+        const result = await decideApproval(harness, conversation.id, callId, answer, CONTEXT)
+        if (result === 'invalid') {
+          throw new AppError('the decision is not valid for this call', {
+            statusCode: 400,
+            code: 'APPROVAL_DECISION_INVALID',
+          })
+        }
+        if (result === 'approved' || result === 'denied' || result === 'already-decided') return result
 
         return 'not-found'
       } catch (error) {

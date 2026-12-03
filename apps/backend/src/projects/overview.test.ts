@@ -108,6 +108,7 @@ describe('conversationStatus', () => {
         droppedBytes: 0,
         droppedLines: 0,
         diagnostics: [],
+        approval: null,
         question: { text: 'Which branch?', options: [], allowFreeText: true },
       }],
     }))).toBe('waiting')

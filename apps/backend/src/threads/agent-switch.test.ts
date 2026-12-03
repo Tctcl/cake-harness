@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { chatMessages } from '../agent.js'
 import type { AgentProfile } from '../agents/agent-repository.js'
 import type { KeyCatalog, RunSettingsPatch, WorkspaceReach } from '../agents/run-settings.js'
+import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 import type { AgentSwitchStores } from './agent-switch.js'
 import { AgentSwitchEntry, switchThreadAgent } from './agent-switch.js'
 import type { ChatThread } from './thread-repository.js'
@@ -33,6 +34,7 @@ const profile = (overrides: Partial<AgentProfile>): AgentProfile => ({
   credentialId: null,
   modelId: null,
   thinkingLevel: 'low',
+  approvalPolicy: EMPTY_APPROVAL_POLICY,
   archivedAt: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),

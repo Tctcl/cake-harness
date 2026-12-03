@@ -4,6 +4,8 @@ import { createCodingTools } from '@earendil-works/pi-durable/tools'
 import { createRegistry } from '@earendil-works/pi-durable'
 import type { Registry } from '@earendil-works/pi-durable'
 
+import { gateTool } from '../approvals/approval-gate.js'
+import type { ApprovalGateOptions } from '../approvals/approval-gate.js'
 import { createCakeExtension, createSubagentCakeExtension } from './cake-extension.js'
 import { createBashTool } from '../capabilities/bash.js'
 import { createAskUserExtension } from '../capabilities/ask-user.js'
@@ -45,6 +47,8 @@ export interface ToolRegistryOptions {
   readonly projects: ProjectToolsPort
   /** The web-search backend `web_search` spends, read per call; `undefined` until one is configured. */
   readonly webSearch: WebSearchResolver
+  /** Where the approval policy of a conversation comes from; every tool call passes through it. */
+  readonly approvals: ApprovalGateOptions
 }
 
 /**
@@ -94,6 +98,16 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   // Bounds what a tool result puts in the model's context. It rides on every turn's selection rather than on a grant, so
   // installing it here is the whole of making it real: nothing else names it.
   registry.install(createResultLimitsExtension())
+
+  // Last, and as a second pass over our own snapshot: every tool above is re-installed with the approval gate in front
+  // of its `execute`. Nothing else about a tool changes, and an extension this function gains later is gated without
+  // anybody remembering to gate it. See `approvals/approval-gate.ts` for why the gate is a tool's own boundary rather
+  // than a wrap: pi-durable's wraps may not park, which is exactly what "ask" has to do.
+  for (const extension of registry.snapshot().installed()) {
+    const tools = extension.tools ?? []
+    if (tools.length === 0) continue
+    registry.install({ ...extension, tools: tools.map((tool) => gateTool(tool, options.approvals)) })
+  }
 
   return registry
 }

@@ -17,6 +17,7 @@ import { AppError } from './errors.js'
 import { buildServer } from './server.js'
 import { LOCAL_USER_ID } from './threads/local-user.js'
 import type { ChatThread } from './threads/thread-repository.js'
+import { EMPTY_APPROVAL_POLICY } from './approvals/policy.js'
 import type { Workspace } from './workspaces/workspace-repository.js'
 import type { SubagentProfile } from './subagents/subagent-repository.js'
 import type { DelegationRecord } from './delegations/delegation-repository.js'
@@ -42,6 +43,7 @@ const workspaceOf = (overrides: Partial<Workspace> = {}): Workspace => ({
   allowAll: true,
   archivedAt: null,
   position: 0,
+  approvalPolicy: EMPTY_APPROVAL_POLICY,
   createdAt: new Date(0),
   updatedAt: new Date(0),
   ...overrides,
@@ -60,6 +62,7 @@ const agentOf = (overrides: Partial<AgentProfile> = {}): AgentProfile => ({
   credentialId: null,
   modelId: null,
   thinkingLevel: 'low',
+  approvalPolicy: EMPTY_APPROVAL_POLICY,
   archivedAt: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
@@ -233,6 +236,7 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     credentials: { list: async () => [], create: unused, remove: unused },
     sshKeys: { list: async () => [], upload: unused, generate: unused, remove: unused },
     answerQuestion: async () => 'not-found',
+    approveToolCall: async () => 'not-found',
     // Same rule for the provider routes: the stub answers only what registration needs.
     providers: {
       catalog: () => [],
@@ -836,6 +840,71 @@ describe('thread routes', () => {
     }
   })
 
+  it('carries an approval decision, with its reason, to the call that is waiting', async () => {
+    const decisions: { threadId: string; callId: string; answer: unknown }[] = []
+    const server = buildServer(config, {
+      agent: stubAgent({
+        approveToolCall: async (threadId, callId, answer) => {
+          decisions.push({ threadId, callId, answer })
+
+          return answer.decision === 'deny' ? 'denied' : 'approved'
+        },
+      }),
+    })
+
+    try {
+      const denied = await server.inject({
+        method: 'POST',
+        url: `/threads/${THREAD_ID}/approvals/call-1`,
+        payload: { decision: 'deny', reason: 'that remote is a mirror' },
+      })
+      const approved = await server.inject({
+        method: 'POST',
+        url: `/threads/${THREAD_ID}/approvals/call-2`,
+        payload: { decision: 'conversation' },
+      })
+
+      expect(denied.statusCode).toBe(200)
+      expect(denied.json()).toEqual({ approved: false, decision: 'deny' })
+      expect(approved.json()).toEqual({ approved: true, decision: 'conversation' })
+      expect(decisions).toEqual([
+        { threadId: THREAD_ID, callId: 'call-1', answer: { decision: 'deny', reason: 'that remote is a mirror' } },
+        // Omitted rather than sent as null: the signal schema holds no empty reason.
+        { threadId: THREAD_ID, callId: 'call-2', answer: { decision: 'conversation' } },
+      ])
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('answers 404 and 409 for a call no gate is waiting on', async () => {
+    const server = buildServer(config, {
+      agent: stubAgent({
+        approveToolCall: async (_threadId, callId) => (callId === 'gone' ? 'already-decided' : 'not-found'),
+      }),
+    })
+
+    try {
+      const missing = await server.inject({
+        method: 'POST',
+        url: `/threads/${THREAD_ID}/approvals/call-1`,
+        payload: { decision: 'once' },
+      })
+      const decided = await server.inject({
+        method: 'POST',
+        url: `/threads/${THREAD_ID}/approvals/gone`,
+        payload: { decision: 'once' },
+      })
+
+      expect(missing.statusCode).toBe(404)
+      expect(missing.json<{ error: { code: string } }>().error.code).toBe('APPROVAL_NOT_FOUND')
+      expect(decided.statusCode).toBe(409)
+      expect(decided.json<{ error: { code: string } }>().error.code).toBe('APPROVAL_ALREADY_DECIDED')
+    } finally {
+      await server.close()
+    }
+  })
+
   it('reports an archived thread as a conflict when a message arrives', async () => {
     const server = buildServer(config, {
       agent: stubAgent({
@@ -864,6 +933,53 @@ describe('thread routes', () => {
 })
 
 describe('workspace routes', () => {
+  it('stores an agent approval policy once it reads, and refuses a pattern that is not a regular expression', async () => {
+    const patched: unknown[] = []
+    const server = buildServer(config, {
+      agent: stubAgent({
+        updateAgent: async (_id, patch) => {
+          patched.push(patch.approvalPolicy)
+
+          return agentOf()
+        },
+      }),
+    })
+
+    try {
+      const accepted = await server.inject({
+        method: 'PATCH',
+        url: `/workspaces/${WORKSPACE_ID}/agents/${AGENT_ID}`,
+        payload: {
+          approvalPolicy: {
+            tools: { bash: 'ask' },
+            outsideWorkspace: 'deny',
+            commands: [{ id: 'git-push', label: 'pushes a branch', pattern: String.raw`\bgit\s+push\b`, decision: 'deny' }],
+          },
+        },
+      })
+      const refused = await server.inject({
+        method: 'PATCH',
+        url: `/workspaces/${WORKSPACE_ID}/agents/${AGENT_ID}`,
+        payload: {
+          approvalPolicy: {
+            commands: [{ id: 'broken', label: 'unreadable', pattern: '([', decision: 'ask' }],
+          },
+        },
+      })
+
+      expect(accepted.statusCode).toBe(200)
+      expect(patched).toEqual([{
+        tools: { bash: 'ask' },
+        outsideWorkspace: 'deny',
+        commands: [{ id: 'git-push', label: 'pushes a branch', pattern: String.raw`\bgit\s+push\b`, decision: 'deny' }],
+      }])
+      expect(refused.statusCode).toBe(400)
+      expect(refused.json<{ error: { code: string } }>().error.code).toBe('APPROVAL_PATTERN_INVALID')
+    } finally {
+      await server.close()
+    }
+  })
+
   it('lists workspaces with their capabilities', async () => {
     const server = buildServer(config, {
       agent: stubAgent({ workspaces: async () => [workspaceOf()] }),
@@ -883,6 +999,8 @@ describe('workspace routes', () => {
             allowAll: true,
             archivedAt: null,
             position: 0,
+            // Nothing set yet: every layer under it decides, which is what the fields it leaves out say.
+            approvalPolicy: { tools: {}, commands: [] },
             createdAt: '1970-01-01T00:00:00.000Z',
             updatedAt: '1970-01-01T00:00:00.000Z',
           },

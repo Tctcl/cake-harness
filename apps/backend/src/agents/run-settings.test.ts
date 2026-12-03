@@ -10,6 +10,7 @@ import {
   validateSubagentRunSettings,
 } from './run-settings.js'
 import type { KeyCatalog, WorkspaceReach } from './run-settings.js'
+import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 
 const agent = (overrides: Partial<AgentProfile> = {}): AgentProfile => ({
   id: 'agent-1',
@@ -24,6 +25,7 @@ const agent = (overrides: Partial<AgentProfile> = {}): AgentProfile => ({
   credentialId: null,
   modelId: null,
   thinkingLevel: 'low',
+  approvalPolicy: EMPTY_APPROVAL_POLICY,
   archivedAt: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),

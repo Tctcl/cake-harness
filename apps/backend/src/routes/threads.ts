@@ -601,6 +601,23 @@ const answerQuestionBody = {
   additionalProperties: false,
 } as const
 
+/** What a person may do with a call waiting at its approval gate. The reason travels to the model on a deny. */
+const approveToolCallBody = {
+  type: 'object',
+  properties: {
+    decision: { type: 'string', enum: ['once', 'conversation', 'deny'] },
+    reason: { type: 'string', minLength: 1, maxLength: 2000 },
+  },
+  required: ['decision'],
+  additionalProperties: false,
+} as const
+
+const approvalSchema = {
+  type: 'object',
+  properties: { approved: { type: 'boolean' }, decision: { type: 'string' } },
+  required: ['approved', 'decision'],
+} as const
+
 interface ThreadIdParams {
   threadId: string
 }
@@ -645,6 +662,11 @@ interface RevertSnapshotBody {
   path: string
   /** The hunk to put back, by its order in the file's diff; omitted puts the whole path back. */
   hunk?: number
+}
+
+interface ApproveToolCallBody {
+  decision: 'once' | 'conversation' | 'deny'
+  reason?: string
 }
 
 interface SendMessageBody {
@@ -1176,6 +1198,39 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
       }
 
       return reply.code(200).send({ answered: true })
+    },
+  )
+
+  server.post<{ Params: ToolCallParams; Body: ApproveToolCallBody }>(
+    '/threads/:threadId/approvals/:callId',
+    {
+      schema: {
+        params: toolCallParams,
+        body: approveToolCallBody,
+        response: { 200: approvalSchema },
+      },
+    },
+    async (request, reply) => {
+      const { decision, reason } = request.body
+      const result = await options.agent.approveToolCall(
+        request.params.threadId,
+        request.params.callId,
+        reason === undefined ? { decision } : { decision, reason },
+      )
+      if (result === 'not-found') {
+        throw new AppError('no tool call is waiting for an approval', {
+          statusCode: 404,
+          code: 'APPROVAL_NOT_FOUND',
+        })
+      }
+      if (result === 'already-decided') {
+        throw new AppError('this tool call is no longer waiting for a decision', {
+          statusCode: 409,
+          code: 'APPROVAL_ALREADY_DECIDED',
+        })
+      }
+
+      return reply.code(200).send({ approved: result === 'approved', decision })
     },
   )
 }

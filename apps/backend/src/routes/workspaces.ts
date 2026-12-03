@@ -1,11 +1,12 @@
 import type { FastifyPluginAsync } from 'fastify'
 
 import type { Agent } from '../agent.js'
+import { parseApprovalPolicy } from '../approvals/policy.js'
 import type { AgentInput, AgentPatch, AgentProfile } from '../agents/agent-repository.js'
 import { THINKING_LEVELS } from '../agents/agent-repository.js'
 import { AppError } from '../errors.js'
 import { cakeEvents } from '../events/bus.js'
-import type { Workspace, WorkspacePatch } from '../workspaces/workspace-repository.js'
+import type { Workspace, WorkspaceInput, WorkspacePatch } from '../workspaces/workspace-repository.js'
 import type { SubagentInput, SubagentPatch, SubagentProfile } from '../subagents/subagent-repository.js'
 
 const uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
@@ -31,6 +32,55 @@ const subagentIdParams = {
   additionalProperties: false,
 } as const
 
+/**
+ * A policy as the settings screens send it: a layer, so every field is optional and an absent one leaves the layer
+ * below it alone. The patterns are checked as regular expressions where they are stored, not here, so the error names
+ * the rule.
+ */
+const approvalPolicyBody = {
+  type: 'object',
+  properties: {
+    tools: {
+      type: 'object',
+      additionalProperties: { type: 'string', enum: ['allow', 'ask', 'deny'] },
+    },
+    commands: {
+      type: 'array',
+      maxItems: 40,
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', minLength: 1, maxLength: 60 },
+          label: { type: 'string', minLength: 1, maxLength: 200 },
+          pattern: { type: 'string', minLength: 1, maxLength: 400 },
+          decision: { type: 'string', enum: ['allow', 'ask', 'deny'] },
+        },
+        required: ['id', 'label', 'pattern', 'decision'],
+        additionalProperties: false,
+      },
+    },
+    outsideWorkspace: { type: 'string', enum: ['allow', 'ask', 'deny'] },
+  },
+  additionalProperties: false,
+} as const
+
+/** A stored pattern that cannot compile would make every shell command it should catch slip past the rule. */
+const checkedPolicy = (value: unknown) => {
+  const policy = parseApprovalPolicy(value)
+  for (const rule of policy.commands) {
+    try {
+      new RegExp(rule.pattern)
+    } catch {
+      throw new AppError(`the pattern of the rule "${rule.id}" is not a regular expression`, {
+        statusCode: 400,
+        code: 'APPROVAL_PATTERN_INVALID',
+      })
+    }
+  }
+
+  return policy
+}
+
 // Archiving is a filter, not a second resource, so it rides on the list as a query flag: absent means live rows only.
 const archivedQuery = {
   type: 'object',
@@ -46,6 +96,7 @@ const workspaceProperties = {
   allowAll: { type: 'boolean' },
   archivedAt: { type: ['string', 'null'] },
   position: { type: 'integer' },
+  approvalPolicy: approvalPolicyBody,
   createdAt: { type: 'string' },
   updatedAt: { type: 'string' },
 } as const
@@ -61,6 +112,7 @@ const workspaceSchema = {
     'allowAll',
     'archivedAt',
     'position',
+    'approvalPolicy',
     'createdAt',
     'updatedAt',
   ],
@@ -78,6 +130,7 @@ const createWorkspaceBody = {
     name: { type: 'string', minLength: 1 },
     description: { type: 'string' },
     allowAll: { type: 'boolean' },
+    approvalPolicy: approvalPolicyBody,
   },
   required: ['name'],
   additionalProperties: false,
@@ -89,6 +142,7 @@ const updateWorkspaceBody = {
     name: { type: 'string', minLength: 1 },
     description: { type: 'string' },
     allowAll: { type: 'boolean' },
+    approvalPolicy: approvalPolicyBody,
   },
   additionalProperties: false,
 } as const
@@ -116,6 +170,7 @@ const agentProperties = {
   credentialId: { type: ['string', 'null'] },
   modelId: { type: ['string', 'null'] },
   thinkingLevel: { type: 'string' },
+  approvalPolicy: approvalPolicyBody,
   archivedAt: { type: ['string', 'null'] },
   createdAt: { type: 'string' },
   updatedAt: { type: 'string' },
@@ -136,6 +191,7 @@ const agentSchema = {
     'credentialId',
     'modelId',
     'thinkingLevel',
+    'approvalPolicy',
     'archivedAt',
     'createdAt',
     'updatedAt',
@@ -163,6 +219,7 @@ const createAgentBody = {
     allowAll: { type: 'boolean' },
     systemPromptAppend: { type: 'string' },
     instructions: { type: 'string' },
+    approvalPolicy: approvalPolicyBody,
     ...runSettingsProperties,
   },
   required: ['name'],
@@ -177,6 +234,7 @@ const updateAgentBody = {
     allowAll: { type: 'boolean' },
     systemPromptAppend: { type: 'string' },
     instructions: { type: 'string' },
+    approvalPolicy: approvalPolicyBody,
     ...runSettingsProperties,
   },
   additionalProperties: false,
@@ -200,19 +258,15 @@ interface ArchivedQuery {
   archived?: 'true' | 'false'
 }
 
-type CreateWorkspaceBody = {
-  name: string
-  description?: string
-  allowAll?: boolean
-}
+type CreateWorkspaceBody = Omit<WorkspaceInput, 'approvalPolicy'> & { approvalPolicy?: unknown }
 
-type UpdateWorkspaceBody = WorkspacePatch
+type UpdateWorkspaceBody = Omit<WorkspacePatch, 'approvalPolicy'> & { approvalPolicy?: unknown }
 
 type ReorderWorkspacesBody = { order: string[] }
 
-type CreateAgentBody = AgentInput
+type CreateAgentBody = Omit<AgentInput, 'approvalPolicy'> & { approvalPolicy?: unknown }
 
-type UpdateAgentBody = AgentPatch
+type UpdateAgentBody = Omit<AgentPatch, 'approvalPolicy'> & { approvalPolicy?: unknown }
 
 type CreateSubagentBody = SubagentInput
 
@@ -220,6 +274,15 @@ type UpdateSubagentBody = SubagentPatch
 
 const notFound = (message: string, code: string): AppError =>
   new AppError(message, { statusCode: 404, code })
+
+/** A body that carries a policy gets it validated once, here, so no repository ever stores an unreadable one. */
+const withPolicy = <T extends { readonly approvalPolicy?: unknown }>(
+  body: T,
+): Omit<T, 'approvalPolicy'> & { approvalPolicy?: ReturnType<typeof checkedPolicy> } => {
+  const { approvalPolicy, ...rest } = body
+
+  return approvalPolicy === undefined ? rest : { ...rest, approvalPolicy: checkedPolicy(approvalPolicy) }
+}
 
 const toWorkspace = (workspace: Workspace) => ({
   ...workspace,
@@ -334,7 +397,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
     '/workspaces',
     { config: { permission: 'workspaces.create' }, schema: { body: createWorkspaceBody, response: { 201: workspaceSchema } } },
     async (request, reply) => {
-      const created = await options.agent.createWorkspace(request.body)
+      const created = await options.agent.createWorkspace(withPolicy(request.body))
       workspaceListChanged()
 
       return reply.code(201).send(toWorkspace(created))
@@ -372,7 +435,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
     '/workspaces/:workspaceId',
     { schema: { params: workspaceIdParams, body: updateWorkspaceBody, response: { 200: workspaceSchema } } },
     async (request) => {
-      const workspace = await options.agent.updateWorkspace(request.params.workspaceId, request.body)
+      const workspace = await options.agent.updateWorkspace(request.params.workspaceId, withPolicy(request.body))
       if (workspace === undefined) {
         throw notFound('the workspace does not exist', 'WORKSPACE_NOT_FOUND')
       }
@@ -439,7 +502,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
     '/workspaces/:workspaceId/agents',
     { config: { permission: 'agents.create' }, schema: { params: workspaceIdParams, body: createAgentBody, response: { 201: agentSchema } } },
     async (request, reply) => {
-      const created = await options.agent.createAgent(request.params.workspaceId, request.body)
+      const created = await options.agent.createAgent(request.params.workspaceId, withPolicy(request.body))
 
       return reply.code(201).send(toAgent(created))
     },
@@ -449,7 +512,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
     '/workspaces/:workspaceId/agents/:agentId',
     { schema: { params: agentIdParams, body: updateAgentBody, response: { 200: agentSchema } } },
     async (request) => {
-      const agent = await options.agent.updateAgent(request.params.agentId, request.body)
+      const agent = await options.agent.updateAgent(request.params.agentId, withPolicy(request.body))
       if (agent === undefined) throw notFound('the agent does not exist', 'AGENT_NOT_FOUND')
 
       return toAgent(agent)
