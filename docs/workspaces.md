@@ -159,6 +159,43 @@ line. A delegation that runs in a worktree under `/home/dev/workspace/.cake/work
 snapshotted either: that path is excluded, so a child's work reaches the store once it is merged into
 the tree the parent shares.
 
+## Diff and revert
+
+A stored turn can be read before it is restored. A snapshot's parent is the workspace as it was
+before that turn, so `git diff <commit>^ <commit>` is exactly what the turn changed: the paths, each
+with its added and removed counts, and a three-line unified diff per path. `--no-renames` reports a
+moved path as one add and one delete, because that is what a per-path revert can act on. A binary
+file is named and counted and never diffed.
+
+**The diff is capped in the container, not in the browser.** The script writes the whole diff to
+`$GIT_DIR/cake/turn.diff`, reports its real size, and prints only the first 256 KB, so one 20 MB
+generated file costs a bounded response. A file whose body fell past that cap is still listed, with
+no hunks and one line saying the diff was clipped — silence there would read as "nothing changed in
+this file", which is the opposite of what happened.
+
+**The chip is under the answer, and it means that answer.** Turn numbers count commits, so an
+unchanged turn has none and one run can commit several assistant entries: neither position nor time
+places a snapshot under a line of the transcript. The `afterRun` hook has the run's answer entry id,
+so it rides in the commit subject (`turn 4 · 12 · <iso> · answer 45`), and the list reads it back as
+the entry the turn's own chip is drawn under. A snapshot Cake takes of its own accord — the undo
+point before a restore or a revert — has no answer and no chip. The chip opens an `OverlayWindow`
+(the same window settings use, which fills the screen below `md`), so the transcript keeps its place
+while the diff is read.
+
+**Reverting is per path or per hunk.** A whole path goes back to the version its parent commit had;
+a path the turn created is removed instead, because the earlier state is a tree without it. One hunk
+goes back by `git apply -R` of that hunk alone against the work tree. The client names a path and a
+hunk index and never sends a patch: the backend re-reads that file's diff from the store, rebuilds
+the patch from the header git printed plus exactly that hunk, and applies that. A hunk whose context
+no longer matches — the person edited the file after the turn — fails with git's own reason instead
+of overwriting the newer lines; nothing was changed.
+
+**A revert is undoable, like a restore.** Both take a snapshot of the current state first, in a commit
+of its own, so undoing a revert is restoring the turn it answers with. The window reads
+`GET /threads/:threadId/snapshots/:turn/diff` and reverts through
+`POST /threads/:threadId/snapshots/:turn/revert`, which run the same commands in the same container as
+the `snapshots` tool, so the window and the agent cannot disagree about what the store holds.
+
 ## Why
 
 Three things are coupled today that do not need to be. A workspace and a dev

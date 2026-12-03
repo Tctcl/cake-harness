@@ -40,7 +40,8 @@ src/routes/me.ts      GET /me, the identity the sessions belong to
 src/routes/threads.ts /threads, /threads/:threadId/messages, /threads/:threadId/agent,
                       /threads/:threadId/context, /threads/:threadId/insights,
                       /threads/:threadId/snapshots and /threads/:threadId/todos
-src/snapshots/        the shadow git store: one commit per turn, the reminder's change line, restore
+src/snapshots/        the shadow git store: one commit per turn, the reminder's change line, restore, a
+                      turn's diff and reverting a file or one hunk of it
 src/capabilities/snapshots.ts the `snapshots` tool: list a turn or put one back
 src/threads/conversation-todos.ts the per-conversation task list and its checks
 src/capabilities/todos.ts the `todo_update` and `todo_complete` tools
@@ -332,8 +333,10 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `GET /threads/:threadId/tool-calls/:callId` | — | complete arguments and result text for one recorded call |
 | `GET /threads/:threadId/todos` | — | `{ "items", "done", "total", "failingChecks" }`: the conversation's task list, each check's output clipped to 4 KiB |
 | `GET /threads/:threadId/todos/:itemId` | — | one item of that list, with its checks, results and output; `404 THREAD_NOT_FOUND` |
-| `GET /threads/:threadId/snapshots` | — | `{ "snapshots": [{ "sha", "turn", "at", "diff": { "changed", "added", "deleted" } }] }`, newest first; empty without a container |
+| `GET /threads/:threadId/snapshots` | — | `{ "snapshots": [{ "sha", "turn", "at", "answer", "diff": { "changed", "added", "deleted" } }] }`, newest first; `answer` is the entry the turn answered, which is the line its diff belongs under (`null` for an undo point); empty without a container |
 | `POST /threads/:threadId/snapshots/:turn/restore` | `{ "paths"?: [workspacePath] }` | `{ "files", "sha", "undo" }`: what was put back, and the turn the pre-restore state was stored as (`null` when nothing changed); `400 SNAPSHOT_PATH_INVALID`, `404 SNAPSHOT_NOT_FOUND`, `409 SNAPSHOT_NO_CONTAINER` / `SNAPSHOT_RESTORE_FAILED` |
+| `GET /threads/:threadId/snapshots/:turn/diff` | — | `{ "turn", "sha", "base", "truncated", "files": [{ "path", "status", "added", "deleted", "binary", "hunks": [{ "header", "lines" }] }] }`: the turn against its parent, capped at 256 KiB with `truncated` saying the tail is missing; `404 SNAPSHOT_NOT_FOUND`, `409 SNAPSHOT_NO_CONTAINER` / `SNAPSHOT_DIFF_FAILED` |
+| `POST /threads/:threadId/snapshots/:turn/revert` | `{ "path", "hunk"? }` | `{ "path", "hunk", "undo" }`: what went back to the parent's version, and the turn the pre-revert state was stored as; the patch is rebuilt from the store, so a client never sends one. `409 SNAPSHOT_HUNK_NOT_FOUND` / `SNAPSHOT_REVERT_FAILED` |
 | `GET/PUT /settings` | `{ "systemPrompt"?, "subagentSystemPrompt"?, "backgroundModel"?, "addCoAuthor"?, "coAuthorName"?, "coAuthorEmail"? }` | application settings and the built-in `defaultSystemPrompt`; the co-author pair is validated (`400 settings.invalid_co_author`) |
 | `POST /threads/:threadId/messages` | `{ "message": "..." }` | `{ "reply": "..." }` |
 | `PATCH /threads/:threadId/agent` | `{ "agentId" }` | the thread from its next message on, plus `clearedOverrides` for any override the workspace no longer honours |
