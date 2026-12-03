@@ -9,7 +9,7 @@ import { ResizeHandle, Sidebar, SidebarToggle, type SidebarWidths } from './comp
 import { UpdateNotice } from './components/layout/update-notice.tsx'
 import { UserMenu } from './components/layout/user-menu.tsx'
 import { SettingsPage } from './components/settings/settings-page.tsx'
-import type { SectionId } from './components/settings/settings-page.tsx'
+import type { SectionId } from './components/settings/sections.ts'
 import { TooltipProvider } from './components/ui/tooltip.tsx'
 import type { WorkspaceTabId } from './components/workspaces/workspace-detail.tsx'
 import { WorkspacesPage } from './components/workspaces/workspaces-page.tsx'
@@ -321,7 +321,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
         }}
       >
         {view === 'settings' ? (
-          <SettingsPage initialSection={settingsSection} />
+          <SettingsPage section={settingsSection} onSectionChange={setSettingsSection} />
         ) : (
           <WorkspacesPage
             initialWorkspaceId={workspacesTarget.workspaceId}

@@ -1,15 +1,24 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { THEME_STORAGE_KEY, setTheme } from '../../lib/theme.ts'
 import { TooltipProvider } from '../ui/tooltip.tsx'
 import { SettingsPage } from './settings-page.tsx'
+import type { SectionId } from './sections.ts'
+
+// The sections are the caller's state, so the page is rendered from a harness that holds them the way the window does.
+function Harness({ initial }: { initial: SectionId }) {
+  const [section, setSection] = useState<SectionId>(initial)
+
+  return <SettingsPage section={section} onSectionChange={setSection} />
+}
 
 /** The theme control inside Application settings is a tooltip trigger, so the columns render under a provider. */
-const renderPage = () =>
+const renderPage = (initial: SectionId = 'application') =>
   render(
     <TooltipProvider>
-      <SettingsPage />
+      <Harness initial={initial} />
     </TooltipProvider>,
   )
 
@@ -108,13 +117,10 @@ describe('SettingsPage', () => {
   })
 
   it('opens on the section it is sent to', () => {
-    render(
-      <TooltipProvider>
-        <SettingsPage initialSection="credentials" />
-      </TooltipProvider>,
-    )
+    renderPage('credentials')
 
     expect(screen.getByRole('button', { name: 'Credentials' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('heading', { level: 1, name: 'Credentials' })).toBeInTheDocument()
   })
 
   it('leaves the way out to the window around it', () => {
