@@ -41,6 +41,42 @@ container serves skills and MCP servers, never the agent's own tools. `todo_upda
 is env-free, so General can keep a list; `todo_complete` refuses with an error when
 there is no container to run its checks in.
 
+## Co-author on commits
+
+An install can name itself as co-author of every commit its agents make, the way a coding assistant adds its trailer.
+The setting is instance-wide, off until an admin turns it on in **Settings → Application settings**, and it needs
+`settings.manage`:
+
+- **Add Cake as co-author** (off by default) puts one line at the end of each commit the agent's shell makes:
+  `Co-Authored-By: Cake <364573380+Cake-harness@users.noreply.github.com>`. The address is the GitHub `noreply` address
+  of the `Cake-harness` account, so GitHub draws Cake's avatar on the commit instead of a blank one.
+- **Use a custom co-author**, which only appears once the first box is ticked, reveals a name and an email that replace
+  the default line — a company bot account, say. They are kept together or not at all: a name without line breaks or
+  `<>` (either one would end the trailer, or start a second) and an address that is one. An empty pair is not stored as
+  a custom co-author — the default address answers for it — and turning the first box off keeps the pair, so turning it
+  back on restores the same identity.
+
+**The trailer is a hook, not a prompt.** A model forgets instructions, and a rule about commit message formatting is
+exactly the kind it forgets under pressure. So the workspace image installs one machine-wide `prepare-commit-msg` hook —
+`core.hooksPath` in `/etc/gitconfig`, pointing at `/usr/local/share/cake/git-hooks` — that runs `git interpret-trailers
+--in-place --if-exists addIfDifferent --trailer "Co-Authored-By: $CAKE_CO_AUTHOR"` on the message file. `addIfDifferent`
+is what makes an amend idempotent: the line is already there, so it is not added twice, while a different
+`Co-Authored-By` line already in the message — a person's, or another agent's — is kept and this one added beside it.
+The hook then chains to the repository's own `prepare-commit-msg` (`.git/hooks/`, or a repo-local `core.hooksPath`) when
+it has one, so a project's husky or hand-written hook still runs.
+
+**Only an agent's commits carry it.** The hook acts only when `CAKE_CO_AUTHOR` is in the environment of the `git`
+process, and the only thing that sets it is a `bash` call the backend runs for a conversation: `runShell` adds it to the
+exec's `env`, from the setting read at that moment. A person's SSH session and their own terminal have no such variable,
+so their commits stay theirs — the hook is installed, sees nothing, and exits. Reading the setting per call rather than
+per container is what makes an edit apply to the agent's next command without restarting anything.
+
+**What it does not reach.** `git commit --no-verify` skips `pre-commit` and `commit-msg`, not this hook, so an agent
+cannot opt out that way. A repository that sets its own `core.hooksPath` (husky's `.husky`, lefthook) is the one case
+with no trailer: git reads a single hooks directory and the repository's wins, which is also why that repository's own
+hooks keep working untouched. Snapshot commits are made with the variable absent, so they are Cake's own bookkeeping
+and carry no co-author line — and turning the setting off removes the trailer from the next commit on.
+
 ## Workspace snapshots
 
 Work gets destroyed silently. A generator re-emits a board from the netlist and the placement tuned
