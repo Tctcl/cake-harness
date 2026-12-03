@@ -21,6 +21,7 @@ Jeder Agent bekommt entweder alle in seinem Workspace verfügbaren Tools oder ge
 | `ls` | Listet Einträge mit Typ und Größe | Nicht verfügbar |
 | `git` | Liest Status, Historie, Diffs, Dateihistorie, Branches und Remotes | Nicht verfügbar |
 | `web_fetch` | Ruft eine öffentliche URL ab, wenn es gewährt ist | Verfügbar als Tool ohne Umgebung |
+| `web_search` | Sucht im Web über das konfigurierte Backend und liefert pro Treffer Titel, URL und Snippet | Verfügbar als Tool ohne Umgebung |
 | `codemode` | Führt JavaScript in einer QuickJS-Sandbox aus; Skripte können nur die Tools aufrufen, die dieser Unterhaltung angeboten werden | Verfügbar, aber Skripte können nur die Tools aufrufen, die General anbietet |
 | `ask_user` | Stellt eine blockierende Frage im Chat und wartet auf eine Antwort | Verfügbar als Tool ohne Umgebung |
 | `todo_update` | Schreibt die Aufgabenliste der Unterhaltung, in Reihenfolge, mit den Checks der einzelnen Items | Verfügbar; die Liste hängt an keinem Container |
@@ -34,7 +35,16 @@ Ein pi-env-Daemon im Workspace-Container führt Datei- und Shell-Operationen aus
 
 `bash` hat zwei Modi. Standardmäßig wartet es auf den Befehl und gibt seine Ausgabe zurück. Mit `background: true` wird der Befehl ein Job: der Aufruf antwortet sofort mit einer Job-ID, der Befehl läuft weiter, und seine Ausgabe kommt als Nachricht in den Chat, wenn er fertig ist. Ein Job wird nach einem Neustart des Backends nicht fortgesetzt, denn einen Befehl erneut auszuführen, dessen Seiteneffekte schon passiert sind, ist schlimmer, als seine Ausgabe zu verlieren.
 
-General hat einen Container für Skills, MCP-Server und Benutzer-Terminals, aber sein Agent bekommt nur Tools ohne Umgebung, derzeit `web_fetch`, `codemode` und `ask_user`; er ist keine Shell auf dem Host oder im Container und kann keine Coding-Tools auf eines der beiden Dateisysteme anwenden. Der Code-Modus selbst hat keinen Zugriff auf Dateisystem, Shell oder Netzwerk: JavaScript kann die Tools, die der Unterhaltung angeboten werden, nur als `tools.<name>(args)` aufrufen. Es kann kein Tool aufrufen, das der Agent nicht erhalten hat oder das in General nicht verfügbar ist. Der Code-Modus kann keine Modellaufrufe machen. `web_fetch` lehnt private Adressen ab, damit es nicht als Proxy in das private Netz der Installation dient. Es ruft bekannte URLs ab und führt keine Websuche durch.
+General hat einen Container für Skills, MCP-Server und Benutzer-Terminals, aber sein Agent bekommt nur Tools ohne Umgebung, derzeit `web_fetch`, `web_search`, `codemode` und `ask_user`; er ist keine Shell auf dem Host oder im Container und kann keine Coding-Tools auf eines der beiden Dateisysteme anwenden. Der Code-Modus selbst hat keinen Zugriff auf Dateisystem, Shell oder Netzwerk: JavaScript kann die Tools, die der Unterhaltung angeboten werden, nur als `tools.<name>(args)` aufrufen. Es kann kein Tool aufrufen, das der Agent nicht erhalten hat oder das in General nicht verfügbar ist. Der Code-Modus kann keine Modellaufrufe machen. `web_fetch` lehnt private Adressen ab, damit es nicht als Proxy in das private Netz der Installation dient. Es liest eine URL, die du schon kennst.
+
+`web_search` fragt ein Such-Backend und liefert pro Treffer einen Titel, eine URL und ein Snippet. Es nimmt `query`, ein optionales `count` von eins bis zehn (Standard: fünf) und ein optionales `freshness` mit `day`, `week`, `month` oder `year`. Das Backend wählt die Installation in **Settings → Application settings**:
+
+- **Brave Search API** verbraucht einen Schlüssel, der auf der Seite **Credentials** als **Brave Search key** hinterlegt wird. Der Schlüssel wird beim Speichern mit einer Suche geprüft, damit ein Tippfehler dort abgelehnt wird und nicht erst bei der ersten Suche.
+- **SearXNG** verbraucht die Basis-URL deiner eigenen Instanz. Aktiviere in ihrer `settings.yml` das Ausgabeformat `json`; das Tool fragt `/search?format=json` und kann eine HTML-Seite nicht lesen.
+
+Solange nichts konfiguriert ist, wird das Tool keinem Agent angeboten, egal was seine Grants sagen, denn eine Suche, die nicht laufen kann, ist schlechter als ein fehlendes Tool. Grants funktionieren wie bei jedem anderen Tool: ein Agent mit allen Tools bekommt `web_search`, sobald ein Backend existiert, ein eingeschränkter Agent braucht den Grant. Ist das Backend aus, verschwindet das Tool ab dem nächsten Turn und kommt zurück, sobald es eingeschaltet wird. Schlüssel und Adresse können nicht durchsickern: die Suche macht das Backend, der Workspace-Container erreicht den Suchanbieter nie.
+
+`web_search` ändert nichts, deshalb darf eine `verify`-Delegation es nutzen: ein Sub Agent, der Arbeit prüft, kann das Web lesen, aber weiterhin nicht schreiben, ändern oder eine Shell starten.
 
 ## Agents konfigurieren
 
@@ -63,4 +73,4 @@ Provider-Rechte sind davon getrennt: Der Tab **Providers** steuert Keys und Mode
 
 ## Was noch nicht angebunden ist
 
-Dass MCP-Server und Skill-Grants Runs erreichen, ist geplant. Auch die Websuche ist geplant. Eine passende Konfiguration zu speichern heißt nicht, dass der heutige Run sie genutzt hat. Die oben beschriebenen implementierten Tools führen aus, was dort steht, und erscheinen im Chat-Transcript.
+Dass MCP-Server und Skill-Grants Runs erreichen, ist geplant. Eine passende Konfiguration zu speichern heißt nicht, dass der heutige Run sie genutzt hat. Die oben beschriebenen implementierten Tools führen aus, was dort steht, und erscheinen im Chat-Transcript.

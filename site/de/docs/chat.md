@@ -129,4 +129,4 @@ Der Browser bekommt den Run, während er läuft. Thinking, Tool-Aktivität und C
 
 Postgres ist der dauerhafte Speicher. Das unterscheidet sich vom Scrollback eines Terminals im Arbeitsspeicher und vom Dateisystem eines Workspace-Containers: Der Chat-Verlauf kann einen Neustart überstehen, auch wenn eine laufende Terminal-Verbindung das nicht kann. Ebenso die Todo-Liste, der gepinnte State-Block und eine `ask_user`-Frage, die noch wartet. Ein Run, den ein Neustart unterbrochen hat, wird nicht fortgesetzt.
 
-Dass MCP-Server und Skills Runs erreichen, und die Websuche sind geplant. Ein gespeicherter Server oder ein Skill-Grant ist kein Beleg dafür, dass ein Run ihn genutzt hat.
+Dass MCP-Server und Skills Runs erreichen, ist geplant. Ein gespeicherter Server oder ein Skill-Grant ist kein Beleg dafür, dass ein Run ihn genutzt hat.

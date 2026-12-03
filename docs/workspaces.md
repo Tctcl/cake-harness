@@ -22,8 +22,10 @@ handshake and connection lifecycle.
 
 The default General workspace has a container for skills, MCP servers and the
 user's terminal, but its agent never receives environment-backed shell or file
-tools. `web_fetch` is env-free and can be granted in every workspace; it runs in
-the backend with public-address and redirect checks. Tool
+tools. `web_fetch` and `web_search` are env-free and can be granted in every
+workspace; both run in the backend, `web_fetch` with public-address and redirect
+checks and `web_search` against the backend chosen in Settings — it is offered
+only while one is configured. Tool
 grants are effective at conversation creation and before every submission: an
 agent with `allowAll` receives every available registry tool, and a restricted
 agent receives exactly its available grants. There is no workspace tool ceiling.

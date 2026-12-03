@@ -19,7 +19,7 @@ Ein Workspace ist die Grenze um eine Aufgabe. Er bündelt Unterhaltungen und Age
 | Provider-Einrichtung | Kann den gespeicherten Provider-Zugang des Owners nutzen | Keys verknüpfen und Modelle ausdrücklich erlauben |
 | Erste Agents | **General**, alle Tools erlaubt (nur Tools ohne Umgebung) | **Build**, alle Tools erlaubt; **Plan** mit den rein lesenden Tools |
 
-`web_fetch` ruft öffentliche HTTP(S)-Ressourcen ab und lehnt private Adressen ab. Es ist keine Websuche und macht General nicht zu einer Shell auf dem Host.
+`web_fetch` ruft öffentliche HTTP(S)-Ressourcen ab und lehnt private Adressen ab; `web_search` sucht im Web über das in den Settings gewählte Backend. Beides macht General nicht zu einer Shell auf dem Host.
 
 ## Ein Workspace-Container
 

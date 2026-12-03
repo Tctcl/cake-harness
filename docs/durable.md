@@ -433,7 +433,8 @@ The registry is built by one function, `agents/tool-registry.ts`, and installs
 pi-durable's `coding-tools` extension with the backend's own `bash` in place of
 durable's, the backend's `readonly-tools` extension (`grep`, `find`, `ls`,
 `git`), the backend's container-bound `render` extension (see below), the
-env-free `web` extension (`web_fetch`), pi-durable's `codemode` extension, the
+env-free `web` extension (`web_fetch`, and `web_search` while a search backend is
+configured), pi-durable's `codemode` extension, the
 `snapshots` extension — whose `afterRun` hook stores one commit per turn and
 whose tool lists and restores them (`docs/workspaces.md`) —, the tasks a
 background job needs (see [Background jobs](#background-jobs)), and
@@ -545,6 +546,14 @@ audio, video, a font or an archive by its own type, and anything else whose
 bytes hold a NUL or a high share of control characters. The refusal names the
 workaround, because the container can extract what the backend cannot read —
 `curl -o file.pdf` there, then `pdftotext`, which needs `poppler-utils`.
+
+`web_search` also executes in the backend: one `fetch` to Brave's `/res/v1/web/search`
+with the stored `brave-search` key, or to `<base URL>/search?format=json` on a
+self-hosted SearXNG instance. It asks for at most ten results (five by default),
+drops whatever a misbehaving instance returns beyond that, and clips the title,
+URL and snippet, so its answer is bounded by construction. A refused key, a rate
+limit, an unreachable host and a body of the wrong shape become an error result
+naming the backend and the status, never a failed turn.
 
 ## Background jobs
 

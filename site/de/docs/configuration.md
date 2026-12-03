@@ -43,6 +43,8 @@ Das Produkt-Image setzt `NODE_ENV=production`, `HOST=0.0.0.0`, `PORT=8080` und `
 
 Der gemeinsame **System prompt** wird unter **Settings → Application settings** bearbeitet, nicht in der `.env` der Installation. Cake sendet ihn in jeder Unterhaltung zuerst, danach folgen der System prompt append und die Instructions des Agent. Die Antwort der Einstellungen enthält außerdem den eingebauten Standard für **Reset to default**.
 
+**Web search** wird im selben Abschnitt gewählt, denn ein Backend bedient die ganze Installation: `web_search` wird einem Agent nur angeboten, solange dieses Backend nutzbar ist. **Off** nimmt es überall weg. **Brave Search API** verbraucht einen Schlüssel, der auf der Seite **Credentials** als **Brave Search key** hinterlegt und beim Speichern gegen Brave geprüft wird. **SearXNG** verbraucht die Basis-URL deiner eigenen Instanz, die eine absolute `http://`- oder `https://`-URL sein muss; eine gespeicherte Adresse, die keine ist, wird abgelehnt statt gespeichert, und die Adresse überlebt den Wechsel auf ein anderes Backend. Beide Werte sind keine Umgebungsvariablen, weil sich beide ohne Neustart ändern lassen.
+
 ## Referenz der Backend-Umgebung
 
 | Variable | Standard | Validierung und Bedeutung |

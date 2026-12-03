@@ -19,7 +19,7 @@ A workspace is the boundary around a piece of work. It groups conversations and 
 | Provider setup | Can use the owner's stored provider access | Link keys and allow models explicitly |
 | Initial agents | **General**, allow-all (environment-free tools only) | **Build**, allow-all; **Plan**, with the read-only tools |
 
-`web_fetch` retrieves public HTTP(S) resources and refuses private addresses. It is not web search and does not turn General into a shell on the host.
+`web_fetch` retrieves public HTTP(S) resources and refuses private addresses; `web_search` searches the web through the backend chosen in Settings, so neither one turns General into a shell on the host.
 
 ## A workspace container
 
