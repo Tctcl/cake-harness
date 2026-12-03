@@ -2025,8 +2025,14 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     async approveToolCall(threadId, callId, answer) {
       try {
         const conversation = await conversationFor(supervisor, threads, threadId)
-        const harness = await supervisor.harness()
-        const result = await decideApproval(harness, conversation.id, callId, answer, CONTEXT)
+        const [harness, runs] = await Promise.all([supervisor.harness(), delegations.listForThread(threadId)])
+        // A sub agent's call is answered from the conversation a person is looking at: its card is drawn in the
+        // delegation panel of that thread, so its call is looked for in the child conversations too.
+        const conversations = [
+          conversation.id,
+          ...runs.map((run) => idFromNumber<ConversationId>(run.childConversationId)),
+        ]
+        const result = await decideApproval(harness, conversations, callId, answer, CONTEXT)
         if (result === 'invalid') {
           throw new AppError('the decision is not valid for this call', {
             statusCode: 400,

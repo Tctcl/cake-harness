@@ -269,7 +269,7 @@ describe('answering a waiting call', () => {
       await parkedCall(fixture.harness, fixture.conversation.id, 'call-1')
 
       await expect(
-        decideApproval(fixture.harness, fixture.conversation.id, 'call-1', { decision: 'conversation' }, CONTEXT),
+        decideApproval(fixture.harness, [fixture.conversation.id], 'call-1', { decision: 'conversation' }, CONTEXT),
       ).resolves.toBe('approved')
       await expect(submission.wait(CONTEXT)).resolves.toMatchObject({ status: 'done' })
       expect(fixture.ran).toEqual(['git push origin main'])
@@ -295,16 +295,16 @@ describe('answering a waiting call', () => {
       fixture.faux.setResponses(pushTurn())
       const submission = await fixture.conversation.submit({ type: 'input', content: 'push it' }, CONTEXT)
       await parkedCall(fixture.harness, fixture.conversation.id, 'call-1')
-      await decideApproval(fixture.harness, fixture.conversation.id, 'call-1', { decision: 'conversation' }, CONTEXT)
+      await decideApproval(fixture.harness, [fixture.conversation.id], 'call-1', { decision: 'conversation' }, CONTEXT)
       await submission.wait(CONTEXT)
 
       // A call that is not waiting at a gate is not answerable, and the round is over: neither the settled call nor
       // one that never existed leaves anything to answer, so nothing is recorded for either.
       await expect(
-        decideApproval(fixture.harness, fixture.conversation.id, 'call-1', { decision: 'once' }, CONTEXT),
+        decideApproval(fixture.harness, [fixture.conversation.id], 'call-1', { decision: 'once' }, CONTEXT),
       ).resolves.toBe('not-found')
       await expect(
-        decideApproval(fixture.harness, fixture.conversation.id, 'call-nope', { decision: 'once' }, CONTEXT),
+        decideApproval(fixture.harness, [fixture.conversation.id], 'call-nope', { decision: 'once' }, CONTEXT),
       ).resolves.toBe('not-found')
     } finally {
       await fixture.harness.close(CONTEXT)

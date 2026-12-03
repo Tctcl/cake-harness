@@ -3,6 +3,7 @@ import type {
   ConversationId,
   Harness,
   SignalState,
+  TaskId,
   ToolExecutionResult,
   ToolPark,
   ToolRegistration,
@@ -271,20 +272,19 @@ export type ApprovalResult = 'approved' | 'denied' | 'already-decided' | 'not-fo
  */
 export const decideApproval = async (
   harness: Pick<Harness, 'commit' | 'signal' | 'snapshot'>,
-  conversationId: ConversationId,
+  /**
+   * The conversations the call could be in: the thread's own, and those of its delegations. A sub agent's call is
+   * answered from the conversation a person is looking at, and its card is drawn there.
+   */
+  conversations: readonly ConversationId[],
   callId: string,
   answer: ApprovalAnswer,
   context: Context,
 ): Promise<ApprovalResult> => {
-  const live = await harness.snapshot(LiveDoc, conversationId, context)
-  const slot = live?.tools?.find((candidate) => candidate.callId === callId)
-  if (slot?.taskId === undefined) return 'not-found'
-  if (slot.status === 'done' || slot.status === 'running') return 'already-decided'
-  // Only a call parked at an approval gate is answerable here: a tool's own park (an `ask_user` question, say) reads
-  // its own signal, and a decision stored in a task that never waited on it would be a phantom approval.
-  if (slot.status !== 'sleeping' && slot.status !== 'waiting') return 'not-found'
-  const card = approvalOf(slot.details)
-  if (card === undefined) return 'not-found'
+  const found = await findGatedCall(harness, conversations, callId, context)
+  if (found === 'already-decided') return 'already-decided'
+  if (found === undefined) return 'not-found'
+  const { conversationId, slot, card } = found
 
   await harness.commit(async (tx) => {
     if (answer.decision === 'conversation') {
@@ -309,3 +309,35 @@ export const decideApproval = async (
 
   return 'not-found'
 }
+
+/** The conversation a call is waiting in, and what it waits to do; or the settled answer that it is too late. */
+const findGatedCall = async (
+  harness: Pick<Harness, 'snapshot'>,
+  conversations: readonly ConversationId[],
+  callId: string,
+  context: Context,
+): Promise<
+  { readonly conversationId: ConversationId; readonly slot: LiveSlot; readonly card: ApprovalCard }
+  | 'already-decided'
+  | undefined
+> => {
+  let settled = false
+  for (const conversationId of conversations) {
+    const live = await harness.snapshot(LiveDoc, conversationId, context)
+    const slot = live?.tools?.find((candidate) => candidate.callId === callId)
+    if (slot?.taskId === undefined) continue
+    if (slot.status === 'done' || slot.status === 'running') settled = true
+    // Only a call parked at an approval gate is answerable here: a tool's own park (an `ask_user` question, say)
+    // reads its own signal, and a decision stored in a task that never waited on it would be a phantom approval.
+    if (slot.status !== 'sleeping' && slot.status !== 'waiting') continue
+    const card = approvalOf(slot.details)
+    if (card === undefined) continue
+
+    return { conversationId, slot: { taskId: slot.taskId, status: slot.status }, card }
+  }
+
+  return settled ? 'already-decided' : undefined
+}
+
+/** What an answerable slot is, as the search hands it to the decision. */
+type LiveSlot = { readonly taskId: TaskId; readonly status: string }
