@@ -40,8 +40,10 @@ import {
 import { Spinner } from '../ui/spinner.tsx'
 import { runningBashRuns, useAgentShellAutoOpen } from '../../lib/agent-shell-tabs.ts'
 import { Markdown } from './markdown.tsx'
+import { BudgetBanner } from './budget-banner.tsx'
 import { PromptInput } from './prompt-input.tsx'
 import { StopBanner } from './stop-banner.tsx'
+import { TurnSpend } from './turn-spend.tsx'
 import { LiveRun } from './live-run.tsx'
 import { RunControls } from './run-controls.tsx'
 import { ThinkingBlock } from './thinking-block.tsx'
@@ -160,6 +162,10 @@ export function ChatPane({
   const visibleRunControls = runControls?.thread.id === threadId ? runControls : null
   const runSettingsError = runSettingsFailure?.threadId === threadId ? runSettingsFailure.message : null
   const chatError = runSettingsError ?? state.error
+  // The line a budget refusal named: retrying it is what the banner's override does, so it must be the same row.
+  const refusedBudget = state.errorCode === 'BUDGET_EXCEEDED'
+    ? state.pending.filter((item) => item.state === 'failed').at(-1)
+    : undefined
   const reportRunSettingsError = (message: string | null): void =>
     setRunSettingsFailure(message === null ? null : { threadId, message })
 
@@ -201,6 +207,15 @@ export function ChatPane({
       )}
 
       <TodoProgress threadId={threadId} onOpen={onOpenTodos} />
+
+      <BudgetBanner
+        workspaceId={visibleRunControls?.thread.workspaceId ?? null}
+        running={streaming}
+        refused={refusedBudget !== undefined}
+        onContinue={refusedBudget === undefined
+          ? undefined
+          : () => retry(threadId, refusedBudget.localId, { budgetOverride: true })}
+      />
 
       <div className="px-4">
         <PromptInput
@@ -677,6 +692,7 @@ function Line({
 
         {/* The turn's changes sit under its answer, where the person reads what happened, not only what was said. */}
         {turn === undefined ? null : <TurnChanges threadId={threadId} snapshot={turn} />}
+        {message.spend === undefined ? null : <TurnSpend spend={message.spend} />}
       </MessageContent>
     </Message>
     </ContextArea>

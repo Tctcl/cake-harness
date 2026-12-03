@@ -60,6 +60,31 @@ vi.mock('../../lib/subagent-api.ts', () => ({
   listWorkspaceSubagents: async () => [],
 }))
 
+/** The budget banner reads the workspace's month; without a cap it draws nothing, which the transcript cases want. */
+vi.mock('../../lib/usage-api.ts', () => ({
+  readWorkspaceUsage: async () => ({
+    workspaceId: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
+    since: '2026-05-01T00:00:00.000Z',
+    totals: {
+      calls: 0,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      billedTokens: 0,
+      costUsd: 0,
+      pricedCalls: 0,
+    },
+    models: [],
+    agents: [],
+    budget: null,
+    assessment: { level: 'none', kind: null, limit: null, used: 0, share: null },
+  }),
+  setWorkspaceBudget: async () => {
+    throw new Error('the transcript does not set a budget')
+  },
+}))
+
 vi.mock('../../lib/provider-api.ts', () => ({
   listProviderLogins: async () => [
     { id: 'key-1', provider: 'opencode-go', label: 'Work key', createdAt: '2026-01-01T00:00:00.000Z' },
@@ -179,6 +204,26 @@ afterEach(() => {
 })
 
 describe('ChatPane', () => {
+  it('prints what each answer cost under it, from the frame the answer arrived in', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => {
+      expect(FakeStream.opened).toHaveLength(1)
+    })
+
+    stream()?.emit(STREAM_EVENT, frame([
+      chatMessage(4, 'assistant', 'a costly answer', {
+        spend: { input: 1_200, output: 340, billedTokens: 1_540, costUsd: 0.004 },
+      }),
+      chatMessage(5, 'user', 'and a cheap question'),
+    ]))
+
+    expect(await screen.findByText('1.2k in · 340 out · $0.004')).toBeInTheDocument()
+    // One line, on the answer: the person's own message is not a spend.
+    expect(screen.getAllByLabelText('Tokens and cost of this turn')).toHaveLength(1)
+  })
+
   it('opens the thread, shows its newest page and follows the stream', async () => {
     vi.stubGlobal(
       'fetch',
