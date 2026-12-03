@@ -30,7 +30,7 @@ Dieses Profil untersucht Code und öffentliche Dokumentation und gibt dann einen
 
 ### 1. Profil anlegen und Tools auswählen
 
-Neue Workspaces mit Container enthalten bereits ein Profil **Plan** mit genau `read`, `grep`, `find`, `ls`, `git` und `web_fetch`. Für ein eigenes Profil öffnest du **Agents**, wählst **New agent** und nennst es **Plan**. Schalte **All tools available here** aus und vergib nur diese sechs Tools. Vergib nicht `write`, `edit`, `bash` oder `codemode`.
+Neue Workspaces mit Container enthalten bereits ein Profil **Plan** mit genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user` und `todo_update`. Für ein eigenes Profil öffnest du **Agents**, wählst **New agent** und nennst es **Plan**. Schalte **All tools available here** aus und vergib nur diese acht Tools. Vergib nicht `write`, `edit`, `bash` oder `codemode`.
 
 Der Tool-Katalog der Registry wird beim Start synchronisiert, ein manueller Sync-Schritt entfällt. Andere Agents im selben Workspace können unabhängig davon Bearbeitungs- und Shell-Tools behalten.
 
@@ -67,6 +67,43 @@ Projektspezifische dauerhafte Anweisungen gehören in **Instructions**. Verweise
 ### 4. Profil verwenden
 
 Starte eine Unterhaltung mit **Plan** und bitte um einen Implementierungsplan. Das Transcript zeigt sein Thinking, jeden Tool-Aufruf und aufklappbare Kontext-Zeilen mit den Prompt-Abschnitten und den Tools, die dem Modell angeboten wurden. Wenn der Plan steht, startest du eine Unterhaltung mit einem Profil, das die gewünschten Bearbeitungs- und Test-Grants hat, oder wechselst dorthin.
+
+## Sub Agents
+
+Ein Sub Agent ist ein Profil, an das ein Agent Arbeit übergibt. Du startest ihn nicht in einer
+Unterhaltung: der Tab **Sub agents** des Workspace legt ihn an, ein Agent ruft ihn mit dem Tool
+`delegate` auf, und die Antwort kommt als Ergebnis dieses Tool-Aufrufs zurück.
+
+| Feld | Was es steuert |
+| --- | --- |
+| Name und Beschreibung | Wie das Profil im Workspace und in der Erinnerung des Kindes erscheint |
+| Modell und Thinking-Level | Worauf das Kind läuft, solange der Aufruf beides nicht überschreibt |
+| Allowed models | Die Modelle, auf die ein `delegate`-Aufruf wechseln darf |
+| System prompt append, Instructions | Der eigene Text des Kindes, getrennt vom App-Prompt und vom aufrufenden Agent |
+| Tool-Grants | Alle Tools oder genau die, die dieses Kind nutzen darf |
+| Callable by | Welche Agents des Workspace es in einem `delegate`-Aufruf nennen dürfen |
+
+Was ein `delegate`-Aufruf tut:
+
+- Er wartet auf die letzte Nachricht des Kindes und gibt sie als Tool-Ergebnis zurück. Aufrufe
+  in derselben Runde laufen parallel, drei Kinder können also gleichzeitig arbeiten.
+- `mode: "verify"` tauscht die Grants des Kindes gegen ein festes rein lesendes Set — `read`,
+  `grep`, `find`, `ls`, `git`, `web_fetch` und `snapshots` (nur auflisten; ein Restore wird
+  abgelehnt). Ein Tool, das später dazukommt oder dem Profil gewährt wird, gilt nicht als
+  lesend, bevor es jemand beurteilt hat; der Modus verengt also, statt zu vertrauen.
+- `worktree: true` startet das Kind in einem neuen Git-Worktree auf einem eigenen Branch. Das
+  Ergebnis nennt Pfad und Branch; gemergt wird von dir.
+- `todoId` hängt den Fortschritt des Kindes unter ein Item der Todo-Liste dieser Unterhaltung,
+  sichtbar im Panel **Todos**.
+- Ein Kind bekommt nie `ask_user` oder `delegate`: es kann dich nichts fragen und keine weiteren
+  Kinder starten. Sein Prompt sagt ihm dasselbe.
+
+Das Panel **Sub agents** einer Unterhaltung listet ihre Kinder mit Modell, Status und bisheriger
+Ausgabe, direkt neben dem Transcript des Parents.
+
+Jedes Kind ist ein eigener Modellaufruf, bezahlt über denselben Key des Workspace. Ein
+Verify-Kind auf einem günstigeren Modell ist der billige Weg zu einem zweiten Blick; es kostet,
+was dieses Modell kostet.
 
 ## Profile und Überschreibungen pro Unterhaltung
 

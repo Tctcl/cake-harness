@@ -17,7 +17,7 @@ Ein Workspace ist die Grenze um eine Aufgabe. Er bündelt Unterhaltungen und Age
 | Tools ohne Umgebung | `web_fetch`, `codemode`, `ask_user` | Verfügbar, wenn sie gewährt sind |
 | Browser-Terminal | PTY im Container von General | PTY im Workspace-Container |
 | Provider-Einrichtung | Kann den gespeicherten Provider-Zugang des Owners nutzen | Keys verknüpfen und Modelle ausdrücklich erlauben |
-| Erste Agents | **General**, alle Tools erlaubt (nur Tools ohne Umgebung) | **Build**, alle Tools erlaubt; **Plan** mit `read` und `web_fetch` |
+| Erste Agents | **General**, alle Tools erlaubt (nur Tools ohne Umgebung) | **Build**, alle Tools erlaubt; **Plan** mit den rein lesenden Tools |
 
 `web_fetch` ruft öffentliche HTTP(S)-Ressourcen ab und lehnt private Adressen ab. Es ist keine Websuche und macht General nicht zu einer Shell auf dem Host.
 
@@ -48,7 +48,7 @@ Der Tool-Katalog wird beim Start automatisch aus der Harness-Registry synchronis
 Jeder neue Workspace startet mit:
 
 - **Build**, dem Standard-Agent, mit allen verfügbaren Tools;
-- **Plan**, einem rein lesenden Agent, der genau `read` und `web_fetch` erhält.
+- **Plan**, einem rein lesenden Agent, der genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user` und `todo_update` erhält.
 
 Du kannst diese Profile umbenennen und neu konfigurieren oder weitere hinzufügen, etwa einen Agent **Review**, der nur `read` hat. Tools, die einen Container brauchen, sind in General als nicht verfügbar markiert. Die Felder eines Profils und die Anweisungen zum Planen stehen unter [Agents](../agents/).
 

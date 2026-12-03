@@ -30,7 +30,7 @@ This profile inspects code and public documentation, then returns a plan. Its gr
 
 ### 1. Create the profile and select its tools
 
-New container-backed workspaces already include a **Plan** profile with exactly `read`, `grep`, `find`, `ls`, `git`, and `web_fetch`. To make your own, open **Agents**, select **New agent**, and name it **Plan**. Turn off **All tools available here**, then grant only those six tools. Do not grant `write`, `edit`, `bash`, or `codemode`.
+New container-backed workspaces already include a **Plan** profile with exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, and `todo_update`. To make your own, open **Agents**, select **New agent**, and name it **Plan**. Turn off **All tools available here**, then grant only those eight tools. Do not grant `write`, `edit`, `bash`, or `codemode`.
 
 The registry's tool catalog is synchronized at startup, so there is no manual sync step. Other agents in the same workspace can independently keep editing and shell tools.
 
@@ -67,6 +67,42 @@ Put repository-specific standing instructions in **Instructions**. For example, 
 ### 4. Use it
 
 Start a conversation with **Plan** and ask for an implementation plan. The transcript shows its thinking, every tool call, and expandable context rows containing the prompt sections and offered tools sent to the model. When the plan is ready, start or switch to a conversation with a profile that has the editing and testing grants you want.
+
+## Sub agents
+
+A sub agent is a profile an agent hands work to. You do not start it in a conversation: the
+workspace's **Sub agents** tab defines it, an agent calls it with the `delegate` tool, and the
+answer comes back as that tool's result.
+
+| Field | What it controls |
+| --- | --- |
+| Name and description | How the profile appears in the workspace and in the sub agent's own reminder |
+| Model and thinking level | What the child runs on, unless the call overrides both |
+| Allowed models | The models a `delegate` call may override to |
+| System prompt append, instructions | The child's own text, separate from the app prompt and from the calling agent's |
+| Tool grants | Every tool, or exactly the ones this child may use |
+| Callable by | Which agents of the workspace may name it in a `delegate` call |
+
+What a `delegate` call does:
+
+- It waits for the child's final message and returns it as the tool result. Calls in the same
+  round run in parallel, so three children can work at once.
+- `mode: "verify"` swaps the child's grants for a fixed read-only set — `read`, `grep`, `find`,
+  `ls`, `git`, `web_fetch`, and `snapshots` (listing only; a restore is refused). A tool added
+  later or granted to the profile is not read-only until someone judges it, so the mode
+  narrows rather than trusts.
+- `worktree: true` starts the child in a new git worktree on its own branch. The result names
+  the path and the branch; merging is yours to do.
+- `todoId` puts the child's progress under one item of the conversation's todo list, in the
+  **Todos** panel.
+- A child never receives `ask_user` or `delegate`: it cannot ask you a question and cannot start
+  further children. Its prompt tells it the same.
+
+The **Sub agents** panel of a conversation lists its children with their model, status, and
+output so far, next to the parent's transcript.
+
+Each child is its own model call, paid for through the same workspace key. A verify child on a
+cheaper model is the cheap way to get a second pair of eyes; it costs what that model costs.
 
 ## Profiles versus conversation overrides
 

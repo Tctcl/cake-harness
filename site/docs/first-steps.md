@@ -22,7 +22,7 @@ Accepted keys are encrypted before they reach the database. A key added here is 
 
 ## 3. Create a workspace
 
-Use **New workspace…** in the sidebar. Cake creates the workspace, its container record, and an initial **Assistant** agent.
+Use **New workspace…** in the sidebar. Cake creates the workspace, its container record, and two agents: **Build** (every tool) and **Plan** (read-only).
 
 The built-in **General** workspace is different. Its container is reserved for skills, MCP servers and user terminals; its agent has only environment-free tools and no shell or file tools. Use another workspace for agent-driven project reads, edits, or shell commands.
 
@@ -37,7 +37,7 @@ A workspace's usable models are the union of the models offered by its linked ke
 
 ## 5. Review agent tools
 
-A new workspace starts with **Build**, an allow-all default agent, and **Plan**, which has exactly `read` and `web_fetch`. The tool catalog is synchronized automatically at startup.
+A new workspace starts with **Build**, an allow-all default agent, and **Plan**, which has exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user` and `todo_update`. The tool catalog is synchronized automatically at startup.
 
 Open **Agents** to change a profile's tools. Leave **All tools available here** on for a normal coding agent, or turn it off and select only the tools that profile should use. There is no workspace tool ceiling to configure first.
 

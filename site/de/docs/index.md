@@ -23,13 +23,15 @@ Cake wird aktiv entwickelt. APIs und Oberflächen können sich ändern. Wenn du 
 - **Steuerung pro Unterhaltung.** Wechsle Modell, Thinking-Level oder Provider-Key schnell, ohne das Agent-Profil zu bearbeiten.
 - **Sichtbarer, dauerhafter Chat.** pi-durable legt Unterhaltungen in Postgres ab. Die Oberfläche streamt Thinking, Tool-Aufrufe innerhalb des Turns und Kompaktierungszeilen; Unterhaltungen überstehen Neustarts der Dienste.
 - **Provider-Zugänge.** Füge einen OpenCode-Go-Key hinzu, verknüpfe ihn mit ausgewählten Workspaces und erlaube ausgewählte Modelle. Gespeicherte Provider-Keys sind verschlüsselt.
-- **Echte Tool-Grants.** Synchronisiere die Registry im Tab **Tools** eines Workspace, wähle seine Obergrenze und vergib Capabilities an Agents. Agents mit Container führen `read`, `write`, `edit` und `bash` über einen pi-env-Daemon im Workspace-Container aus.
+- **Echte Tool-Grants.** Die Registry wird beim Start synchronisiert. Jeder Agent bekommt alle Tools, die in seinem Workspace laufen können, oder genau die Grants, die du in seinem Profil auswählst. Agents mit Container führen `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `git` und den Rest über einen pi-env-Daemon im Workspace-Container aus.
+- **Sub Agents und eine Todo-Liste.** Ein Agent gibt eine Aufgabe an einen Sub Agent weiter; im Modus `verify` bekommt das Kind nur Tools zum Nachsehen. Jede Unterhaltung hat eine Aufgabenliste, und ein Item wird erst `done`, wenn das Harness seine Checks im Container ausgeführt hat.
+- **Snapshots.** Jeder Turn, der Dateien geändert hat, ist ein Commit in einem Shadow-Git-Store im Workspace-Container, und jeder davon lässt sich zurückholen, ganz oder nach Pfad.
 
 Der Workspace **General** ist bewusst anders: Sein Container dient Skills, MCP-Servern und Benutzer-Terminals, sein Agent bekommt nur Tools ohne Umgebung und keine Shell- oder Datei-Tools.
 
 ## Was noch nicht angebunden ist
 
-- MCP-Server sowie Skill- und Prompt-Grants erreichen noch keine Runs. Das ist geplant.
+- MCP-Server und Skills erreichen noch keine Runs. Das ist geplant.
 - Eine Websuche ist geplant. `web_fetch` ruft eine URL ab und ist keine Suchmaschine.
 - Mehrere Benutzer und eine Admin-Seite sind geplant. Standardmäßig ist Cake auf einen Benutzer ausgelegt.
 

@@ -59,11 +59,11 @@ Verwandte Fehler:
 | `AGENT_KEY_NOT_LINKED` | Der gewählte Key ist nicht mit diesem Workspace verknüpft |
 | `AGENT_MODEL_UNKNOWN` | Der Provider bietet das gewählte Modell nicht an |
 | `AGENT_MODEL_NOT_ALLOWED` | Der Workspace erlaubt das gewählte Modell nicht |
-| `CAPABILITY_NOT_ALLOWED` | Eine gewählte Capability überschreitet die Obergrenze des Workspace |
+| `CAPABILITY_NOT_ALLOWED` | Ein Agent nennt einen Skill oder MCP-Server, den sein Workspace nicht besitzt |
 
 ## Ein Agent kann ein Tool nicht nutzen
 
-Öffne bei einem neuen Workspace **Tools** und wähle **Sync from registry**. Ein neuer Workspace hat keine Tool-Grants, bis du Tools auswählst oder **Reach every capability** aktivierst. Prüfe danach die Grants des einzelnen Agent.
+Ein neuer Workspace braucht keinen Sync: Der Katalog wird beim Start aus der Registry gefüllt, **Build** startet mit allen Tools, die in diesem Workspace laufen können, und **Plan** mit den acht rein lesenden. Prüfe die Grants des Profils unter **Agents**: entweder ist **All tools available here** an, oder die einzelnen Tools sind angehakt.
 
 Wenn du `read`, `write`, `edit` oder `bash` erwartest, nutze einen Workspace außer General und achte darauf, dass sein Container läuft. Der Agent von General hat keine Shell- und Datei-Tools, obwohl sein Container existiert; URLs mit privaten Adressen lehnt `web_fetch` dort und überall sonst ab.
 

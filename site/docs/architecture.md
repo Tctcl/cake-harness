@@ -44,10 +44,10 @@ Postgres stores platform state and pi-durable conversations. The app uses the re
 
 | Service | Image | Role |
 | --- | --- | --- |
-| `traefik` | `traefik:v3.6` | Publishes 80/443, redirects to HTTPS, obtains Let's Encrypt certificates |
+| `traefik` | `traefik:v3.8` | Publishes 80/443, redirects to HTTPS, obtains Let's Encrypt certificates |
 | `socket-proxy-ro` | `tecnativa/docker-socket-proxy` | Read-only containers/networks/info/events view for Traefik; `POST` disabled |
 | `socket-proxy-rw` | `tecnativa/docker-socket-proxy` | Backend's scoped container, exec, image, volume, and network access |
-| `postgres` | `postgres:18-alpine` | Durable conversations and platform tables |
+| `postgres` | `postgres:19-alpine` | Durable conversations and platform tables |
 | `ciphergate` | `${CAKE_CIPHERGATE_IMAGE}` | Encrypted secrets store on an internal network |
 | `app` | `${CAKE_IMAGE}` | Fastify and the compiled product browser interface on one origin |
 
