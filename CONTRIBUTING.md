@@ -1,8 +1,8 @@
 # Contributing to Cake
 
-Thanks for taking a look. This repository is currently an early scaffold — the
-apps are placeholders — so it is a good moment to report a bug, ask a question
-or suggest a direction before any of it becomes load-bearing.
+Thanks for taking a look. Cake is pre-1.0 and every API in it is expected to move, so it is a
+good moment to report a bug, ask a question or argue about a direction before anything becomes
+load-bearing.
 
 By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Found a
 security problem? **Do not open an issue** — read [SECURITY.md](SECURITY.md).
@@ -113,7 +113,14 @@ commit.
   and how it was verified. "It should work" is not verification.
 - Update documentation in the same change. Adding a script, workspace,
   environment variable or dependency means updating the matching README; the
-  invariants live in [AGENTS.md](AGENTS.md).
+  invariants live in [AGENTS.md](AGENTS.md). A user-visible change also touches
+  the matching page under `site/docs/` — and its German twin under
+  `site/de/docs/`, because a German page without an English original (or the
+  other way round) fails the tctcl.de prebuild.
+- Do not describe a feature that does not exist on `main`. [docs/use-cases.md](docs/use-cases.md)
+  is the list of flows someone has to be able to walk through, and
+  [docs/screenshots/README.md](docs/screenshots/README.md) is the capture plan;
+  keep both true when behaviour changes.
 - Never commit secrets. `.env`, `.env.*` and credentials are ignored — use
   `.env.example` for placeholders.
 - Keep `pnpm-lock.yaml` generated. Add dependencies with `pnpm add`, never by
