@@ -124,6 +124,68 @@ Neither end interprets anything.
 - `TERM` is set to `xterm-256color` and `COLORTERM` to `truecolor` for the session,
   because a program that guesses `dumb` will not draw a cursor.
 
+## The agent's shell
+
+The agent runs the model's `bash` calls in a pty too, and the right column can
+show them, but it is a second, separate thing: an *agent shell* is one command
+the agent asked for, not a shell a person drives. `apps/frontend/src/components/layout/agent-shell-panel.tsx`
+draws it; the backend half is `apps/backend/src/shells/`.
+
+| | A terminal session | The agent's shell |
+| --- | --- | --- |
+| Who writes | the person, as keystrokes | the agent, as a command |
+| How it runs | `docker exec` with `Tty: true` | `openTerminal` on the conversation's pi-env daemon |
+| Lifetime | until closed or reaped | one command: it ends when the command does |
+| Size | whatever the client asks for | fixed at 120×32 |
+| Input | keystrokes, resize frames | none: stdin is at EOF, one `\x04` at start |
+| Read-write | yes | read-only |
+
+Routes live under the conversation, not the environment, because the
+conversation is what authorizes a viewer
+(`apps/backend/src/routes/agent-runs.ts`):
+
+| Route | Answer |
+| --- | --- |
+| `GET /threads/:threadId/agent-runs` | `{ "runs": [...] }`, newest first, including the runs of its delegations' child conversations |
+| `GET /threads/:threadId/agent-runs/:runId/live` | a websocket, `101` |
+
+A run id names the call or the job it belongs to: `call-<api.callId>` for a
+foreground call, `job-<taskId>` for a background one. A run of a sub agent's
+child conversation is listed with `scope: "subagent"` and the sub agent's name,
+so the tab can group it, and it streams through the parent thread. One level of
+delegation only: a sub agent is never offered `delegate`, so it has no children.
+
+Frames on the run socket. Output is binary, as on a terminal's:
+
+```json
+{ "type": "ready", "run": { "id", "label", "command", "status", "cols", "rows", "bytes", ... } }
+{ "type": "exit", "code": 0, "durationMs": 42000, "bytes": 1231, "error": null }
+{ "type": "lagged" }
+{ "type": "error", "code": "RUN_NOT_FOUND", "message": "..." }
+```
+
+`ready`, then the replay of the last 256 KiB as one binary frame, then live
+bytes, then `exit`. A run that already finished answers `ready`, the replay and
+`exit` in one go, which is how the tab opens the last screen of a command that
+ended before it was opened.
+
+The client sends nothing. That is the whole of "read-only" as far as the wire is
+concerned: no keystrokes, and no resize, so a narrow panel never makes the
+command the agent is running wrap differently from the text the model already
+read. The tab creates its emulator at the pty's 120×32 and scrolls.
+
+`lagged` means this client could not keep up and output was dropped
+(`socket.bufferedAmount` past 1 MiB); the client reattaches, and the ring
+replays the screen as it stands. That is why the producer never waits for a
+socket: the scrollback is the buffer, not the transport.
+
+Close codes: `1000` after an `exit` frame, `4404` this backend has no such run
+(it finished and was forgotten, or the process restarted).
+
+Retention is in memory only: the last 20 finished runs per conversation, kept 30
+minutes. Nothing is written to Postgres — the transcript already carries the
+bounded output, and a second record could only disagree with it.
+
 ## Concurrency
 
 One client per session. A dockerode hijacked stream has no way to demultiplex

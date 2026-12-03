@@ -28,6 +28,8 @@ src/routes/users.ts   /users: list, create, reset, re-role, disable
 src/routes/settings.ts /settings, /settings/public, the switches on an install and the commit co-author
 src/routes/credentials.ts /credentials: list, create, delete
 src/routes/terminals.ts the terminals of one environment, and the websocket that attaches to one
+src/routes/agent-runs.ts the agent's shell runs of one conversation, and the websocket that watches one
+src/shells/           one bash call in a pty: the stream reducer, the run registry, the pty path
 src/plugins/actor.ts  who is calling: the session cookie, the single-user fallback, the public routes
 src/auth/             password hashing, TOTP, sessions, roles, permissions, the commit co-author and the sealed
                       secret box
@@ -318,6 +320,8 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `POST /workspaces/:workspaceId/environments/:environmentId/terminals` | `{ "label"?, "size"?: { "cols", "rows" } }` | `201` and the session; `409 ENVIRONMENT_STOPPED` / `TERMINAL_LIMIT_REACHED` |
 | `DELETE /workspaces/:workspaceId/environments/:environmentId/terminals/:terminalId` | — | `204` once the process is gone |
 | `GET /workspaces/:workspaceId/environments/:environmentId/terminals/:terminalId/attach` | — | a websocket: binary frames are bytes, text frames are `ready` / `exit` / `error` / `resize` |
+| `GET /threads/:threadId/agent-runs` | — | `{ "runs": [...] }`, newest first, including the runs of its delegations' child conversations; `404 THREAD_NOT_FOUND` |
+| `GET /threads/:threadId/agent-runs/:runId/live` | — | a websocket: binary frames are the pty's bytes, text frames are `ready` / `exit` / `lagged` / `error`; the client sends nothing |
 | `GET /threads?workspaceId=&archived=` | — | `{ "threads": [...] }`, most recently changed first, narrowed to one workspace when named |
 | `POST /threads` | `{ "title"?, "workspaceId"?, "agentId"? }` | `201` and the thread |
 | `POST /threads/:threadId/archive` | — | the thread, stamped |
@@ -425,6 +429,21 @@ through untouched and rendered by the emulator in the browser, a resize is clamp
 than refused, and a session outlives its client so a reattach replays recent output instead
 of starting blank. Sessions are in memory, so a restart means the client lists again.
 Contract, frames and lifetime rules: [`docs/terminals.md`](../../docs/terminals.md).
+
+### The agent's shell
+
+An agent's `bash` call runs in a pty of the conversation's own pi-env daemon
+(`openTerminal`), not in a second `docker exec`: the daemon is already connected, and its pty
+gives the command a terminal to draw into instead of a pipe that buffers a progress bar into
+one lump. `src/shells/pty-run.ts` opens it, `run-shell.ts` decides what the model reads,
+`runs.ts` keeps the run for whoever is watching, and `routes/agent-runs.ts` lists and streams
+it. A daemon too old to open a pty falls back to `exec`, and the same reducer collapses
+carriage-return progress bars either way.
+
+The pty is fixed at 120×32, gets one EOT so stdin is at EOF exactly as a pipe left it, and
+enforces its own timeout and cancellation. Runs are in memory only: the last 20 finished per
+conversation, kept 30 minutes. A sub agent's run is listed under the parent thread and labelled
+with the sub agent's name. Contract and frames: [`docs/terminals.md`](../../docs/terminals.md).
 
 ### Context usage
 

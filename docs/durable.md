@@ -431,6 +431,29 @@ repeat its side effects, which is the guarantee durable's own `bash` gives. It i
 also `background`, so `Conversation.abort()` — the stop button — does not end it;
 a job keeps running and posts its result when it finishes.
 
+### What a `bash` call runs in
+
+In a workspace container the command runs in a pty of the conversation's own pi-env daemon
+(`openTerminal`, not a second `exec`), so its output can be watched while it happens. The pty
+is fixed at 120×32, `TERM=xterm-256color`, stdout and stderr merged as a tty does, and one
+`\x04` is written after start so stdin is at EOF exactly as a pipe left it — the tool
+description says so, because a command that waits for input would otherwise wait for its
+timeout. The exit code is still the command's own, so a tool result and a job outcome decide
+success the same way they did over a pipe.
+
+What the model reads is not the byte stream: `src/shells/stream-text.ts` reduces it first —
+escape sequences stripped, a carriage return rewinding the line so a progress bar collapses to
+the frame that survived, the alternate screen dropped whole — and then the old bounds apply
+unchanged (`tailOf`, then `result-limits`). A bar that cost forty thousand frames now costs one
+line, so the context cannot grow; it usually shrinks. A run that writes more than the model
+keeps leaves a spill file the result names, written by the run itself because a pty has no
+`spill` option.
+
+Every run is published in a process-local registry keyed by conversation, which is what the
+agent shell tab in `docs/terminals.md` watches: `call-<callId>` for a foreground call,
+`job-<taskId>` for a background one. Nothing about it is durable — the transcript already
+carries the bounded output.
+
 ## What durable is (and is not)
 
 - `Harness.open(storage, { models, registry, env, settings }, context)` owns
