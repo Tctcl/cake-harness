@@ -19,6 +19,7 @@ const registry = createToolRegistry({
   states: { write: unused },
   todos: { read: unused, replace: unused, record: unused },
   sandbox,
+  coAuthor: async () => undefined,
   delegate: {
     threads: { findByConversation: unused },
     agents: { find: unused },

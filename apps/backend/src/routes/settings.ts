@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify'
 
 import { AuthService } from '../auth/service.js'
+import { coAuthorPair } from '../auth/co-author.js'
 import type { Settings } from '../auth/settings-repository.js'
 import { DEFAULT_SETTINGS } from '../auth/settings-repository.js'
 import type { Agent } from '../agent.js'
@@ -32,6 +33,9 @@ const settingsSchema = {
     subagentSystemPrompt: { type: 'string' },
     defaultSubagentSystemPrompt: { type: 'string' },
     backgroundModel: backgroundModelSchema,
+    addCoAuthor: { type: 'boolean' },
+    coAuthorName: { type: 'string' },
+    coAuthorEmail: { type: 'string' },
   },
   required: [
     'singleUser',
@@ -41,6 +45,9 @@ const settingsSchema = {
     'subagentSystemPrompt',
     'defaultSubagentSystemPrompt',
     'backgroundModel',
+    'addCoAuthor',
+    'coAuthorName',
+    'coAuthorEmail',
   ],
 } as const
 
@@ -52,6 +59,10 @@ const patchSchema = {
     systemPrompt: { type: 'string' },
     subagentSystemPrompt: { type: 'string' },
     backgroundModel: backgroundModelSchema,
+    addCoAuthor: { type: 'boolean' },
+    // The pair is validated where it is read: only both together are a custom co-author.
+    coAuthorName: { type: 'string', maxLength: 120 },
+    coAuthorEmail: { type: 'string', maxLength: 320 },
   },
   additionalProperties: false,
 } as const
@@ -59,7 +70,14 @@ const patchSchema = {
 type SettingsPatch = Partial<
   Pick<
     Settings,
-    'singleUser' | 'requireTwoFactor' | 'systemPrompt' | 'subagentSystemPrompt' | 'backgroundModel'
+    | 'singleUser'
+    | 'requireTwoFactor'
+    | 'systemPrompt'
+    | 'subagentSystemPrompt'
+    | 'backgroundModel'
+    | 'addCoAuthor'
+    | 'coAuthorName'
+    | 'coAuthorEmail'
   >
 >
 
@@ -104,7 +122,15 @@ export const settingsRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serve
         })
       }
 
-      return withDefaultPrompt(await auth().updateSettings(request.actor, request.body))
+      // A pair is validated before it is stored, so an install cannot hold a name that would break the trailer or an
+      // address that is not one. An empty pair is how a custom co-author is turned off.
+      const pair =
+        request.body.coAuthorName === undefined && request.body.coAuthorEmail === undefined
+          ? undefined
+          : coAuthorPair(request.body)
+      const patch = pair === undefined ? request.body : { ...request.body, ...pair }
+
+      return withDefaultPrompt(await auth().updateSettings(request.actor, patch))
     },
   )
 }

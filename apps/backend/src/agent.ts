@@ -99,6 +99,7 @@ import { DelegationRepository } from './delegations/delegation-repository.js'
 import type { DelegationRecord } from './delegations/delegation-repository.js'
 import { environmentBootstrapToken } from './environments/bootstrap-token.js'
 import { AuthService } from './auth/service.js'
+import { coAuthorTrailer } from './auth/co-author.js'
 import { ToolRepository } from './capabilities/tool-repository.js'
 import {
   createSnapshotReports,
@@ -1143,6 +1144,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         runSettingsOf(profile, { credentialId: null, modelId, thinkingLevel }),
       promptAppend: (conversationId, agentId, live) => prompts.append(conversationId, agentId, live),
     },
+    // Read per call, not per container: turning the setting on or editing the address applies to the next command.
+    coAuthor: async () => coAuthorTrailer(await auth.currentSettings()),
   })
 
 

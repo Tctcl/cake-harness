@@ -7,9 +7,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { bashTool } from './bash.js'
+import { createBashTool } from './bash.js'
 
 const CONTEXT = BACKGROUND_CONTEXT
+
+/** The tool as the process builds it; the trailer itself is the settings' business, tested where it is derived. */
+const bashTool = createBashTool({ coAuthor: async () => undefined })
 
 /**
  * A tool api that answers what the tool asks of it, and records any job it starts. `nested` is how a code mode script
@@ -119,5 +122,26 @@ describe('bash with background', () => {
 describe('the bash schema', () => {
   it('defaults background to false, so the model has to ask for one', () => {
     expect(bashTool.parameters.properties?.['background']).toMatchObject({ type: 'boolean', default: false })
+  })
+})
+
+describe('the co-author a run adds', () => {
+  const trailer = 'Cake <cake@example.com>'
+  const withCoAuthor = createBashTool({ coAuthor: async () => trailer })
+
+  it('is in the environment of the command, where the image hook reads it', async () => {
+    const { api } = apiOf({ env })
+    const result = await withCoAuthor.execute({ command: 'printf %s "$CAKE_CO_AUTHOR"' }, api, CONTEXT)
+
+    expect(outputText(result)).toBe(trailer)
+  })
+
+  it('travels with a job, which runs in another task with its own environment', async () => {
+    const { api, started } = apiOf({ env })
+    await withCoAuthor.execute({ command: 'printf hi', background: true }, api, CONTEXT)
+
+    expect(started).toEqual([
+      { tool: 'bash', label: 'bash: printf hi', args: { command: 'printf hi' }, coAuthor: trailer },
+    ])
   })
 })

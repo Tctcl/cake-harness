@@ -25,11 +25,12 @@ src/routes/auth.ts    /auth/login, /auth/logout, /auth/session and the second-fa
 src/routes/account.ts the signed-in person's own password and second factor
 src/routes/roles.ts   GET /roles
 src/routes/users.ts   /users: list, create, reset, re-role, disable
-src/routes/settings.ts /settings, /settings/public, and the two switches on an install
+src/routes/settings.ts /settings, /settings/public, the switches on an install and the commit co-author
 src/routes/credentials.ts /credentials: list, create, delete
 src/routes/terminals.ts the terminals of one environment, and the websocket that attaches to one
 src/plugins/actor.ts  who is calling: the session cookie, the single-user fallback, the public routes
-src/auth/             password hashing, TOTP, sessions, roles, permissions and the sealed secret box
+src/auth/             password hashing, TOTP, sessions, roles, permissions, the commit co-author and the sealed
+                      secret box
 src/credentials/      user_credentials rows: a name, a kind and a sealed value
 src/secrets/          CipherGate: read a value by name, with a timeout and no fallback
 src/terminal/         PTY sessions: spawn, size, replay, reap
@@ -329,7 +330,7 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `GET /threads/:threadId/todos/:itemId` | — | one item of that list, with its checks, results and output; `404 THREAD_NOT_FOUND` |
 | `GET /threads/:threadId/snapshots` | — | `{ "snapshots": [{ "sha", "turn", "at", "diff": { "changed", "added", "deleted" } }] }`, newest first; empty without a container |
 | `POST /threads/:threadId/snapshots/:turn/restore` | `{ "paths"?: [workspacePath] }` | `{ "files", "sha", "undo" }`: what was put back, and the turn the pre-restore state was stored as (`null` when nothing changed); `400 SNAPSHOT_PATH_INVALID`, `404 SNAPSHOT_NOT_FOUND`, `409 SNAPSHOT_NO_CONTAINER` / `SNAPSHOT_RESTORE_FAILED` |
-| `GET/PUT /settings` | `{ "systemPrompt"? }` | application settings and the built-in `defaultSystemPrompt` |
+| `GET/PUT /settings` | `{ "systemPrompt"?, "subagentSystemPrompt"?, "backgroundModel"?, "addCoAuthor"?, "coAuthorName"?, "coAuthorEmail"? }` | application settings and the built-in `defaultSystemPrompt`; the co-author pair is validated (`400 settings.invalid_co_author`) |
 | `POST /threads/:threadId/messages` | `{ "message": "..." }` | `{ "reply": "..." }` |
 | `PATCH /threads/:threadId/agent` | `{ "agentId" }` | the thread from its next message on, plus `clearedOverrides` for any override the workspace no longer honours |
 | `GET /workspaces?archived=` | — | `{ "workspaces": [...] }`, in the user's stored order |
@@ -360,6 +361,21 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `POST /account/ssh-keys` | `{ "name", "publicKey" }` | `201` with the validated key |
 | `POST /account/ssh-keys/generate` | `{ "name" }` | `201` with the public key and one-time OpenSSH private key |
 | `DELETE /account/ssh-keys/:keyId` | — | `204`; updates running containers |
+
+### The commit co-author
+
+`addCoAuthor` is the instance-wide switch that makes the commits an agent makes carry a co-author trailer. It is off by
+default, and it is the workspace image that acts on it, not this process: `runShell` puts the whole trailer value in
+`CAKE_CO_AUTHOR` in the `env` of the `bash` exec it runs, and the image's global `prepare-commit-msg` hook adds it to
+every commit that shell makes. `src/auth/co-author.ts` derives the value — `Cake
+<364573380+Cake-harness@users.noreply.github.com>` until an admin fills in `coAuthorName` and `coAuthorEmail`, which
+then replace it — and it is read per `bash` call, so an edit applies to the next command rather than the next container.
+A person's own terminal has no such variable, so their commits are untouched.
+
+The pair is optional and validated at the edge: a name without line breaks or `<>` (either would end the trailer or
+start a second one) and a well-formed email, both together. An empty pair is how a custom co-author is turned off,
+leaving the default address; the pair itself is kept while `addCoAuthor` is off, so turning the switch back on restores
+it. `docs/workspaces.md` describes the hook and what it deliberately does not reach.
 
 ### Workspace environments
 

@@ -3,6 +3,7 @@ import type { ExecutionEnv } from '@earendil-works/pi-durable/env'
 
 import { fetchWeb } from '../capabilities/web-fetch.js'
 import type { WebFetchInput } from '../capabilities/web-fetch.js'
+import { coAuthorEnv } from '../auth/co-author.js'
 
 /** The command a `bash` job runs, as the tool accepts it: the environment's shell and an optional timeout in seconds. */
 export interface BashJobInput {
@@ -18,7 +19,13 @@ export interface BashJobInput {
  * page. The quick workspace tools answer inline, where a job would only add a round trip.
  */
 export type JobSpec =
-  | { readonly tool: 'bash'; readonly label: string; readonly args: BashJobInput }
+  | {
+      readonly tool: 'bash'
+      readonly label: string
+      readonly args: BashJobInput
+      /** The commit trailer this run's shell carries; absent when the install adds no co-author. */
+      readonly coAuthor?: string | undefined
+    }
   | { readonly tool: 'web_fetch'; readonly label: string; readonly args: WebFetchInput }
 
 /** What a job produced: the text the model will read, and whether the work failed. */
@@ -82,12 +89,14 @@ export const runShell = async (
   input: BashJobInput,
   env: ExecutionEnv,
   context: Context,
+  coAuthor?: string | undefined,
 ): Promise<{ readonly output: string; readonly exitCode: number }> => {
   let collected = ''
 
   const result = await env.exec(input.command, {
     cwd: env.cwd,
     ...(input.timeout === undefined ? {} : { timeout: input.timeout }),
+    ...coAuthorEnv(coAuthor),
     spill: { afterBytes: SHELL_LIMIT_BYTES, afterLines: SHELL_LIMIT_LINES },
     onOutput(text) {
       collected += text
@@ -131,7 +140,12 @@ export const runJob = async (
   try {
     switch (spec.tool) {
       case 'bash': {
-        const shell = await runShell(spec.args, await environment(runtime, context, spec.tool), context)
+        const shell = await runShell(
+          spec.args,
+          await environment(runtime, context, spec.tool),
+          context,
+          spec.coAuthor,
+        )
 
         return { output: shell.output, failed: shell.exitCode !== 0 }
       }
