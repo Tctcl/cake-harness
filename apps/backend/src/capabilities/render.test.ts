@@ -111,8 +111,8 @@ describe('the render tool', () => {
       ['mkdir', '-p', '/tmp/cake-render/call-1'],
       ['rsvg-convert', '-o', '/tmp/cake-render/call-1/page.png', `${ROOT}/board.svg`],
     ])
-    // Milliseconds: a converter given 120 stops before it starts.
-    expect(fake.timeouts).toEqual([120_000, 120_000])
+    // Seconds: `env.exec` multiplies this by 1000, so 120_000 here would be a day and a half.
+    expect(fake.timeouts).toEqual([120, 120])
     expect(fake.reads).toEqual(['/tmp/cake-render/call-1/page.png'])
     expect(imageOf(result)).toMatchObject({ type: 'image', mimeType: 'image/png' })
   })

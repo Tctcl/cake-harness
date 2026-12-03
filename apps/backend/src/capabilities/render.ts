@@ -14,7 +14,7 @@ type RenderEnvironment = ReadonlyEnvironment & Pick<ExecutionEnv, 'readBinaryFil
 const RENDER_LIMIT_BYTES = 4 * 1024 * 1024
 
 /** Converters run on a whole page, and `pdftoppm` is slow on a dense one; the shell's own default is 30 seconds. */
-const CONVERT_TIMEOUT_MS = 120_000
+const CONVERT_TIMEOUT_SECONDS = 120
 
 /**
  * Where converted images are written inside the container, one directory per call. A fixed file name would be shared by
@@ -157,12 +157,12 @@ const convert = async (
 ): Promise<string> => {
   const output = outputDirOf(callId)
   // Neither converter creates its output directory, and argv (not a shell) keeps a workspace path with a space intact.
-  const prepared = await env.exec(['mkdir', '-p', output], { cwd: env.cwd, timeout: CONVERT_TIMEOUT_MS }, context)
+  const prepared = await env.exec(['mkdir', '-p', output], { cwd: env.cwd, timeout: CONVERT_TIMEOUT_SECONDS }, context)
   if (!prepared.ok) throw new Error(`cannot create ${output}: ${prepared.error.message}`)
 
   const argv = plan.argv(source, page, output)
   const [converter = 'the converter'] = argv
-  const result = await env.exec(argv, { cwd: env.cwd, timeout: CONVERT_TIMEOUT_MS }, context)
+  const result = await env.exec(argv, { cwd: env.cwd, timeout: CONVERT_TIMEOUT_SECONDS }, context)
   if (!result.ok) {
     if (result.error.code === 'spawn_error') {
       throw new Error(`${converter} is not installed in the workspace container. Install it (apt-get install -y`
@@ -170,7 +170,7 @@ const convert = async (
         + ' produces.')
     }
     if (result.error.code === 'timeout') {
-      throw new Error(`${converter} did not finish rendering ${source} in ${String(CONVERT_TIMEOUT_MS / 1000)}s.`)
+      throw new Error(`${converter} did not finish rendering ${source} in ${String(CONVERT_TIMEOUT_SECONDS)}s.`)
     }
     throw new Error(`${converter} could not render ${source}: ${result.error.message}`)
   }

@@ -51,6 +51,15 @@ describe('createWorktree', () => {
     ])
   })
 
+  it('gives every git command a timeout in seconds, not milliseconds', async () => {
+    const exec = vi.fn().mockResolvedValue({ ok: true, value: { exitCode: 0 } })
+
+    await createWorktree({ exec } as never, worktreePlan(DELEGATION_ID, undefined, 'repo'), BACKGROUND_CONTEXT)
+
+    const timeouts = exec.mock.calls.map((call) => (call[1] as { timeout?: number } | undefined)?.timeout)
+    expect(timeouts).toEqual([60])
+  })
+
   it('does not recreate an existing worktree on a durable replay', async () => {
     const exec = vi.fn().mockResolvedValue({ ok: true, value: { exitCode: 0 } })
 

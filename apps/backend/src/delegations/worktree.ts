@@ -44,7 +44,8 @@ const run = async (
 ): Promise<{ readonly exitCode: number; readonly output: string }> => {
   let output = ''
   const result = await env.exec(argv, {
-    timeout: 60_000,
+    // Seconds: `env.exec` multiplies the timeout by 1000 before arming it.
+    timeout: 60,
     onOutput: (text) => {
       output += text
     },
