@@ -26,6 +26,9 @@ const settings = () => ({
   subagentSystemPrompt: currentSubagentSystemPrompt,
   defaultSubagentSystemPrompt,
   backgroundModel: currentBackgroundModel,
+  addCoAuthor: false,
+  coAuthorName: '',
+  coAuthorEmail: '',
 })
 
 beforeEach(() => {

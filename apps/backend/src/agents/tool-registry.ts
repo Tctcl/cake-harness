@@ -5,7 +5,7 @@ import { createRegistry } from '@earendil-works/pi-durable'
 import type { Registry } from '@earendil-works/pi-durable'
 
 import { createCakeExtension, createSubagentCakeExtension } from './cake-extension.js'
-import { bashTool } from '../capabilities/bash.js'
+import { createBashTool } from '../capabilities/bash.js'
 import { createAskUserExtension } from '../capabilities/ask-user.js'
 import { createReadonlyToolsExtension } from '../capabilities/readonly-tools.js'
 import { createRenderExtension } from '../capabilities/render.js'
@@ -33,6 +33,8 @@ export interface ToolRegistryOptions {
   /** The sandbox `codemode` runs a script in, shared by every conversation of the process. */
   readonly sandbox: CodemodeSandbox
   readonly delegate: DelegateExtensionOptions
+  /** The co-author trailer a run's `bash` carries, read per call; undefined when the install adds none. */
+  readonly coAuthor: () => Promise<string | undefined>
 }
 
 /**
@@ -55,7 +57,9 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   const coding = createCodingTools()
   registry.install({
     ...coding,
-    tools: [...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'), bashTool],
+    tools: [...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'), createBashTool({
+      coAuthor: options.coAuthor,
+    })],
   })
   registry.install(createJobExtension())
   registry.install(createReadonlyToolsExtension())

@@ -21,6 +21,12 @@ export interface Settings {
   readonly subagentSystemPrompt: string
   /** Ordered models for titles and other background work. Ordinary agent runs never consult this list. */
   readonly backgroundModel: BackgroundModelChain
+  /** Whether the commits an agent makes carry Cake as a co-author. Off by default: the commit is the agent's. */
+  readonly addCoAuthor: boolean
+  /** The custom co-author's name; empty means the built-in address answers for it. */
+  readonly coAuthorName: string
+  /** The custom co-author's email; empty means the built-in address answers for it. */
+  readonly coAuthorEmail: string
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -29,6 +35,9 @@ export const DEFAULT_SETTINGS: Settings = {
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   subagentSystemPrompt: DEFAULT_SUBAGENT_SYSTEM_PROMPT,
   backgroundModel: [],
+  addCoAuthor: false,
+  coAuthorName: '',
+  coAuthorEmail: '',
 }
 
 const SINGLE_USER = 'single_user'
@@ -36,6 +45,9 @@ const REQUIRE_TWO_FACTOR = 'require_two_factor'
 const SYSTEM_PROMPT = 'system_prompt'
 const SUBAGENT_SYSTEM_PROMPT = 'subagent_system_prompt'
 const BACKGROUND_MODEL = 'background_model'
+const ADD_CO_AUTHOR = 'add_co_author'
+const CO_AUTHOR_NAME = 'co_author_name'
+const CO_AUTHOR_EMAIL = 'co_author_email'
 
 interface SettingRow {
   readonly key: string
@@ -69,6 +81,9 @@ export class SettingsRepository {
         DEFAULT_SETTINGS.subagentSystemPrompt,
       ),
       backgroundModel: backgroundModelOr(values.get(BACKGROUND_MODEL), DEFAULT_SETTINGS.backgroundModel),
+      addCoAuthor: booleanOr(values.get(ADD_CO_AUTHOR), DEFAULT_SETTINGS.addCoAuthor),
+      coAuthorName: stringOr(values.get(CO_AUTHOR_NAME), DEFAULT_SETTINGS.coAuthorName),
+      coAuthorEmail: stringOr(values.get(CO_AUTHOR_EMAIL), DEFAULT_SETTINGS.coAuthorEmail),
     }
   }
 
@@ -81,6 +96,9 @@ export class SettingsRepository {
       entries.push([SUBAGENT_SYSTEM_PROMPT, patch.subagentSystemPrompt])
     }
     if (patch.backgroundModel !== undefined) entries.push([BACKGROUND_MODEL, patch.backgroundModel])
+    if (patch.addCoAuthor !== undefined) entries.push([ADD_CO_AUTHOR, patch.addCoAuthor])
+    if (patch.coAuthorName !== undefined) entries.push([CO_AUTHOR_NAME, patch.coAuthorName])
+    if (patch.coAuthorEmail !== undefined) entries.push([CO_AUTHOR_EMAIL, patch.coAuthorEmail])
 
     for (const [key, value] of entries) {
       await withClient(this.#pool, (client) => client.query(this.#upsert, [key, JSON.stringify(value)]))

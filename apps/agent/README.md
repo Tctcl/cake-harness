@@ -61,6 +61,7 @@ src/credentials/parse.ts     runtime validation
 src/credentials/apply.ts     writes env file and credential files
 docker/entrypoint.sh      host keys, authorized keys, bootstrap, then sshd as PID 1
 docker/sshd_config        public key only, root login off
+docker/git-hooks/cake-hook  the one commit-hook shim, installed under every hook name (see below)
 Dockerfile                universal development image
 compose.dev.yml           local harness: build, run, port 2222
 ```
@@ -83,6 +84,38 @@ compose.dev.yml           local harness: build, run, port 2222
   installs SSH authorized keys with `docker exec` after the container starts;
   the standalone `compose.dev.yml` harness has no backend key delivery, so it
   does not accept SSH connections until a key is manually installed.
+
+## The commit hook
+
+The image installs one shim per client-side hook name git knows (`git help hooks`), all of them the same script:
+
+```text
+COPY docker/git-hooks /usr/local/share/cake/git-hooks
+ln -s cake-hook /usr/local/share/cake/git-hooks/<every hook name>
+```
+
+There is deliberately no `git config --system core.hooksPath`. That setting is machine-wide, and a git config value is
+not additive: it would replace the hooks directory of every repository in the workspace, so a person's commits would
+lose their `.git/hooks` and a repository that ships its own (husky's `.husky/_`, lefthook) would override the shim anyway
+and get no trailer. Instead the backend hands git the setting through its environment on the `bash` calls it runs for a
+conversation — `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=core.hooksPath`,
+`GIT_CONFIG_VALUE_0=/usr/local/share/cake/git-hooks` — and environment config outranks a repository's local config. So
+the shims run for an agent's commits even in a husky repository, and for nothing else: no other process in the workspace
+has that environment, so a person's commits keep their own hooks untouched, and no container restart is needed when the
+setting changes.
+
+Each shim resolves the directory git would have used without it — a repo-local `core.hooksPath` (relative to the worktree
+top level) when one is set, else the common git directory's `hooks` — and executes the same-named hook there with every
+argument, stdin and the exit code, so a project's checks still run and still decide the outcome. `prepare-commit-msg` is
+the one with work of its own: it adds `Co-Authored-By: $CAKE_CO_AUTHOR` first, and only when the backend put that
+variable in the environment. The address itself is not in the image; `docs/workspaces.md` describes the setting and its
+default.
+
+`git interpret-trailers --if-exists addIfDifferent` is what keeps an amend from adding the line twice, and what keeps a
+different `Co-Authored-By` line — a person's, or another agent's — with this one beside it. Both come from git rather than
+from the script, so `src/git-hooks.test.ts` exercises them against real repositories and the environment the backend
+sets: a plain repository, a husky-style one whose own `prepare-commit-msg` and `pre-commit` must both still run, a
+repository whose `pre-commit` fails the commit, and a person's commit with no such environment at all.
 
 ## Running from the repo root
 

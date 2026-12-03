@@ -1,0 +1,46 @@
+#!/bin/sh
+# The shim behind every hook name in /usr/local/share/cake/git-hooks. Git runs the name it wants; this script does Cake's
+# work for that hook and then runs the repository's own hook of the same name, with the same arguments and stdin, and
+# with its exit code.
+#
+# The directory is *not* `/etc/gitconfig`'s `core.hooksPath`, and that is the point: a system-wide `core.hooksPath`
+# replaces the hooks directory of every repository on the machine, for every commit anyone makes in the workspace, and a
+# repository that ships its own (husky, lefthook) overrides it anyway. Instead the backend hands git the setting through
+# its environment — `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=core.hooksPath`,
+# `GIT_CONFIG_VALUE_0=/usr/local/share/cake/git-hooks` — on the shell calls it runs for a conversation. Environment config
+# outranks the repository's local config, so these shims run for an agent's commits even in a husky repository, and they
+# run for nothing else: no other process in the workspace has that environment. See docs/workspaces.md.
+set -eu
+
+# Git invokes the hook by full path, so the name under it is the hook name, symlink or copy alike.
+hook="$(basename "$0")"
+
+# The one hook with work of its own: the co-author line, added only when a run set the variable. `addIfDifferent` keeps
+# an amend from adding it twice, and keeps a different Co-Authored-By line — a person's, or another agent's — with this
+# one beside it.
+if [ "$hook" = prepare-commit-msg ] && [ -n "${CAKE_CO_AUTHOR:-}" ]; then
+  git interpret-trailers --in-place --if-exists addIfDifferent \
+    --trailer "Co-Authored-By: ${CAKE_CO_AUTHOR}" "${1:-}"
+fi
+
+# Where git would have looked without the environment: a repo-local `core.hooksPath` (husky's `.husky/_`) when one is
+# set — a relative path is against the worktree's top level — else the common git directory's `hooks`, which is where
+# linked worktrees find the hooks git itself would run. `--local` is deliberate: the env config this script runs under is
+# exactly what would otherwise be read back here.
+hooks_dir="$(git config --local --get core.hooksPath 2>/dev/null || true)"
+if [ -z "$hooks_dir" ]; then
+  hooks_dir="$(git rev-parse --git-common-dir 2>/dev/null || printf '.git')/hooks"
+fi
+case "$hooks_dir" in
+  /*) ;;
+  *) hooks_dir="$(git rev-parse --show-toplevel 2>/dev/null || printf '.')"/"$hooks_dir" ;;
+esac
+
+own_hook="$hooks_dir/$hook"
+# `-ef` is the guard against recursion: a repository whose own hooks directory is this one would otherwise run this file
+# again for the same hook, forever.
+if [ -f "$own_hook" ] && [ -x "$own_hook" ] && ! [ "$own_hook" -ef "$0" ]; then
+  exec "$own_hook" "$@"
+fi
+
+exit 0

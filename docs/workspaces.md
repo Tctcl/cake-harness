@@ -41,6 +41,54 @@ container serves skills and MCP servers, never the agent's own tools. `todo_upda
 is env-free, so General can keep a list; `todo_complete` refuses with an error when
 there is no container to run its checks in.
 
+## Co-author on commits
+
+An install can name itself as co-author of every commit its agents make, the way a coding assistant adds its trailer.
+The setting is instance-wide, off until an admin turns it on in **Settings → Application settings**, and it needs
+`settings.manage`:
+
+- **Add Cake as co-author** (off by default) puts one line at the end of each commit the agent's shell makes:
+  `Co-Authored-By: Cake <364573380+Cake-harness@users.noreply.github.com>`. The address is the GitHub `noreply` address
+  of the `Cake-harness` account, so GitHub draws Cake's avatar on the commit instead of a blank one.
+- **Use a custom co-author**, which only appears once the first box is ticked, reveals a name and an email that replace
+  the default line — a company bot account, say. They are kept together or not at all: a name without line breaks or
+  `<>` (either one would end the trailer, or start a second) and an address that is one. An empty pair is not stored as
+  a custom co-author — the default address answers for it — and turning the first box off keeps the pair, so turning it
+  back on restores the same identity.
+
+**The trailer is a hook, not a prompt.** A model forgets instructions, and a rule about commit message formatting is
+exactly the kind it forgets under pressure. So the workspace image installs a `prepare-commit-msg` hook that runs `git
+interpret-trailers --in-place --if-exists addIfDifferent --trailer "Co-Authored-By: $CAKE_CO_AUTHOR"` on the message
+file. `addIfDifferent` is what makes an amend idempotent: the line is already there, so it is not added twice, while a
+different `Co-Authored-By` line already in the message — a person's, or another agent's — is kept and this one added
+beside it.
+
+**The hook is reached through the environment of one run, not through `/etc/gitconfig`.** `core.hooksPath` is not
+additive: a system-wide value would replace the hooks directory of *every* repository in the workspace, for the commits a
+person makes over SSH as much as an agent's, and a repository that ships its own hooks (husky's `.husky/_`, lefthook)
+would override it anyway, silently getting no trailer. So the shim directory — `/usr/local/share/cake/git-hooks`, one
+shim per client-side hook name git knows — is named only in the environment the backend adds to an agent's shell call:
+`GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=core.hooksPath`, `GIT_CONFIG_VALUE_0=/usr/local/share/cake/git-hooks`. Git's
+environment config outranks a repository's local config, so the shims run for an agent's commit even in a husky
+repository, and they run for nothing else in the workspace.
+
+**A shim hides nothing.** Each one resolves the directory git would have used without it — the repository's own
+`core.hooksPath` when it sets one (a relative path is against the worktree top level), else its `.git/hooks` — and
+executes the same-named hook there with all its arguments, its stdin and its exit code. A project's checks still run, and
+still fail the commit when they fail. `prepare-commit-msg` does its trailer work first, then chains.
+
+**Only an agent's commits carry it.** The shims act only under that environment, and the only thing that sets it is a
+`bash` call the backend runs for a conversation: `runShell` adds the whole trailer value as `CAKE_CO_AUTHOR` and the three
+`GIT_CONFIG_*` variables to the exec's `env`, from the setting read at that moment. A person's SSH session and their own
+terminal have none of it, so their commits are entirely their own — their repository's hooks, and no trailer. Reading
+the setting per call rather than per container is what makes an edit apply to the agent's next command without restarting
+anything.
+
+**What it does not reach.** `git commit --no-verify` skips `pre-commit` and `commit-msg`, not `prepare-commit-msg`, so an
+agent cannot opt out that way. An agent's shell also sees `core.hooksPath` as the shim directory in `git config`, since
+that is the value it is running under. Snapshot commits are made with the variable absent, so they are Cake's own
+bookkeeping and carry no co-author line — and turning the setting off removes the trailer from the next commit on.
+
 ## Workspace snapshots
 
 Work gets destroyed silently. A generator re-emits a board from the netlist and the placement tuned

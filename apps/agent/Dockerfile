@@ -66,6 +66,21 @@ RUN printf 'prefix=/home/dev/.local\n' > /home/dev/.npmrc \
 
 COPY docker/sshd_config /etc/ssh/sshd_config
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+# One shim per client-side hook name git knows (`git help hooks`), and no `core.hooksPath` in `/etc/gitconfig`: setting
+# it system-wide would replace the hooks directory of every repository on the machine, for the commits a person makes as
+# much as an agent's. The shims are reached only through the environment config the backend puts on an agent's own shell
+# calls, and each one runs the same-named hook of the directory the repository itself would have used. See
+# docs/workspaces.md.
+COPY docker/git-hooks /usr/local/share/cake/git-hooks
+RUN chmod 0755 /usr/local/share/cake/git-hooks/cake-hook \
+ && for name in \
+      applypatch-msg pre-applypatch post-applypatch \
+      pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit \
+      pre-rebase post-checkout post-merge pre-push post-rewrite \
+      pre-auto-gc reference-transaction push-to-checkout \
+      sendemail-validate post-index-change fsmonitor-watchman; do \
+      ln -s cake-hook "/usr/local/share/cake/git-hooks/$name"; \
+    done
 RUN chmod 0755 /usr/local/bin/entrypoint.sh \
  && mkdir -p /run/sshd /etc/dev-env /var/lib/cake/ssh /home/dev/workspace /home/dev/.local/share/cake \
  && chown -R dev:dev /home/dev

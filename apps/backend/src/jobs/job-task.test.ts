@@ -12,11 +12,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { chatMessages } from '../agent.js'
 import { turnSubmission } from '../agents/turn-reminder.js'
-import { bashTool } from '../capabilities/bash.js'
+import { createBashTool } from '../capabilities/bash.js'
 import { JobEntry } from './job-entry.js'
 import { BackgroundJob } from './job-task.js'
 
 const CONTEXT = BACKGROUND_CONTEXT
+
+/** The shell the process builds, with no co-author: this suite is about the job, not the trailer. */
+const bashTool = createBashTool({ coAuthor: async () => undefined })
 
 /** The reminder the backend rides on every turn the person starts, so a test can prove a job's wake-up carries none. */
 const REMINDER = 'Cake appends this to every message you answer. The user did not write it.'
