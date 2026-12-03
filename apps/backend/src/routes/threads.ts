@@ -289,6 +289,17 @@ const messageSchema = {
     errorMessage: { type: ['string', 'null'] },
     reason: { type: ['string', 'null'] },
     reminder: { type: 'string' },
+    // What the answer cost, from the usage its own message carries. Absent on every line but an assistant one.
+    spend: {
+      type: 'object',
+      properties: {
+        input: { type: 'integer' },
+        output: { type: 'integer' },
+        billedTokens: { type: 'integer' },
+        costUsd: { type: ['number', 'null'] },
+      },
+      required: ['input', 'output', 'billedTokens', 'costUsd'],
+    },
     sections: { type: 'array', items: contextSectionSchema },
     toolsAdded: { type: 'array', items: { type: 'string' } },
     toolsRemoved: { type: 'array', items: { type: 'string' } },
@@ -574,7 +585,11 @@ const RETRY_MS = 3000
 
 const sendMessageBody = {
   type: 'object',
-  properties: { message: { type: 'string', minLength: 1 } },
+  properties: {
+    message: { type: 'string', minLength: 1 },
+    /** Send this one message even though the workspace's month has reached its budget cap. Never remembered. */
+    budgetOverride: { type: 'boolean' },
+  },
   required: ['message'],
   additionalProperties: false,
 } as const
@@ -634,6 +649,8 @@ interface RevertSnapshotBody {
 
 interface SendMessageBody {
   message: string
+  /** Send this one message even though the workspace's month has reached its budget cap. Never remembered. */
+  budgetOverride?: boolean
 }
 
 interface AnswerQuestionBody {
@@ -1098,7 +1115,9 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
       schema: { params: threadIdParams, body: sendMessageBody, response: { 202: submissionSchema } },
     },
     async (request, reply) => {
-      const submissionId = await options.agent.submit(request.params.threadId, request.body.message)
+      const submissionId = await options.agent.submit(request.params.threadId, request.body.message, {
+        budgetOverride: request.body.budgetOverride === true,
+      })
 
       return reply.code(202).send({ submissionId })
     },

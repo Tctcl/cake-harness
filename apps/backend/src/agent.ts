@@ -65,6 +65,7 @@ import { createUsageApi } from './usage/api.js'
 import type { UsageApi } from './usage/api.js'
 import type { TurnSpend } from './usage/accounting.js'
 import { turnSpendOf } from './usage/accounting.js'
+import { admitTurn } from './usage/admission.js'
 import { createUsageRecorder } from './usage/recorder.js'
 import { UsageRepository } from './usage/usage-repository.js'
 import { createProviderApi } from './providers/api.js'
@@ -404,6 +405,11 @@ export interface ThreadQuery extends ArchiveQuery {
   readonly workspaceId?: string | undefined
 }
 
+/** How a turn is admitted. The only override is the one the chat banner offers: this turn, once. */
+export interface SubmitOptions {
+  readonly budgetOverride?: boolean | undefined
+}
+
 export interface Agent {
   /** Sessions, permissions and the settings that decide whether there are accounts at all. */
   readonly auth: AuthService
@@ -515,8 +521,11 @@ export interface Agent {
    * are dropped, and `clearedOverrides` says which.
    */
   switchThreadAgent(id: string, agentId: string): Promise<AgentSwitch | undefined>
-  /** Admit one input and return at once: the answer arrives through `watch`. */
-  submit(threadId: string, input: string): Promise<string>
+  /**
+   * Admit one input and return at once: the answer arrives through `watch`. Refused with `BUDGET_EXCEEDED` when the
+   * workspace's month has reached its cap, unless `budgetOverride` asks for this one turn anyway.
+   */
+  submit(threadId: string, input: string, options?: SubmitOptions): Promise<string>
   /**
    * Stop the run in flight. Resolves once nothing of it is left running, so a caller that gets an answer knows the
    * conversation is idle; an idle conversation is left as it is.
@@ -2167,7 +2176,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       }
     },
 
-    async submit(threadId, input) {
+    async submit(threadId, input, submitOptions) {
       const thread = await threads.find(threadId)
       if (thread === undefined) throw threadNotFound()
       // An archived thread is kept for reading; its conversation is not offered to the model again.
@@ -2177,6 +2186,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
       const profile = await agents.find(thread.agentId)
       if (profile === undefined) throw new AppError('the agent does not exist', { statusCode: 404, code: 'AGENT_NOT_FOUND' })
+      // Before the turn is admitted, and never against one already running: a started run is left to finish, because
+      // stopping it would still pay for what it used and lose the work that bought.
+      await admitTurn(usage, profile.workspaceId, submitOptions?.budgetOverride === true)
       // Outside the try: a missing key is the user's to fix, so it answers 409 with the fix rather than 503.
       const [settings, offer] = await Promise.all([
         runSettingsOf(profile, thread.overrides),
