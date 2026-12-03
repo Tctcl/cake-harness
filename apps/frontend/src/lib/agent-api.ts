@@ -1,3 +1,4 @@
+import type { ApprovalPolicyLayer } from './approval-policy.ts'
 import type { ChatAgent, ThinkingLevel } from './chat-api.ts'
 import { request } from './http.ts'
 
@@ -11,6 +12,8 @@ export interface AgentDraft {
   readonly credentialId: string | null
   readonly modelId: string | null
   readonly thinkingLevel: ThinkingLevel
+  /** What this agent's tool calls may do once their grants allowed them; an empty layer leaves the defaults alone. */
+  readonly approvalPolicy: ApprovalPolicyLayer
 }
 
 const json = (method: string, body: unknown): RequestInit => ({

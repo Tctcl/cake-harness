@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
 
 import type { AgentDraft } from '../../lib/agent-api.ts'
+import { EMPTY_APPROVAL_POLICY, approvalPolicyOf } from '../../lib/approval-policy.ts'
+import type { ApprovalPolicyLayer } from '../../lib/approval-policy.ts'
 import type { CatalogTool, ChatAgentGrants } from '../../lib/capability-api.ts'
 import { getAgentGrants, listTools, setAgentGrants } from '../../lib/capability-api.ts'
 import type { ChatAgent, WorkspaceSummary } from '../../lib/chat-api.ts'
 import { DEFAULT_MODEL_ID, THINKING_LEVELS } from '../../lib/chat-api.ts'
 import type { ChatSubagent } from '../../lib/subagent-api.ts'
 import type { Choices } from '../../lib/workspace-choices.ts'
+import { ApprovalPolicySection } from './approval-policy-section.tsx'
 import { Button } from '../ui/button.tsx'
 import { Input } from '../ui/input.tsx'
 import { Label } from '../ui/label.tsx'
@@ -20,6 +23,8 @@ export type EditableProfile = ChatAgent | ChatSubagent
 export interface ProfileEditorDraft extends AgentDraft {
   readonly allowedModels: readonly string[]
   readonly callableBy: readonly string[]
+  /** Only an agent has one; a sub agent's calls follow the workspace layer and the defaults. */
+  readonly approvalPolicy: ApprovalPolicyLayer
 }
 
 const messageOf = (failure: unknown, fallback: string): string => (failure instanceof Error ? failure.message : fallback)
@@ -44,6 +49,7 @@ const emptyDraft = (kind: ProfileKind, choices: Choices): ProfileEditorDraft => 
     thinkingLevel: 'low',
     allowedModels: firstModel === null ? [] : [firstModel],
     callableBy: [],
+    approvalPolicy: EMPTY_APPROVAL_POLICY,
   }
 }
 
@@ -58,6 +64,7 @@ const draftOf = (profile: EditableProfile): ProfileEditorDraft => ({
   thinkingLevel: profile.thinkingLevel,
   allowedModels: 'allowedModels' in profile ? profile.allowedModels : [],
   callableBy: 'callableBy' in profile ? profile.callableBy : [],
+  approvalPolicy: 'approvalPolicy' in profile ? approvalPolicyOf(profile.approvalPolicy) : EMPTY_APPROVAL_POLICY,
 })
 
 /** Create or edit either profile kind. Saving validates against the workspace on the server, which names what is wrong. */
@@ -364,6 +371,16 @@ export function ProfileEditor({
           <span className="flex items-center gap-2 text-muted-foreground"><Spinner /> Loading tools…</span>
         ) : null}
       </section>
+
+      {kind === 'agent' ? (
+        <ApprovalPolicySection
+          idPrefix={kind}
+          policy={draft.approvalPolicy}
+          toolNames={(visibleTools ?? []).map((tool) => tool.name)}
+          disabled={busy}
+          onChange={(policy) => set('approvalPolicy', policy)}
+        />
+      ) : null}
 
       {kind === 'subagent' ? (
         <fieldset className="flex flex-col gap-2 rounded-md border p-4">
