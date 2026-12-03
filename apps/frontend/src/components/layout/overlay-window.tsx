@@ -1,5 +1,5 @@
 import { XIcon } from 'lucide-react'
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 
 import { Button } from '../ui/button.tsx'
 
@@ -8,20 +8,26 @@ import { Button } from '../ui/button.tsx'
  * is what makes it a modal: `showModal()` brings the browser's own focus trap, Escape handling and backdrop.
  *
  * Below `md` it fills the screen, because a window with margins on a phone is just a worse page.
+ *
+ * Its header shows the caller's `title` — a word, or a control that changes what the window holds — while `label` is
+ * what the window is called to assistive technology, so a movable header does not rename the dialog.
  */
 export function OverlayWindow({
   title,
+  label,
   onClose,
   children,
 }: {
-  title: string
+  /** What the header shows. Text, or a control of the caller's that changes what the window holds. */
+  title: React.ReactNode
+  /** What the window is called, for the dialog and its close control: the header may change, the name may not. */
+  label: string
   onClose: () => void
   children: React.ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   // jsdom has no `showModal`: there the window is an `open` dialog, without the browser's key handling behind it.
   const modal = useRef(false)
-  const titleId = useId()
   // The listeners are attached once, so they read the latest `onClose` through a ref rather than being re-bound.
   const close = useRef(onClose)
 
@@ -83,19 +89,17 @@ export function OverlayWindow({
     <dialog
       ref={dialog}
       tabIndex={-1}
-      aria-labelledby={titleId}
+      aria-label={label}
       className="m-auto h-full max-h-none w-full max-w-none overflow-hidden border-0 bg-background p-0 text-foreground shadow-2xl outline-none backdrop:bg-black/50 md:h-[85vh] md:w-[min(1440px,calc(100vw-4rem))] md:rounded-xl md:border"
     >
       <div className="flex h-full min-h-0 flex-col overflow-hidden">
         <header className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
-          <h2 id={titleId} className="text-sm font-medium">
-            {title}
-          </h2>
+          <h2 className="min-w-0 text-sm font-medium">{title}</h2>
           <Button
             variant="ghost"
             size="icon-sm"
             className="ml-auto"
-            aria-label={`Close ${title}`}
+            aria-label={`Close ${label}`}
             onClick={() => close.current()}
           >
             <XIcon aria-hidden />

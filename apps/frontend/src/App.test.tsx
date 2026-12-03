@@ -75,6 +75,24 @@ function stubBackend() {
     if (path.includes('/subagents')) return reply({ subagents: [] })
     if (path.includes('/agents')) return reply({ agents })
     if (path.includes('/messages')) return reply({ messages: [], nextCursor: null })
+    // The settings window reads the app's own settings and the keys a workspace may spend; this account has neither.
+    if (path === '/settings') {
+      return reply({
+        singleUser: true,
+        requireTwoFactor: false,
+        systemPrompt: '',
+        defaultSystemPrompt: '',
+        subagentSystemPrompt: '',
+        defaultSubagentSystemPrompt: '',
+        backgroundModel: [],
+        addCoAuthor: false,
+        coAuthorName: '',
+        coAuthorEmail: '',
+      })
+    }
+    if (path === '/providers/logins') return reply({ logins: [] })
+    if (path === '/providers/models') return reply({ models: [] })
+    if (path === '/credentials') return reply({ credentials: [] })
     if (init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as { title: string | null }
 
@@ -321,11 +339,59 @@ describe('App', () => {
     // The columns are still underneath: the window is over the chat, not instead of it.
     expect(screen.getByRole('complementary', { name: 'Conversations' })).toBeInTheDocument()
     expect(within(settings).getByRole('heading', { name: 'Application settings' })).toBeInTheDocument()
+    // A wide screen keeps the word and the column of sections beside it.
+    expect(within(settings).getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    expect(within(settings).getByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument()
 
     fireEvent.click(within(settings).getByRole('button', { name: 'Close Settings' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(screen.getByText('General chat')).toBeInTheDocument()
+  })
+
+  it('puts the settings sections in the window title on a narrow screen', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    vi.stubGlobal('fetch', stubBackend())
+
+    render(<App />)
+    await screen.findByText('General chat')
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Account' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Settings' }))
+
+    const settings = await screen.findByRole('dialog', { name: 'Settings' })
+    // No row to switch with, so nothing but the title offers the other sections.
+    expect(within(settings).queryByRole('navigation', { name: 'Settings sections' })).toBeNull()
+
+    fireEvent.pointerDown(within(settings).getByRole('button', { name: 'Application settings' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Credentials' }))
+
+    expect(within(settings).getByRole('heading', { level: 1, name: 'Credentials' })).toBeInTheDocument()
+    expect(within(settings).getByRole('button', { name: 'Credentials' })).toHaveAttribute('aria-haspopup', 'menu')
+  })
+
+  it('opens the settings window on the section another screen sends it to', async () => {
+    vi.stubGlobal('fetch', stubBackend())
+
+    render(<App />)
+    await screen.findByText('General chat')
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Account' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Workspaces' }))
+
+    const workspacesWindow = await screen.findByRole('dialog', { name: 'Workspaces' })
+    fireEvent.click(await within(workspacesWindow).findByRole('button', { name: /platform/i }))
+    fireEvent.click(within(workspacesWindow).getByRole('tab', { name: 'Providers' }))
+    fireEvent.click(await within(workspacesWindow).findByRole('button', { name: 'Add a key' }))
+
+    // The workspace manager asks for the keys, so the window opens on the keys rather than on its first section.
+    const settings = await screen.findByRole('dialog', { name: 'Settings' })
+    expect(within(settings).getByRole('heading', { level: 1, name: 'Credentials' })).toBeInTheDocument()
+    expect(within(settings).getByRole('button', { name: 'Credentials' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('opens workspaces as a window and re-reads the lists when it closes', async () => {
