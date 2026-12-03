@@ -111,6 +111,9 @@ import { snapshotSummary } from './snapshots/snapshot-report.js'
 import type { SnapshotEntry } from './snapshots/snapshot-report.js'
 import { checkedSnapshotPaths } from './snapshots/snapshot-commands.js'
 import { JobEntry, jobLineOf } from './jobs/job-entry.js'
+import { ShellRuns, agentRunViewOf } from './shells/runs.js'
+import type { AgentRunView, ShellRunSink } from './shells/runs.js'
+import type { ShellRunAttachment } from './shells/runs.js'
 import { TodoCheckEntry, todoCheckLineOf } from './capabilities/todo-entry.js'
 import type { TodoCheckLine } from './capabilities/todo-entry.js'
 import { PostgresConversationState } from './threads/conversation-state.js'
@@ -384,6 +387,13 @@ export interface Agent {
   restoreSubagent(id: string): Promise<SubagentProfile | undefined>
   deleteSubagent(id: string): Promise<boolean>
   delegations(threadId: string): Promise<DelegationRecord[]>
+  /**
+   * The shell runs this conversation can watch: its own, and those of its delegations' child conversations. One level,
+   * because a sub agent is not offered `delegate` and so has no grandchildren.
+   */
+  agentRuns(threadId: string): Promise<readonly AgentRunView[]>
+  /** Watch one of those runs; `undefined` when no run of this thread has that id. */
+  attachAgentRun(threadId: string, runId: string, sink: ShellRunSink): Promise<ShellRunAttachment | undefined>
   /** The catalog of tools, skills and MCP servers, and who may reach which of them. */
   capabilities: CapabilityApi
   /** The containers a workspace can run in, and which of them an agent works in. */
@@ -1119,6 +1129,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const auth = new AuthService({ pool: database.pool, schema: database.schema, secrets: config.secrets })
   // One registry for the process, so startup and every session agree about which tools exist.
   const codemodeSandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 })
+  // The agent's shell runs live in this process, like terminal sessions: they are what the agent shell tab watches, and
+  // a run that outlived the process would be a second history that could disagree with the transcript.
+  const shellRuns = new ShellRuns()
   const prompts = new PromptSnapshotRepository(database.pool, database.schema)
   // The block a conversation pins for itself, read for every reminder and written by the `state` tool.
   const states = new PostgresConversationState(database.pool, database.schema)
@@ -1132,6 +1145,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     states,
     todos,
     sandbox: codemodeSandbox,
+    runs: shellRuns,
     delegate: {
       threads,
       agents,
@@ -1744,6 +1758,34 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       if (thread === undefined) throw threadNotFound()
 
       return todoViewOf(await todos.read(Number(thread.durableConversationId)), { outputs: true, commands: true })
+    },
+
+    async agentRuns(threadId) {
+      const thread = await threads.find(threadId)
+      if (thread === undefined) throw threadNotFound()
+      // A child conversation has no `chat_threads` row of its own, so the parent's delegations are how its runs are named.
+      const records = await delegations.listForThread(threadId)
+      const owners = new Map(records.map((record) => [record.childConversationId, record]))
+      const conversationIds = [
+        Number(thread.durableConversationId),
+        ...records.map((record) => record.childConversationId),
+      ]
+
+      return shellRuns.list(conversationIds).map((run) => agentRunViewOf(run, owners.get(run.conversationId)))
+    },
+
+    async attachAgentRun(threadId, runId, sink) {
+      const thread = await threads.find(threadId)
+      if (thread === undefined) throw threadNotFound()
+      const view = shellRuns.view(runId)
+      if (view === undefined) return undefined
+      // Authorization is the thread's, so a run of another conversation is a miss and not a redirect.
+      if (view.conversationId !== Number(thread.durableConversationId)) {
+        const records = await delegations.listForThread(threadId)
+        if (!records.some((record) => record.childConversationId === view.conversationId)) return undefined
+      }
+
+      return shellRuns.attach(runId, sink)
     },
 
     async todoItem(threadId, itemId) {

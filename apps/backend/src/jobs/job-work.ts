@@ -3,13 +3,12 @@ import type { ExecutionEnv } from '@earendil-works/pi-durable/env'
 
 import { fetchWeb } from '../capabilities/web-fetch.js'
 import type { WebFetchInput } from '../capabilities/web-fetch.js'
-import { coAuthorEnv } from '../auth/co-author.js'
+import { runShell } from '../shells/run-shell.js'
+import type { ShellInput } from '../shells/run-shell.js'
+import type { ShellRuns } from '../shells/runs.js'
 
 /** The command a `bash` job runs, as the tool accepts it: the environment's shell and an optional timeout in seconds. */
-export interface BashJobInput {
-  readonly command: string
-  readonly timeout?: number | undefined
-}
+export type BashJobInput = ShellInput
 
 /**
  * One unit of work a tool hands to the background. The tool's schema validated the arguments before the task was created,
@@ -34,30 +33,11 @@ export interface JobOutcome {
   readonly failed: boolean
 }
 
-/** The part of a durable task a job needs: the environment of the conversation it runs for. */
+/** The part of a durable task a job needs: the environment and the identity of the conversation it runs for. */
 export interface JobRuntime {
+  readonly conversationId: number
+  readonly taskId: number
   env(context: Context): Promise<ExecutionEnv | undefined>
-}
-
-/**
- * How much shell output a job keeps: below `JOB_OUTPUT_LIMIT`, so the note naming the spilled file survives the clip the
- * message applies afterwards. It keeps the tail, because the reason a command failed is at its end.
- */
-const SHELL_LIMIT_BYTES = 14 * 1024
-const SHELL_LIMIT_LINES = 400
-
-/** The end of the output within the limits, and whether anything before it was dropped. */
-const tailOf = (text: string): { readonly text: string; readonly dropped: boolean } => {
-  const lines = text.split('\n')
-  const lastLines = lines.length > SHELL_LIMIT_LINES ? lines.slice(lines.length - SHELL_LIMIT_LINES) : lines
-  let kept = lastLines.join('\n')
-  if (Buffer.byteLength(kept) > SHELL_LIMIT_BYTES) {
-    kept = kept.slice(kept.length - SHELL_LIMIT_BYTES)
-    // A cut can land inside a surrogate pair, which would leave half a character at the front.
-    if (/^[\uDC00-\uDFFF]/.test(kept)) kept = kept.slice(1)
-  }
-
-  return { text: kept, dropped: kept.length !== text.length }
 }
 
 /** A job's label is the line the transcript shows: short enough to read at a glance. */
@@ -82,53 +62,6 @@ const environment = async (
 }
 
 /**
- * Run a shell command to completion, keeping the end of its output and spilling the rest to the environment's file, so a
- * long build is still readable in full. Throws when the command could not be started, timed out or was aborted.
- */
-export const runShell = async (
-  input: BashJobInput,
-  env: ExecutionEnv,
-  context: Context,
-  coAuthor?: string | undefined,
-): Promise<{ readonly output: string; readonly exitCode: number }> => {
-  let collected = ''
-
-  const result = await env.exec(input.command, {
-    cwd: env.cwd,
-    ...(input.timeout === undefined ? {} : { timeout: input.timeout }),
-    ...coAuthorEnv(coAuthor),
-    spill: { afterBytes: SHELL_LIMIT_BYTES, afterLines: SHELL_LIMIT_LINES },
-    onOutput(text) {
-      collected += text
-      // Trim once the buffer is well past the limit rather than on every chunk, so a chatty command stays cheap.
-      if (collected.length > SHELL_LIMIT_BYTES * 2) collected = tailOf(collected).text
-    },
-  }, context)
-
-  if (!result.ok) {
-    const error = result.error
-    if (error.code === 'timeout') {
-      throw new Error(`the command timed out${input.timeout === undefined ? '' : ` after ${String(input.timeout)}s`}`)
-    }
-    if (error.code === 'aborted') throw new Error('the command was aborted')
-
-    throw new Error(error.message)
-  }
-
-  const kept = tailOf(collected)
-  const spillPath = result.value.spillPath
-  const notes = [
-    ...(kept.dropped ? [`[output truncated: showing the last ${String(SHELL_LIMIT_LINES)} lines or ${String(SHELL_LIMIT_BYTES / 1024)}KB]`] : []),
-    ...(spillPath === undefined ? [] : [`[full output: ${spillPath}]`]),
-  ]
-
-  return {
-    output: [kept.text.replace(/\n+$/, ''), ...notes].filter((part) => part !== '').join('\n'),
-    exitCode: result.value.exitCode,
-  }
-}
-
-/**
  * The work behind a job, with `bash`'s exit code turned into a failure. It runs inside the durable task, so it is off the
  * run's critical path: the model answered the tool call long before this finishes.
  */
@@ -136,6 +69,7 @@ export const runJob = async (
   spec: JobSpec,
   runtime: JobRuntime,
   context: Context,
+  runs?: ShellRuns,
 ): Promise<JobOutcome> => {
   try {
     switch (spec.tool) {
@@ -144,7 +78,18 @@ export const runJob = async (
           spec.args,
           await environment(runtime, context, spec.tool),
           context,
-          spec.coAuthor,
+          {
+            coAuthor: spec.coAuthor,
+            channel: runs === undefined
+              ? undefined
+              : {
+                runs,
+                // The job id, prefixed so a background run is never mistaken for a tool call with the same number.
+                runId: `job-${String(runtime.taskId)}`,
+                conversationId: runtime.conversationId,
+                kind: 'background',
+              },
+          },
         )
 
         return { output: shell.output, failed: shell.exitCode !== 0 }

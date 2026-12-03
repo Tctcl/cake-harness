@@ -18,6 +18,7 @@ import { createDelegateExtension } from '../delegations/delegate.js'
 import type { DelegateExtensionOptions } from '../delegations/delegate.js'
 import { createJobExtension } from '../jobs/job-task.js'
 import { createSnapshotsExtension } from '../snapshots/snapshot-task.js'
+import type { ShellRuns } from '../shells/runs.js'
 import type { ConversationStateRepository } from '../threads/conversation-state.js'
 import type { ConversationTodosRepository } from '../threads/conversation-todos.js'
 
@@ -32,6 +33,8 @@ export interface ToolRegistryOptions {
   readonly todos: Pick<ConversationTodosRepository, 'read' | 'replace' | 'record'>
   /** The sandbox `codemode` runs a script in, shared by every conversation of the process. */
   readonly sandbox: CodemodeSandbox
+  /** The shell runs of the process, which the agent terminal tab watches. */
+  readonly runs: ShellRuns
   readonly delegate: DelegateExtensionOptions
   /** The co-author trailer a run's `bash` carries, read per call; undefined when the install adds none. */
   readonly coAuthor: () => Promise<string | undefined>
@@ -58,10 +61,11 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   registry.install({
     ...coding,
     tools: [...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'), createBashTool({
+      runs: options.runs,
       coAuthor: options.coAuthor,
     })],
   })
-  registry.install(createJobExtension())
+  registry.install(createJobExtension({ runs: options.runs }))
   registry.install(createReadonlyToolsExtension())
   registry.install(createWebExtension())
   registry.install(createRenderExtension())

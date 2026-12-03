@@ -1,7 +1,9 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { JsonValue } from '@earendil-works/chord/json'
 import type { TaskId, ToolExecutionApi, ToolExecutionResult } from '@earendil-works/pi-durable'
+import { RemoteExecutionEnv } from '@earendil-works/pi-env'
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
+import type { ExecutionEnv } from '@earendil-works/pi-durable/env'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,7 +21,7 @@ const bashTool = createBashTool({ coAuthor: async () => undefined })
  * appears: the call's own task is the parent's, not the model's.
  */
 const apiOf = (
-  options: { readonly env?: NodeExecutionEnv; readonly nested?: boolean },
+  options: { readonly env?: ExecutionEnv; readonly nested?: boolean },
 ): { api: ToolExecutionApi; started: JsonValue[] } => {
   const started: JsonValue[] = []
 
@@ -36,6 +38,40 @@ const apiOf = (
   } as unknown as ToolExecutionApi
 
   return { api, started }
+}
+
+/**
+ * A container whose daemon answers `pty` with these frames and exit code 0: the only way to reach the pty path without
+ * a real host, since `runShell` chooses it by the environment's type.
+ */
+const ptyEnvOf = (frames: readonly string[], exitCode = 0): ExecutionEnv => {
+  const connection = {
+    info: async () => ({
+      protocol: 1, version: '1.7.0', os: 'linux', arch: 'x64', home: '/root', tmpdir: '/tmp',
+      separator: '/', cwd: '/workspace', driveCwds: {},
+    }),
+    request: async (op: string, _json: unknown, options?: {
+      readonly onStart?: (id: number, session: number) => void
+      readonly onEvent?: (event: { readonly kind: string }, payload: Uint8Array) => void
+    }) => {
+      if (op !== 'pty') throw new Error(`unexpected op: ${op}`)
+      options?.onStart?.(1, 1)
+      // Events arrive while the request is in flight, as a socket's would: the client holds the terminal by then.
+      await Promise.resolve()
+      options?.onEvent?.({ kind: 'started' }, new Uint8Array(0))
+      for (const frame of frames) options?.onEvent?.({ kind: 'output' }, new TextEncoder().encode(frame))
+
+      return { json: { exitCode } }
+    },
+    close: () => {},
+  }
+
+  // The environment decides its path by type, so the fake is the real class with a daemon that answers.
+  return new RemoteExecutionEnv({
+    connection,
+    id: 'pi-env:test',
+    cwd: '/workspace',
+  } as unknown as ConstructorParameters<typeof RemoteExecutionEnv>[0])
 }
 
 const outputText = (result: { readonly output?: ToolExecutionResult['output'] }): string =>
@@ -119,7 +155,24 @@ describe('bash with background', () => {
   })
 })
 
+describe('the output a bash call keeps', () => {
+  it('answers a progress bar with its last frame, and never more text than the raw output was', async () => {
+    // One carriage return per frame, each frame as wide as the one before it: what curl and pip print in a terminal.
+    const frames = ['  0% [          ]\r', ' 50% [#####     ]\r', '100% [##########]\n']
+    const { api } = apiOf({ env: ptyEnvOf(frames) })
+    const result = await bashTool.execute({ command: 'curl -o /dev/null https://example.com' }, api, CONTEXT)
+
+    expect(outputText(result)).toBe('100% [##########]')
+    // Two frames of output became one line: the model pays for the state the bar finished in, not every frame.
+    expect(Buffer.byteLength(outputText(result))).toBeLessThan(Buffer.byteLength(frames.join('')))
+  })
+})
+
 describe('the bash schema', () => {
+  it('says stdin is at EOF, so the model does not run something that waits for input', () => {
+    expect(bashTool.description).toContain('stdin is at EOF')
+  })
+
   it('defaults background to false, so the model has to ask for one', () => {
     expect(bashTool.parameters.properties?.['background']).toMatchObject({ type: 'boolean', default: false })
   })

@@ -1,8 +1,10 @@
 import { defineTool } from '@earendil-works/pi-durable'
 
 import { calledByTool, startJob } from '../jobs/start-job.js'
-import { jobLabel, runShell } from '../jobs/job-work.js'
+import { jobLabel } from '../jobs/job-work.js'
 import type { BashJobInput } from '../jobs/job-work.js'
+import { runShell } from '../shells/run-shell.js'
+import type { ShellRuns } from '../shells/runs.js'
 
 /** What the tool accepts: the shell command a job would run, plus whether to hand it to one. */
 interface BashInput extends BashJobInput {
@@ -30,6 +32,8 @@ const failed = (message: string) => ({
 })
 
 export interface BashToolOptions {
+  /** Where a run is published for the agent terminal tab. Absent in a registry built without one, such as a test's. */
+  readonly runs?: ShellRuns | undefined
   /**
    * The co-author line a commit this shell makes carries, read once per call so an admin's edit applies to the next
    * command rather than to the next container. `undefined` leaves the image's hook inert, which is what a person's own
@@ -50,10 +54,11 @@ export const createBashTool = (options: BashToolOptions) =>
   defineTool({
     name: 'bash',
     description: 'Execute a bash command in the workspace container. Returns combined stdout and stderr, and a nonzero'
-      + ' exit is an error result. By default it waits for the command to finish. Set background to true for work that'
-      + ' takes a while — a build, a test suite, a dev server, anything over about 30 seconds: the call then returns a'
-      + ' job id at once, the command keeps running while you do something else, and its output arrives as a message'
-      + ' when it finishes. Optionally give a timeout in seconds.',
+      + ' exit is an error result. By default it waits for the command to finish. stdin is at EOF: nothing you run can'
+      + ' read input or answer a prompt, so pass flags that make a program non-interactive. Set background to true for'
+      + ' work that takes a while — a build, a test suite, a dev server, anything over about 30 seconds: the call then'
+      + ' returns a job id at once, the command keeps running while you do something else, and its output arrives as a'
+      + ' message when it finishes. Optionally give a timeout in seconds.',
     parameters: bashParameters,
     // Not 'safe': an interrupted command may have had side effects (a push, a delete), so recovery must not rerun it.
     replay: 'unsafe',
@@ -73,7 +78,18 @@ export const createBashTool = (options: BashToolOptions) =>
       if (api.env === undefined) return failed('this conversation has no workspace environment')
 
       try {
-        const shell = await runShell(input, api.env, context, coAuthor)
+        const shell = await runShell(input, api.env, context, {
+          coAuthor,
+          channel: options.runs === undefined
+            ? undefined
+            : {
+              runs: options.runs,
+              // The call's own id, prefixed: the tab opens this run from the tool row that produced it.
+              runId: `call-${api.callId}`,
+              conversationId: Number(api.conversationId),
+              kind: 'foreground',
+            },
+        })
 
         return {
           output: [{ type: 'text' as const, text: shell.output }],
