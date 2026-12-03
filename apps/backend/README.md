@@ -366,8 +366,10 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 
 `addCoAuthor` is the instance-wide switch that makes the commits an agent makes carry a co-author trailer. It is off by
 default, and it is the workspace image that acts on it, not this process: `runShell` puts the whole trailer value in
-`CAKE_CO_AUTHOR` in the `env` of the `bash` exec it runs, and the image's global `prepare-commit-msg` hook adds it to
-every commit that shell makes. `src/auth/co-author.ts` derives the value — `Cake
+`CAKE_CO_AUTHOR` in the `env` of the `bash` exec it runs, next to the `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_0` /
+`GIT_CONFIG_VALUE_0` trio that points git at the image's hook shims (`core.hooksPath`, at the environment's scope so no
+repository's own config is touched), and a `prepare-commit-msg` shim adds the line to every commit that shell makes.
+`src/auth/co-author.ts` derives the value — `Cake
 <364573380+Cake-harness@users.noreply.github.com>` until an admin fills in `coAuthorName` and `coAuthorEmail`, which
 then replace it — and it is read per `bash` call, so an edit applies to the next command rather than the next container.
 A person's own terminal has no such variable, so their commits are untouched.

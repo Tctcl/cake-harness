@@ -61,7 +61,7 @@ src/credentials/parse.ts     runtime validation
 src/credentials/apply.ts     writes env file and credential files
 docker/entrypoint.sh      host keys, authorized keys, bootstrap, then sshd as PID 1
 docker/sshd_config        public key only, root login off
-docker/git-hooks/prepare-commit-msg   the machine-wide commit hook (see below)
+docker/git-hooks/cake-hook  the one commit-hook shim, installed under every hook name (see below)
 Dockerfile                universal development image
 compose.dev.yml           local harness: build, run, port 2222
 ```
@@ -87,26 +87,35 @@ compose.dev.yml           local harness: build, run, port 2222
 
 ## The commit hook
 
-The image installs one `prepare-commit-msg` hook for the whole machine and points `core.hooksPath` at it from
-`/etc/gitconfig`:
+The image installs one shim per client-side hook name git knows (`git help hooks`), all of them the same script:
 
 ```text
 COPY docker/git-hooks /usr/local/share/cake/git-hooks
-git config --system core.hooksPath /usr/local/share/cake/git-hooks
+ln -s cake-hook /usr/local/share/cake/git-hooks/<every hook name>
 ```
 
-It adds a co-author line to a commit — `Co-Authored-By: …` — and it does that only when `CAKE_CO_AUTHOR` is in the
-environment of the `git` process, holding the whole trailer value (`Name <email>`). The backend sets that variable on
-the `bash` calls it runs for a conversation, from the install's setting, so the commits an agent makes carry it and the
-commits a person makes over SSH do not: the hook is installed either way, and exits when the variable is absent. The
-address itself is not in the image; `docs/workspaces.md` describes the setting and its default.
+There is deliberately no `git config --system core.hooksPath`. That setting is machine-wide, and a git config value is
+not additive: it would replace the hooks directory of every repository in the workspace, so a person's commits would
+lose their `.git/hooks` and a repository that ships its own (husky's `.husky/_`, lefthook) would override the shim anyway
+and get no trailer. Instead the backend hands git the setting through its environment on the `bash` calls it runs for a
+conversation — `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=core.hooksPath`,
+`GIT_CONFIG_VALUE_0=/usr/local/share/cake/git-hooks` — and environment config outranks a repository's local config. So
+the shims run for an agent's commits even in a husky repository, and for nothing else: no other process in the workspace
+has that environment, so a person's commits keep their own hooks untouched, and no container restart is needed when the
+setting changes.
 
-Two behaviours come from git rather than from the script, and are tested against a real repository
-(`src/git-hooks.test.ts`): `git interpret-trailers --if-exists addIfDifferent` is what keeps an amend from adding the
-line twice, and the hook chains to the repository's own `.git/hooks/prepare-commit-msg` (or a repo-local
-`core.hooksPath`) so a project keeps whatever it had. A repository that sets its own `core.hooksPath` never reaches the
-machine hook at all — git reads one hooks directory per repository — so its own hooks run untouched and no trailer is
-added there.
+Each shim resolves the directory git would have used without it — a repo-local `core.hooksPath` (relative to the worktree
+top level) when one is set, else the common git directory's `hooks` — and executes the same-named hook there with every
+argument, stdin and the exit code, so a project's checks still run and still decide the outcome. `prepare-commit-msg` is
+the one with work of its own: it adds `Co-Authored-By: $CAKE_CO_AUTHOR` first, and only when the backend put that
+variable in the environment. The address itself is not in the image; `docs/workspaces.md` describes the setting and its
+default.
+
+`git interpret-trailers --if-exists addIfDifferent` is what keeps an amend from adding the line twice, and what keeps a
+different `Co-Authored-By` line — a person's, or another agent's — with this one beside it. Both come from git rather than
+from the script, so `src/git-hooks.test.ts` exercises them against real repositories and the environment the backend
+sets: a plain repository, a husky-style one whose own `prepare-commit-msg` and `pre-commit` must both still run, a
+repository whose `pre-commit` fails the commit, and a person's commit with no such environment at all.
 
 ## Running from the repo root
 
