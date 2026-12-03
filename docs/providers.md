@@ -3,16 +3,19 @@
 How a workspace decides which credentials it may spend, which models an agent may
 pick, and how Cake accounts for what was spent.
 
-Status: **a slice is built.** `apps/backend/src/providers/` stores a key as a
-`user_credentials` row of kind `opencode-go`, proves it against the usage endpoint
-before writing anything, caches the model list the key returns, and answers which
-keys and models a workspace may spend through `/providers/*` and
-`/workspaces/:workspaceId/providers`. Two things are deliberately not built yet:
-the six tables below in their full shape, and everything that needs them — per-call
-usage rows, meter snapshots, polling and admission control. `providers/usage`
-answers zeros for that reason, and a zero there means "not recorded", never "free".
-Sources are listed at the end; everything about OpenCode Go is from their
-documentation read on 2026-11-24.
+Status: **a slice is built, and it is accounted for.** `apps/backend/src/providers/`
+stores a key as a `user_credentials` row of kind `opencode-go`, proves it against the
+usage endpoint before writing anything, caches the model list the key returns, and
+answers which keys and models a workspace may spend through `/providers/*` and
+`/workspaces/:workspaceId/providers`. `apps/backend/src/usage/` records one row per
+model call from the durable log, sums it per workspace, model and agent, and enforces
+an optional monthly cap; `providers/usage` answers those numbers instead of zeroes.
+The three allowance meters of a subscription key are read on demand when a
+workspace's Usage tab asks — nothing is stored, so nothing is stale. What is still
+deliberately not built: the credential dimensions in their full shape (a budget
+belongs to a workspace here, not to a credential), meter snapshots and polling, and
+the per-credential spend curve. Sources are listed at the end; everything about OpenCode Go
+is from their documentation read on 2026-11-24.
 
 ## Why
 
@@ -121,7 +124,7 @@ prices do not need to be fetched at runtime; the monthly limits do.
 | --- | --- | --- |
 | what did this request count against the allowance? | **exact, from the provider** — Go reports `opencode.allowance` per response | needs upstream support in `pi-ai`, which does not surface it today |
 | what did this request cost at list price? | **exact arithmetic** — tokens × catalog price, and `pi-ai` already returns `Usage.cost` computed that way | `Usage` in `pi-ai/dist/types.d.ts:292` |
-| how much of the month/week/5h is gone? | **exact, from the provider** — the three meters | poll the usage endpoint |
+| how much of the month/week/5h is gone? | **exact, from the provider** — the three meters | read on demand by `usage/meters.ts`; not stored, not polled |
 | what is left in the rolling window? | exact: `100 - percent` applied to that model's monthly limit ÷ 5 | derived |
 
 So per-message dollars are available two ways and they should agree: the
@@ -131,27 +134,61 @@ the first.
 
 ## Recording usage
 
-One row per model call, written when the turn commits:
+Built as `usage_calls` (`apps/backend/src/storage/postgres/schema.ts`, migration 34),
+one row per model call:
 
 | column | why |
 | --- | --- |
-| workspace, conversation, entry id | so a message can be attributed and a conversation costed |
-| provider, credential id, model, plan | "what spent it" — the credential is the unit a budget belongs to |
-| tokens: input, output, cache read, cache write, reasoning | `pi-ai`'s `Usage` already separates these |
-| `cost_usd` at catalog price, computed at write time | prices change; the row must not be recomputed later |
-| `allowance_usd` when the provider reported it | the authoritative figure for subscription keys |
-| `recorded_at` | the "at what time" in the stats |
+| `conversation_id`, `entry_id`, `call_index` | the primary key: a replay of the same commit inserts nothing |
+| `workspace_id`, `agent_id` | the two axes a workspace screen groups by; a sub agent's child conversation counts for the sub agent |
+| `provider`, `model` | "what answered", and the axis a per-model breakdown needs |
+| `input`, `output`, `cache_read`, `cache_write`, `reasoning` | `pi-ai`'s `Usage` already separates these; `reasoning` is a subset of `output` |
+| `billed_tokens` | `Usage.totalTokens`, the unit a token budget counts |
+| `cost_usd` at catalog price, written at the time | prices change; a row must not be recomputed later. `null` when nothing could price the call |
+| `recorded_at` | the answering message's own timestamp, so a row says when it happened |
+
+The write is a commit observer, not a hook in the client: `Harness` extends
+`Session`, so `observeCommits()` publishes every stored entry for every
+conversation in the log, chat and sub agent alike. The observer only queues —
+`advance` runs synchronously inside the storage commit and may not block — and a
+serialized writer resolves the conversation's workspace and agent, then inserts the
+batch in one statement. `(conversation_id, entry_id, call_index)` is what makes the
+reopen path safe: a second observation of the same entry is a no-op, never a second
+charge. Attribution is read from `chat_threads` for a thread and from `delegations`
+for a child conversation; nothing in this build creates an unattributed
+conversation, and one is logged and skipped rather than guessed at.
 
 Cost is written, not derived on read. A price change must not rewrite history, so
-the row carries the numbers that were true when it happened — the same reason
-`entries` store the model that answered.
+the row carries the numbers that were true when it happened — the same reason the
+entry stores the model that answered.
 
-Meter snapshots are a second table, one row per credential per poll:
-`meter` (`rolling`/`weekly`/`monthly`), `status`, `percent`, `resets_at`,
-`fetched_at`. Snapshots are append-only; the current value is the newest row.
-Polling interval per credential, default five minutes when the workspace has an
-active conversation and every thirty minutes otherwise, so an idle install does
-not hammer the endpoint.
+**A zero is never a price.** `cost_usd` is `null` when the catalog could not price
+the call, and the screens print "unpriced" instead of `$0`; the tokens are still
+counted. Its complement, `pricedCalls`, is what lets a total say "2 of 3 calls have
+no catalog price".
+
+Two things this deliberately does not do yet: write `allowance_usd` (`pi-ai` does
+not surface `opencode.allowance`, and the billing kind is not on the credential row),
+and keep meter snapshots. Both stay open below.
+
+## Budgets
+
+A workspace may set an optional monthly cap: dollars or tokens, in
+`workspace_budgets`. There is no cap by default, and "no cap" is not "zero". The
+window is the calendar month in UTC, and a token cap counts `billed_tokens`.
+
+- At **80 %** the chat says so. Nothing is refused.
+- At **100 %** a new turn is refused with `409 BUDGET_EXCEEDED`, and the chat offers
+  to send that one message anyway (`budgetOverride` on the request, never
+  remembered). Nothing else is admitted.
+- A **run already going is never stopped**: the check happens before a turn is
+  admitted, and killing a run would still pay for what it used and lose what that
+  bought.
+
+The check is a read of the month's spend from the ledger, so it is only as complete
+as the ledger is: a row the writer could not store (the process died with the batch
+in flight) is spend the cap cannot see. Pre-release that is accepted and written
+down here, rather than repaired with a reconciliation pass.
 
 ## Where this plugs into the client
 
@@ -177,8 +214,8 @@ because they decide how much of this is configuration and how much is a fork:
    theirs on tiered prompts.
 4. **Cost is already summed per conversation.** `UsageTotals` in
    `apps/backend/src/agent.ts` carries `cost` alongside the four token counts,
-   summed from the engine's usage ledger. What is missing is the *workspace*,
-   *credential* and *model* dimensions — the existing total has no axis to group by.
+   summed from the engine's usage ledger. It has no axis to group by, which is why
+   the ledger is written per call with the workspace, agent and model on the row.
 
 Because of (1) and (2), the credentials feature is a routing change: pick credential →
 pass `apiKey` and `sessionId` → record what came back. Nothing in the client blocks it.
@@ -201,78 +238,97 @@ have to come from the response (`opencode.allowance`) or from tokens × catalog
 price. Snapshots draw the curve and prove the windows; they do not bill.
 
 **Go Teams meters per member.** A credential's percentage belongs to the person who
-owns that key, not to the workspace, so a workspace total is a sum of member
-meters — which is why the usage table is keyed on the credential and aggregated
-upward, never the reverse.
+owns that key, not to the workspace, so a workspace's allowances are listed per key
+rather than summed: two members' 50 % are two windows, not one full one. That is why
+the panel names each key, and why a per-credential budget does not exist yet — the
+number a cap would count does not live on the workspace.
 
 ## Schema
 
-Six tables, none of which need a new dependency.
+Built (migration 34), plus what the design still wants.
 
 ```sql
-provider_credentials        -- widen the existing encrypted credential row
-  billing text not null     -- 'subscription' | 'metered'
-  plan text                 -- 'go' | 'go-plus' | 'go-teams', null for metered
-  monthly_allowance_usd     -- null for metered
-
-workspace_credentials
-  workspace_id, credential_id, primary key (workspace_id, credential_id)
-
-agents
-  allowed_models text[]     -- provider-qualified ids, subset of what the workspace allows
-  model text                -- the one it runs now, null until set
-
-usage                        -- one row per model call, written where entries are written
-  conversation_id, entry_id, call_index   -- (entry_id, call_index) unique: a replay cannot double count
-  workspace_id, credential_id, provider, model
+usage_calls                        -- one row per model call, written from the commit
+  conversation_id, entry_id, call_index   -- primary key: a replay cannot double count
+  workspace_id, agent_id            -- the axes a workspace screen groups by
+  provider, model
   input, output, cache_read, cache_write, reasoning
-  cost_usd                  -- catalog price at write time
-  allowance_usd             -- provider-reported, null when unreported
+  billed_tokens                     -- Usage.totalTokens, the unit a token budget counts
+  cost_usd                          -- catalog price at write time; null when unpriced
   recorded_at
 
-meter_snapshot               -- append-only, one row per credential per poll
-  credential_id, meter ('rolling' | 'weekly' | 'monthly'),
-  status, percent, resets_at, fetched_at
+workspace_budgets                 -- optional: no row means no cap
+  workspace_id, kind ('usd' | 'tokens'), amount, updated_at
+
+-- designed, not built
+provider_credentials              -- widen the existing encrypted credential row
+  billing text not null           -- 'subscription' | 'metered'
+  plan text                       -- 'go' | 'go-plus' | 'go-teams', null for metered
+  monthly_allowance_usd           -- null for metered
+workspace_credentials              -- workspace_id, credential_id
+meter_snapshot                     -- one row per credential per poll:
+                                   -- meter, status, percent, resets_at, fetched_at
 ```
 
-Two choices here are the load-bearing ones. **`(entry_id, call_index)` unique** is
-what makes the write idempotent: the engine can replay an append after a crash and
-the second one is a no-op instead of a second charge. **`cost_usd` stored, not
-derived** is what makes a price change a price change rather than a silent rewrite
-of last month's bill — the same rule that puts the model name on the entry that
-answered.
+Two choices here are the load-bearing ones. **The primary key on
+`(conversation_id, entry_id, call_index)`** is what makes the write idempotent: the
+log can publish an entry twice (a reopen re-observes it) and the second one is a
+no-op instead of a second charge. **`cost_usd` stored, not derived** is what makes a
+price change a price change rather than a silent rewrite of last month's bill — the
+same rule that puts the model name on the entry that answered.
 
 ## What the stats show
 
-- **Per workspace:** dollars and tokens this month, split by model and provider,
-  and percentage of every subscription allowance consumed.
-- **Per credential:** the three meters with reset times, plus a spend curve since
-  the window opened.
-- **Per conversation:** what it cost, per model, including model switches — which
-  is why the switch marker and the usage rows share the entry id.
-- **Across time:** dollars per day/week/month, so "what did November cost" is a
-  query rather than a spreadsheet.
+Built:
 
-Two numbers must reconcile or the screen has to say so: the sum of
-`allowance_usd` per credential per window versus the meter delta observed between
-the first and last snapshot in that window. A discrepancy is displayed, not
-hidden — silent disagreement between an estimate and a bill is worse than a
-visible gap.
+- **Per turn:** `1.2k in · 340 out · $0.004` under each assistant line in the
+  transcript, from the usage the message itself carries — no ledger read, so a long
+  transcript is still one request.
+- **Per conversation:** the Insights tab already derives calls, model spend, agent
+  spend and the cost curve from the transcript; nothing was added to it, because the
+  transcript is the exact source. The transcript line and the tab agree by
+  construction: both read `Usage.cost.total` from the same messages.
+- **Per workspace and per agent:** Workspace settings → **Usage**, from the ledger:
+  this month's cost and tokens, the split by agent and by model, how many calls had
+  no price, and where the cap stands. `GET /workspaces/:id/usage` serves it;
+  `GET /workspaces/:id/providers/usage` serves the per-provider counters the right
+  panel draws, now from the same rows.
+- **Per key:** the three allowance meters, read through when that tab opens
+  (`usage/meters.ts`) and never stored, listed per key with each window's percentage
+  and reset time. A percentage proves a window and cannot bill a request, which is
+  why the dollars above come from the ledger instead. A key the endpoint does not
+  answer for is counted, not drawn as a full meter.
 
-**Two currencies, never blended.** `cost_usd` is list price; `allowance_usd` is what
+Not built, and why a static figure would lie if it were drawn from this:
+
+- **Per credential:** a cap or a spend curve per key needs the credential's billing
+  kind on its row, which is the schema change listed below. What exists instead is
+  one cap per workspace and the plan's own percentages.
+- **Across time:** the rows carry `recorded_at`, so dollars per day/week/month is a
+  query rather than a spreadsheet — no screen asks it yet.
+
+When a per-request allowance figure exists (`opencode.allowance`, which `pi-ai` does
+not surface), it must reconcile with the meter delta observed between two reads, or
+the screen has to say so. A discrepancy is displayed, not hidden — silent
+disagreement between an estimate and a bill is worse than a visible gap.
+
+**Two currencies, never blended.** `cost_usd` is list price; an allowance is what
 the plan was charged, and a $10 plan buys $15 of usage on some models, so they are
 different numbers on the same request. A single "total spend" that adds both would
-be arithmetic over currencies. The rule: a subscription's spend is reported in
-allowance dollars, a metered key's in list dollars, a mixed workspace shows the two
-totals side by side and says which is which, and no query ever sums across the
-billing kind.
+be arithmetic over currencies. The rule, for the day a row carries an allowance:
+a subscription's spend is reported in allowance dollars, a metered key's in list
+dollars, a mixed workspace shows the two totals side by side and says which is
+which, and no query ever sums across the billing kind. Today only the second kind
+of number exists, so nothing is blended because nothing can be.
 
-**Admission control, not just accounting.** Because the rolling meter is only
-full five hours ahead, the backend refuses a turn when every allowed credential
-for the chosen model reports `rate-limited` on `rolling`, and says which meter
-recovers when. With multiple credentials allowed in a workspace, it picks the one
-with the most headroom — which is the reason the workspace-level credential list
-exists at all.
+**Two refusals, kept apart.** A plan's meter is a percentage, and on Go a
+`rate-limited` window does not necessarily block — Extra Usage may carry the request
+on credits, and whether it is on lives in a console we cannot read. So a meter
+**warns**: the Usage tab shows each window with its reset time and the chat says
+nothing about it. What refuses a turn is the workspace's own monthly cap, where the
+number is ours and the consequence is the user's own decision. That distinction is
+the whole reason the budget lives on the workspace rather than being derived from a
+meter.
 
 ## Open
 
@@ -285,14 +341,19 @@ exists at all.
   or a second reader of the raw provider response, which would mean bypassing the
   client. Until one of those lands, per-message dollars are computed at list price
   and reconciled against meter deltas.
-- **What counts as a "budget" for a metered key.** No window and no provider
-  number: either the user sets a monthly ceiling and Cake enforces it, or
-  there is no budget and only spend. Guarding it means checking before a turn, not
-  after — which means a metered key needs a local ledger that is trustworthy enough
-  to refuse on.
-- **Where the polling lives.** A timer in the backend process is the obvious
-  answer and dies with the process; a durable task saves the timestamp but needs
-  the alert path to be idempotent.
+- **A cap is only as trustworthy as the ledger.** The monthly ceiling is enforced
+  from `usage_calls`, and a row lost with the process (the writer died with a batch
+  in flight) is spend the cap cannot see. Pre-release this is accepted; making it
+  exact means either writing inside the durable commit (which `advance` forbids) or
+  a reconciliation pass that reads the transcripts back.
+- **One cap, one unit.** A workspace with both a subscription key and a metered one
+  cannot express "stop at $20 of list price *and* $60 of allowance" — the second
+  number does not exist on a credential row yet.
+- **Where persistence of a meter would live.** Reading on demand needs no timer and
+  cannot go stale, and that is what is built. A spend *curve* inside a window needs
+  snapshots: a timer in the backend process is the obvious answer and dies with the
+  process; a durable task saves the timestamp but needs the alert path to be
+  idempotent.
 
 ## Sources (read 2026-11-24)
 
