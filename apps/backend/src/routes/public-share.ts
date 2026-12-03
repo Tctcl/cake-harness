@@ -1,0 +1,171 @@
+import { Buffer } from 'node:buffer'
+
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
+
+import type { Agent } from '../agent.js'
+import { AppError } from '../errors.js'
+import { ShareRateLimit } from '../sharing/public-rate-limit.js'
+import type { SendIndex } from '../static.js'
+
+/**
+ * What a share page may load. The page is one file, one script and its own images, so everything else is refused:
+ * no third-party origin, no frame around it, no form and no inline script. `style-src` allows inline styles because the
+ * app's styling is generated CSS injected by the bundle, and `img-src` allows `data:` for the same reason fonts and
+ * icons do.
+ */
+export const SHARE_CONTENT_SECURITY_POLICY = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ')
+
+/** One token per page, one page per token: a revoked or expired token answers exactly like one that never existed. */
+const shareNotFound = (): AppError =>
+  new AppError('this link does not exist or has been revoked', { statusCode: 404, code: 'SHARE_NOT_FOUND' })
+
+// No pattern: a segment that could not be a token is the same 404 as a token that was revoked, so a scanner cannot tell
+// the two apart. `ShareApi.resolve` checks the shape before it reads anything.
+const tokenParams = {
+  type: 'object',
+  properties: { token: { type: 'string' } },
+  required: ['token'],
+  additionalProperties: false,
+} as const
+
+const sharedMessageSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'integer' },
+    role: { type: 'string', enum: ['user', 'assistant'] },
+    text: { type: 'string' },
+  },
+  required: ['id', 'role', 'text'],
+  additionalProperties: false,
+} as const
+
+const publicShareSchema = {
+  oneOf: [
+    {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', const: 'artifact' },
+        name: { type: 'string' },
+        mimeType: { type: 'string' },
+        size: { type: 'integer' },
+        createdAt: { type: 'string' },
+      },
+      required: ['kind', 'name', 'mimeType', 'size', 'createdAt'],
+      additionalProperties: false,
+    },
+    {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', const: 'conversation' },
+        title: { type: ['string', 'null'] },
+        messages: { type: 'array', items: sharedMessageSchema },
+        truncated: { type: 'boolean' },
+      },
+      required: ['kind', 'title', 'messages', 'truncated'],
+      additionalProperties: false,
+    },
+  ],
+} as const
+
+/** The headers every public answer carries: unindexable, unembeddable, and readable by this origin alone. */
+const publicHeaders = (reply: FastifyReply): FastifyReply =>
+  reply
+    .header('x-robots-tag', 'noindex, nofollow, noarchive')
+    .header('content-security-policy', SHARE_CONTENT_SECURITY_POLICY)
+    .header('referrer-policy', 'no-referrer')
+    .header('x-content-type-options', 'nosniff')
+    .header('cross-origin-resource-policy', 'same-origin')
+
+export interface PublicShareOptions {
+  readonly agent: Agent
+  /** The built SPA's `index.html`; absent in development, where Vite serves the page. */
+  readonly sendIndex: SendIndex | undefined
+  readonly rateLimit?: ShareRateLimit | undefined
+}
+
+/**
+ * The signed-out surface: three routes and nothing else. `/s/:token` answers the SPA, which renders only the share page;
+ * `/s/:token/data` answers the target as JSON; `/s/:token/content` answers an artifact's bytes. None of them reads a
+ * session, and none of them says anything about the workspace, the agent or any other conversation — the view is built by
+ * `ShareApi.resolve` from the link alone.
+ *
+ * The limit is per client address and counted before the token is looked at, so walking tokens is what it stops.
+ */
+export const publicShareRoutes: FastifyPluginAsync<PublicShareOptions> = async (server, options) => {
+  const limit = options.rateLimit ?? new ShareRateLimit()
+
+  const gate = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    const waitMs = limit.take(request.ip)
+    if (waitMs <= 0) return
+
+    reply.header('retry-after', String(Math.ceil(waitMs / 1000)))
+    throw new AppError('too many requests for share links; try again shortly', {
+      statusCode: 429,
+      code: 'SHARE_RATE_LIMITED',
+    })
+  }
+
+  server.get<{ Params: { token: string } }>(
+    '/s/:token',
+    { schema: { params: tokenParams }, config: { public: true } },
+    async (request, reply) => {
+      await gate(request, reply)
+      const share = await options.agent.shares.resolve(request.params.token)
+      if (share === undefined) throw shareNotFound()
+      if (options.sendIndex === undefined) {
+        throw new AppError('this install serves no pages', { statusCode: 404, code: 'SHARE_PAGE_UNAVAILABLE' })
+      }
+
+      publicHeaders(reply)
+      options.sendIndex(reply)
+
+      return reply
+    },
+  )
+
+  server.get<{ Params: { token: string } }>(
+    '/s/:token/data',
+    { schema: { params: tokenParams, response: { 200: publicShareSchema } }, config: { public: true } },
+    async (request, reply) => {
+      await gate(request, reply)
+      const share = await options.agent.shares.resolve(request.params.token)
+      if (share === undefined) throw shareNotFound()
+
+      publicHeaders(reply)
+
+      return share
+    },
+  )
+
+  server.get<{ Params: { token: string } }>(
+    '/s/:token/content',
+    { schema: { params: tokenParams }, config: { public: true } },
+    async (request, reply) => {
+      await gate(request, reply)
+      const share = await options.agent.shares.resolve(request.params.token)
+      if (share === undefined || share.kind !== 'artifact') throw shareNotFound()
+      // The public view names no id: the token is the only thing this route may use to find the bytes.
+      const content = await options.agent.shares.artifactContent(request.params.token)
+      if (content === undefined) throw shareNotFound()
+
+      publicHeaders(reply)
+      reply
+        .header('content-type', share.mimeType)
+        .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(share.name)}`)
+        // A share dies before its bytes do: no cache may keep answering after the link is revoked.
+        .header('cache-control', 'no-store')
+
+      return reply.send(Buffer.from(content))
+    },
+  )
+}

@@ -6,6 +6,7 @@ export const CODING_TOOLS_EXTENSION = 'coding-tools'
 export const CAKE_EXTENSION = 'cake'
 export const SUBAGENT_CAKE_EXTENSION = 'cake-subagent'
 export const ENV_EXTENSIONS: ReadonlySet<string> = new Set([
+  'artifacts',
   CODING_TOOLS_EXTENSION,
   'readonly-tools',
   'render',

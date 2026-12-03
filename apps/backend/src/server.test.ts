@@ -235,6 +235,9 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     // Only the credential routes read a key; a test that needs another store stubs that one instead.
     credentials: { list: async () => [], create: unused, remove: unused },
     sshKeys: { list: async () => [], upload: unused, generate: unused, remove: unused },
+    // The artifact and share routes read these; a test that exercises them stubs the whole surface instead.
+    artifacts: { list: async () => [], find: unused, content: unused, send: unused },
+    shares: { create: unused, list: async () => [], revoke: unused, resolve: unused, artifactContent: unused },
     answerQuestion: async () => 'not-found',
     approveToolCall: async () => 'not-found',
     // Same rule for the provider routes: the stub answers only what registration needs.

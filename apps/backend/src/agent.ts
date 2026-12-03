@@ -112,6 +112,13 @@ import {
 } from './approvals/approval-gate.js'
 import type { ApprovalAnswer } from './approvals/approval-gate.js'
 import { ApprovalRepository } from './approvals/approval-repository.js'
+import { createArtifactApi } from './artifacts/api.js'
+import type { ArtifactApi, ArtifactThread } from './artifacts/api.js'
+import { ArtifactRepository } from './artifacts/artifact-repository.js'
+import { createShareApi } from './sharing/api.js'
+import type { ShareApi } from './sharing/api.js'
+import { ShareLinkRepository } from './sharing/share-link-repository.js'
+import { sharedMessages } from './sharing/shared-message.js'
 import type { PreviousTurn } from './agents/turn-reminder.js'
 import type { TurnReminderInput } from './agents/turn-reminder.js'
 import { offerReminder, reminderOf } from './agents/turn-reminder.js'
@@ -491,6 +498,10 @@ export interface Agent {
   providers: ProviderApi
   /** What each workspace has spent this month, per model and per agent, and the cap it may set. */
   usage: UsageApi
+  /** The files agents sent to their conversations, and the bytes a card downloads. */
+  readonly artifacts: ArtifactApi
+  /** The links that make one artifact or one conversation readable without a session. */
+  readonly shares: ShareApi
   /** What this install runs and whether a newer release exists, as of the last check. */
   updateStatus(): UpdateStatus
   /** Ask now rather than waiting for the interval. */
@@ -1367,6 +1378,32 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     githubToken: () => credentialRepository.readGithubToken(ownerId),
     context: CONTEXT,
   })
+  const artifactRepository = new ArtifactRepository(database.pool, database.schema)
+  /** The thread an artifact is filed under, following a delegation to the conversation that started it. */
+  const artifactThreadOf = async (conversationId: number): Promise<ArtifactThread | undefined> => {
+    const own = await threads.findByConversation(conversationId)
+    if (own !== undefined) {
+      return { id: own.id, workspaceId: own.workspaceId, conversationId: own.durableConversationId }
+    }
+    const delegation = await delegations.findByChildConversation(conversationId)
+    const parent = delegation === undefined ? undefined : await threads.find(delegation.parentThreadId)
+
+    return parent === undefined
+      ? undefined
+      : { id: parent.id, workspaceId: parent.workspaceId, conversationId: parent.durableConversationId }
+  }
+  const artifacts = createArtifactApi({
+    ownerId,
+    artifacts: artifactRepository,
+    thread: async (threadId) => {
+      const thread = await threads.find(threadId)
+
+      return thread === undefined
+        ? undefined
+        : { id: thread.id, workspaceId: thread.workspaceId, conversationId: thread.durableConversationId }
+    },
+    threadOfConversation: artifactThreadOf,
+  })
   const registry = createToolRegistry({
     systemPrompt: (conversationId) =>
       prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt),
@@ -1394,6 +1431,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     webSearch: webSearchBackend,
     // Read per call as well, so an edited policy decides the next call rather than the next conversation.
     approvals: { policy: (conversationId) => approvals.policyFor(conversationId) },
+    artifacts: { send: (input) => artifacts.send(input) },
   })
 
 
@@ -1500,6 +1538,31 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       .catch((error: unknown) => {
         log.error({ threadId, err: error }, 'could not record why the session failed')
       })
+  })
+  const shareLinks = new ShareLinkRepository(database.pool, database.schema)
+  const shares = createShareApi({
+    ownerId,
+    links: shareLinks,
+    artifacts,
+    threadOwner: (threadId) => threads.ownerOf(threadId),
+    threadTitle: async (threadId) => (await threads.find(threadId))?.title,
+    // The reduction lives in `sharedMessages`: this only pages the log, and honours the entry ids a selected share names.
+    messages: async (threadId, entryIds) => {
+      const conversation = await conversationFor(supervisor, threads, threadId)
+      const { entries, truncated } = await readWholeTranscript(conversation)
+      if (entryIds === null) {
+        return { messages: sharedMessages(chatMessages(entries)), truncated }
+      }
+      const selected = new Set(entryIds)
+      const found = new Set(entries.map((entry) => Number(entry.id)))
+      const chosen = entries.filter((entry) => selected.has(Number(entry.id)))
+
+      return {
+        messages: sharedMessages(chatMessages(chosen)),
+        // A selected entry that the page ceiling left unread is missing from the share, so it must say so.
+        truncated: entryIds.some((id) => !found.has(id)),
+      }
+    },
   })
   const autoTitles = new AutoTitles({
     threads,
@@ -1773,6 +1836,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     sshKeys,
     providers,
     usage,
+    artifacts,
+    shares,
 
     updateStatus() {
       return updates.status()

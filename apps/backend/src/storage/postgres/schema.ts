@@ -88,6 +88,11 @@ export type PostgresSchema = {
     readonly usageCalls: string
     /** A workspace's optional monthly ceiling, in one unit. Absent means the workspace has no cap. */
     readonly workspaceBudgets: string
+    /** Files an agent sent to a conversation; the bytes live beside them so a listing never reads one. */
+    readonly artifacts: string
+    readonly artifactContents: string
+    /** Bearer capabilities that make one artifact or one conversation readable without a session. */
+    readonly shareLinks: string
   }
   readonly indexes: {
     readonly chatThreadsByOwner: string
@@ -120,6 +125,9 @@ export type PostgresSchema = {
     readonly usersByUsername: string
     readonly userSshKeysByOwner: string
     readonly usageCallsByWorkspace: string
+    readonly artifactsByConversation: string
+    readonly artifactsByOwner: string
+    readonly shareLinksByOwner: string
   }
 }
 
@@ -174,6 +182,9 @@ const PLATFORM_TABLE_NAMES = {
   workspaceProviderModels: 'workspace_provider_models',
   usageCalls: 'usage_calls',
   workspaceBudgets: 'workspace_budgets',
+  artifacts: 'artifacts',
+  artifactContents: 'artifact_contents',
+  shareLinks: 'share_links',
 } as const
 
 const PLATFORM_INDEX_NAMES = {
@@ -215,6 +226,9 @@ const PLATFORM_INDEX_NAMES = {
   userSshKeysByOwner: 'user_ssh_keys_by_owner',
   // Every usage read is "this workspace, since the start of the month".
   usageCallsByWorkspace: 'usage_calls_by_workspace',
+  artifactsByConversation: 'artifacts_by_conversation',
+  artifactsByOwner: 'artifacts_by_owner',
+  shareLinksByOwner: 'share_links_by_owner',
 } as const
 
 const PREFIX = /^[a-z0-9_]*$/
@@ -751,6 +765,40 @@ const projectsMigration = (schema: PostgresSchema): readonly string[] => {
 }
 
 /**
+ * Artifacts: the files an agent sent to a conversation.
+ *
+ * An artifact's bytes sit in `artifact_contents` rather than beside its metadata, so a listing never reads a blob and a
+ * download names one row. `storage` says where the bytes are, fixed to `postgres` for now — a later object store is a new
+ * value and a branch, not a rewrite of these tables.
+ */
+const artifactsMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables, indexes } = schema
+
+  return [
+    `CREATE TABLE ${tables.artifacts} (
+      id uuid PRIMARY KEY,
+      owner_id uuid NOT NULL REFERENCES ${tables.users} (id),
+      workspace_id uuid NOT NULL REFERENCES ${tables.workspaces} (id) ON DELETE CASCADE,
+      conversation_id bigint NOT NULL,
+      call_id text,
+      created_by text NOT NULL CHECK (created_by IN ('agent', 'user')),
+      name text NOT NULL,
+      mime_type text NOT NULL,
+      size bigint NOT NULL CHECK (size >= 0),
+      sha256 text NOT NULL,
+      storage text NOT NULL DEFAULT 'postgres' CHECK (storage IN ('postgres')),
+      created_at timestamptz NOT NULL DEFAULT now()
+    )`,
+    `CREATE INDEX ${indexes.artifactsByConversation} ON ${tables.artifacts} (conversation_id, created_at DESC)`,
+    `CREATE INDEX ${indexes.artifactsByOwner} ON ${tables.artifacts} (owner_id, created_at DESC)`,
+    `CREATE TABLE ${tables.artifactContents} (
+      artifact_id uuid PRIMARY KEY REFERENCES ${tables.artifacts} (id) ON DELETE CASCADE,
+      content bytea NOT NULL
+    )`,
+  ]
+}
+
+/**
  * What each tool call may do once its grant allowed it: `allow`, `ask` or `deny`, plus the shell patterns and the
  * workspace boundary that make a call worth stopping. An empty object says "nothing of its own", so every layer above
  * the built-in defaults stays as it was until a person edits it.
@@ -762,6 +810,32 @@ const approvalPolicyMigration = (schema: PostgresSchema): readonly string[] => [
   `ALTER TABLE ${schema.tables.agents} ADD COLUMN approval_policy jsonb NOT NULL DEFAULT '{}'::jsonb`,
   `ALTER TABLE ${schema.tables.workspaces} ADD COLUMN approval_policy jsonb NOT NULL DEFAULT '{}'::jsonb`,
 ]
+
+/**
+ * Share links: the bearer tokens that make one artifact or one conversation readable without a session.
+ *
+ * `target_id` carries no foreign key on purpose: `kind` decides which table it names, so a deleted target is a token that
+ * resolves to nothing rather than a row the database refuses to delete along with its subject.
+ */
+const shareLinksMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables, indexes } = schema
+
+  return [
+    // NULL `entry_ids` is the whole conversation; an array is the exact set of entries the person chose.
+    `CREATE TABLE ${tables.shareLinks} (
+      id uuid PRIMARY KEY,
+      token text NOT NULL UNIQUE,
+      kind text NOT NULL CHECK (kind IN ('artifact', 'conversation')),
+      target_id uuid NOT NULL,
+      entry_ids bigint[],
+      created_by uuid NOT NULL REFERENCES ${tables.users} (id) ON DELETE CASCADE,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      expires_at timestamptz,
+      revoked_at timestamptz
+    )`,
+    `CREATE INDEX ${indexes.shareLinksByOwner} ON ${tables.shareLinks} (created_by, created_at DESC)`,
+  ]
+}
 
 /**
  * What the container reported about itself. Beside the environment rather than in a table of its own: there is one report
@@ -1372,7 +1446,6 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 29, statements: dropDurableLogMigration },
   { version: 30, statements: conversationStateMigration },
   { version: 31, statements: conversationTodosMigration },
-  // Appended after main's 32 to 34: a version that is already on main is never renumbered or reordered.
   { version: 32, statements: threadStopReasonsMigration },
   // 33 comes after 32 because the two features merged in that order: a database that applied one must not read the
   // other's version as already applied.
@@ -1382,8 +1455,10 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   // 36 comes after 35 because the two features merged in that order: a database that applied one must not read the
   // other's version as already applied.
   { version: 36, statements: searchKeyMigration },
-  // Our own migration comes after everything main already applied: a version on main is never renumbered or reordered.
+  // Our own migrations come after everything main already applied: a version on main is never renumbered or reordered.
   { version: 37, statements: approvalPolicyMigration },
+  { version: 38, statements: artifactsMigration },
+  { version: 39, statements: shareLinksMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

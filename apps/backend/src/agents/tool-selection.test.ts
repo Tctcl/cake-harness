@@ -37,6 +37,7 @@ const registry = createToolRegistry({
   webSearch: async () => undefined,
   // No run reaches a tool here; the gate would read the policy of a conversation this suite never creates.
   approvals: { policy: unused },
+  artifacts: { send: unused },
   runs,
   delegate: {
     threads: { findByConversation: unused },
@@ -116,6 +117,7 @@ describe('selectTools', () => {
       'git',
       'web_fetch',
       'render',
+      'artifact_send',
       'codemode',
       'state',
       'todo_update',
@@ -136,6 +138,7 @@ describe('selectTools', () => {
       'readonly-tools',
       'web',
       'render',
+      'artifacts',
       'codemode',
       'state',
       'todos',
