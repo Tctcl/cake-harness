@@ -263,8 +263,10 @@ The app's own port stays published on `127.0.0.1:8080` in this mode; it is handy
 
 One Coolify **Docker Compose resource** holds the whole stack. Not three separate
 resources, and not a Coolify-managed Postgres: one resource means one deploy button,
-one `.env`, one rollback unit, and internal hostnames (`postgres`, `ciphergate`,
-`socket-proxy-rw`) that never need to be configured.
+one `.env`, one rollback unit, and internal hostnames (`cake-postgres`, `cake-ciphergate`,
+`cake-socket-proxy`) that never need to be configured. They carry a `cake-` prefix
+because `app` is also on Coolify's network, where Coolify's own database already
+answers to `postgres`.
 
 Workspace containers join the stack's own network, `cake-workspaces`, not Coolify's
 `coolify` network: a workspace reaches `app` and nothing else on the server. See
