@@ -6,6 +6,7 @@ import {
   type PanelTab,
 } from '../../lib/panel-layout.ts'
 import { DelegationsPanel } from '../chat/delegations-panel.tsx'
+import { AgentShellPanel } from './agent-shell-panel.tsx'
 import { InsightsPanel } from './insights-panel.tsx'
 import { ScrollArea } from '../ui/scroll-area.tsx'
 import { PANEL_KIND_ICON } from './panel-kinds.tsx'
@@ -20,14 +21,21 @@ type PanelBodyProps = {
   workspace: WorkspaceSummary | null
   /** Reported by the info tab's rename, so the conversation list keeps the new title without a reload. */
   onRenamed: (thread: ChatThread) => void
+  /** The run the agent shell tab shows, and the way to change it from anywhere in the column. */
+  agentRun: string | null
+  onSelectAgentRun: (runId: string) => void
+  /** Opening the agent's shell from a tool call row: the tab is opened and the run selected together. */
+  onWatchRun: ((runId: string) => void) | undefined
 }
 
 /**
  * What one tab holds. The tab's own kind decides, and a terminal may pin the workspace it was opened for; the others
  * follow the open conversation, which is why they are singletons and a terminal is not.
  */
-export function PanelBody({ tab, thread, workspace, onRenamed }: PanelBodyProps) {
+export function PanelBody({ tab, thread, workspace, onRenamed, agentRun, onSelectAgentRun, onWatchRun }: PanelBodyProps) {
   switch (tab.kind) {
+    case 'agent-shell':
+      return <AgentShellPanel thread={thread} runId={agentRun} onSelectRun={onSelectAgentRun} />
     case 'info':
       return (
         <ScrollArea className="min-h-0 flex-1">
@@ -45,7 +53,7 @@ export function PanelBody({ tab, thread, workspace, onRenamed }: PanelBodyProps)
         </ScrollArea>
       )
     case 'subagents':
-      return <DelegationsPanel thread={thread} workspace={workspace} />
+      return <DelegationsPanel thread={thread} workspace={workspace} onWatchRun={onWatchRun} />
     case 'todos':
       return (
         <ScrollArea className="min-h-0 flex-1">

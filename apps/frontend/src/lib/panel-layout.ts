@@ -9,11 +9,12 @@
  * - tab and group ids are unique, and a group's `activeId` names one of its own tabs.
  */
 
-export const PANEL_KINDS = ['info', 'insights', 'subagents', 'todos', 'terminal', 'usage'] as const
+export const PANEL_KINDS = ['agent-shell', 'info', 'insights', 'subagents', 'todos', 'terminal', 'usage'] as const
 export type PanelKind = (typeof PANEL_KINDS)[number]
 
 /** What the kind is called when there is room for it: the menu that opens a tab, and a close button's label. */
 export const PANEL_KIND_LABEL: Readonly<Record<PanelKind, string>> = {
+  'agent-shell': 'Agent shell',
   info: 'Conversation info',
   insights: 'Insights',
   subagents: 'Sub agents',
@@ -24,6 +25,7 @@ export const PANEL_KIND_LABEL: Readonly<Record<PanelKind, string>> = {
 
 /** What the kind is called in a tab bar, where two words already cost a third of the width. */
 export const PANEL_KIND_TITLE: Readonly<Record<PanelKind, string>> = {
+  'agent-shell': 'Agent',
   info: 'Info',
   insights: 'Insights',
   subagents: 'Sub agents',
@@ -108,6 +110,18 @@ export const makeGroup = (tab: PanelTab | null = null): PanelGroup => ({
   tabs: tab === null ? [] : [tab],
   activeId: tab?.id ?? null,
 })
+
+/**
+ * Open the agent's shell tab, or show it if it is already somewhere in the tree. It is a singleton like the other kinds:
+ * one tab follows the open conversation, whatever runs inside it, so it can never become tab spam.
+ */
+export function openAgentShell(root: PanelNode): PanelNode {
+  const open = tabsOf(root).find((tab) => tab.kind === 'agent-shell')
+  if (open !== undefined) return activateTab(root, open.id)
+  const groupId = firstGroupId(root)
+
+  return groupId === null ? root : openTab(root, groupId, makeTab('agent-shell'))
+}
 
 /** What the right column holds before anything was opened or after storage held nothing usable: the conversation's info. */
 export const defaultLayout = (): PanelNode => makeGroup(makeTab('info'))

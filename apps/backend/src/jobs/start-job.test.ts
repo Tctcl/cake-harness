@@ -75,7 +75,7 @@ describe('runJob', () => {
   it('reports a missing environment instead of running anything', async () => {
     const outcome = await runJob(
       { tool: 'bash', label: 'bash: ls', args: { command: 'ls' } },
-      { env: async () => undefined },
+      { conversationId: 1, taskId: 9, env: async () => undefined },
       CONTEXT,
     )
 
@@ -87,7 +87,7 @@ describe('runJob', () => {
     const env = new NodeExecutionEnv({ cwd: workspace })
     const outcome = await runJob(
       { tool: 'bash', label: 'bash: exit 3', args: { command: 'printf trouble >&2; exit 3' } },
-      { env: async () => env },
+      { conversationId: 1, taskId: 9, env: async () => env },
       CONTEXT,
     )
 
@@ -99,7 +99,7 @@ describe('runJob', () => {
     const env = new NodeExecutionEnv({ cwd: workspace })
     const outcome = await runJob(
       { tool: 'bash', label: 'bash: printf hi', args: { command: 'printf hi' } },
-      { env: async () => env },
+      { conversationId: 1, taskId: 9, env: async () => env },
       CONTEXT,
     )
 
@@ -116,7 +116,7 @@ describe('the output a shell job keeps', () => {
         label: 'bash: seq',
         args: { command: 'seq 1 5000; printf "the last line\\n"' },
       },
-      { env: async () => env },
+      { conversationId: 1, taskId: 9, env: async () => env },
       CONTEXT,
     )
 

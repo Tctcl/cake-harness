@@ -1,6 +1,7 @@
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import { afterAll, describe, expect, it } from 'vitest'
 
+import { ShellRuns } from '../shells/runs.js'
 import { createToolRegistry } from './tool-registry.js'
 import { RESULT_LIMITS_EXTENSION, selectTools } from './tool-selection.js'
 import type { ToolSelectionInput } from './tool-selection.js'
@@ -11,6 +12,8 @@ const unused = async (): Promise<never> => {
 }
 
 const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 })
+// Nothing here runs a command; the registry needs the process's run registry to build the tools that would.
+const runs = new ShellRuns()
 // The registry the process builds, not a copy of its install list: a suite that mirrors `agent.ts` by hand is a suite that
 // stops testing it (this one did, and the result bound went uninstalled for a release).
 const registry = createToolRegistry({
@@ -20,6 +23,7 @@ const registry = createToolRegistry({
   todos: { read: unused, replace: unused, record: unused },
   sandbox,
   coAuthor: async () => undefined,
+  runs,
   delegate: {
     threads: { findByConversation: unused },
     agents: { find: unused },

@@ -1,6 +1,7 @@
-import { AlertTriangleIcon, LoaderCircleIcon, WrenchIcon } from 'lucide-react'
+import { AlertTriangleIcon, LoaderCircleIcon, MonitorPlayIcon, WrenchIcon } from 'lucide-react'
 import { useState } from 'react'
 
+import { runIdOfCall } from '../../lib/agent-runs-api.ts'
 import { answerQuestion } from '../../lib/chat-api.ts'
 import type { ChatLive, ChatLiveBlock, ChatLiveTool, ChatRunFailure } from '../../lib/chat-api.ts'
 import { elapsedLabel } from '../../lib/elapsed.ts'
@@ -136,17 +137,41 @@ const ToolClock = ({ startedAt, now }: { startedAt: number; now: number }) => (
   <span className="tabular-nums">{elapsedLabel(now - startedAt)}</span>
 )
 
+/**
+ * The one control the agent shell offers: open the tab on this call's output. It is on every bash call that is still
+ * running, because a build's output is worth watching whether or not the tab decided to open itself.
+ */
+const WatchRunButton = ({ callId, onWatchRun }: { callId: string; onWatchRun: (runId: string) => void }) => (
+  <button
+    type="button"
+    aria-label="Watch this run in the agent terminal"
+    title="Watch this run in the agent terminal"
+    className="flex shrink-0 items-center gap-1 rounded-sm px-1 py-0.5 hover:bg-accent hover:text-accent-foreground"
+    onClick={(event) => {
+      // The slot is inside a `details`: opening the terminal must not also toggle the output open.
+      event.preventDefault()
+      event.stopPropagation()
+      onWatchRun(runIdOfCall(callId))
+    }}
+  >
+    <MonitorPlayIcon className="size-3" aria-hidden />
+    Watch
+  </button>
+)
+
 const ToolSlot = ({
   tool,
   threadId,
   startedAt,
   now,
+  onWatchRun,
 }: {
   tool: ChatLiveTool
   threadId: string
   /** When this slot was first seen working, or undefined for a slot the pane watched arrive already done. */
   startedAt: number | undefined
   now: number
+  onWatchRun: ((runId: string) => void) | undefined
 }) => {
   if (
     tool.name === 'ask_user' &&
@@ -171,7 +196,14 @@ const ToolSlot = ({
         {running && startedAt !== undefined ? (
           <ToolClock startedAt={startedAt} now={now} />
         ) : null}
-        <span className="ml-auto tabular-nums">{tool.status}</span>
+        {running && tool.name === 'bash' && onWatchRun !== undefined ? (
+          <span className="ml-auto flex items-center gap-1">
+            <WatchRunButton callId={tool.id} onWatchRun={onWatchRun} />
+            <span className="tabular-nums">{tool.status}</span>
+          </span>
+        ) : (
+          <span className="ml-auto tabular-nums">{tool.status}</span>
+        )}
       </summary>
       <pre className="mt-2 overflow-x-auto rounded-sm bg-muted p-2 font-mono whitespace-pre-wrap">
         {tool.output ?? (running ? 'Running…' : 'No output')}
@@ -200,6 +232,7 @@ const SegmentView = ({
   compact,
   startedAt,
   now,
+  onWatchRun,
 }: {
   segment: Segment
   streaming: boolean
@@ -208,13 +241,16 @@ const SegmentView = ({
   compact: boolean
   startedAt: number | undefined
   now: number
+  onWatchRun: ((runId: string) => void) | undefined
 }) => {
   if (segment.kind === 'thinking') {
     return <ThinkingBlock text={segment.text} redacted={segment.redacted} streaming={streaming && !compact} />
   }
 
   if (segment.kind === 'text') return <Markdown text={segment.text} />
-  if (tool !== undefined) return <ToolSlot tool={tool} threadId={threadId} startedAt={startedAt} now={now} />
+  if (tool !== undefined) {
+    return <ToolSlot tool={tool} threadId={threadId} startedAt={startedAt} now={now} onWatchRun={onWatchRun} />
+  }
 
   return <CallLine arguments={segment.call.arguments} name={segment.call.name} />
 }
@@ -251,10 +287,13 @@ export function LiveRun({
   failureShown = false,
   compact = false,
   toolStartedAt = {},
+  onWatchRun,
 }: {
   live: ChatLive
   streaming: boolean
   threadId: string
+  /** Opens the agent terminal on a call that is still running. Absent where there is nowhere to open it. */
+  onWatchRun?: ((runId: string) => void) | undefined
   /** When this client first saw the run work, for the clock it shows while nothing else moves. */
   startedAt?: number | null
   /** The newest transcript line already carries this run's error, so a second notice would only repeat it. */
@@ -300,6 +339,7 @@ export function LiveRun({
           compact={compact}
           startedAt={segment.kind === 'toolCall' ? toolStartedAt[segment.call.callId] : undefined}
           now={now}
+          onWatchRun={onWatchRun}
         />
       ))}
 
@@ -310,6 +350,7 @@ export function LiveRun({
           threadId={threadId}
           startedAt={toolStartedAt[tool.id]}
           now={now}
+          onWatchRun={onWatchRun}
         />
       ))}
 

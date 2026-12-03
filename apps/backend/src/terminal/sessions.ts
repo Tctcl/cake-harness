@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { AppError } from '../errors.js'
+import { Scrollback } from '../scrollback.js'
 import {
   clampSize,
   DEFAULT_TERMINAL_SIZE,
@@ -15,35 +16,6 @@ const MAX_SCROLLBACK_BYTES = 1024 * 1024
 
 /** Events that are not traffic but keep a session alive: a reattach and a resize from a client that is still there. */
 const REAPER_INTERVAL_MS = 10_000
-
-/**
- * The last `limit` bytes written to it, oldest first. A ring rather than a growing array because output arrives
- * forever and a session's memory has to stop somewhere.
- */
-class Scrollback {
-  // Typed explicitly: `Buffer.alloc` returns `Buffer<ArrayBuffer>`, and `Buffer.concat` widens to `ArrayBufferLike`.
-  #buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0)
-
-  constructor(readonly limit: number) {}
-
-  write(chunk: Buffer): void {
-    if (chunk.length >= this.limit) {
-      this.#buffer = chunk.subarray(chunk.length - this.limit)
-
-      return
-    }
-
-    const room = this.limit - this.#buffer.length
-    this.#buffer =
-      chunk.length <= room
-        ? Buffer.concat([this.#buffer, chunk])
-        : Buffer.concat([this.#buffer.subarray(chunk.length - room), chunk])
-  }
-
-  read(): Buffer {
-    return this.#buffer
-  }
-}
 
 /** What a connected client gives up when it attaches: bytes to send, and the end of the session to hear about. */
 export interface TerminalSink {
