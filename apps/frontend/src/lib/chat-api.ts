@@ -172,6 +172,22 @@ export interface ChatRunFailure {
   readonly detail: string | null
 }
 
+/**
+ * Why the conversation is not moving, as the backend derived it. Every stop has one; `completed` is the answer for a
+ * conversation that simply answered, and the banner says nothing for it.
+ */
+export type ChatStopReason =
+  | { readonly kind: 'completed' }
+  | { readonly kind: 'stopped' }
+  /** A call is parked: a question only the person can answer, or one waiting for approval. */
+  | { readonly kind: 'waiting'; readonly waiting: 'question' | 'approval' }
+  /** The item whose completion gate last ran and failed. */
+  | { readonly kind: 'check'; readonly itemId: number; readonly title: string; readonly check: string }
+  | { readonly kind: 'budget'; readonly detail: string | null }
+  | { readonly kind: 'failed'; readonly detail: string }
+  /** A restart interrupted the run: picked up again, or not and `detail` says why. */
+  | { readonly kind: 'restarted'; readonly resumed: boolean; readonly detail: string | null }
+
 /** What the conversation is doing right now, straight from the durable live state. */
 export interface ChatLive {
   readonly blocks: readonly ChatLiveBlock[]
@@ -219,6 +235,8 @@ export interface ChatUpdate {
   readonly delegations: readonly ChatDelegation[]
   /** Absent only from a server that predates todos; the client then shows an empty list. */
   readonly todos?: ChatTodoList
+  /** Why the conversation is not moving, or null while a run is working. Absent from a server that predates it. */
+  readonly stop?: ChatStopReason | null
 }
 
 export interface RunSettingsOverrides {
@@ -436,6 +454,14 @@ export const answerQuestion = async (threadId: string, callId: string, answer: s
  */
 export const stopThread = async (threadId: string): Promise<void> => {
   await request(`/threads/${threadId}/stop`, send({}))
+}
+
+/**
+ * Continue the context the stopped, interrupted or failed run left, without typing anything: the model answers the user
+ * message or tool results that are already there. A resolved promise only means the run was admitted.
+ */
+export const resumeThread = async (threadId: string): Promise<void> => {
+  await request(`/threads/${threadId}/resume`, send({}))
 }
 
 export const streamPath = (threadId: string): string => `/threads/${threadId}/stream`

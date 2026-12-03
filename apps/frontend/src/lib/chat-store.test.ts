@@ -300,6 +300,20 @@ describe('chat store', () => {
     unsubscribe()
   })
 
+  it('carries the frame’s reason for stopping into the snapshot, and drops it when the run moves', () => {
+    vi.stubGlobal('fetch', stubBackend({ first: page([]) }))
+    openThread(THREAD_ID)
+    const stream = FakeStream.opened[0]
+    const stop = { kind: 'restarted', resumed: false, detail: 'the thread was archived' } as const
+
+    stream?.emit(STREAM_EVENT, { messages: [], tools: [], stop })
+    expect(snapshotOf(THREAD_ID).stop).toEqual(stop)
+
+    // A run in flight carries no reason, so the banner stops competing with the live view.
+    stream?.emit(STREAM_EVENT, { messages: [], tools: [], stop: null })
+    expect(snapshotOf(THREAD_ID).stop).toBeNull()
+  })
+
   it('keeps a streamed tool when a later window no longer contains it', () => {
     vi.stubGlobal('fetch', stubBackend({ first: page([]) }))
     openThread(THREAD_ID)
