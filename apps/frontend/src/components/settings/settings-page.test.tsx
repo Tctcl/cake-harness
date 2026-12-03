@@ -3,7 +3,9 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { THEME_STORAGE_KEY, setTheme } from '../../lib/theme.ts'
+import { OverlayWindow } from '../layout/overlay-window.tsx'
 import { TooltipProvider } from '../ui/tooltip.tsx'
+import { SettingsSectionMenu } from './settings-section-menu.tsx'
 import { SettingsPage } from './settings-page.tsx'
 import type { SectionId } from './sections.ts'
 
@@ -21,6 +23,15 @@ const renderPage = (initial: SectionId = 'application') =>
       <Harness initial={initial} />
     </TooltipProvider>,
   )
+
+/** Only the narrow query matches, so the theme's preference is not dragged along with the layout's. */
+const stubNarrow = (narrow: boolean): void => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: narrow && query === '(max-width: 767px)',
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }))
+}
 
 const defaultSystemPrompt = 'The built-in Cake system prompt.'
 const defaultSubagentSystemPrompt = 'Report results and verification tersely.'
@@ -121,6 +132,56 @@ describe('SettingsPage', () => {
 
     expect(screen.getByRole('button', { name: 'Credentials' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('heading', { level: 1, name: 'Credentials' })).toBeInTheDocument()
+  })
+
+  it('keeps the column of sections on a wide screen', () => {
+    stubNarrow(false)
+    renderPage()
+
+    expect(screen.getByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument()
+  })
+
+  it('drops the column of sections on a narrow screen, where the window title chooses instead', () => {
+    stubNarrow(true)
+    renderPage()
+
+    expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Application settings' })).toBeInTheDocument()
+  })
+
+  it('switches the section from the window title on a narrow screen', async () => {
+    stubNarrow(true)
+
+    function Window() {
+      const [section, setSection] = useState<SectionId>('application')
+
+      return (
+        <OverlayWindow
+          label="Settings"
+          title={<SettingsSectionMenu section={section} onSelect={setSection} />}
+          onClose={() => {}}
+        >
+          <SettingsPage section={section} onSectionChange={setSection} />
+        </OverlayWindow>
+      )
+    }
+
+    render(
+      <TooltipProvider>
+        <Window />
+      </TooltipProvider>,
+    )
+
+    const settings = screen.getByRole('dialog', { name: 'Settings' })
+    expect(within(settings).queryByRole('navigation', { name: 'Settings sections' })).toBeNull()
+
+    fireEvent.pointerDown(within(settings).getByRole('button', { name: 'Application settings' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Credentials' }))
+
+    // The page's own title, not the section's own headings inside it.
+    expect(within(settings).getByRole('heading', { level: 1, name: 'Credentials' })).toBeInTheDocument()
+    // The title follows the section, so it names what is on show rather than staying on what was opened.
+    expect(within(settings).getByRole('button', { name: 'Credentials' })).toHaveAttribute('aria-haspopup', 'menu')
   })
 
   it('leaves the way out to the window around it', () => {

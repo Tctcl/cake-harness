@@ -9,6 +9,7 @@ import { ResizeHandle, Sidebar, SidebarToggle, type SidebarWidths } from './comp
 import { UpdateNotice } from './components/layout/update-notice.tsx'
 import { UserMenu } from './components/layout/user-menu.tsx'
 import { SettingsPage } from './components/settings/settings-page.tsx'
+import { SettingsSectionMenu } from './components/settings/settings-section-menu.tsx'
 import type { SectionId } from './components/settings/sections.ts'
 import { TooltipProvider } from './components/ui/tooltip.tsx'
 import type { WorkspaceTabId } from './components/workspaces/workspace-detail.tsx'
@@ -309,7 +310,14 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       <OverlayWindow
         // Keyed on the view so opening the other window starts it fresh instead of growing out of this one.
         key={view}
-        title={view === 'settings' ? 'Settings' : 'Workspaces'}
+        label={view === 'settings' ? 'Settings' : 'Workspaces'}
+        title={
+          view === 'settings' ? (
+            <SettingsSectionMenu section={settingsSection} onSelect={setSettingsSection} />
+          ) : (
+            'Workspaces'
+          )
+        }
         onClose={() => {
           if (view === 'workspaces') {
             // Workspaces, agents and keys change there, so the lists are re-read before the chat comes back.
