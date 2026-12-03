@@ -61,7 +61,10 @@ one. An unreadable pattern is refused when it is saved, and an unreadable stored
 to the defaults rather than silently weakening itself.
 
 Sub agents take the workspace layer and the defaults: their profiles have no policy field in the
-settings UI, so the layer they run under is the one around them.
+settings UI, so the layer they run under is the one around them. A sub agent's call that stops at
+a gate is answered from the thread that delegated it — its card is drawn in that thread's
+delegation panel, and the decision is recorded in the child conversation it decided, which is the
+transcript that panel shows.
 
 ## What "ask" does
 
