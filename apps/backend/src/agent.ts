@@ -66,11 +66,12 @@ import type { UsageApi } from './usage/api.js'
 import type { TurnSpend } from './usage/accounting.js'
 import { turnSpendOf } from './usage/accounting.js'
 import { admitTurn } from './usage/admission.js'
+import { createMeterReader } from './usage/meters.js'
 import { createUsageRecorder } from './usage/recorder.js'
 import { UsageRepository } from './usage/usage-repository.js'
 import { createProviderApi } from './providers/api.js'
 import type { ProviderApi } from './providers/api.js'
-import { checkKey, fetchModels } from './providers/provider-client.js'
+import { checkKey, fetchMeters, fetchModels } from './providers/provider-client.js'
 import { ProviderRepository } from './providers/provider-repository.js'
 import { registerKeyProvider, storedCredentials } from './providers/stored-credentials.js'
 import {
@@ -1186,7 +1187,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   // What every model call used and cost, written from the durable commits below and summed by the usage routes.
   const usageRepository = new UsageRepository(database.pool, database.schema)
   const usageRecorder = createUsageRecorder({ ledger: usageRepository, log })
-  const usage = createUsageApi({ ownerId, usage: usageRepository })
+  // The plan's windows are read through when a workspace asks; nothing about them is stored (see `usage/meters.ts`).
+  const meters = createMeterReader({ ownerId, providers: providerRepository, workspaces, fetchMeters })
+  const usage = createUsageApi({ ownerId, usage: usageRepository, meters })
   const chatModels = new Set(opencodeGoProvider().getModels().map((model) => model.id))
   const providers = createProviderApi({
     ownerId,

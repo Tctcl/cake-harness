@@ -57,6 +57,7 @@ const usageOf = (overrides: Partial<WorkspaceUsage> = {}): WorkspaceUsage => ({
   ],
   budget: null,
   assessment: { level: 'none', kind: null, limit: null, used: 0, share: null },
+  allowance: { credentials: [], unread: 0 },
   ...overrides,
 })
 

@@ -62,6 +62,38 @@ const budgetSchema = {
   additionalProperties: false,
 } as const
 
+const meterSchema = {
+  type: 'object',
+  properties: {
+    meter: { type: 'string' },
+    percent: { type: 'number' },
+    status: { type: 'string' },
+    resetsAt: { type: ['string', 'null'] },
+  },
+  required: ['meter', 'percent', 'status', 'resetsAt'],
+} as const
+
+/** The plan's windows behind the workspace's keys, read now. A key that could not be read is counted, not drawn. */
+const allowanceSchema = {
+  type: 'object',
+  properties: {
+    credentials: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          loginId: { type: 'string' },
+          label: { type: 'string' },
+          meters: { type: 'array', items: meterSchema },
+        },
+        required: ['loginId', 'label', 'meters'],
+      },
+    },
+    unread: { type: 'integer' },
+  },
+  required: ['credentials', 'unread'],
+} as const
+
 const workspaceUsageSchema = {
   type: 'object',
   properties: {
@@ -72,8 +104,9 @@ const workspaceUsageSchema = {
     agents: { type: 'array', items: agentSchema },
     budget: budgetSchema,
     assessment: assessmentSchema,
+    allowance: allowanceSchema,
   },
-  required: ['workspaceId', 'since', 'totals', 'models', 'agents', 'budget', 'assessment'],
+  required: ['workspaceId', 'since', 'totals', 'models', 'agents', 'budget', 'assessment', 'allowance'],
 } as const
 
 /** A replace, not a patch: `null` clears the cap, and a body without one is the clearing. */

@@ -3,6 +3,7 @@ import type { AgentSpend, ModelSpend, SpendTotals } from './accounting.js'
 import { monthStart, totalsOf } from './accounting.js'
 import type { BudgetAssessment, MonthSpend, WorkspaceBudget } from './budget.js'
 import { assessBudget } from './budget.js'
+import type { MeterReader, MeterReport } from './meters.js'
 import type { UsageRepository } from './usage-repository.js'
 
 /** What one workspace spent this month, split the two ways a reader asks for it, plus where its cap stands. */
@@ -15,6 +16,11 @@ export interface WorkspaceUsage {
   readonly agents: readonly AgentSpend[]
   readonly budget: WorkspaceBudget | null
   readonly assessment: BudgetAssessment
+  /**
+   * The subscription allowances behind the keys this workspace may spend, read now rather than stored. Empty for a
+   * workspace with no subscription key, and `unread` counts the keys that could not be asked.
+   */
+  readonly allowance: MeterReport
 }
 
 export interface UsageApi {
@@ -31,6 +37,8 @@ export interface UsageApiOptions {
   readonly usage: UsageRepository
   /** The clock the month is measured on, so a test is not at the mercy of the wall clock. */
   readonly now?: (() => Date) | undefined
+  /** Absent in suites that do not care about the plan's windows: then nothing is read and nothing is claimed. */
+  readonly meters?: MeterReader | undefined
 }
 
 /** A workspace that is unknown and one that is somebody else's are one answer, because the rows cannot tell them apart. */
@@ -86,7 +94,10 @@ export const createUsageApi = (options: UsageApiOptions): UsageApi => {
   }
 
   const view = async (workspaceId: string): Promise<WorkspaceUsage> => {
-    const read = await figures(workspaceId)
+    const [read, allowance] = await Promise.all([
+      figures(workspaceId),
+      options.meters === undefined ? undefined : options.meters.of(workspaceId),
+    ])
 
     return {
       workspaceId,
@@ -96,6 +107,7 @@ export const createUsageApi = (options: UsageApiOptions): UsageApi => {
       agents: read.agents,
       budget: read.budget,
       assessment: read.assessment,
+      allowance: allowance ?? { credentials: [], unread: 0 },
     }
   }
 
