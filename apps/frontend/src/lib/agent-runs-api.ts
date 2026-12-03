@@ -22,10 +22,14 @@ export interface AgentRun {
   readonly label: string
   readonly command: string
   readonly status: AgentRunStatus
-  readonly scope: AgentRunScope
+  /**
+   * The list adds these three; the `ready` frame carries the run alone, so a viewer that only needs its size does not
+   * depend on a delegation lookup it will never show.
+   */
+  readonly scope?: AgentRunScope
   /** The sub agent whose delegation owns the child conversation, or null for the conversation's own runs. */
-  readonly subagentName: string | null
-  readonly delegationId: string | null
+  readonly subagentName?: string | null
+  readonly delegationId?: string | null
   readonly startedAt: string
   readonly endedAt: string | null
   readonly exitCode: number | null
