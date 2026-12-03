@@ -5,6 +5,7 @@ import type { Agent } from '../agent.js'
 import type { Config } from '../config.js'
 import { registerErrorHandling } from '../error-handler.js'
 import { accountRoutes } from '../routes/account.js'
+import { agentRunRoutes } from '../routes/agent-runs.js'
 import { authRoutes } from '../routes/auth.js'
 import { roleRoutes } from '../routes/roles.js'
 import { settingsRoutes } from '../routes/settings.js'
@@ -72,6 +73,7 @@ export async function registerPlugins(
   await server.register(roleRoutes, { agent: options.agent })
   await server.register(userRoutes, { agent: options.agent })
   await server.register(threadRoutes, { agent: options.agent })
+  await server.register(agentRunRoutes, { agent: options.agent })
   await server.register(workspaceRoutes, { agent: options.agent })
   await server.register(capabilityRoutes, { agent: options.agent })
   await server.register(credentialRoutes, { agent: options.agent })
