@@ -13,6 +13,8 @@ const loginOf = (id: string, label: string): ProviderLogin => ({
   id,
   provider: 'opencode-go',
   label,
+  config: {},
+  billing: 'subscription',
   createdAt: '2026-11-01T00:00:00.000Z',
 })
 

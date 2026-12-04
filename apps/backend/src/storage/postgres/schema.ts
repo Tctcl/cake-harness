@@ -1254,6 +1254,53 @@ const usageMigration = (schema: PostgresSchema): readonly string[] => {
   ]
 }
 
+/**
+ * A provider login is any pi-ai provider, not only OpenCode Go: the row now names the provider, carries the login's
+ * non-secret settings as JSON, and records the billing kind usage is accounted in. `kind` becomes the generic
+ * `provider`, because the provider id and not the kind is what says whose catalog and endpoint the key reaches.
+ *
+ * Rows written before this migration are converted rather than dropped or left to violate the new check: a stored
+ * `opencode-go` key becomes a login of that provider, billed as the subscription it is, and the account email it was
+ * once filed under moves into `config` — a `provider` row may not keep the `email` column, and nothing reads it back
+ * from there any more. The sealed key is not touched, so every converted key still opens to what the user stored.
+ */
+const providerLoginMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables } = schema
+
+  return [
+    `ALTER TABLE ${tables.userCredentials}
+      ADD COLUMN provider text,
+      ADD COLUMN config jsonb NOT NULL DEFAULT '{}'::jsonb,
+      ADD COLUMN billing text`,
+    // `userCredentials.kind` has carried an explicit name since the GitHub-token kind was added; the `provider` kind
+    // widens it rather than replacing the field.
+    `ALTER TABLE ${tables.userCredentials} DROP CONSTRAINT user_credentials_kind_check`,
+    // Both checks go before the conversion, because a converted row is refused by the old ones (`provider` is not a
+    // kind they know) and the whole migration is one transaction, so nothing observes the table unguarded.
+    `ALTER TABLE ${tables.userCredentials} DROP CONSTRAINT user_credentials_fields`,
+    // The email is a label the old page asked for; it becomes login metadata, and the key itself stays sealed as it was.
+    `UPDATE ${tables.userCredentials}
+        SET kind = 'provider',
+            provider = 'opencode-go',
+            billing = 'subscription',
+            config = CASE
+              WHEN email IS NULL THEN config
+              ELSE jsonb_set(config, '{email}', to_jsonb(email))
+            END,
+            email = NULL
+      WHERE kind = 'opencode-go'`,
+    `ALTER TABLE ${tables.userCredentials} ADD CONSTRAINT user_credentials_billing_check
+      CHECK (billing IS NULL OR billing IN ('metered', 'subscription'))`,
+    `ALTER TABLE ${tables.userCredentials} ADD CONSTRAINT user_credentials_kind_check
+      CHECK (kind IN ('provider', 'mcp', 'github-token'))`,
+    `ALTER TABLE ${tables.userCredentials} ADD CONSTRAINT user_credentials_fields CHECK (
+      (kind = 'provider' AND provider IS NOT NULL AND billing IS NOT NULL AND email IS NULL AND mcp_id IS NULL)
+      OR (kind = 'mcp' AND provider IS NULL AND billing IS NULL AND email IS NULL AND mcp_id IS NOT NULL)
+      OR (kind = 'github-token' AND provider IS NULL AND billing IS NULL AND email IS NULL AND mcp_id IS NULL)
+    )`,
+  ]
+}
+
 /** Ordered schema history: a released version is never edited, a change appends one. */
 export const MIGRATIONS: readonly { version: number; statements: (schema: PostgresSchema) => readonly string[] }[] = [
   // Versions 1, 3 and 8 created and repaired the durable log's tables, which no longer exist. They are gone from the list
@@ -1286,11 +1333,13 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 29, statements: dropDurableLogMigration },
   { version: 30, statements: conversationStateMigration },
   { version: 31, statements: conversationTodosMigration },
+  // Appended after main's 32 to 34: a version that is already on main is never renumbered or reordered.
   { version: 32, statements: threadStopReasonsMigration },
   // 33 comes after 32 because the two features merged in that order: a database that applied one must not read the
   // other's version as already applied.
   { version: 33, statements: projectsMigration },
   { version: 34, statements: usageMigration },
+  { version: 35, statements: providerLoginMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

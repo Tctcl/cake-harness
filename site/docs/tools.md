@@ -2,7 +2,7 @@
 title: Tools
 description: Learn where Cake tools execute and how agent grants work.
 sidebar:
-  order: 9
+  order: 10
   label: Tools
 ---
 

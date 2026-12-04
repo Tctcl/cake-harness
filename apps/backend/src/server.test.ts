@@ -235,11 +235,13 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     answerQuestion: async () => 'not-found',
     // Same rule for the provider routes: the stub answers only what registration needs.
     providers: {
+      catalog: () => [],
       logins: async () => [],
       models: async () => [],
       workspaceProviders: unused,
       setWorkspaceProviders: unused,
       usage: unused,
+      refresh: async () => undefined,
     },
     // The usage routes are their own suite; registration only needs the shape.
     usage: {

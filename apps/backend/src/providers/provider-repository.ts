@@ -4,24 +4,26 @@ import type { SecretBox } from '../auth/secret-box.js'
 import type { Value } from '../storage/postgres/db.js'
 import { rowsOf, withTransaction } from '../storage/postgres/db.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
-import type { UpstreamModel } from './provider-client.js'
+import type { BillingKind, CatalogModel, ProviderConfig } from './catalog.js'
+import { providerDescriptor, storedConfig } from './catalog.js'
+import { qualifyModel } from './model-id.js'
 
-/**
- * The only provider this build talks to. The tables and the wire shapes already hold more than one, because a second
- * provider changes what is stored, not how it is stored; this constant is where that assumption is written down.
- */
-export const SUPPORTED_PROVIDER = 'opencode-go'
-
-/** A key the user stored, named so two keys on one provider can be told apart. The key itself is never served. */
+/** A login the user stored, named so two logins on one provider can be told apart. The key itself is never served. */
 export interface ProviderLogin {
   readonly id: string
+  /** The pi-ai provider the key belongs to, e.g. `anthropic`. */
   readonly provider: string
   readonly label: string
+  /** The non-secret settings this login reached its provider with; already validated against it. */
+  readonly config: ProviderConfig
+  /** What the key is billed as, so accounting never has to guess it from the provider id. */
+  readonly billing: BillingKind
   readonly createdAt: string
 }
 
 /** What a provider serves, as the catalog caches it. */
 export interface ProviderModel {
+  /** Provider-qualified, e.g. `anthropic/claude-sonnet-4`: what a workspace allows and an agent runs. */
   readonly id: string
   readonly provider: string
   readonly name: string
@@ -43,6 +45,7 @@ export interface WorkspaceProviders {
 /** What the workspace's providers have been used for, summed from the model-call ledger. */
 export interface ProviderUsage {
   readonly provider: string
+  readonly billing: BillingKind
   readonly loginCount: number
   readonly requests: number
   readonly inputTokens: number
@@ -61,7 +64,10 @@ interface ProviderUsageRow {
 
 interface LoginRow {
   readonly id: string
+  readonly provider: string
   readonly name: string
+  readonly config: unknown
+  readonly billing: BillingKind
   readonly created_at: Date
 }
 
@@ -77,7 +83,7 @@ interface ModelRow {
   readonly supports_tools: boolean
 }
 
-const LOGIN_COLUMNS = 'id, name, created_at'
+const LOGIN_COLUMNS = 'id, provider, name, config, billing, created_at'
 
 const MODEL_COLUMNS =
   'provider, model_id, name, context_window, max_output, input_usd_per_million, output_usd_per_million, supports_reasoning, supports_tools'
@@ -94,13 +100,15 @@ const poolRows = async <R extends QueryResultRow>(
 
 const toLogin = (row: LoginRow): ProviderLogin => ({
   id: row.id,
-  provider: SUPPORTED_PROVIDER,
+  provider: row.provider,
   label: row.name,
+  config: storedConfig(row.config),
+  billing: row.billing,
   createdAt: row.created_at.toISOString(),
 })
 
 const toModel = (row: ModelRow): ProviderModel => ({
-  id: row.model_id,
+  id: qualifyModel(row.provider, row.model_id),
   provider: row.provider,
   name: row.name,
   contextWindow: row.context_window,
@@ -120,9 +128,9 @@ const statements = (schema: PostgresSchema) => {
 
   return {
     logins: `SELECT ${LOGIN_COLUMNS} FROM ${tables.userCredentials}
-      WHERE owner_id = $1 AND kind = 'opencode-go' ORDER BY created_at DESC`,
+      WHERE owner_id = $1 AND kind = 'provider' ORDER BY created_at DESC`,
     key: `SELECT value FROM ${tables.userCredentials}
-      WHERE owner_id = $1 AND id = $2 AND kind = 'opencode-go'`,
+      WHERE owner_id = $1 AND id = $2 AND kind = 'provider'`,
     workspace: `SELECT allow_all_models FROM ${tables.workspaces} WHERE id = $1 AND owner_id = $2`,
     loginIds: `SELECT credential_id FROM ${tables.workspaceProviderLogins} WHERE workspace_id = $1`,
     modelIds: `SELECT model_id FROM ${tables.workspaceProviderModels} WHERE workspace_id = $1`,
@@ -131,12 +139,13 @@ const statements = (schema: PostgresSchema) => {
     clearLogins: `DELETE FROM ${tables.workspaceProviderLogins} WHERE workspace_id = $1`,
     linkLogin: `INSERT INTO ${tables.workspaceProviderLogins} (workspace_id, credential_id)
       SELECT $1, id FROM ${tables.userCredentials}
-      WHERE id = $2 AND owner_id = $3 AND kind = 'opencode-go'`,
+      WHERE id = $2 AND owner_id = $3 AND kind = 'provider'`,
     clearModels: `DELETE FROM ${tables.workspaceProviderModels} WHERE workspace_id = $1`,
     linkModel: `INSERT INTO ${tables.workspaceProviderModels} (workspace_id, model_id) VALUES ($1, $2)
       ON CONFLICT DO NOTHING`,
     allowAll: `SELECT allow_all_models FROM ${tables.workspaces} WHERE id = $1`,
     models: `SELECT ${MODEL_COLUMNS} FROM ${tables.providerModels} WHERE provider = $1 ORDER BY model_id`,
+    allModels: `SELECT ${MODEL_COLUMNS} FROM ${tables.providerModels} ORDER BY provider, model_id`,
     clearProviderModels: `DELETE FROM ${tables.providerModels} WHERE provider = $1`,
     upsertModel: `INSERT INTO ${tables.providerModels}
       (provider, model_id, name, context_window, max_output, input_usd_per_million, output_usd_per_million,
@@ -151,29 +160,29 @@ const statements = (schema: PostgresSchema) => {
         supports_reasoning = EXCLUDED.supports_reasoning,
         supports_tools = EXCLUDED.supports_tools,
         fetched_at = now()`,
-    // Grouped on the workspace, not counted over a join: a workspace that is unknown or another's yields no row, which
-    // is how "not found" and "no logins" stay two different answers. A workspace that reaches everything uses every key
-    // its owner stored, whether or not it linked one, so those count instead of the links.
-    usage: `SELECT (CASE
-        WHEN w.allow_all THEN (SELECT count(*) FROM ${tables.userCredentials} c
-          WHERE c.owner_id = w.owner_id AND c.kind = 'opencode-go')
-        ELSE count(l.credential_id)
-      END)::text AS login_count
-      FROM ${tables.workspaces} w
-      LEFT JOIN ${tables.workspaceProviderLogins} l ON l.workspace_id = w.id
-      WHERE w.id = $1 AND w.owner_id = $2
-      GROUP BY w.id, w.allow_all`,
+    // Grouped per provider and billing kind, never per provider alone: two logins on one provider may be billed
+    // differently, and a total that adds a subscription's allowance to a metered key's list price is arithmetic over
+    // currencies. A workspace that reaches everything counts every key its owner stored, linked or not.
+    usage: `SELECT c.provider, c.billing, count(*)::text AS login_count
+      FROM ${tables.userCredentials} c
+      JOIN ${tables.workspaces} w ON w.owner_id = c.owner_id
+      LEFT JOIN ${tables.workspaceProviderLogins} l ON l.workspace_id = w.id AND l.credential_id = c.id
+      WHERE w.id = $1 AND w.owner_id = $2 AND c.kind = 'provider'
+        AND (w.allow_all OR l.credential_id IS NOT NULL)
+      GROUP BY c.provider, c.billing
+      ORDER BY c.provider, c.billing`,
     // Every read of the ledger is "this workspace, since it began"; a month is a filter the usage routes add.
     usageByProvider: `SELECT provider, count(*)::text AS requests, sum(input)::text AS input_tokens,
         sum(output)::text AS output_tokens, sum(cost_usd) AS cost_usd
       FROM ${tables.usageCalls}
       WHERE workspace_id = $1
       GROUP BY provider ORDER BY provider`,
+    workspaceExists: `SELECT allow_all FROM ${tables.workspaces} WHERE id = $1 AND owner_id = $2`,
   }
 }
 
 /**
- * A provider key is a `user_credentials` row of kind `opencode-go`: one place holds every secret a user owns, so a key
+ * A provider login is a `user_credentials` row of kind `provider`: one place holds every secret a user owns, so a key
  * does not have to be deleted and re-entered when the provider it serves is reconfigured. The value is sealed with the
  * same key the TOTP secret uses, and it is opened only where a request is about to be made with it.
  */
@@ -261,15 +270,18 @@ export class ProviderRepository {
     })
   }
 
-  /** Every model of one provider, cached by the last successful upstream call. */
-  async models(provider: string): Promise<readonly ProviderModel[]> {
-    const rows = await poolRows<ModelRow>(this.#pool, this.#sql.models, [provider])
+  /** Every model of one provider, cached by the last refresh; every provider's when no id is given. */
+  async models(provider?: string): Promise<readonly ProviderModel[]> {
+    const rows =
+      provider === undefined
+        ? await poolRows<ModelRow>(this.#pool, this.#sql.allModels)
+        : await poolRows<ModelRow>(this.#pool, this.#sql.models, [provider])
 
     return rows.map(toModel)
   }
 
   /** Replaces the cache for a provider in one transaction, so a half-finished refresh is never served. */
-  async replaceModels(provider: string, models: readonly UpstreamModel[]): Promise<void> {
+  async replaceModels(provider: string, models: readonly CatalogModel[]): Promise<void> {
     await withTransaction(this.#pool, async (client) => {
       await client.query(this.#sql.clearProviderModels, [provider])
 
@@ -292,34 +304,49 @@ export class ProviderRepository {
   }
 
   /**
-   * What the workspace's providers have been used for. A provider with no recorded call has no row until one is spent,
-   * and a workspace that reaches none answers nothing rather than a row of zeroes — a zero here would read as "free".
+   * What the workspace's providers have been used for: one row per (provider, billing) the workspace reaches, carrying
+   * the ledger's counters, plus a row for a provider whose calls are on record but whose key is gone. A provider with no
+   * recorded call keeps every counter at zero, which reads as "not recorded", never as "free". A workspace that reaches
+   * nothing answers nothing rather than a row of zeroes.
    */
   async usage(ownerId: string, workspaceId: string): Promise<readonly ProviderUsage[] | undefined> {
-    const [counted] = await poolRows<{ readonly login_count: string }>(this.#pool, this.#sql.usage, [
+    const [workspace] = await poolRows<{ readonly allow_all: boolean }>(this.#pool, this.#sql.workspaceExists, [
       workspaceId,
       ownerId,
     ])
+    if (workspace === undefined) return undefined
 
-    if (counted === undefined) return undefined
+    const rows = await poolRows<{ readonly provider: string; readonly billing: BillingKind; readonly login_count: string }>(
+      this.#pool,
+      this.#sql.usage,
+      [workspaceId, ownerId],
+    )
 
-    const loginCount = Number(counted.login_count)
-    if (loginCount === 0) return []
+    // Both halves in one answer: the logins the workspace reaches, and the calls already spent through them. A provider
+    // the ledger knows but the workspace no longer links still reports what it cost, with no login behind it.
+    const spend = await poolRows<ProviderUsageRow>(this.#pool, this.#sql.usageByProvider, [workspaceId])
+    const spent = new Map(spend.map((row) => [row.provider, row]))
 
-    const rows = await poolRows<ProviderUsageRow>(this.#pool, this.#sql.usageByProvider, [workspaceId])
-    if (rows.length === 0) {
-      // Linked but never used: the panel still names the provider, and every counter says nothing was spent on it.
-      return [{ provider: SUPPORTED_PROVIDER, loginCount, requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 }]
-    }
+    const reached = rows.map((row) => ({ provider: row.provider, billing: row.billing, loginCount: Number(row.login_count) }))
+    const spentOnly = spend
+      .filter((row) => !reached.some((entry) => entry.provider === row.provider))
+      .map((row) => ({
+        provider: row.provider,
+        // The billing kind is a fact about the provider, not about the login that named it, so it outlives the login.
+        billing: providerDescriptor(row.provider)?.billing ?? 'metered',
+        loginCount: 0,
+      }))
 
-    return rows.map((row) => ({
-      provider: row.provider,
-      // Only the one provider this build can spend has logins; another one's calls could not have come from a key here.
-      loginCount: row.provider === SUPPORTED_PROVIDER ? loginCount : 0,
-      requests: Number(row.requests),
-      inputTokens: Number(row.input_tokens ?? 0),
-      outputTokens: Number(row.output_tokens ?? 0),
-      costUsd: Number(row.cost_usd ?? 0),
-    }))
+    return [...reached, ...spentOnly].map((entry) => {
+      const row = spent.get(entry.provider)
+
+      return {
+        ...entry,
+        requests: row === undefined ? 0 : Number(row.requests),
+        inputTokens: row === undefined ? 0 : Number(row.input_tokens ?? 0),
+        outputTokens: row === undefined ? 0 : Number(row.output_tokens ?? 0),
+        costUsd: row === undefined ? 0 : Number(row.cost_usd ?? 0),
+      }
+    })
   }
 }

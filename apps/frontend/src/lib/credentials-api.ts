@@ -5,8 +5,11 @@
 
 import { request } from './http.ts'
 
-/** What a credential is for. The two kinds carry different fields, and the form asks for whichever applies. */
-export type CredentialKind = 'opencode-go' | 'mcp' | 'github-token'
+/** What a credential is for. A provider key names one pi-ai provider; the other two kinds ask for their own fields. */
+export type CredentialKind = 'provider' | 'mcp' | 'github-token'
+
+/** How a provider login is accounted for, which the usage panel reports in. Two currencies, never summed. */
+export type BillingKind = 'metered' | 'subscription'
 
 export interface Credential {
   readonly id: string
@@ -14,8 +17,11 @@ export interface Credential {
   readonly name: string
   /** ISO 8601, or `null` for a key that does not expire. */
   readonly expiresAt: string | null
-  /** The account an `opencode-go` key belongs to. */
-  readonly email: string | null
+  /** The pi-ai provider a `provider` key reaches, e.g. `anthropic`; `null` for every other kind. */
+  readonly provider: string | null
+  /** A provider login's non-secret settings, already validated against that provider. */
+  readonly config: Readonly<Record<string, string>>
+  readonly billing: BillingKind | null
   /** Free text about an `mcp` key, such as where it came from. */
   readonly note: string | null
   /** The MCP server an `mcp` key answers for: what the MCP editor filters the dropdown by. */
@@ -29,7 +35,8 @@ export interface CredentialInput {
   readonly name: string
   readonly value: string
   readonly expiresAt?: string | null
-  readonly email?: string | null
+  readonly provider?: string | null
+  readonly config?: Readonly<Record<string, string>>
   readonly note?: string | null
   readonly mcpId?: string | null
 }

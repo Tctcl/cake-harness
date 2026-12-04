@@ -29,7 +29,7 @@ export const SECTIONS = [
     icon: KeyRoundIcon,
     title: 'Credentials',
     description:
-      'Your OpenCode Go keys and MCP keys. A key added here is checked, then linked to a workspace on its Providers tab.',
+      'Your provider, MCP and GitHub keys. A provider key is checked against its provider, then linked to a workspace on its Providers tab.',
   },
   {
     id: 'ssh-keys',

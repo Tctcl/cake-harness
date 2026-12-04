@@ -2,7 +2,7 @@
 title: Architektur
 description: Referenz für die Compose-Dienste, Docker-Netze, den Tool-Pfad im Workspace, Images und den Zustand auf der Platte.
 sidebar:
-  order: 14
+  order: 15
   label: Architektur
 ---
 

@@ -2,7 +2,7 @@
 title: Connect with SSH and VS Code
 description: Configure SSH access to a Cake workspace and open it with VS Code Remote-SSH.
 sidebar:
-  order: 6
+  order: 7
   label: Connect with SSH and VS Code
 ---
 

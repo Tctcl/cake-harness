@@ -3,14 +3,16 @@ import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
 
 import type { SecretBox } from '../auth/secret-box.js'
+import type { BillingKind, ProviderConfig } from '../providers/catalog.js'
+import { storedConfig } from '../providers/catalog.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 
 /**
- * What a credential is for. An `opencode-go` key authenticates the model provider and names the account it belongs to;
- * an `mcp` key authenticates one MCP server, which is what `mcpId` says. The two carry different fields, and the table's
- * check constraint keeps a row from carrying both.
+ * What a credential is for. A `provider` key authenticates one pi-ai provider and names it in `provider`; an `mcp` key
+ * authenticates one MCP server, which is what `mcpId` says. The table's check constraint keeps a row from carrying the
+ * fields of two kinds.
  */
-export type CredentialKind = 'opencode-go' | 'mcp' | 'github-token'
+export type CredentialKind = 'provider' | 'mcp' | 'github-token'
 
 /** A credential as the API serves it: the secret is written, never read back. */
 export interface Credential {
@@ -19,7 +21,12 @@ export interface Credential {
   readonly name: string
   /** ISO 8601, or `null` for a key that does not expire. */
   readonly expiresAt: string | null
-  readonly email: string | null
+  /** The pi-ai provider a `provider` key belongs to, e.g. `anthropic`; `null` for every other kind. */
+  readonly provider: string | null
+  /** A provider login's non-secret settings, already validated against that provider. Never holds the key itself. */
+  readonly config: ProviderConfig
+  /** How usage of a provider key is accounted for; `null` for every other kind. */
+  readonly billing: BillingKind | null
   readonly note: string | null
   /** The MCP server this key answers for, for `kind: 'mcp'`. Free text: a key may be created before its server. */
   readonly mcpId: string | null
@@ -32,7 +39,9 @@ export interface CredentialInput {
   readonly name: string
   readonly value: string
   readonly expiresAt?: string | null
-  readonly email?: string | null
+  readonly provider?: string | null
+  readonly config?: ProviderConfig | null
+  readonly billing?: BillingKind | null
   readonly note?: string | null
   readonly mcpId?: string | null
 }
@@ -42,21 +51,26 @@ interface CredentialRow {
   readonly kind: CredentialKind
   readonly name: string
   readonly expires_at: Date | null
-  readonly email: string | null
+  readonly provider: string | null
+  readonly config: unknown
+  readonly billing: BillingKind | null
   readonly note: string | null
   readonly mcp_id: string | null
   readonly created_at: Date
   readonly updated_at: Date
 }
 
-const COLUMNS = 'id, kind, name, expires_at, email, note, mcp_id, created_at, updated_at'
+const COLUMNS = 'id, kind, name, expires_at, provider, config, billing, note, mcp_id, created_at, updated_at'
 
+/** Config arrives as whatever `jsonb` holds; only a flat string map is ever written, so anything else is dropped. */
 const toCredential = (row: CredentialRow): Credential => ({
   id: row.id,
   kind: row.kind,
   name: row.name,
   expiresAt: row.expires_at?.toISOString() ?? null,
-  email: row.email,
+  provider: row.provider,
+  config: storedConfig(row.config),
+  billing: row.billing,
   note: row.note,
   mcpId: row.mcp_id,
   createdAt: row.created_at.toISOString(),
@@ -71,7 +85,7 @@ const toDate = (value: string | null): Date | null => (value === null ? null : n
  * authenticates, so deleting an MCP server must not delete the key someone pasted into this page.
  *
  * Values are sealed with the install's `SECRET_KEY` before they are written, the same way `ProviderRepository` writes
- * its rows into this table. Both read each other's rows: an `opencode-go` key added here is what a chat runs with.
+ * its rows into this table. Both read each other's rows: a `provider` key added here is what a chat runs with.
  */
 export class CredentialRepository {
   constructor(
@@ -105,9 +119,10 @@ export class CredentialRepository {
 
   async create(ownerId: string, input: CredentialInput): Promise<Credential> {
     const text = `INSERT INTO ${this.schema.tables.userCredentials}
-        (id, owner_id, kind, name, value, expires_at, email, note, mcp_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        (id, owner_id, kind, name, value, expires_at, provider, config, billing, note, mcp_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         RETURNING ${COLUMNS}`
+    const provider = input.kind === 'provider'
     const { rows } = await this.pool.query<CredentialRow>(text, [
         randomUUID(),
         ownerId,
@@ -115,7 +130,9 @@ export class CredentialRepository {
         input.name,
         this.secrets.seal(input.value),
         toDate(input.expiresAt ?? null),
-        input.kind === 'opencode-go' ? (input.email ?? null) : null,
+        provider ? (input.provider ?? null) : null,
+        JSON.stringify(provider ? (input.config ?? {}) : {}),
+        provider ? (input.billing ?? null) : null,
         input.kind === 'mcp' ? (input.note ?? null) : null,
         input.kind === 'mcp' ? (input.mcpId ?? null) : null,
       ],

@@ -2,7 +2,7 @@
 title: Konten und Sicherheit
 description: Anmeldung mit einem Owner, Sessions, TOTP, verschlüsselte Credentials und Docker-Zugriff in Cake betreiben.
 sidebar:
-  order: 11
+  order: 12
   label: Konten und Sicherheit
 ---
 
@@ -36,7 +36,7 @@ TOTP-Secrets sind mit AES-256-GCM verschlüsselt, mit dem aus `SECRET_KEY` abgel
 
 ## Provider-Credentials
 
-OpenCode-Go-Keys werden vor dem Speichern validiert und im Ruhezustand verschlüsselt. Ein Workspace bekommt Zugang, indem du auf seinem Tab **Providers** einen gespeicherten Key verknüpfst, nicht indem du Klartext in ein Profil kopierst.
+Provider-Keys werden vor dem Speichern validiert und im Ruhezustand verschlüsselt. Ein Workspace bekommt Zugang, indem du auf seinem Tab **Providers** einen gespeicherten Key verknüpfst, nicht indem du Klartext in ein Profil kopierst.
 
 Derselbe `SECRET_KEY` schützt die gespeicherten Provider-Keys. Geht er verloren oder rotierst du ihn ohne Migration, werden diese Keys unlesbar. Sichere die Umgebungsdatei der Installation und beschränke den Zugriff darauf.
 

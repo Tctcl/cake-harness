@@ -770,8 +770,8 @@ function NoConversation() {
       <EmptyHeader>
         <EmptyTitle>No conversation open</EmptyTitle>
         <EmptyDescription>
-          Open one from the conversation list, or start a new one with the + next to a workspace. Agents answer with an
-          OpenCode Go key: add one in Settings → Credentials if you have not yet.
+          Open one from the conversation list, or start a new one with the + next to a workspace. Agents answer with a
+          provider key: add one in Settings → Credentials if you have not yet.
         </EmptyDescription>
       </EmptyHeader>
     </Empty>

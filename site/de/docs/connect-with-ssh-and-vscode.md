@@ -2,7 +2,7 @@
 title: Mit SSH und VS Code verbinden
 description: SSH-Zugang zu einem Cake-Workspace einrichten und ihn mit VS Code Remote-SSH öffnen.
 sidebar:
-  order: 6
+  order: 7
   label: Mit SSH und VS Code verbinden
 ---
 

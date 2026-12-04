@@ -1,3 +1,4 @@
+import { createModels } from '@earendil-works/pi-ai/models'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import type { Agent } from '../agent.js'
@@ -5,6 +6,8 @@ import { AuthService } from '../auth/service.js'
 import { loadConfig } from '../config.js'
 import { createCredentialApi } from '../credentials/api.js'
 import { CredentialRepository } from '../credentials/credential-repository.js'
+import { createProviderLogins } from '../providers/login-service.js'
+import { ProviderRepository } from '../providers/provider-repository.js'
 import { buildServer } from '../server.js'
 import { createPool } from '../storage/postgres/db.js'
 import { createSchema, migrate } from '../storage/postgres/schema.js'
@@ -36,9 +39,16 @@ if (url === undefined) {
     const schema = createSchema(`cred${run}_${caseIndex++}_`)
     await migrate(pool, schema)
     const auth = new AuthService({ pool, schema, secrets: config.secrets })
+    // The provider is answered for rather than reached: every key this suite stores is proven by a `200`.
+    const providers = new ProviderRepository(pool, schema, config.secrets)
     const credentials = createCredentialApi({
       ownerId: LOCAL_USER_ID,
       credentials: new CredentialRepository(pool, schema, config.secrets),
+      providerLogins: createProviderLogins({
+        models: createModels(),
+        providers,
+        fetcher: async () => new Response('[]', { status: 200 }),
+      }),
     })
     // Single-user mode, as a fresh install is: every request is the owner. The catalogs are looked up at registration.
     const agent = { auth, credentials, capabilities: { skills: {} } } as unknown as Agent
@@ -53,14 +63,16 @@ if (url === undefined) {
         const created = await server.inject({
           method: 'POST',
           url: '/credentials',
-          payload: { kind: 'opencode-go', name: 'work', value: 'sk-never-returned', email: 'me@example.com' },
+          payload: { kind: 'provider', provider: 'anthropic', name: 'work', value: 'sk-never-returned' },
         })
         expect(created.statusCode).toBe(201)
         expect(created.body).not.toContain('sk-never-returned')
         const { id } = created.json<{ id: string }>()
 
         const listed = await server.inject({ method: 'GET', url: '/credentials' })
-        expect(listed.json()).toMatchObject({ credentials: [{ id, kind: 'opencode-go', email: 'me@example.com' }] })
+        expect(listed.json()).toMatchObject({
+          credentials: [{ id, kind: 'provider', provider: 'anthropic', config: {}, billing: 'metered' }],
+        })
         expect(listed.body).not.toContain('sk-never-returned')
 
         expect((await server.inject({ method: 'DELETE', url: `/credentials/${id}` })).statusCode).toBe(204)
@@ -82,7 +94,7 @@ if (url === undefined) {
         })
 
         expect(created.statusCode).toBe(201)
-        expect(created.json()).toMatchObject({ kind: 'github-token', email: null, note: null, mcpId: null })
+        expect(created.json()).toMatchObject({ kind: 'github-token', provider: null, note: null, mcpId: null })
         expect(created.body).not.toContain('ghp-never-returned')
         expect((await server.inject({ method: 'GET', url: '/credentials' })).body).not.toContain('ghp-never-returned')
       } finally {
@@ -90,17 +102,17 @@ if (url === undefined) {
       }
     })
 
-    it('takes a provider key without an email, and names the field an MCP key is missing', async () => {
+    it('names the provider a provider key belongs to, and the server an MCP key does', async () => {
       const server = await serve()
       try {
-        // The account email is optional on a provider key; only an MCP key must name its server.
-        const noEmail = await server.inject({
+        // Which provider a key reaches is the one field a provider login cannot be written without.
+        const noProvider = await server.inject({
           method: 'POST',
           url: '/credentials',
-          payload: { kind: 'opencode-go', name: 'work', value: 'sk-1' },
+          payload: { kind: 'provider', name: 'work', value: 'sk-1' },
         })
-        expect(noEmail.statusCode).toBe(201)
-        expect(noEmail.json()).toMatchObject({ email: null })
+        expect(noProvider.statusCode).toBe(400)
+        expect(noProvider.json()).toMatchObject({ error: { code: 'CREDENTIAL_PROVIDER_REQUIRED' } })
 
         const noServer = await server.inject({
           method: 'POST',

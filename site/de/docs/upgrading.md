@@ -2,7 +2,7 @@
 title: Upgrade
 description: Cake mit dem Installer aktualisieren oder zurückrollen und wissen, welcher Zustand erhalten bleibt.
 sidebar:
-  order: 12
+  order: 13
   label: Upgrade
 ---
 

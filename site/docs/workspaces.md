@@ -54,7 +54,7 @@ You can rename and reconfigure these profiles or add others, such as a **Review*
 
 ## Providers and models
 
-The **Providers** tab links stored OpenCode Go keys to the workspace and allow-lists models. Agent model and key choices must fit those rules. A new workspace starts empty rather than inheriting every credential by default.
+The **Providers** tab links stored [provider](../providers/) keys to the workspace and allow-lists models — model ids carry the provider that serves them, so two providers offering a model of the same name stay apart. Agent model and key choices must fit those rules, and a key must belong to the provider of the model it pays for. **Refresh from providers** re-reads the catalog. A new workspace starts empty rather than inheriting every credential by default.
 
 The provider key remains a stored credential; linking it does not copy its plaintext into the workspace configuration. Stored provider keys are encrypted with the installation's secret-box key.
 

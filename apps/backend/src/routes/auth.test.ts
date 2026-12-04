@@ -130,10 +130,17 @@ if (url === undefined) {
     })
 
     it('validates and persists the ordered background model chain', async () => {
-      const entry = { credentialId: 'key-1', modelId: 'model-1', thinkingLevel: 'low' } as const
-      const login = { id: 'key-1', provider: 'opencode-go', label: 'Key', createdAt: new Date(0).toISOString() }
+      const entry = { credentialId: 'key-1', modelId: 'opencode-go/model-1', thinkingLevel: 'low' } as const
+      const login = {
+        id: 'key-1',
+        provider: 'opencode-go',
+        label: 'Key',
+        config: {},
+        billing: 'subscription',
+        createdAt: new Date(0).toISOString(),
+      } as const
       const model = {
-        id: 'model-1',
+        id: 'opencode-go/model-1',
         provider: 'opencode-go',
         name: 'Model',
         contextWindow: 1000,

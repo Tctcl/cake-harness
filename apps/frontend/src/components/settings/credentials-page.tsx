@@ -3,18 +3,15 @@ import { useEffect, useState } from 'react'
 
 import type { Credential, CredentialInput, CredentialKind } from '../../lib/credentials-api.ts'
 import { createCredential, deleteCredential, listCredentials } from '../../lib/credentials-api.ts'
+import type { ProviderDescriptor } from '../../lib/provider-api.ts'
+import { listProviders } from '../../lib/provider-api.ts'
 import { MasterDetail, NEW_SELECTION } from '../layout/master-detail.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
 import { Input } from '../ui/input.tsx'
 import { Spinner } from '../ui/spinner.tsx'
 
-const KINDS: readonly { readonly id: CredentialKind; readonly label: string; readonly description: string }[] = [
-  {
-    id: 'opencode-go',
-    label: 'OpenCode Go API keys',
-    description: 'Keys for the model provider, each naming the account it belongs to.',
-  },
+const OTHER_KINDS: readonly { readonly id: CredentialKind; readonly label: string; readonly description: string }[] = [
   {
     id: 'mcp',
     label: 'MCP auth keys',
@@ -27,28 +24,39 @@ const KINDS: readonly { readonly id: CredentialKind; readonly label: string; rea
   },
 ]
 
+const PROVIDER_KIND = { id: 'provider', label: 'Provider keys' } as const
+
+/** The provider a new login starts on: the one every install is set up with, else whatever pi-ai lists first. */
+const firstSupported = (providers: readonly ProviderDescriptor[]): ProviderDescriptor | undefined =>
+  providers.find((provider) => provider.id === 'opencode-go') ??
+  providers.find((provider) => provider.login.kind === 'api-key')
+
 interface Draft {
   readonly kind: CredentialKind
   readonly name: string
   readonly value: string
-  readonly email: string
+  readonly provider: string
+  /** One entry per provider field, keyed by the field name; empty strings are not sent. */
+  readonly config: Readonly<Record<string, string>>
   readonly mcpId: string
   readonly note: string
   /** `yyyy-mm-dd`, as the date input gives it; empty means the key does not expire. */
   readonly expiresOn: string
 }
 
-const emptyDraft = (kind: CredentialKind): Draft => ({
+const emptyDraft = (kind: CredentialKind, provider = ''): Draft => ({
   kind,
   name: '',
   value: '',
-  email: '',
+  provider,
+  config: {},
   mcpId: '',
   note: '',
   expiresOn: '',
 })
 
-const kindLabel = (kind: CredentialKind): string => KINDS.find((entry) => entry.id === kind)?.label ?? kind
+const kindLabel = (kind: CredentialKind): string =>
+  kind === 'provider' ? PROVIDER_KIND.label : (OTHER_KINDS.find((entry) => entry.id === kind)?.label ?? kind)
 
 /** A key that expires on a day works through that day, so the date is stored as the end of it, in UTC. */
 const expiresAtOf = (expiresOn: string): string | null =>
@@ -59,6 +67,16 @@ const expiryLabel = (credential: Credential): string =>
     ? 'Never expires'
     : `Expires ${new Date(credential.expiresAt).toISOString().slice(0, 10)}`
 
+/** Only what the user typed: an untouched field is not sent, so the provider's defaults stay its own. */
+const configOf = (draft: Draft): Record<string, string> => {
+  const config: Record<string, string> = {}
+  for (const [name, value] of Object.entries(draft.config)) {
+    if (value.trim() !== '') config[name] = value.trim()
+  }
+
+  return config
+}
+
 const toInput = (draft: Draft): CredentialInput => {
   const base = {
     kind: draft.kind,
@@ -67,42 +85,66 @@ const toInput = (draft: Draft): CredentialInput => {
     expiresAt: expiresAtOf(draft.expiresOn),
   }
 
-  if (draft.kind === 'opencode-go') return { ...base, email: draft.email.trim() }
+  if (draft.kind === 'provider') {
+    return { ...base, provider: draft.provider, config: configOf(draft) }
+  }
   if (draft.kind === 'github-token') return base
 
   return { ...base, mcpId: draft.mcpId.trim(), note: draft.note.trim() === '' ? null : draft.note.trim() }
 }
 
-const isComplete = (draft: Draft): boolean => {
+const isComplete = (draft: Draft, providers: readonly ProviderDescriptor[]): boolean => {
   if (draft.name.trim() === '' || draft.value.trim() === '') return false
 
   if (draft.kind === 'github-token') return true
+  if (draft.kind === 'mcp') return draft.mcpId.trim() !== ''
 
-  return draft.kind === 'opencode-go' ? draft.email.trim() !== '' : draft.mcpId.trim() !== ''
+  const provider = providers.find((candidate) => candidate.id === draft.provider)
+  if (provider === undefined || provider.login.kind === 'unsupported') return false
+
+  return provider.fields.every((field) => !field.required || (draft.config[field.name] ?? '').trim() !== '')
 }
 
 /** The facts about one credential that the page shows; the secret is never among them, because it is never sent. */
 function CredentialRow({
   credential,
+  providerName,
   busy,
   onDelete,
 }: {
   credential: Credential
+  providerName: string
   busy: boolean
   onDelete: () => void
 }) {
+  const settings = Object.entries(credential.config)
+
   return (
     <div className="flex items-start gap-3 rounded-md border p-3">
       <div className="flex min-w-0 flex-col gap-1">
         <span className="flex flex-wrap items-center gap-2 font-medium">
           {credential.name}
+          {credential.provider === null ? null : (
+            <Badge variant="secondary" className="text-[10px] font-normal">
+              {providerName}
+            </Badge>
+          )}
           {credential.mcpId === null ? null : (
             <Badge variant="secondary" className="font-mono text-[10px] font-normal">
               {credential.mcpId}
             </Badge>
           )}
         </span>
-        {credential.email === null ? null : <span className="text-xs text-muted-foreground">{credential.email}</span>}
+        {credential.billing === null ? null : (
+          <span className="text-xs text-muted-foreground">
+            {credential.billing === 'subscription' ? 'Billed as a subscription' : 'Billed per token'}
+          </span>
+        )}
+        {settings.length === 0 ? null : (
+          <span className="text-xs break-words text-muted-foreground">
+            {settings.map(([name, value]) => `${name}: ${value}`).join(' · ')}
+          </span>
+        )}
         {credential.note === null ? null : (
           <span className="text-xs break-words text-muted-foreground">{credential.note}</span>
         )}
@@ -125,17 +167,22 @@ function CredentialRow({
 
 function DraftForm({
   draft,
+  providers,
   busy,
   onChange,
   onSubmit,
   onCancel,
 }: {
   draft: Draft
+  providers: readonly ProviderDescriptor[]
   busy: boolean
   onChange: (next: Partial<Draft>) => void
   onSubmit: () => void
   onCancel: () => void
 }) {
+  const provider = providers.find((candidate) => candidate.id === draft.provider)
+  const unsupported = providers.filter((candidate) => candidate.login.kind === 'unsupported')
+
   return (
     <form
       className="flex flex-col gap-3 rounded-md border p-4"
@@ -156,16 +203,68 @@ function DraftForm({
           value={draft.kind}
           onChange={(event) => {
             const kind = event.target.value
-            onChange({ kind: kind === 'mcp' || kind === 'github-token' ? kind : 'opencode-go' })
+            if (kind === 'mcp' || kind === 'github-token') {
+              onChange({ kind })
+
+              return
+            }
+            onChange({ kind: 'provider', provider: draft.provider !== '' ? draft.provider : (firstSupported(providers)?.id ?? '') })
           }}
         >
-          {KINDS.map((kind) => (
+          <option value={PROVIDER_KIND.id}>{PROVIDER_KIND.label}</option>
+          {OTHER_KINDS.map((kind) => (
             <option key={kind.id} value={kind.id}>
               {kind.label}
             </option>
           ))}
         </select>
+        <span className="text-xs text-muted-foreground">
+          {draft.kind === 'provider'
+            ? 'A model provider key. Every provider pi-ai ships is listed; the ones that cannot be added yet say why.'
+            : (OTHER_KINDS.find((entry) => entry.id === draft.kind)?.description ?? '')}
+        </span>
       </div>
+
+      {draft.kind === 'provider' ? (
+        <div className="flex flex-col gap-1">
+          <label htmlFor="credential-provider" className="font-medium">
+            Provider
+          </label>
+          <select
+            id="credential-provider"
+            className="h-9 w-fit rounded-md border bg-transparent px-2 text-sm"
+            value={draft.provider}
+            onChange={(event) => onChange({ provider: event.target.value, config: {} })}
+          >
+            {providers.map((candidate) => (
+              <option
+                key={candidate.id}
+                value={candidate.id}
+                disabled={candidate.login.kind === 'unsupported'}
+              >
+                {candidate.login.kind === 'unsupported' ? `${candidate.name} (not yet supported)` : candidate.name}
+              </option>
+            ))}
+          </select>
+          {provider === undefined ? null : (
+            <span className="text-xs text-muted-foreground">
+              {provider.login.kind === 'unsupported'
+                ? provider.login.reason
+                : `${provider.modelCount} models · ${provider.billing === 'subscription' ? 'billed as a subscription' : 'billed per token'}`}
+            </span>
+          )}
+          {provider?.oauth === null || provider?.oauth === undefined ? null : (
+            <span className="text-xs text-muted-foreground">
+              {provider.oauth.name} sign-in is also offered by pi-ai and not started here yet: {provider.oauth.reason}
+            </span>
+          )}
+          {unsupported.length === 0 ? null : (
+            <span className="text-xs text-muted-foreground">
+              Not yet: {unsupported.map((candidate) => candidate.name).join(', ')}.
+            </span>
+          )}
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-1">
         <label htmlFor="credential-name" className="font-medium">
@@ -173,26 +272,29 @@ function DraftForm({
         </label>
         <Input
           id="credential-name"
-          placeholder={draft.kind === 'mcp' ? 'github-pat' : 'work-account'}
+          placeholder={draft.kind === 'provider' ? 'work-account' : 'github-pat'}
           value={draft.name}
           onChange={(event) => onChange({ name: event.target.value })}
         />
       </div>
 
-      {draft.kind === 'opencode-go' ? (
-        <div className="flex flex-col gap-1">
-          <label htmlFor="credential-email" className="font-medium">
-            Account email
-          </label>
-          <Input
-            id="credential-email"
-            type="email"
-            placeholder="you@example.com"
-            value={draft.email}
-            onChange={(event) => onChange({ email: event.target.value })}
-          />
-          <span className="text-xs text-muted-foreground">Which OpenCode Go account this key bills.</span>
-        </div>
+      {draft.kind === 'provider' && provider !== undefined ? (
+        provider.fields.map((field) => (
+          <div key={field.name} className="flex flex-col gap-1">
+            <label htmlFor={`credential-config-${field.name}`} className="font-medium">
+              {field.label}
+              {field.required ? '' : ' (optional)'}
+            </label>
+            <Input
+              id={`credential-config-${field.name}`}
+              className="font-mono"
+              placeholder={field.placeholder ?? ''}
+              value={draft.config[field.name] ?? ''}
+              onChange={(event) => onChange({ config: { ...draft.config, [field.name]: event.target.value } })}
+            />
+            <span className="text-xs text-muted-foreground">{field.help}</span>
+          </div>
+        ))
       ) : draft.kind === 'mcp' ? (
         <>
           <div className="flex flex-col gap-1">
@@ -228,7 +330,7 @@ function DraftForm({
 
       <div className="flex flex-col gap-1">
         <label htmlFor="credential-value" className="font-medium">
-          Key
+          {draft.kind === 'provider' && provider?.login.kind === 'api-key' ? provider.login.keyLabel : 'Key'}
         </label>
         <Input
           id="credential-value"
@@ -238,7 +340,9 @@ function DraftForm({
           value={draft.value}
           onChange={(event) => onChange({ value: event.target.value })}
         />
-        <span className="text-xs text-muted-foreground">Stored once and never shown again.</span>
+        <span className="text-xs text-muted-foreground">
+          Stored once and never shown again. The key is checked against the provider before it is saved.
+        </span>
       </div>
 
       <div className="flex flex-col gap-1">
@@ -258,7 +362,7 @@ function DraftForm({
       </div>
 
       <div className="flex items-center gap-2">
-        <Button type="submit" size="sm" disabled={busy || !isComplete(draft)}>
+        <Button type="submit" size="sm" disabled={busy || !isComplete(draft, providers)}>
           Add credential
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
@@ -270,11 +374,13 @@ function DraftForm({
 }
 
 /**
- * The keys this user owns, in two lists because the two kinds are not the same thing: a provider key names an account,
- * an MCP key names the server it answers for. Both are written here and never read back.
+ * The keys this user owns, in three kinds: a provider key names the provider it reaches and the settings that provider
+ * needs, an MCP key names the server it answers for, and a GitHub token is delivered to containers. All are written
+ * here and never read back.
  */
 export function CredentialsPage() {
   const [credentials, setCredentials] = useState<Credential[] | null>(null)
+  const [providers, setProviders] = useState<readonly ProviderDescriptor[]>([])
   const [selection, setSelection] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [nonce, setNonce] = useState(0)
@@ -283,12 +389,12 @@ export function CredentialsPage() {
 
   useEffect(() => {
     let cancelled = false
-    void listCredentials().then(
-      (loaded) => {
-        if (!cancelled) {
-          setCredentials(loaded)
-          setError(null)
-        }
+    void Promise.all([listCredentials(), listProviders()]).then(
+      ([loaded, catalog]) => {
+        if (cancelled) return
+        setCredentials(loaded)
+        setProviders(catalog)
+        setError(null)
       },
       (failure: unknown) => {
         if (!cancelled) setError(failure instanceof Error ? failure.message : 'the credentials failed to load')
@@ -314,7 +420,7 @@ export function CredentialsPage() {
   }
 
   const submit = (): void => {
-    if (draft === null || !isComplete(draft)) return
+    if (draft === null || !isComplete(draft, providers)) return
 
     void run(async () => {
       const saved = await createCredential(toInput(draft))
@@ -325,8 +431,11 @@ export function CredentialsPage() {
 
   const select = (id: string | null): void => {
     setSelection(id)
-    setDraft(id === NEW_SELECTION ? emptyDraft('opencode-go') : null)
+    setDraft(id === NEW_SELECTION ? emptyDraft('provider', firstSupported(providers)?.id ?? '') : null)
   }
+
+  const providerName = (id: string | null): string =>
+    providers.find((candidate) => candidate.id === id)?.name ?? id ?? ''
 
   return (
     <div className="flex flex-col gap-4 text-sm">
@@ -350,7 +459,7 @@ export function CredentialsPage() {
           items={credentials.map((credential) => ({
             id: credential.id,
             name: credential.name,
-            detail: `${kindLabel(credential.kind)} · ${expiryLabel(credential)}`,
+            detail: `${credential.provider === null ? kindLabel(credential.kind) : providerName(credential.provider)} · ${expiryLabel(credential)}`,
           }))}
           selection={selection}
           onSelect={select}
@@ -361,6 +470,7 @@ export function CredentialsPage() {
               return (
                 <DraftForm
                   draft={draft}
+                  providers={providers}
                   busy={busy}
                   onChange={(next) => setDraft((current) => (current === null ? current : { ...current, ...next }))}
                   onSubmit={submit}
@@ -371,6 +481,7 @@ export function CredentialsPage() {
             return credential === undefined ? null : (
               <CredentialRow
                 credential={credential}
+                providerName={providerName(credential.provider)}
                 busy={busy}
                 onDelete={() => {
                   setSelection(null)

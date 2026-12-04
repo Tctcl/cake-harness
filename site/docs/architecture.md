@@ -2,7 +2,7 @@
 title: Architecture
 description: Reference Cake's Compose services, Docker networks, workspace tool path, images, and on-disk state.
 sidebar:
-  order: 14
+  order: 15
   label: Architecture
 ---
 

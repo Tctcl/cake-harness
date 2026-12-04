@@ -2,7 +2,7 @@
 title: Chat
 description: Das gestreamte Transcript von Cake lesen und Modell, Thinking-Level oder Provider-Key pro Unterhaltung wechseln.
 sidebar:
-  order: 8
+  order: 9
   label: Chat
 ---
 
@@ -41,7 +41,7 @@ Die Steuerelemente der Unterhaltung schalten schnell um:
 | --- | --- |
 | Modell | Ein anderes Modell nutzen, das der Workspace erlaubt und das über seinen Provider-Zugang verfügbar ist |
 | Thinking-Level | Das Reasoning-Level für diesen Chat ändern |
-| Provider-Key | Einen anderen verknüpften OpenCode-Go-Key nutzen, der diesen Chat bezahlt |
+| Provider-Key | Einen anderen verknüpften Provider-Key nutzen, der diesen Chat bezahlt |
 
 Diese Steuerelemente ändern die Unterhaltung, ohne das wiederverwendbare Agent-Profil neu zu definieren. Die Modell-Allow-List des Workspace erweitern sie nicht, sie verknüpfen keinen neuen Key und fügen keine Tool-Grants hinzu. Diese Grenzen richtest du zuerst im Workspace ein.
 

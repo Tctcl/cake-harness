@@ -1,41 +1,25 @@
+import { createModels } from '@earendil-works/pi-ai/models'
 import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
+import { CredentialRepository } from '../credentials/credential-repository.js'
+import { createCredentialApi } from '../credentials/api.js'
 import { createSecretBox } from '../auth/secret-box.js'
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
-import { createCredentialApi } from '../credentials/api.js'
-import { CredentialRepository } from '../credentials/credential-repository.js'
 import { createProviderApi } from './api.js'
-import type { ProviderKeyCheck, UpstreamModel } from './provider-client.js'
+import { createProviderLogins } from './login-service.js'
 import { ProviderRepository } from './provider-repository.js'
 
 /** Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets a prefix. */
 const IMAGE = 'cake-harness/dev-env:dev'
 
-const MODEL: UpstreamModel = {
-  id: 'anthropic/claude-sonnet-4',
-  name: 'Claude Sonnet 4',
-  contextWindow: 200_000,
-  maxOutput: 64_000,
-  inputUsdPerMillion: 3,
-  outputUsdPerMillion: 15,
-  supportsReasoning: true,
-  supportsTools: true,
-}
-
-/** The upstream is a collaborator, not the subject: a test answers for it and nothing reaches the network. */
-interface Upstream {
-  checkKey(key: string): Promise<ProviderKeyCheck>
-  fetchModels(key: string): Promise<readonly UpstreamModel[] | undefined>
-}
-
-const client = (overrides: Partial<Upstream> = {}): Upstream => ({
-  checkKey: async () => ({ ok: true }),
-  fetchModels: async () => [MODEL],
-  ...overrides,
-})
+/**
+ * The provider is a collaborator, not the subject: a test answers for it and nothing reaches the network. Every
+ * provider the suite adds has a probe, so a `200` means "this key works" for all of them.
+ */
+const reachable = async (): Promise<Response> => new Response('[]', { status: 200 })
 
 const url = process.env['DATABASE_URL']
 
@@ -51,12 +35,18 @@ if (url === undefined) {
   const withApi = async (
     use: (world: {
       api: ReturnType<typeof createProviderApi>
-      addKey: (label: string, key: string) => Promise<{ readonly id: string }>
+      addKey: (provider: string, label: string) => Promise<{ readonly id: string }>
+      addKeyWith: (input: {
+        provider: string
+        name: string
+        value: string
+        config?: Readonly<Record<string, string>>
+      }) => Promise<{ readonly id: string }>
       providers: ProviderRepository
       workspaces: WorkspaceRepository
       ownerId: string
     }) => Promise<void>,
-    overrides: Partial<Upstream> = {},
+    fetcher: typeof reachable = reachable,
   ): Promise<void> => {
     const prefix = `p${run}_${caseIndex++}_`
     const database = await openCakeDatabase(url, { prefix })
@@ -68,100 +58,135 @@ if (url === undefined) {
       const secrets = createSecretBox('provider-test-key')
       const providers = new ProviderRepository(database.pool, schema, secrets)
       const api = createProviderApi({ ownerId, providers })
-      // Keys arrive through the credentials page, with the same upstream hooks the app wires in agent.ts.
-      const upstream = client(overrides)
+      // Keys arrive through the credentials page, with the same provider hooks the app wires in agent.ts.
+      const models = createModels()
       const credentials = createCredentialApi({
         ownerId,
         credentials: new CredentialRepository(database.pool, schema, secrets),
-        providerKeys: {
-          check: upstream.checkKey,
-          stored: async (_id, key) => {
-            const models = await upstream.fetchModels(key)
-            if (models !== undefined) await providers.replaceModels('opencode-go', models)
-          },
-        },
+        providerLogins: createProviderLogins({ models, providers, fetcher }),
       })
-      const addKey = (label: string, key: string) =>
-        credentials.create({ kind: 'opencode-go', name: label, value: key })
+      const addKeyWith = (input: {
+        provider: string
+        name: string
+        value: string
+        config?: Readonly<Record<string, string>>
+      }) => credentials.create({ kind: 'provider', ...input })
+      const addKey = (provider: string, label: string) =>
+        addKeyWith({ provider, name: label, value: `sk-${provider}-${label}` })
 
-      await use({ api, addKey, providers, workspaces, ownerId })
+      await use({ api, addKey, addKeyWith, providers, workspaces, ownerId })
     } finally {
       await database.close()
     }
   }
 
   describe('ProviderApi', () => {
-    it('lists a stored key by its label, never the key, and opens it only for its owner', async () => {
+    it('lists a stored login by its label and provider, never the key, and opens it only for its owner', async () => {
       await withApi(async ({ api, addKey, providers, ownerId }) => {
-        const login = await addKey('personal', 'sk-live-123')
+        const login = await addKey('anthropic', 'work')
 
         await expect(api.logins()).resolves.toEqual([
-          { id: login.id, provider: 'opencode-go', label: 'personal', createdAt: expect.any(String) },
+          {
+            id: login.id,
+            provider: 'anthropic',
+            label: 'work',
+            config: {},
+            billing: 'metered',
+            createdAt: expect.any(String),
+          },
         ])
-        expect(JSON.stringify(await api.logins())).not.toContain('sk-live-123')
-        await expect(providers.key(ownerId, login.id)).resolves.toBe('sk-live-123')
+        expect(JSON.stringify(await api.logins())).not.toContain('sk-anthropic-work')
+        await expect(providers.key(ownerId, login.id)).resolves.toBe('sk-anthropic-work')
         await expect(providers.key(login.id, login.id)).resolves.toBeUndefined()
+      })
+    })
+
+    it('keeps a login s own settings and the billing kind its provider is sold as', async () => {
+      await withApi(async ({ api, addKeyWith }) => {
+        await addKeyWith({
+          provider: 'cloudflare-workers-ai',
+          name: 'workers',
+          value: 'cf-key',
+          config: { accountId: 'acct-1' },
+        })
+        await addKeyWith({ provider: 'opencode-go', name: 'go', value: 'go-key' })
+
+        await expect(api.logins()).resolves.toEqual([
+          expect.objectContaining({ provider: 'opencode-go', billing: 'subscription' }),
+          expect.objectContaining({ provider: 'cloudflare-workers-ai', config: { accountId: 'acct-1' } }),
+        ])
       })
     })
 
     it('stores nothing when the provider rejects the key, and says which way it failed', async () => {
       await withApi(
         async ({ api, addKey }) => {
-          await expect(addKey('x', 'bad')).rejects.toMatchObject({
+          await expect(addKey('anthropic', 'x')).rejects.toMatchObject({
             code: 'PROVIDER_KEY_INVALID',
             statusCode: 400,
           })
           await expect(api.logins()).resolves.toEqual([])
         },
-        { checkKey: async () => ({ ok: false, problem: 'invalid', message: 'the provider rejected the key' }) },
+        async () => new Response('{}', { status: 401 }),
       )
     })
 
     it('treats an unreachable provider as a server failure, not a bad key', async () => {
       await withApi(
         async ({ addKey }) => {
-          await expect(addKey('x', 'sk')).rejects.toMatchObject({
+          await expect(addKey('anthropic', 'x')).rejects.toMatchObject({
             code: 'PROVIDER_UNAVAILABLE',
             statusCode: 502,
           })
         },
-        { checkKey: async () => ({ ok: false, problem: 'unavailable', message: 'the provider could not be reached' }) },
+        async () => Promise.reject(new Error('getaddrinfo ENOTFOUND')),
       )
     })
 
-    it('lists only the models the runtime can chat with, when told which those are', async () => {
-      await withApi(async ({ providers, ownerId, addKey }) => {
-        await addKey('personal', 'sk')
-        const api = createProviderApi({ ownerId, providers, runnable: (id) => id !== MODEL.id })
+    it('describes every provider pi-ai ships, so the page can offer all of them', async () => {
+      await withApi(async ({ api }) => {
+        const catalog = api.catalog()
 
-        await expect(api.models()).resolves.toEqual([])
+        expect(catalog.length).toBeGreaterThan(30)
+        expect(catalog.map((provider) => provider.id)).toEqual(
+          expect.arrayContaining(['anthropic', 'amazon-bedrock', 'google', 'opencode-go', 'openrouter']),
+        )
+        expect(catalog.find((provider) => provider.id === 'openai-codex')?.login.kind).toBe('unsupported')
       })
     })
 
-    it('fills the catalog from the key that just proved itself', async () => {
+    it('fills the catalog with every added provider s models, provider-qualified', async () => {
       await withApi(async ({ api, addKey }) => {
         await expect(api.models()).resolves.toEqual([])
-        await addKey('personal', 'sk')
-        await expect(api.models()).resolves.toEqual([{ ...MODEL, provider: 'opencode-go' }])
+        await addKey('anthropic', 'work')
+        await addKey('opencode-go', 'go')
+
+        const models = await api.models()
+        const providers = new Set(models.map((model) => model.provider))
+        expect(providers).toEqual(new Set(['anthropic', 'opencode-go']))
+        expect(models).toContainEqual(
+          expect.objectContaining({ id: 'opencode-go/deepseek-v4.1-flash', provider: 'opencode-go' }),
+        )
+        expect(models.filter((model) => model.provider === 'anthropic').length).toBeGreaterThan(0)
       })
     })
 
-    it('keeps the login when the catalog call fails, because the key is what was stored', async () => {
-      await withApi(
-        async ({ api, addKey }) => {
-          await addKey('personal', 'sk')
+    it('refreshes the catalog of the providers the owner has a login on', async () => {
+      await withApi(async ({ api, addKey, providers }) => {
+        await addKey('anthropic', 'work')
+        await providers.replaceModels('anthropic', [])
+        await expect(api.models()).resolves.toEqual([])
 
-          await expect(api.logins()).resolves.toHaveLength(1)
-          await expect(api.models()).resolves.toEqual([])
-        },
-        { fetchModels: async () => undefined },
-      )
+        await api.refresh()
+
+        await expect(api.models()).resolves.not.toEqual([])
+      })
     })
 
     it('round-trips what a workspace may spend and starts it empty', async () => {
       await withApi(async ({ api, addKey, workspaces, ownerId }) => {
         const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
-        const login = await addKey('personal', 'sk')
+        const login = await addKey('anthropic', 'work')
 
         await expect(api.workspaceProviders(workspace.id)).resolves.toEqual({
           loginIds: [],
@@ -169,7 +194,7 @@ if (url === undefined) {
           allowAllModels: false,
         })
 
-        const saved = { loginIds: [login.id], allowedModels: [MODEL.id], allowAllModels: false }
+        const saved = { loginIds: [login.id], allowedModels: ['anthropic/claude-sonnet-5'], allowAllModels: false }
 
         await expect(api.setWorkspaceProviders(workspace.id, saved)).resolves.toEqual(saved)
         await expect(api.workspaceProviders(workspace.id)).resolves.toEqual(saved)
@@ -191,17 +216,31 @@ if (url === undefined) {
       })
     })
 
-    it('counts the logins a workspace links, and nothing before it links one', async () => {
+    it('counts the logins a workspace links, one row per provider and billing kind', async () => {
       await withApi(async ({ api, addKey, workspaces, ownerId }) => {
         const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
 
         await expect(api.usage(workspace.id)).resolves.toEqual([])
 
-        const login = await addKey('personal', 'sk')
-        await api.setWorkspaceProviders(workspace.id, { loginIds: [login.id], allowedModels: [], allowAllModels: false })
+        const claude = await addKey('anthropic', 'claude')
+        const go = await addKey('opencode-go', 'go')
+        await api.setWorkspaceProviders(workspace.id, {
+          loginIds: [claude.id, go.id],
+          allowedModels: [],
+          allowAllModels: false,
+        })
 
         await expect(api.usage(workspace.id)).resolves.toEqual([
-          { provider: 'opencode-go', loginCount: 1, requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+          { provider: 'anthropic', billing: 'metered', loginCount: 1, requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+          {
+            provider: 'opencode-go',
+            billing: 'subscription',
+            loginCount: 1,
+            requests: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: 0,
+          },
         ])
       })
     })
@@ -211,12 +250,12 @@ if (url === undefined) {
         const workspace = await workspaces.create(ownerId, { name: 'General' }, IMAGE)
         await workspaces.update(workspace.id, { allowAll: true })
 
-        await addKey('personal', 'sk-one')
-        await addKey('work', 'sk-two')
+        await addKey('anthropic', 'one')
+        await addKey('anthropic', 'two')
 
         // Nothing is linked on the workspace; reaching everything is what makes the owner's keys count.
         await expect(api.usage(workspace.id)).resolves.toEqual([
-          { provider: 'opencode-go', loginCount: 2, requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+          { provider: 'anthropic', billing: 'metered', loginCount: 2, requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
         ])
       })
     })

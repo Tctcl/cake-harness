@@ -94,6 +94,22 @@ function stubBackend() {
     }
     if (path === '/providers/logins') return reply({ logins: [] })
     if (path === '/providers/models') return reply({ models: [] })
+    // The catalogue the Providers tab and the credentials page read; one addable provider is enough to draw both.
+    if (path === '/providers') {
+      return reply({
+        providers: [
+          {
+            id: 'opencode-go',
+            name: 'OpenCode Go',
+            login: { kind: 'api-key', keyLabel: 'OpenCode API key' },
+            oauth: null,
+            billing: 'subscription',
+            fields: [],
+            modelCount: 1,
+          },
+        ],
+      })
+    }
     if (path === '/credentials') return reply({ credentials: [] })
     if (init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as { title: string | null }
