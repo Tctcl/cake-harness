@@ -35,7 +35,10 @@ load on demand through the `skill` tool, and a server's tools join the turn unde
 the backend; a stdio server is a process started through the workspace's pi-env
 daemon, so a workspace without a container can run the first and not the second.
 Neither one passes through the tool catalog, which stays a snapshot of the
-registry taken at startup.
+registry taken at startup. MCP servers are described once for the install in
+Settings → MCP; a workspace enables the ones its agents may use, and an agent's
+grant names the server *and* the auth method its runs spend. See
+[`docs/mcp.md`](./mcp.md) for the model, the auth kinds and the sign-in flow.
 
 A grant is not the last word on a call: the approval policy decides what happens to
 one call of a granted tool — run it, stop and ask a person, or refuse it — and keeps
@@ -57,7 +60,7 @@ there is no container to run its checks in.
 ## Co-author on commits
 
 An install can name itself as co-author of every commit its agents make, the way a coding assistant adds its trailer.
-The setting is instance-wide, and off until it is turned on in **Settings → Application settings**:
+The setting is instance-wide, and off until it is turned on in **Settings → Agents & prompts**:
 
 - **Add Cake as co-author** (off by default) puts one line at the end of each commit the agent's shell makes:
   `Co-Authored-By: Cake <364573380+Cake-harness@users.noreply.github.com>`. The address is the GitHub `noreply` address
@@ -242,7 +245,7 @@ conversation is a thread of work that may pass through more than one agent.
 
 | entity | belongs to | notes |
 | --- | --- | --- |
-| workspace | owner | owns **exactly one** container, and the ceilings (MCP servers, skills) |
+| workspace | owner | owns **exactly one** container, the workspace's **skills** ceiling and its MCP enable list |
 | container | workspace | one per workspace, created with it, no separate lifecycle API |
 | agent | workspace | a profile: name, prompt, instructions, capability selection, **model**, **thinking level** |
 | conversation | workspace | carries the id of the agent **currently** running it, which may change |
