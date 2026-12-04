@@ -1,6 +1,6 @@
 ---
 title: Erste Schritte
-description: Anmelden, einen Provider-Key hinzufügen, einen Workspace einrichten und die erste Unterhaltung in Cake starten.
+description: Anmelden, ein Provider-Konto hinzufügen, einen Workspace und ein Environment anlegen und die erste Unterhaltung in Cake starten.
 sidebar:
   order: 4
   label: Erste Schritte
@@ -14,32 +14,31 @@ Melde dich mit Benutzername und Passwort des Owners an, die der Installer angele
 
 Für einen zweiten Faktor öffnest du **Settings → Account**, richtest einen Authenticator mit der angezeigten TOTP-URI ein und bestätigst einen Code. Die Zwei-Faktor-Authentifizierung ist erst nach dieser Bestätigung aktiv.
 
-## 2. Einen Provider-Key hinzufügen
+## 2. Ein Provider-Konto hinzufügen
 
-Öffne **Settings → Credentials** und füge einen **Provider-Key** hinzu. Cake bietet jeden Provider an, den `pi-ai` mitbringt — Anthropic, OpenAI, Google, OpenRouter, Bedrock, OpenCode und weitere — und prüft den Key gegen seinen Provider, bevor es ihn speichert, und lädt danach die Modelle, die er anbietet. Ein abgelehnter Key und ein Key ohne Abdeckung werden abgelehnt statt gespeichert; wo ein Provider keinen Lesezugriff bietet, der einen Key beweisen kann, wird er ungeprüft gespeichert und sagt das auch. Welche Einstellungen manche Provider brauchen, steht unter [Provider](../providers/).
+Öffne **Settings → Providers** und füge ein Konto hinzu. Cake bietet jeden Provider an, den `pi-ai` mitbringt — Anthropic, OpenAI, Google, OpenRouter, Bedrock, OpenCode und weitere — und prüft einen Key gegen seinen Provider, bevor es ihn speichert, und lädt danach die Modelle, die er anbietet. Ein abgelehnter Key und ein Key ohne Abdeckung werden abgelehnt statt gespeichert; wo ein Provider keinen Lesezugriff bietet, der einen Key beweisen kann, wird er ungeprüft gespeichert und sagt das auch. Einen Provider ganz ohne API-Key — OpenAI Codex, GitHub Copilot — fügst du stattdessen per Anmeldung hinzu. Welche Einstellungen manche Provider brauchen, steht unter [Provider](../providers/).
 
-Akzeptierte Keys werden verschlüsselt, bevor sie in die Datenbank gelangen. Ein hier hinzugefügter Key steht nicht automatisch jedem neuen Workspace zur Verfügung; du verknüpfst ihn im nächsten Schritt ausdrücklich.
+Secrets werden verschlüsselt, bevor sie in die Datenbank gelangen, und keine Route gibt sie zurück. Konten gelten für die ganze Installation: jeder Workspace kann jedes Konto ausgeben, und welches zahlt, entscheidet die Route des Modells.
+
+GitHub-, MCP- und Web-Search-Keys sind keine Provider-Konten. Sie liegen unter **Settings → Keys**.
 
 ## 3. Einen Workspace anlegen
 
-Nutze **New workspace…** in der Seitenleiste. Cake legt den Workspace, seinen Container-Eintrag und zwei Agents an: **Build** (alle Tools) und **Plan** (rein lesend).
+Nutze **New workspace…** in der Seitenleiste. Cake legt nur den Workspace selbst an. **Build**, **Plan** und **Explore** existieren bereits einmal für die Installation, und jeder Workspace sieht sie, eine Unterhaltung kann hier also sofort starten.
 
-Der mitgelieferte Workspace **General** ist anders. Sein Container ist für Skills, MCP-Server und Benutzer-Terminals reserviert; sein Agent hat nur Tools ohne Umgebung und keine Shell- oder Datei-Tools. Für projektbezogenes Lesen, Ändern oder Shell-Befehle durch den Agent nimmst du einen anderen Workspace.
+Der mitgelieferte Workspace **General** ist anders. Sein Environment ist für Skills, MCP-Server und Benutzer-Terminals reserviert; sein Agent hat nur Tools ohne Umgebung und keine Shell- oder Datei-Tools. Für projektbezogenes Lesen, Ändern oder Shell-Befehle durch den Agent nimmst du einen anderen Workspace.
 
-## 4. Provider und Modelle freigeben
+## 4. Ein Environment anlegen
 
-Öffne den Tab **Providers** des Workspace:
+Ein Container ist ein eigenes Environment, das du unter **Settings → Environments** mit einem Namen und einem Ordner anlegst (Standard ist `/home/dev/workspace`). Gib ihm einen Moment zum Starten; die Seite meldet seinen Zustand, öffnet sein Terminal und trägt die Einstellungen für SSH, VS Code und Tooling. Ein Projekt nennt das Environment, in das es klont, und eine Unterhaltung ohne Projekt wählt beim Start eines.
 
-1. Verknüpfe unter **Keys** jeden Provider-Key, den dieser Workspace ausgeben darf.
-2. Erlaube unter **Models** die Modelle, die seine Agents nutzen dürfen, oder wähle **Allow every model**.
-
-Nutzbar sind die Modelle, die die verknüpften Keys anbieten, eingeschränkt durch die Modell-Allow-List des Workspace. Wenn du einen Key entfernst, wird einem Agent, der ihn ausdrücklich verwendet hat, nicht stillschweigend ein anderer Key untergeschoben.
+Kein Environment zu wählen ist auch eine gültige Antwort: Die Unterhaltung funktioniert, sie hat nur keine Shell und keine Dateien.
 
 ## 5. Tools der Agents prüfen
 
-Ein neuer Workspace startet mit **Build**, einem Standard-Agent, dem alle Tools erlaubt sind, und **Plan**, der genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user` und `todo_update` hat. Der Tool-Katalog wird beim Start automatisch synchronisiert.
+**Build**, der globale Standard-Agent mit allen Tools, und **Plan**, der genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` und `project_link` hat, werden einmal für die Installation angelegt. Der Tab **Agents** des Workspace listet sie nur lesend neben den eigenen Profilen des Workspace; unter **Settings → Agents & prompts** bearbeitest du ein globales. Der Tool-Katalog wird beim Start automatisch synchronisiert.
 
-Öffne **Agents**, um die Tools eines Profils zu ändern. Lass **All tools available here** für einen normalen Coding-Agent eingeschaltet oder schalte es aus und wähle nur die Tools, die das Profil nutzen soll. Eine Tool-Obergrenze im Workspace musst du vorher nicht konfigurieren.
+Lass **All tools available here** für einen normalen Coding-Agent eingeschaltet oder schalte es aus und wähle nur die Tools, die das Profil nutzen soll. Eine Tool-Obergrenze im Workspace musst du vorher nicht konfigurieren.
 
 Das [Beispiel für einen Plan-Agent](../agents/#beispiel-ein-plan-agent) erklärt die rein lesenden Grants und enthält Anweisungen zum Planen.
 
@@ -47,23 +46,23 @@ Das [Beispiel für einen Plan-Agent](../agents/#beispiel-ein-plan-agent) erklär
 
 Im Tab **Agents** des Workspace legst du fest:
 
-- ein Modell und den Provider-Key, der es bezahlt;
+- ein Modell aus der Liste der Installation;
 - ein Thinking-Level (`off`, `low`, `medium`, `high`, `xhigh` oder `max`);
 - einen System-Prompt und dauerhafte Instructions;
 - die Tool-Grants des Agent.
 
-Cake lehnt einen Key ab, der nicht mit dem Workspace verknüpft ist, ebenso ein unbekanntes Modell oder eines außerhalb der Allow-List des Workspace, statt ein Profil zu speichern, das nicht laufen kann.
+Cake lehnt ein unbekanntes Modell ab — oder eines, das kein Konto bezahlen kann —, statt ein Profil zu speichern, das nicht laufen kann. Welches Konto zahlt, ist keine Einstellung des Profils: Die Route des Modells entscheidet.
 
 ## 7. Eine Unterhaltung starten
 
-Wähle **+** neben dem Workspace. Wenn mehr als ein Agent verfügbar ist, wählst du, welches Profil antworten soll. Enter schickt eine Nachricht ab, Shift+Enter fügt einen Zeilenumbruch ein.
+Wähle **+** neben dem Workspace. Eine Unterhaltung außerhalb eines Projekts hat kein Environment, solange sie keines nennt, deshalb fragt Cake zuerst nach **Run in** und du wählst ein Environment — oder **Nowhere**, was nur die Tools anbietet, die keinen Container brauchen. Wenn mehr als ein Agent verfügbar ist, wählst du, welches Profil antworten soll. Enter schickt eine Nachricht ab, Shift+Enter fügt einen Zeilenumbruch ein.
 
-Während die Antwort streamt, zeigt das Transcript Thinking, Tool-Aufrufe mit Ergebnissen innerhalb des Turns und Compaction-Zeilen. Mit den Steuerelementen der Unterhaltung wechselst du für diesen Chat Modell, Thinking-Level oder Provider-Key, ohne das zugrunde liegende Profil zu ändern.
+Während die Antwort streamt, zeigt das Transcript Thinking, Tool-Aufrufe mit Ergebnissen innerhalb des Turns und Compaction-Zeilen. Mit den Steuerelementen der Unterhaltung wechselst du für diesen Chat Modell oder Thinking-Level, ohne das zugrunde liegende Profil zu ändern.
 
 Unterhaltungen werden mit pi-durable in Postgres gespeichert. Ein Neuladen der Seite oder ein Neustart des Dienstes verwirft sie nicht.
 
 ## 8. Ein Terminal öffnen
 
-Das Terminal des Workspace ist ein echtes PTY in seinem Container. Wenn du eine Terminal-Ansicht schließt, läuft ein laufender Build weiter; beim erneuten Verbinden wird der aufbewahrte Scrollback erneut ausgegeben. Pro Terminal-Session kann sich ein Client verbinden.
+Das Terminal des Environments ist ein echtes PTY in seinem Container. Wenn du eine Terminal-Ansicht schließt, läuft ein laufender Build weiter; beim erneuten Verbinden wird der aufbewahrte Scrollback erneut ausgegeben. Pro Terminal-Session kann sich ein Client verbinden. **Settings → Environments** öffnet eines für jedes Environment, und das Terminal-Panel einer Unterhaltung öffnet das, in dem sie läuft.
 
-Standard sind acht Sessions pro Workspace-Container, 256 KiB erneut ausgegebener Scrollback pro Session und das Aufräumen nach 30 Minuten ohne Client. Ein Neustart des Backends beendet Terminal-Sessions, auch wenn Chat-Unterhaltungen dauerhaft bleiben. Der Tab **Environment** von General kann ebenfalls sein Container-Terminal öffnen.
+Standard sind acht Sessions pro Container, 256 KiB erneut ausgegebener Scrollback pro Session und das Aufräumen nach 30 Minuten ohne Client. Ein Neustart des Backends beendet Terminal-Sessions, auch wenn Chat-Unterhaltungen dauerhaft bleiben.

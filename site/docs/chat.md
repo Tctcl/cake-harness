@@ -1,6 +1,6 @@
 ---
 title: Chat
-description: Read Cake's streamed transcript and switch model, thinking level, or provider key per conversation.
+description: Read Cake's streamed transcript and switch model or thinking level per conversation.
 sidebar:
   order: 9
   label: Chat
@@ -10,7 +10,7 @@ Cake's chat is a live view of a durable Pi conversation. It is designed to show 
 
 ## Starting and returning to a conversation
 
-Select **+** beside a workspace and choose an agent when asked. The conversation belongs to that workspace and starts with the selected agent profile.
+Select **+** beside a workspace and choose an agent when asked. The conversation belongs to that workspace and starts with the selected agent profile. A conversation started outside a project is also asked **Run in** — pick an environment, or **Nowhere** for a chat that needs only the tools that run without a container.
 
 Enter sends the composer; Shift+Enter adds a line break. Rename a conversation from its top bar. Returning to the thread or reloading the browser rejoins the stored transcript.
 
@@ -31,7 +31,7 @@ Tool-call arguments and results are clipped to 4,000 characters in the stream. E
 
 When a decision blocks progress, the agent can call `ask_user`. The run pauses with a question card in the transcript until you choose an option or enter a free-text answer; the answer becomes the tool result and the run continues. This pause is durable and remains available after a backend restart.
 
-Tool location depends on the workspace. In a container-backed workspace, file and shell calls run in that container through pi-env. In General, only `web_fetch` is available and private addresses are refused. See [Tools](../tools/).
+Tool location depends on where the conversation runs. In an environment's container, file and shell calls run there through pi-env. In General, only the environment-free tools are available and private addresses are refused. A conversation started with **Run in → Nowhere** has no shell or files at all. See [Tools](../tools/).
 
 ## Per-conversation controls
 
@@ -39,11 +39,11 @@ The conversation controls provide a quick switch for:
 
 | Control | Effect |
 | --- | --- |
-| Model | Use another model allowed by the workspace and available through its provider access |
+| Agent | Answer with another profile the workspace sees, global or its own |
+| Model | Use another model from the install's list |
 | Thinking level | Change the reasoning level for this chat |
-| Provider key | Use another linked provider key to pay for this chat |
 
-These controls change the conversation without redefining the reusable agent profile. They do not expand the workspace's model allow-list, link a new key, or add tool grants. Configure those boundaries in the workspace first.
+These controls change the conversation without redefining the reusable agent profile. They do not add tool grants and they do not change which account pays: an account belongs to the install and the model's route decides, so configure profiles in **Settings → Agents & prompts** and accounts in **Settings → Providers**.
 
 ## Stop, steer, and pin
 
@@ -61,7 +61,7 @@ empty string clears it; the block belongs to one conversation.
 ## Todo list and snapshots
 
 The conversation has a task list, and the agent writes it with `todo_update`. An item becomes
-`done` only through `todo_complete`, which runs the item's checks in the workspace container
+`done` only through `todo_complete`, which runs the item's checks in the environment's container
 and is refused where there is no container. A check is a shell command plus one expectation:
 exit code, output contains a text, or output matches a regex.
 

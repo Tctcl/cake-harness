@@ -1,6 +1,6 @@
 ---
 title: Chat
-description: Das gestreamte Transcript von Cake lesen und Modell, Thinking-Level oder Provider-Key pro Unterhaltung wechseln.
+description: Das gestreamte Transcript von Cake lesen und Modell oder Thinking-Level pro Unterhaltung wechseln.
 sidebar:
   order: 9
   label: Chat
@@ -10,7 +10,7 @@ Der Chat in Cake ist eine Live-Ansicht einer dauerhaften Pi-Unterhaltung. Er ist
 
 ## Eine Unterhaltung starten und wieder öffnen
 
-Wähle **+** neben einem Workspace und wähle auf Nachfrage einen Agent. Die Unterhaltung gehört zu diesem Workspace und startet mit dem ausgewählten Agent-Profil.
+Wähle **+** neben einem Workspace und wähle auf Nachfrage einen Agent. Die Unterhaltung gehört zu diesem Workspace und startet mit dem ausgewählten Agent-Profil. Liegt sie in keinem Projekt, fragt Cake zusätzlich nach **Run in** — wähle ein Environment oder **Nowhere** für einen Chat, der nur die Tools braucht, die ohne Container laufen.
 
 Enter schickt das Eingabefeld ab, Shift+Enter fügt einen Zeilenumbruch ein. Eine Unterhaltung benennst du über ihre obere Leiste um. Wenn du zum Thread zurückkehrst oder den Browser neu lädst, verbindest du dich wieder mit dem gespeicherten Transcript.
 
@@ -31,7 +31,7 @@ Argumente und Ergebnisse von Tool-Aufrufen werden im Stream auf 4.000 Zeichen ge
 
 Wenn eine Entscheidung den Fortschritt blockiert, kann der Agent `ask_user` aufrufen. Der Run pausiert mit einer Fragekarte im Transcript, bis du eine Option wählst oder eine freie Antwort eingibst; die Antwort wird zum Tool-Ergebnis und der Run läuft weiter. Diese Pause ist dauerhaft und bleibt nach einem Neustart des Backends erhalten.
 
-Wo ein Tool läuft, hängt vom Workspace ab. In einem Workspace mit Container laufen Datei- und Shell-Aufrufe über pi-env in diesem Container. In General ist nur `web_fetch` verfügbar, und private Adressen werden abgelehnt. Siehe [Tools](../tools/).
+Wo ein Tool läuft, hängt davon ab, wo die Unterhaltung läuft. Im Container eines Environments laufen Datei- und Shell-Aufrufe dort über pi-env. In General sind nur die Tools ohne Umgebung verfügbar, und private Adressen werden abgelehnt. Eine Unterhaltung, die mit **Run in → Nowhere** gestartet wurde, hat gar keine Shell und keine Dateien. Siehe [Tools](../tools/).
 
 ## Steuerelemente pro Unterhaltung
 
@@ -39,11 +39,11 @@ Die Steuerelemente der Unterhaltung schalten schnell um:
 
 | Steuerelement | Wirkung |
 | --- | --- |
-| Modell | Ein anderes Modell nutzen, das der Workspace erlaubt und das über seinen Provider-Zugang verfügbar ist |
+| Agent | Mit einem anderen Profil antworten, das der Workspace sieht — global oder eigenes |
+| Modell | Ein anderes Modell aus der Liste der Installation nutzen |
 | Thinking-Level | Das Reasoning-Level für diesen Chat ändern |
-| Provider-Key | Einen anderen verknüpften Provider-Key nutzen, der diesen Chat bezahlt |
 
-Diese Steuerelemente ändern die Unterhaltung, ohne das wiederverwendbare Agent-Profil neu zu definieren. Die Modell-Allow-List des Workspace erweitern sie nicht, sie verknüpfen keinen neuen Key und fügen keine Tool-Grants hinzu. Diese Grenzen richtest du zuerst im Workspace ein.
+Diese Steuerelemente ändern die Unterhaltung, ohne das wiederverwendbare Agent-Profil neu zu definieren. Sie fügen keine Tool-Grants hinzu und ändern nicht, welches Konto zahlt: Ein Konto gehört zur Installation, und die Route des Modells entscheidet. Profile richtest du also unter **Settings → Agents & prompts** ein, Konten unter **Settings → Providers**.
 
 ## Stoppen, Steuern, Pinnen
 
@@ -62,7 +62,7 @@ Unterhaltung zusammenfasst. Ein leerer String löscht ihn; der Block gehört zu 
 
 Die Unterhaltung hat eine Aufgabenliste, und der Agent schreibt sie mit `todo_update`. Ein Item
 wird nur über `todo_complete` zu `done`, und das führt die Checks des Items im
-Workspace-Container aus und wird ohne Container abgelehnt. Ein Check ist ein Shell-Befehl plus
+Container des Environments aus und wird ohne Container abgelehnt. Ein Check ist ein Shell-Befehl plus
 eine Erwartung: Exit-Code, Ausgabe enthält einen Text, oder Ausgabe passt auf ein Regex.
 
 - Höchstens 40 Items, 8 Checks pro Item, ein Completion-Lauf in insgesamt zehn Minuten, und die
@@ -120,13 +120,13 @@ Container. Das Tool `snapshots` listet diese Turns und holt einen davon zurück;
 | Insights | Zusammensetzung des Kontexts, Tokens und Kosten über die Turns, Verbrauch pro Modell und Agent, Tool-Zeit |
 | Sub agents | Die Kinder dieser Unterhaltung: Modell, Status, bisherige Ausgabe |
 | Todos | Die Aufgabenliste, die Checks und Ergebnisse jedes Items, die Kinder darunter |
-| Terminal | Ein PTY im Workspace-Container |
+| Terminal | Ein PTY im Container des Environments |
 | Provider usage | Die Provider, die dieser Workspace erreicht. Die Zähler stehen noch auf null: bisher schreibt nichts Usage mit |
 
 ## Live-Updates und Dauerhaftigkeit
 
 Der Browser bekommt den Run, während er läuft. Thinking, Tool-Aktivität und Compactions bleiben im Transcript sichtbar und verschwinden nicht, wenn die endgültige Antwort eintrifft.
 
-Postgres ist der dauerhafte Speicher. Das unterscheidet sich vom Scrollback eines Terminals im Arbeitsspeicher und vom Dateisystem eines Workspace-Containers: Der Chat-Verlauf kann einen Neustart überstehen, auch wenn eine laufende Terminal-Verbindung das nicht kann. Ebenso die Todo-Liste, der gepinnte State-Block und eine `ask_user`-Frage, die noch wartet. Ein Run, den ein Neustart unterbrochen hat, wird nicht fortgesetzt.
+Postgres ist der dauerhafte Speicher. Das unterscheidet sich vom Scrollback eines Terminals im Arbeitsspeicher und vom Dateisystem eines Containers: Der Chat-Verlauf kann einen Neustart überstehen, auch wenn eine laufende Terminal-Verbindung das nicht kann. Ebenso die Todo-Liste, der gepinnte State-Block und eine `ask_user`-Frage, die noch wartet. Ein Run, den ein Neustart unterbrochen hat, wird nicht fortgesetzt.
 
 Dass MCP-Server und Skills Runs erreichen, ist geplant. Ein gespeicherter Server oder ein Skill-Grant ist kein Beleg dafür, dass ein Run ihn genutzt hat.

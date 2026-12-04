@@ -6,7 +6,7 @@ sidebar:
   label: Architecture
 ---
 
-One Cake install is one host, one domain, and one Compose project. Traefik terminates TLS; the Cake app serves the browser interface and API from the same origin. Workspace containers are created dynamically by the backend rather than declared as Compose services.
+One Cake install is one host, one domain, and one Compose project. Traefik terminates TLS; the Cake app serves the browser interface and API from the same origin. Environment containers are created dynamically by the backend rather than declared as Compose services.
 
 ## Request and service map
 
@@ -38,7 +38,7 @@ internet ------------------>|  Traefik  |
 Traefik -> read-only socket proxy -> /var/run/docker.sock
 ```
 
-Postgres stores platform state and pi-durable conversations. The app uses the read-write proxy to create workspace containers and exec terminals. Tools in a container-backed workspace go through its pi-env daemon; they do not execute in the backend and require no published workspace ports.
+Postgres stores platform state and pi-durable conversations. The app uses the read-write proxy to create environment containers and exec terminals. Tools in a conversation that runs in an environment go through its pi-env daemon; they do not execute in the backend and require no published container ports.
 
 ## Compose services
 
@@ -92,7 +92,7 @@ Neither socket proxy is on `edge` or `cake-workspaces`. This keeps Docker API ac
   traefik/acme.json                Let's Encrypt state, mode 0600
   ciphergate/gateway.db            secrets-store database
   ciphergate/gateway.key           root of trust for stored secrets
-  workspaces/<id>/                 workspace container state
+  workspaces/<id>/                 environment container state
   backups/
   updater.log                      update helper output
   first-run-credentials            remove after saving the generated credentials

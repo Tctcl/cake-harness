@@ -20,7 +20,7 @@ Der Installer schreibt bei jedem Lauf Channel, Version und die drei Image-Werte 
 | `INSTALL_DIR` | `/opt/cake-harness` | Deployment-Dateien; werden bei Upgrades ersetzt |
 | `STATE_DIR` | `/var/lib/cake-harness` | Veränderlicher Zustand; bleibt bei Upgrades erhalten |
 | `DOMAIN` | Bei der Erstinstallation erforderlich | Hostname in der Routing-Regel von Traefik und im Zertifikat |
-| `CAKE_SSH_HOST` | `DOMAIN` | Öffentlicher Hostname, den Clients für SSH in Workspace-Container nutzen |
+| `CAKE_SSH_HOST` | `DOMAIN` | Öffentlicher Hostname, den Clients für SSH in Environment-Container nutzen |
 | `CAKE_SSH_PORT_RANGE` | `22000-22999` | Einschließender TCP-Host-Portbereich, der für SSH in Workspaces vergeben wird |
 | `ACME_EMAIL` | `admin@$DOMAIN` | Kontaktadresse für Let's Encrypt |
 | `POSTGRES_DB` | `cake` | Name der Datenbank |
@@ -39,11 +39,11 @@ Compose setzt `TRUST_PROXY=true`, weil Traefik TLS beendet. Außerdem setzt es `
 
 Das Produkt-Image setzt `NODE_ENV=production`, `HOST=0.0.0.0`, `PORT=8080` und `FRONTEND_DIR=/app/public`.
 
-## Einstellungen der Anwendung
+## Einstellungen, die die Installation nicht hält
 
-Der gemeinsame **System prompt** wird unter **Settings → Application settings** bearbeitet, nicht in der `.env` der Installation. Cake sendet ihn in jeder Unterhaltung zuerst, danach folgen der System prompt append und die Instructions des Agent. Die Antwort der Einstellungen enthält außerdem den eingebauten Standard für **Reset to default**.
+Der gemeinsame **System prompt** wird unter **Settings → Agents & prompts** bearbeitet, nicht in der `.env` der Installation. Cake sendet ihn in jeder Unterhaltung zuerst, danach folgen der System prompt append und die Instructions des Agent. Die Antwort der Einstellungen enthält außerdem den eingebauten Standard für **Reset to default**.
 
-**Web search** wird im selben Abschnitt gewählt, denn ein Backend bedient die ganze Installation: `web_search` wird einem Agent nur angeboten, solange dieses Backend nutzbar ist. **Off** nimmt es überall weg. **Brave Search API** verbraucht einen Schlüssel, der auf der Seite **Credentials** als **Brave Search key** hinterlegt und beim Speichern gegen Brave geprüft wird. **SearXNG** verbraucht die Basis-URL deiner eigenen Instanz, die eine absolute `http://`- oder `https://`-URL sein muss; eine gespeicherte Adresse, die keine ist, wird abgelehnt statt gespeichert, und die Adresse überlebt den Wechsel auf ein anderes Backend. Beide Werte sind keine Umgebungsvariablen, weil sich beide ohne Neustart ändern lassen.
+**Web search** wird unter **Settings → Application** gewählt, denn ein Backend bedient die ganze Installation: `web_search` wird einem Agent nur angeboten, solange dieses Backend nutzbar ist. **Off** nimmt es überall weg. **Brave Search API** verbraucht einen Schlüssel, der auf der Seite **Keys** als **Brave Search key** hinterlegt und beim Speichern gegen Brave geprüft wird. **SearXNG** verbraucht die Basis-URL deiner eigenen Instanz, die eine absolute `http://`- oder `https://`-URL sein muss; eine gespeicherte Adresse, die keine ist, wird abgelehnt statt gespeichert, und die Adresse überlebt den Wechsel auf ein anderes Backend. Beide Werte sind keine Umgebungsvariablen, weil sich beide ohne Neustart ändern lassen.
 
 ## Referenz der Backend-Umgebung
 
@@ -56,7 +56,7 @@ Der gemeinsame **System prompt** wird unter **Settings → Application settings*
 | `DATABASE_URL` | Erforderlich | URL mit `postgres://` oder `postgresql://`; ohne sie hat Cake keinen dauerhaften Speicher |
 | `DATABASE_POOL_SIZE` | `10` | Ganzzahl von 1 bis 100 |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | `unix:///path` oder `tcp://host:port`; Compose nutzt den Socket-Proxy mit Schreibrechten |
-| `WORKSPACE_IMAGE` | `cake/dev-env:dev` | Image für neue Workspace-Container, solange keiner ein anderes festhält |
+| `WORKSPACE_IMAGE` | `cake/dev-env:dev` | Image für neue Environments, solange keines ein anderes festhält |
 | `WORKSPACE_BACKEND_URL` | Nicht gesetzt | HTTP(S)-URL, über die ein Workspace das Backend erreicht; abschließende Schrägstriche werden entfernt |
 | `WORKSPACE_NETWORK` | Nicht gesetzt | Docker-Netz, dem ein Workspace beitritt; setze diesen Wert und `WORKSPACE_BACKEND_URL` oder keinen von beiden |
 | `CAKE_SSH_HOST` | `DOMAIN`, dann der Docker-Host | Öffentlicher Hostname, den Clients für SSH in Workspaces nutzen |
@@ -65,7 +65,7 @@ Der gemeinsame **System prompt** wird unter **Settings → Application settings*
 | `CAKE_VERSION` | Nicht gesetzt | `X.Y.Z`; ein leerer String gilt als nicht gesetzt |
 | `UPDATE_CHECK_INTERVAL_MS` | `900000` | Nicht negative Ganzzahl in Millisekunden; `0` schaltet die Release-Prüfungen ab |
 | `FRONTEND_DIR` | Nicht gesetzt | Kompilierte Browser-Anwendung, die ausgeliefert wird; in Development nicht gesetzt |
-| `TERMINAL_MAX_SESSIONS` | `8` | 1–32 Sessions pro Workspace-Container |
+| `TERMINAL_MAX_SESSIONS` | `8` | 1–32 Sessions pro Container |
 | `TERMINAL_SCROLLBACK_BYTES` | `262144` | 0–4194304 Bytes, die beim erneuten Verbinden pro Session erneut ausgegeben werden |
 | `TERMINAL_IDLE_TIMEOUT_MS` | `1800000` | Ein nicht verbundenes Terminal nach so vielen Millisekunden aufräumen; `0` schaltet das Aufräumen ab |
 | `CIPHERGATE_URL` | Nicht gesetzt | HTTP(S)-URL des Secrets-Store; setze diesen Wert und `CIPHERGATE_TOKEN` oder keinen von beiden |

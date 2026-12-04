@@ -1,43 +1,43 @@
 ---
 title: Workspaces
-description: Understand Cake workspaces, their isolated containers, provider access, and browser terminals.
+description: Understand Cake workspaces, the environments conversations run in, provider accounts, and browser terminals.
 sidebar:
   order: 5
   label: Workspaces
 ---
 
-A workspace is the boundary around a piece of work. It groups conversations and agent profiles, decides which provider keys and models may be used, and provides the container where coding tools run.
+A workspace is the boundary around a piece of work. It groups conversations and agent profiles, keeps its own spend cap, and names the projects a conversation can be filed under. A place to run is not part of it: that is an environment, named by a project or by a conversation.
 
-## General and container-backed workspaces
+## Workspaces, environments and the built-in General
 
 | | General | A workspace you create |
 | --- | --- | --- |
-| Container | One for skills, MCP servers and user access | One Docker container owned by the workspace |
-| File and shell tools | Not available to the agent | Run through pi-env inside the container |
-| Environment-free tools | `web_fetch`, `codemode`, `ask_user` | Available when granted |
-| Browser terminal | PTY inside General's container | PTY inside the workspace container |
-| Provider setup | Can use the owner's stored provider access | Link keys and allow models explicitly |
-| Initial agents | **General**, allow-all (environment-free tools only) | **Build**, allow-all; **Plan**, with the read-only tools |
+| Container | Its own environment, for skills, MCP servers and user access | None of its own; a conversation runs in the environment its project (or the conversation itself) names |
+| File and shell tools | Not available to the agent | Run through pi-env inside that environment |
+| Environment-free tools | `web_fetch`, `web_search`, `codemode`, `ask_user` | Available when granted |
+| Browser terminal | PTY inside General's environment | PTY inside the environment a conversation runs in |
+| Provider setup | Install-wide: every account and model is available here too | Install-wide: accounts and models are not per workspace |
+| Agents | **General**, allow-all (environment-free tools only), plus the global profiles | The global **Build**, **Plan** and **Explore**, plus any profile made in this workspace |
 
 `web_fetch` retrieves public HTTP(S) resources and refuses private addresses; `web_search` searches the web through the backend chosen in Settings, so neither one turns General into a shell on the host.
 
-## A workspace container
+## An environment's container
 
-Outside General, `read`, `write`, `edit`, and `bash` execute through a pi-env daemon in that workspace's Docker container. General's container is reserved for skills, MCP servers and user terminals; its agent has no shell or file tools. No per-tool or per-workspace host ports are opened. The agent harness asks the daemon to perform the operation; tools are not silently executed in the backend process.
+Outside General, `read`, `write`, `edit`, and `bash` execute through a pi-env daemon in the environment's Docker container. General's environment is reserved for skills, MCP servers and user terminals; its agent has no shell or file tools. No per-tool or per-environment host ports are opened. The agent harness asks the daemon to perform the operation; tools are not silently executed in the backend process.
 
 The container joins the `cake-workspaces` Docker network. On that network it can reach the Cake app, but it does not join the database, Docker API, or secrets networks. This keeps those services out of the workspace's normal network reach.
 
-The workspace image comes from `WORKSPACE_IMAGE`. A production install sets it to the released `ghcr.io/tctcl/cake-harness/workspace` image at the same version as the app.
+The workspace image comes from `WORKSPACE_IMAGE`. A production install sets it to the released `ghcr.io/tctcl/cake-harness/workspace` image at the same version as the app. Each environment records the image it was created with and the folder it works from.
 
-The **Environment** tab reports running, stopped, or missing state; starts, stops, and restarts the container; samples CPU, memory, network, and disk use; opens its terminal; and provides SSH configuration, a VS Code Remote-SSH link, and a live list of listening development ports. SSH uses a stable host port assigned to the environment. The owner's public keys are written to the container when it starts and when keys are added or removed.
+**Settings → Environments** lists every environment with its kind, folder, the projects that name it and its container state. One environment's page reports running, stopped, or missing state; starts, stops, and restarts the container; samples CPU, memory, network, and disk use; opens its terminal; and provides SSH configuration, a VS Code Remote-SSH link, and a live list of listening development ports. SSH uses a stable host port assigned to the environment. The owner's public keys are written to the container when it starts and when keys are added or removed.
 
 ## Persistent tooling
 
 The image includes pnpm (through Corepack), GitHub CLI, ripgrep, jq, unzip, and a C/C++ build toolchain. The development user's npm global prefix is `/home/dev/.local`, so `npm install --global <package>` works without sudo and survives container recreation. The whole `/home/dev` directory is a named volume, including VS Code's server and package-manager caches; the container's root filesystem is not persistent.
 
-Use **Environment → Tooling** to add or remove apt and npm packages. Choose an exact package version or leave `latest`, then save and restart. Apt packages are installed together on every boot because they live on the root filesystem. Global npm packages are installed only when missing because their files persist on the home volume. A failed package does not prevent the others or SSH from starting; the table shows the last reported installed, failed, or missing state and any failure text.
+Use **Settings → Environments → Tooling** to add or remove apt and npm packages. Choose an exact package version or leave `latest`, then save and restart. Apt packages are installed together on every boot because they live on the root filesystem. Global npm packages are installed only when missing because their files persist on the home volume. A failed package does not prevent the others or SSH from starting; the table shows the last reported installed, failed, or missing state and any failure text.
 
-For GitHub access, add a **GitHub token** under **Settings → Credentials**. Set your commit name and email under **Settings → Account → Git identity**. On the next container start, Cake writes git's identity and GitHub credential helper plus GitHub CLI authentication for `gh` and Git HTTPS operations. Secrets are never returned by the credentials API.
+For GitHub access, add a **GitHub token** under **Settings → Keys**. Set your commit name and email under **Settings → Account → Git identity**. On the next container start, Cake writes git's identity and GitHub credential helper plus GitHub CLI authentication for `gh` and Git HTTPS operations. Secrets are never returned by the API.
 
 See [Connect with SSH and VS Code](../connect-with-ssh-and-vscode/) for setup steps and port forwarding.
 
@@ -45,22 +45,23 @@ See [Connect with SSH and VS Code](../connect-with-ssh-and-vscode/) for setup st
 
 The tool catalog syncs from the harness registry automatically at startup. On the workspace's **Agents** tab, each profile either enables **All tools available here** or selects exactly the tools it may use. There is no separate workspace tool ceiling.
 
-Every new workspace starts with:
+**Build**, **Plan** and **Explore** exist once for the install, not once per workspace, and every workspace sees them:
 
-- **Build**, the default agent, with every available tool;
-- **Plan**, a read-only agent granted exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user` and `todo_update`.
+- **Build** is the global default, with every available tool;
+- **Plan** is a read-only profile granted exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` and `project_link`;
+- **Explore** is a sub agent with read-only grants, callable by every agent without anyone creating a sub agent first.
 
-You can rename and reconfigure these profiles or add others, such as a **Review** agent with only `read`. Tools that need a container are marked unavailable in General. See [Agents](../agents/) for the profile fields and planning instructions.
+A new workspace is not seeded with a pair of its own, so a conversation there answers with the global **Build** until someone creates a profile for that workspace. Global profiles are edited in **Settings → Agents & prompts**, which is the one place they live; the workspace's tabs list them read-only and name the grants this workspace does not link. You can rename and reconfigure a workspace's own profiles or add others, such as a **Review** agent with only `read`. Tools that need a container are marked unavailable where the conversation runs nowhere. See [Agents](../agents/) for the profile fields and planning instructions.
 
-## Providers and models
+## Models and the workspace budget
 
-The **Providers** tab links stored [provider](../providers/) keys to the workspace and allow-lists models — model ids carry the provider that serves them, so two providers offering a model of the same name stay apart. Agent model and key choices must fit those rules, and a key must belong to the provider of the model it pays for. **Refresh from providers** re-reads the catalog. A new workspace starts empty rather than inheriting every credential by default.
+Which account pays for a call is not a workspace setting. Accounts and their models are install-wide: one list of models is served by every connected account, and each model's route decides which of them pays. An agent names a model of that list. **Settings → Providers** is the page — an **Accounts** tab and a **Models** tab. A workspace still carries its own spend cap.
 
-The provider key remains a stored credential; linking it does not copy its plaintext into the workspace configuration. Stored provider keys are encrypted with the installation's secret-box key.
+Secrets are encrypted with the installation's secret-box key and are never returned by the API, whether the account is a pasted key or a sign-in.
 
 ## Terminal lifecycle
 
-A browser terminal attaches with `docker exec` and a TTY to the workspace container. It uses the container's shell and user, not a host shell.
+A browser terminal attaches with `docker exec` and a TTY to an environment's container. It uses the container's shell and user, not a host shell. **Settings → Environments** opens one for any environment; a conversation's own terminal panel opens the one it runs in.
 
 - One client may attach to a terminal session at a time; open another session for another tab.
 - Reattaching replays the configured scrollback.

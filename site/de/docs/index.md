@@ -6,7 +6,7 @@ sidebar:
   label: Übersicht
 ---
 
-Cake ist ein Agent-Harness auf Basis von [Pi](https://pi.dev). Es ergänzt eine Weboberfläche, Workspaces mit isolierten Docker-Containern und Agent-Profile. Pi hat ein Agent-Profil; in Cake definierst du eigene, darunter einen Agent, der nur lesend plant und sich wie der Plan-Modus verhält.
+Cake ist ein Agent-Harness auf Basis von [Pi](https://pi.dev). Es ergänzt eine Weboberfläche, Workspaces, Environments, die jeweils in einem isolierten Docker-Container laufen, und Agent-Profile. Pi hat ein Agent-Profil; in Cake definierst du eigene, darunter einen Agent, der nur lesend plant und sich wie der Plan-Modus verhält.
 
 Eine Installation läuft auf deinem Linux-Server, hinter deiner Domain und einem Let's-Encrypt-Zertifikat. Die Weboberfläche funktioniert auf dem Handy wie auf dem Desktop. Eine gehostete Control Plane gibt es nicht, und du legst kein Konto bei einem Anbieter an.
 
@@ -18,17 +18,17 @@ Cake wird aktiv entwickelt. APIs und Oberflächen können sich ändern. Wenn du 
 
 - **Installation und Upgrade mit einem Skript.** Docker Compose betreibt Cake, Postgres, Traefik, einen Secrets-Store und eng begrenzte Docker-Socket-Proxies. Production-Installationen pinnen ein Release, Staging folgt `main`.
 - **Anmeldung und Kontoschutz.** Anmeldung per Passwort, eine Anmelde-Drosselung pro Adresse, Cookie-Sessions und optionale Zwei-Faktor-Authentifizierung per TOTP. Cake ist auf einen Benutzer ausgelegt: ein Owner-Konto, keine Rollen zum Einrichten.
-- **Workspaces und Container.** Jeder Workspace mit Container isoliert seine Dateien und Tools. Das Browser-Terminal öffnet ein PTY in diesem Container. Workspace-Container brauchen keine veröffentlichten Ports.
-- **Agent-Profile.** Für jeden Agent in einem Workspace legst du Modell, Provider-Key, Thinking-Level, System-Prompt, Instructions und Tool-Grants fest.
-- **Steuerung pro Unterhaltung.** Wechsle Modell, Thinking-Level oder Provider-Key schnell, ohne das Agent-Profil zu bearbeiten.
+- **Workspaces und Environments.** Ein Workspace ist der Rahmen, in dem Unterhaltungen und Agent-Profile liegen. Ein Container ist ein eigenes Environment — ein Arbeitsordner, ein Image und ein Terminal —, das ein Projekt oder eine einzelne Unterhaltung nennt und das du unter **Settings → Environments** verwaltest. Die Isolation hält Dateien und Tools auseinander, und kein Container braucht einen veröffentlichten Port.
+- **Agent-Profile.** Für jedes Profil legst du Modell, Thinking-Level, System-Prompt, Instructions und Tool-Grants fest. **Build**, **Plan** und **Explore** werden einmal pro Installation angelegt, und jeder Workspace sieht sie.
+- **Steuerung pro Unterhaltung.** Wechsle Modell oder Thinking-Level schnell, ohne das Agent-Profil zu bearbeiten.
 - **Sichtbarer, dauerhafter Chat.** pi-durable legt Unterhaltungen in Postgres ab. Die Oberfläche streamt Thinking, Tool-Aufrufe innerhalb des Turns und Compaction-Zeilen; Unterhaltungen überstehen Neustarts der Dienste.
-- **Provider-Zugänge.** Füge einen Key für jeden von `pi-ai` unterstützten Provider hinzu, verknüpfe ihn mit ausgewählten Workspaces und erlaube ausgewählte Modelle. Gespeicherte Provider-Keys sind verschlüsselt.
-- **Echte Tool-Grants.** Die Registry wird beim Start synchronisiert. Jeder Agent bekommt alle Tools, die in seinem Workspace laufen können, oder genau die Grants, die du in seinem Profil auswählst. Agents mit Container führen `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `git` und den Rest über einen pi-env-Daemon im Workspace-Container aus.
+- **Provider-Konten.** Füge einen Key oder eine Anmeldung für jeden von `pi-ai` unterstützten Provider hinzu; die Modelle aller Konten landen in einer Liste für die ganze Installation, und die Route jedes Modells entscheidet, welches Konto zahlt. Secrets sind at rest verschlüsselt.
+- **Echte Tool-Grants.** Die Registry wird beim Start synchronisiert. Jeder Agent bekommt alle Tools, die dort laufen können, wo die Unterhaltung läuft, oder genau die Grants, die du in seinem Profil auswählst. Agents in einem Environment führen `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `git` und den Rest über einen pi-env-Daemon in dessen Container aus.
 - **Sub Agents und eine Todo-Liste.** Ein Agent gibt eine Aufgabe an einen Sub Agent weiter; im Modus `verify` bekommt der Sub Agent nur Tools zum Nachsehen. Jede Unterhaltung hat eine Aufgabenliste, und ein Item wird erst `done`, wenn das Harness seine Checks im Container ausgeführt hat.
-- **Snapshots.** Jeder Turn, der Dateien geändert hat, ist ein Commit in einem Shadow-Git-Store im Workspace-Container, und jeder davon lässt sich zurückholen, ganz oder nach Pfad.
+- **Snapshots.** Jeder Turn, der Dateien geändert hat, ist ein Commit in einem Shadow-Git-Store im Container des Environments, und jeder davon lässt sich zurückholen, ganz oder nach Pfad.
 - **Artefakte und Freigaben.** Ein Agent sendet eine Datei mit `artifact_send`; der Chat zeichnet eine Karte mit Vorschau und Download. Ein Artefakt, eine ganze Unterhaltung oder ausgewählte Nachrichten daraus lassen sich als Link teilen, der sich ohne Konto öffnen lässt, und in den Einstellungen widerrufen.
 
-Der Workspace **General** ist bewusst anders: Sein Container dient Skills, MCP-Servern und Benutzer-Terminals, sein Agent bekommt nur Tools ohne Umgebung und keine Shell- oder Datei-Tools.
+Der Workspace **General** ist bewusst anders: Sein Environment dient Skills, MCP-Servern und Benutzer-Terminals, sein Agent bekommt nur Tools ohne Umgebung und keine Shell- oder Datei-Tools.
 
 ## Was noch nicht angebunden ist
 

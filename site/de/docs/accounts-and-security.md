@@ -1,6 +1,6 @@
 ---
 title: Konten und Sicherheit
-description: Anmeldung mit einem Owner, Sessions, TOTP, verschlüsselte Credentials und Docker-Zugriff in Cake betreiben.
+description: Anmeldung mit einem Owner, Sessions, TOTP, verschlüsselte Provider-Konten und Docker-Zugriff in Cake betreiben.
 sidebar:
   order: 13
   label: Konten und Sicherheit
@@ -34,11 +34,11 @@ Cake nutzt TOTP nach RFC 6238 mit einer Periode von 30 Sekunden und einem Schrit
 
 TOTP-Secrets sind mit AES-256-GCM verschlüsselt, mit dem aus `SECRET_KEY` abgeleiteten Key. Ein Datenbank-Dump allein gibt den zweiten Faktor deshalb nicht preis. Halte `SECRET_KEY` stabil; ersetzt du ihn, werden vorhandene Einrichtungen unlesbar.
 
-## Provider-Credentials
+## Provider-Konten
 
-Provider-Keys werden vor dem Speichern validiert und im Ruhezustand verschlüsselt. Ein Workspace bekommt Zugang, indem du auf seinem Tab **Providers** einen gespeicherten Key verknüpfst, nicht indem du Klartext in ein Profil kopierst.
+Provider-Secrets werden vor dem Speichern validiert und im Ruhezustand verschlüsselt. Konten gelten für die ganze Installation: eines, das du unter **Settings → Providers** hinzufügst, kann einen Aufruf in jedem Workspace bezahlen, und die Route jedes Modells entscheidet, welches Konto zahlt. In einen Workspace oder ein Profil wird nichts kopiert. GitHub-, MCP- und Web-Search-Keys sind etwas anderes und liegen unter **Settings → Keys**.
 
-Derselbe `SECRET_KEY` schützt die gespeicherten Provider-Keys. Geht er verloren oder rotierst du ihn ohne Migration, werden diese Keys unlesbar. Sichere die Umgebungsdatei der Installation und beschränke den Zugriff darauf.
+Derselbe `SECRET_KEY` schützt die gespeicherten Provider-Secrets. Geht er verloren oder rotierst du ihn ohne Migration, werden sie unlesbar. Sichere die Umgebungsdatei der Installation und beschränke den Zugriff darauf.
 
 ## Secrets-Store
 

@@ -6,23 +6,25 @@ sidebar:
   label: Agents
 ---
 
-Ein Agent ist ein wiederverwendbares Profil in einem Workspace. Mit Profilen kann dasselbe Pi-Harness als Builder, Reviewer, Researcher oder Planer arbeiten. Jeder Agent bekommt zuerst den Basis-System-Prompt der Anwendung; du bearbeitest ihn unter **Settings → Application settings**.
+Ein Agent ist ein wiederverwendbares Profil. Es liegt in einem Workspace oder — wenn es zu keinem Workspace gehört — ist **global**: einmal für die Installation angelegt und in jedem Workspace sichtbar. **Build**, **Plan** und **Explore** sind die globalen. Mit Profilen kann dasselbe Pi-Harness als Builder, Reviewer, Researcher oder Planer arbeiten. Jeder Agent bekommt zuerst den Basis-System-Prompt der Anwendung; du bearbeitest ihn unter **Settings → Agents & prompts**.
 
 ## Einstellungen eines Profils
 
 | Einstellung | Was sie steuert |
 | --- | --- |
 | Name und Beschreibung | Wie das Profil beim Start einer Unterhaltung erscheint |
-| Modell | Das Modell, das das Profil nutzt; es muss vom Workspace erlaubt und von einem verknüpften Provider-Key angeboten werden |
-| Provider-Key | Der [Provider](../providers/)-Key, der Aufrufe bezahlt, oder der Standard des Workspace |
+| Modell | Das Modell, das das Profil nutzt; es muss aus der Modellliste der Installation stammen |
 | Thinking-Level | `off`, `low`, `medium`, `high`, `xhigh` oder `max` |
 | System prompt append | Zusätzlicher Kontext oder eine Persönlichkeit, die nach Cakes Basis-System-Prompt angehängt wird |
 | Instructions | Dauerhafte Anweisungen für die Arbeit des Agent |
 | Tool-Grants | Alle verfügbaren Tools oder genau die Capabilities, die dieses Profil nutzen darf |
+| Callable by (Sub Agents) | Die Agents, die es in einem `delegate`-Aufruf nennen dürfen; *every agent in every workspace* hebt das auf alle in Reichweite |
 
-Ein Modell oder ein Key, das der Workspace nicht zulässt, wird beim Speichern des Profils abgelehnt. Cake fällt nicht stillschweigend auf ein fremdes Credential zurück. Wenn kein Provider-Key einen Agent erreicht, fügst du unter **Settings → Credentials** einen hinzu, verknüpfst ihn unter **Providers** und wählst ein erlaubtes Modell.
+Welches Konto einen Aufruf bezahlt, ist keine Einstellung des Profils. Konten gelten für die ganze Installation, und die Route jedes Modells entscheidet über den Zahler; falsch machen kann ein Profil hier also nur ein unbekanntes Modell. Wenn kein Konto irgendein Modell bezahlen kann, fügst du unter **Settings → Providers** eines hinzu; GitHub-, MCP- und Web-Search-Keys gehören stattdessen unter **Settings → Keys**.
 
-Nach dem Basis-Prompt folgen der System prompt append und die Instructions des Agent. Neue Agents starten mit einem leeren Anhang. Eine Änderung am Profil schreibt frühere Nachrichten im Transcript nicht um; für eine Änderung in einem einzelnen Chat nutzt du die Steuerelemente der Unterhaltung für Modell, Thinking-Level und Key.
+Nach dem Basis-Prompt folgen der System prompt append und die Instructions des Agent. Neue Agents starten mit einem leeren Anhang. Eine Änderung am Profil schreibt frühere Nachrichten im Transcript nicht um; für eine Änderung in einem einzelnen Chat nutzt du die Steuerelemente der Unterhaltung für Modell und Thinking-Level.
+
+Die Grants eines globalen Profils werden zur Laufzeit pro Workspace aufgelöst: `Grant ∩ was der Workspace verknüpft ∩ was die Registry anbietet`. Das lässt **Build** überall arbeiten, während ein Skill oder MCP-Server, den ein Workspace nie verknüpft hat, für diesen Lauf einfach entfällt. Der Tab des Workspace zeigt ein solches Profil nur lesend und nennt, was dort nicht verfügbar ist.
 
 ## Beispiel: ein Plan-Agent
 
@@ -30,13 +32,13 @@ Dieses Profil untersucht Code und öffentliche Dokumentation und gibt dann einen
 
 ### 1. Profil anlegen und Tools auswählen
 
-Neue Workspaces mit Container enthalten bereits ein Profil **Plan** mit genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user` und `todo_update`. Für ein eigenes Profil öffnest du **Agents**, wählst **New agent** und nennst es **Plan**. Schalte **All tools available here** aus und vergib nur diese acht Tools. Vergib nicht `write`, `edit`, `bash` oder `codemode`.
+**Plan** existiert einmal für die Installation und jeder Workspace sieht es, mit genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` und `project_link`. Für ein eigenes Profil öffnest du **Agents**, wählst **New agent** und nennst es **Plan**. Schalte **All tools available here** aus und vergib nur diese elf Tools. Vergib nicht `write`, `edit`, `bash`, `codemode` oder die schreibenden `project_*`-Tools: ein Plan schreibt die Liste, die er plant, er schließt keine Arbeit ab, die er nie getan hat.
 
 Der Tool-Katalog der Registry wird beim Start synchronisiert, ein manueller Sync-Schritt entfällt. Andere Agents im selben Workspace können unabhängig davon Bearbeitungs- und Shell-Tools behalten.
 
 ### 2. Laufzeit-Einstellungen wählen
 
-Nimm eine Beschreibung wie „Code ansehen und planen, ohne Dateien zu ändern“. Wähle das Modell, das Thinking-Level und den Provider-Key, die Planungs-Unterhaltungen nutzen sollen. Ein höheres Thinking-Level kann nützlich sein, ist aber nicht nötig.
+Nimm eine Beschreibung wie „Code ansehen und planen, ohne Dateien zu ändern“. Wähle das Modell und das Thinking-Level, die Planungs-Unterhaltungen nutzen sollen. Ein höheres Thinking-Level kann nützlich sein, ist aber nicht nötig.
 
 ### 3. System prompt append ergänzen
 
@@ -81,7 +83,7 @@ Unterhaltung: der Tab **Sub agents** des Workspace legt ihn an, ein Agent ruft i
 | Allowed models | Die Modelle, auf die ein `delegate`-Aufruf wechseln darf |
 | System prompt append, Instructions | Der eigene Text des Kindes, getrennt vom App-Prompt und vom aufrufenden Agent |
 | Tool-Grants | Alle Tools oder genau die, die dieser Sub Agent nutzen darf |
-| Callable by | Welche Agents des Workspace es in einem `delegate`-Aufruf nennen dürfen |
+| Callable by | Welche Agents es in einem `delegate`-Aufruf nennen dürfen: globale und die des Workspace, in dem der Lauf stattfindet |
 
 Was ein `delegate`-Aufruf tut:
 
@@ -101,10 +103,10 @@ Was ein `delegate`-Aufruf tut:
 Das Panel **Sub agents** einer Unterhaltung listet ihre Kinder mit Modell, Status und bisheriger
 Ausgabe, direkt neben dem Transcript des Parents.
 
-Jeder Sub Agent ist ein eigener Modellaufruf, bezahlt über denselben Key des Workspace. Ein
+Jeder Sub Agent ist ein eigener Modellaufruf, bezahlt von dem Konto, auf das sein Modell geroutet ist. Ein
 Verify-Sub-Agent auf einem günstigeren Modell ist der billige Weg zu einem zweiten Blick; es kostet,
 was dieses Modell kostet.
 
 ## Profile und Überschreibungen pro Unterhaltung
 
-Ein **Profil** nutzt du für eine dauerhafte Rolle, die du wiederverwendest. Die **Steuerelemente pro Unterhaltung** nutzt du für eine vorübergehende Änderung von Modell, Thinking-Level oder Provider-Key. Die Provider-Regeln des Workspace bilden weiterhin die äußere Grenze für Keys und Modelle.
+Ein **Profil** nutzt du für eine dauerhafte Rolle, die du wiederverwendest. Die **Steuerelemente pro Unterhaltung** nutzt du für eine vorübergehende Änderung von Modell oder Thinking-Level. Welches Konto zahlt, ist keines von beidem: Die Route des Modells entscheidet.

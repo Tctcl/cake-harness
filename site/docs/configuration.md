@@ -39,11 +39,11 @@ Compose supplies `TRUST_PROXY=true` because Traefik terminates TLS. It also sets
 
 The product image supplies `NODE_ENV=production`, `HOST=0.0.0.0`, `PORT=8080`, and `FRONTEND_DIR=/app/public`.
 
-## Application settings
+## Settings the installation does not hold
 
-The shared **System prompt** is edited in **Settings → Application settings**, not in the installation `.env`. Cake sends it first for every conversation, followed by that agent's system prompt append and instructions. The settings response also includes the built-in default for **Reset to default**.
+The shared **System prompt** is edited in **Settings → Agents & prompts**, not in the installation `.env`. Cake sends it first for every conversation, followed by that agent's system prompt append and instructions. The settings response also includes the built-in default for **Reset to default**.
 
-**Web search** is chosen in the same section, because one backend serves the whole install: `web_search` is offered to an agent only while that backend is usable. **Off** withholds it everywhere. **Brave Search API** spends a key added on the **Credentials** page as a **Brave Search key**, checked against Brave when it is saved. **SearXNG** spends the base URL of your own instance, which must be an absolute `http://` or `https://` URL; a saved address that is not one is refused rather than stored, and the address survives switching to another backend. Neither value is an environment variable, because both change without a restart.
+**Web search** is chosen in **Settings → Application**, because one backend serves the whole install: `web_search` is offered to an agent only while that backend is usable. **Off** withholds it everywhere. **Brave Search API** spends a key added on the **Keys** page as a **Brave Search key**, checked against Brave when it is saved. **SearXNG** spends the base URL of your own instance, which must be an absolute `http://` or `https://` URL; a saved address that is not one is refused rather than stored, and the address survives switching to another backend. Neither value is an environment variable, because both change without a restart.
 
 ## Backend environment reference
 
@@ -56,7 +56,7 @@ The shared **System prompt** is edited in **Settings → Application settings**,
 | `DATABASE_URL` | Required | `postgres://` or `postgresql://` URL; Cake has no durable storage without it |
 | `DATABASE_POOL_SIZE` | `10` | Integer from 1 through 100 |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | `unix:///path` or `tcp://host:port`; Compose uses the read-write socket proxy |
-| `WORKSPACE_IMAGE` | `cake/dev-env:dev` | Image used for new workspace containers unless one records another |
+| `WORKSPACE_IMAGE` | `cake/dev-env:dev` | Image used for new environments unless one records another |
 | `WORKSPACE_BACKEND_URL` | Unset | HTTP(S) URL a workspace uses to reach the backend; trailing slashes are stripped |
 | `WORKSPACE_NETWORK` | Unset | Docker network a workspace joins; set both this and `WORKSPACE_BACKEND_URL`, or neither |
 | `CAKE_SSH_HOST` | `DOMAIN`, then the Docker host | Public hostname clients use for workspace SSH |
@@ -65,7 +65,7 @@ The shared **System prompt** is edited in **Settings → Application settings**,
 | `CAKE_VERSION` | Unset | `X.Y.Z`; an empty string is treated as unset |
 | `UPDATE_CHECK_INTERVAL_MS` | `900000` | Non-negative integer milliseconds; `0` disables release checks |
 | `FRONTEND_DIR` | Unset | Compiled browser application to serve; unset in development |
-| `TERMINAL_MAX_SESSIONS` | `8` | 1–32 sessions per workspace container |
+| `TERMINAL_MAX_SESSIONS` | `8` | 1–32 sessions per container |
 | `TERMINAL_SCROLLBACK_BYTES` | `262144` | 0–4194304 bytes replayed on terminal reattach, per session |
 | `TERMINAL_IDLE_TIMEOUT_MS` | `1800000` | Reap an unattached terminal after this many milliseconds; `0` disables reaping |
 | `CIPHERGATE_URL` | Unset | HTTP(S) secrets-store URL; set both this and `CIPHERGATE_TOKEN`, or neither |
