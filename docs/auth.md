@@ -64,9 +64,13 @@ few routes that finish signing in and nothing else — every other route answers
 `401 auth.pending`. Two conditions leave a session in that state, in this order:
 
 1. `pending: 'totp-setup'` — the install requires a second factor and this
-   account has none. Only `POST /auth/2fa/setup` and `POST /auth/2fa/enable`.
-2. `pending: 'totp'` — an enrolled second factor has to be presented. Only
-   `POST /auth/2fa/verify`.
+   account has none. Reaches `POST /auth/2fa/setup` and `POST /auth/2fa/enable`,
+   which is how it finishes signing in; the account screen is behind the gate, so
+   that pair over the API is the only way through.
+2. `pending: 'totp'` — an enrolled second factor has to be presented. Reaches
+   `POST /auth/2fa/verify`, and the app's second-factor form uses it. A new
+   enrolment is refused with `409 auth.no_step`, because replacing the secret is
+   the one way past the factor this session already has.
 
 `GET /account/second-factor` answers `{ enabled }`, which is how the account
 screen knows whether to draw the enrolment form or the form that turns it off.
