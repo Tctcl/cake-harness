@@ -1,4 +1,4 @@
-import type { InputSubmissionDraft } from '@earendil-works/pi-durable'
+import type { InputEntry, InputSubmissionDraft } from '@earendil-works/pi-durable'
 
 import type { EnvironmentCapabilities } from '../environments/capabilities.js'
 import type { RepoChecks } from '../capabilities/repo-checks.js'
@@ -258,8 +258,15 @@ export const turnSubmission = (
   reminder: string | undefined,
   basis?: string,
   snapshot?: string,
+  /** Who the turn came from, when it was not the person: a fired trigger, which the transcript names beside the text. */
+  from?: InputEntry,
 ): InputSubmissionDraft => {
-  if (reminder === undefined) return { type: 'input', content: text }
+  if (reminder === undefined) {
+    return from === undefined ? { type: 'input', content: text } : { type: 'input', content: text, entry: from }
+  }
+
+  // The caller's data is whatever it recorded about the message; only an object can be merged with the reminder's.
+  const carried = typeof from?.data === 'object' && from.data !== null && !Array.isArray(from.data) ? from.data : {}
 
   return {
     type: 'input',
@@ -268,8 +275,9 @@ export const turnSubmission = (
       { type: 'text', text: reminder },
     ],
     entry: {
-      kind: TURN_INPUT_KIND,
+      kind: from?.kind ?? TURN_INPUT_KIND,
       data: {
+        ...carried,
         reminder,
         ...(basis === undefined ? {} : { basis }),
         ...(snapshot === undefined ? {} : { snapshot }),

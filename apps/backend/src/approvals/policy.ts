@@ -80,7 +80,9 @@ export const DEFAULT_COMMAND_RULES: readonly CommandRule[] = [
 
 /** The policy a conversation runs under when neither its agent nor its workspace says otherwise. */
 export const DEFAULT_APPROVAL_POLICY: ApprovalPolicy = {
-  tools: {},
+  // `trigger_create` asks by default: a trigger keeps firing after the run that made it has ended, so it is not the same
+  // kind of act as writing a file. A policy can quiet it, exactly as it can make any other tool always ask.
+  tools: { trigger_create: 'ask' },
   commands: DEFAULT_COMMAND_RULES,
   outsideWorkspace: 'ask',
 }

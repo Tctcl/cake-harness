@@ -42,6 +42,11 @@ export interface ToolSelectionInput {
    * outlive a backend being switched off and on; it is offered only when a call could actually search.
    */
   readonly webSearch?: boolean
+  /**
+   * A conversation a trigger fired may use only the tools its trigger froze: the intersection of what the creating agent
+   * was granted then and what the agent is granted now. Absent for everything a person started.
+   */
+  readonly allowlist?: readonly string[] | null | undefined
 }
 
 export interface ToolSelection {
@@ -84,6 +89,8 @@ export const selectTools = (input: ToolSelectionInput): ToolSelection => {
     if (tool.name === 'web_search' && input.webSearch !== true) return false
     if (tool.name === 'delegate' && (input.subagent === true || input.canDelegate !== true)) return false
     if (input.subagent === true && tool.name === 'ask_user') return false
+
+    if (input.allowlist !== undefined && input.allowlist !== null && !input.allowlist.includes(tool.name)) return false
 
     return granted === undefined || granted.has(tool.name)
   })

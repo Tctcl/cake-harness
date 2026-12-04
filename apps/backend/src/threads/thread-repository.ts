@@ -30,6 +30,11 @@ export interface ChatThread {
    */
   readonly environmentId: string | null
   readonly durableConversationId: number
+  /**
+   * The tools a fired conversation may be offered, frozen when its trigger was built: null for every conversation a
+   * person started, which is offered whatever its agent grants now.
+   */
+  readonly toolAllowlist?: readonly string[] | null
   readonly overrides: RunSettingsOverrides
   readonly archivedAt: Date | null
   readonly createdAt: Date
@@ -53,6 +58,7 @@ interface ThreadRow {
   readonly area_id: string | null
   readonly environment_id: string | null
   readonly durable_conversation_id: string
+  readonly tool_allowlist: string[] | null
   readonly credential_id: string | null
   readonly model_id: string | null
   readonly thinking_level: ThinkingLevel | null
@@ -74,6 +80,7 @@ const toThread = (row: ThreadRow): ChatThread => ({
   areaId: row.area_id,
   environmentId: row.environment_id,
   durableConversationId: Number(row.durable_conversation_id),
+  toolAllowlist: row.tool_allowlist,
   overrides: {
     credentialId: row.credential_id,
     modelId: row.model_id,
@@ -85,7 +92,8 @@ const toThread = (row: ThreadRow): ChatThread => ({
 })
 
 const COLUMNS = `id, title, title_source, auto_title_entry_id, workspace_id, agent_id, project_id, area_id,
-  environment_id, durable_conversation_id, credential_id, model_id, thinking_level, archived_at, created_at, updated_at`
+  environment_id, durable_conversation_id, tool_allowlist, credential_id, model_id, thinking_level, archived_at,
+  created_at, updated_at`
 
 const notArchived = (): AppError =>
   new AppError('archive the thread before deleting it', {
@@ -220,6 +228,14 @@ export class ThreadRepository {
     const rows = await this.#select(text, values)
 
     return rows[0] === undefined ? undefined : toThread(rows[0])
+  }
+
+  /** Freeze the tools a fired conversation may use; nothing a person started ever calls this. */
+  async setToolAllowlist(id: string, tools: readonly string[] | null): Promise<void> {
+    await this.#select(
+      `UPDATE ${this.#schema.tables.chatThreads} SET tool_allowlist = $2, updated_at = now() WHERE id = $1`,
+      [id, tools === null ? null : [...tools]],
+    )
   }
 
   /** Point the conversation at another agent; the next message resolves it, so a run in flight is untouched. */

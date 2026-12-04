@@ -266,6 +266,18 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     // The artifact and share routes read these; a test that exercises them stubs the whole surface instead.
     artifacts: { list: async () => [], find: unused, content: unused, send: unused },
     shares: { create: unused, list: async () => [], revoke: unused, resolve: unused, artifactContent: unused },
+    triggers: {
+      list: async () => [],
+      find: async () => undefined,
+      create: unused,
+      update: async () => undefined,
+      archive: async () => false,
+      runs: async () => [],
+      webhook: async () => 'unknown',
+      tick: async () => 0,
+      start: () => undefined,
+      close: async () => undefined,
+    },
     answerQuestion: async () => 'not-found',
     approveToolCall: async () => 'not-found',
     // Same rule for the provider routes: the stub answers only what registration needs.

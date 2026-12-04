@@ -38,6 +38,7 @@ const registry = createToolRegistry({
   // No run reaches a tool here; the gate would read the policy of a conversation this suite never creates.
   approvals: { policy: unused },
   artifacts: { send: unused },
+  triggers: { create: unused },
   runs,
   delegate: {
     threads: { find: unused, findByConversation: unused },
@@ -68,6 +69,7 @@ const catalog = new Map([
   ['todo-update-id', 'todo_update'],
   ['todo-complete-id', 'todo_complete'],
   ['snapshots-id', 'snapshots'],
+  ['trigger-create-id', 'trigger_create'],
   ['ask-user-id', 'ask_user'],
 ])
 
@@ -125,6 +127,7 @@ describe('selectTools', () => {
       'project_item_update',
       'project_link',
       'project_record',
+      'trigger_create',
       'snapshots',
       'ask_user',
     ])
@@ -141,6 +144,7 @@ describe('selectTools', () => {
       'state',
       'todos',
       'project-tools',
+      'triggers',
       'ask-user',
     ])
   })
@@ -190,6 +194,7 @@ describe('selectTools', () => {
       'project_item_update',
       'project_link',
       'project_record',
+      'trigger_create',
       'ask_user',
     ])
     // The project tools need no container, so a conversation without a place keeps them: tracking is rows, not files.
@@ -201,6 +206,7 @@ describe('selectTools', () => {
       'state',
       'todos',
       'project-tools',
+      'triggers',
       'ask-user',
     ])
   })
@@ -242,6 +248,7 @@ describe('selectTools', () => {
       'project_item_update',
       'project_link',
       'project_record',
+      'trigger_create',
       'ask_user',
     ])
   })

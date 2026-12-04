@@ -20,6 +20,7 @@ import type {
   ConversationId,
   Cursor,
   EntryRecord,
+  InputEntry,
   UsageState,
 } from '@earendil-works/pi-durable'
 import { postgresStorage } from 'chord-postgres/pi-durable'
@@ -195,6 +196,9 @@ import { AgentSwitchEntry, switchThreadAgent, switchedAgentOf } from './threads/
 import type { AgentSwitch } from './threads/agent-switch.js'
 import { completeWithBackgroundChain } from './background/model-chain.js'
 import { AutoTitles, titleTranscript } from './threads/auto-title.js'
+import { TriggerRepository } from './triggers/repository.js'
+import type { TriggerApi } from './triggers/service.js'
+import { TriggerService } from './triggers/service.js'
 import { WorkspaceRepository } from './workspaces/workspace-repository.js'
 import type { Workspace, WorkspaceInput, WorkspacePatch } from './workspaces/workspace-repository.js'
 
@@ -459,6 +463,11 @@ export interface ThreadQuery extends ArchiveQuery {
 /** How a turn is admitted. The only override is the one the chat banner offers: this turn, once. */
 export interface SubmitOptions {
   readonly budgetOverride?: boolean | undefined
+  /**
+   * Who the message came from, when nobody typed it. A fired trigger records its own entry so the transcript can say
+   * "fired by *Nightly upstream check*" instead of showing it as the person's words.
+   */
+  readonly entry?: InputEntry | undefined
 }
 
 export interface Agent {
@@ -531,6 +540,8 @@ export interface Agent {
   readonly artifacts: ArtifactApi
   /** The links that make one artifact or one conversation readable without a session. */
   readonly shares: ShareApi
+  /** Work that arrives without a person: webhooks, schedules and polled releases, and what each one fired. */
+  readonly triggers: TriggerApi
   /** What this install runs and whether a newer release exists, as of the last check. */
   updateStatus(): UpdateStatus
   /** Ask now rather than waiting for the interval. */
@@ -1478,6 +1489,38 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     },
     threadOfConversation: artifactThreadOf,
   })
+  const triggerRepository = new TriggerRepository(database.pool, database.schema, config.secrets)
+  /**
+   * The tools an agent holds right now, as names: frozen onto a trigger an agent builds, so the conversation it fires can
+   * never be offered more than the agent could do when it made the trigger. `null` is "every tool", which is what an
+   * agent with `allowAll` holds.
+   */
+  const toolNamesOf = async (profile: AgentProfile): Promise<readonly string[] | null> => {
+    if (profile.allowAll) return null
+    const [grants, catalog] = await Promise.all([links.readAgent(profile.id), tools.list(ownerId)])
+    const names = new Map(catalog.map((tool) => [tool.id, tool.name]))
+
+    return grants.tools.flatMap((id) => {
+      const name = names.get(id)
+
+      return name === undefined ? [] : [name]
+    })
+  }
+  const triggerService = new TriggerService({
+    repository: triggerRepository,
+    ownerId,
+    log,
+    readAgent: (id) => agents.find(id),
+    toolNamesOf,
+    // A schedule's template names the project it belongs to; the folder is where that project's conversations run.
+    describePlace: async (projectId) => {
+      if (projectId === null) return { project: '', folder: '' }
+      const project = await projectRepository.find(projectId)
+
+      return project === undefined ? { project: '', folder: '' } : { project: project.name, folder: project.folder }
+    },
+  })
+
   const registry = createToolRegistry({
     systemPrompt: (conversationId) =>
       prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt),
@@ -1507,6 +1550,28 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     // Read per call as well, so an edited policy decides the next call rather than the next conversation.
     approvals: { policy: (conversationId) => approvals.policyFor(conversationId) },
     artifacts: { send: (input) => artifacts.send(input) },
+    triggers: {
+      create: async (conversationId, args) => {
+        const thread = await threads.findByConversation(conversationId)
+        if (thread === undefined) {
+          throw new AppError('this run is not a conversation a trigger can belong to', {
+            statusCode: 409,
+            code: 'TRIGGER_NO_THREAD',
+          })
+        }
+        // The trigger belongs to the conversation's project and names the agent that is running: a fire later resolves
+        // its place the same way this conversation's own place was resolved.
+        const created = await triggerService.create({
+          ...args,
+          agentId: thread.agentId,
+          projectId: thread.projectId,
+          environmentId: thread.environmentId,
+          createdByAgentId: thread.agentId,
+        })
+
+        return { id: created.id, name: created.name }
+      },
+    },
   })
 
 
@@ -1670,6 +1735,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     callable: readonly CallableSubagent[],
     /** Where the conversation runs: a conversation with no place gets the environment-free tools and nothing else. */
     place: ThreadPlace | undefined,
+    /** A conversation a trigger fired uses only the tools its trigger froze; absent for everything else. */
+    allowlist?: readonly string[] | null,
   ): Promise<ToolSelection> => {
     const [agentGrants, catalog] = await Promise.all([
       links.readAgent(profile.id),
@@ -1685,6 +1752,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       registry: registry.snapshot(),
       subagent: profile.kind === 'subagent',
       canDelegate: callable.length > 0,
+      allowlist: allowlist ?? null,
     })
   }
 
@@ -1752,11 +1820,11 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     const previous = conversationId === undefined
       ? undefined
       : await previousTurnOf(conversationId).catch(() => undefined)
-    const place = pendingPlace ?? (threadId === undefined
-      ? undefined
-      : await threads.find(threadId).then(async (thread) => thread === undefined ? undefined : placeOf(thread)))
+    // Read once: the thread answers both where the conversation runs and which tools a fired one may be offered.
+    const thread = pendingPlace === undefined && threadId !== undefined ? await threads.find(threadId) : undefined
+    const place = pendingPlace ?? (thread === undefined ? undefined : await placeOf(thread))
     const [selection, grantedSkills, environment, state, report, todoItems, repoCheckFacts, mcpExtensions, repositoryInstructions] = await Promise.all([
-      toolSelectionOf(profile, callable, place),
+      toolSelectionOf(profile, callable, place, thread?.toolAllowlist ?? null),
       grantedSkillsOf(profile, runWorkspace, place),
       // A manifest that cannot be read is not the user's problem: the turn goes ahead without the environment section.
       conversationId === undefined
@@ -1939,7 +2007,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   })
 
   // The owner id is resolved after the repositories are built, so the catalog takes it here rather than in its options.
-  return {
+  const agentApi: Agent = {
     auth,
     mcp: mcpCatalog,
     projectOverrides,
@@ -1954,6 +2022,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     usage,
     artifacts,
     shares,
+    triggers: triggerService,
 
     updateStatus() {
       return updates.status()
@@ -2559,6 +2628,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
           CONTEXT,
           offer.basis,
           offer.snapshotBase,
+          submitOptions?.entry,
         )
 
         return String(submission.id)
@@ -2763,6 +2833,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       try {
         // Rows observed but not yet written are flushed with the process that paid for them.
         await usageRecorder.flush()
+        await triggerService.close()
         await autoTitles.close()
         await mcpSessions.close()
         await supervisor.close()
@@ -2780,4 +2851,28 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       }
     },
   }
+
+  // Firing goes through the same `submit` and `createThread` a person's message takes, and those only exist on the object
+  // above, so the service is handed them here rather than reaching into the literal from the side.
+  triggerService.attach({
+    openThread: async (input) => {
+      const thread = await agentApi.createThread({
+        title: input.title,
+        agentId: input.agentId,
+        ...(input.projectId === null ? {} : { projectId: input.projectId }),
+        ...(input.environmentId === null ? {} : { environmentId: input.environmentId }),
+      })
+      // Frozen at the visit, not at the fire: what the trigger's agent was granted when it made the trigger.
+      if (input.toolAllowlist !== null) await threads.setToolAllowlist(thread.id, input.toolAllowlist)
+
+      return thread
+    },
+    submit: async (threadId, message, entry) => {
+      await agentApi.submit(threadId, message, { entry })
+    },
+  })
+  // Tests drive the ticker themselves: a timer in a suite is a background read after the pool has closed.
+  if (config.nodeEnv !== 'test') triggerService.start()
+
+  return agentApi
 }
