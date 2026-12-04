@@ -2,7 +2,7 @@
 title: Accounts and security
 description: Operate Cake's single-owner sign-in, sessions, TOTP, encrypted credentials, and Docker access.
 sidebar:
-  order: 12
+  order: 13
   label: Accounts and security
 ---
 

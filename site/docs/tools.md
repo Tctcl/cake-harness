@@ -2,7 +2,7 @@
 title: Tools
 description: Learn where Cake tools execute and how agent grants work.
 sidebar:
-  order: 10
+  order: 11
   label: Tools
 ---
 
@@ -34,6 +34,7 @@ Each agent either receives every tool available in its workspace or exactly its 
 | `project_item_update` | Changes one tracked item's status, title, body or link | Available as the environment-free tool |
 | `project_link` | Points an item at the conversation that did the work | Available as the environment-free tool |
 | `project_record` | Records a shipped release, or the latest result of a test suite | Available as the environment-free tool |
+| `artifact_send` | Copies a workspace file, or a piece of text, into the conversation as an artifact with a preview and a download | Unavailable |
 | `delegate` | Hands one self-contained task to a sub agent of the workspace and waits for its answer | Available; the child has only what its own workspace offers |
 | `skill` | Reads the full instructions of a skill this agent was granted, by name | Available; a skill is text, not a container operation |
 

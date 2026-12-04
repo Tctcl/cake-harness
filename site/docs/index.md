@@ -26,6 +26,7 @@ Cake is under active development. Its APIs and screens are expected to change. F
 - **Real tool grants.** The registry syncs at startup. Each agent gets every tool that can run in its workspace, or exactly the grants you pick on its profile. Container-backed agents run `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `git`, and the rest through a pi-env daemon in the workspace container.
 - **Sub agents and a todo list.** An agent can hand a task to a sub agent; `verify` mode gives the child only tools that can look. Each conversation has a task list, and an item becomes `done` only when the harness has run its checks in the container.
 - **Snapshots.** Every turn that changed files is a commit in a shadow git store inside the workspace container, and any of them can be restored, whole or by path.
+- **Artifacts and share links.** An agent sends a file with `artifact_send`; the chat draws a card with a preview and a download. One artifact, a whole conversation or a chosen set of its messages can be shared as a link that opens without an account, and revoked from Settings.
 
 The **General** workspace is deliberately different: its container serves skills, MCP servers and user terminals, while its agent receives only environment-free tools and no shell or file tools. A granted skill's instructions load on demand through the `skill` tool, and a granted MCP server's tools reach the run as `mcp__<server>__<tool>` — from an endpoint, or from a process inside the workspace container.
 
