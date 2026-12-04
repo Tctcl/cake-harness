@@ -10,9 +10,7 @@ const session = (overrides: Record<string, unknown> = {}) => ({
   id: 'u1',
   name: 'admin',
   username: 'admin',
-  permissions: [],
   pending: null,
-  singleUser: false,
   ...overrides,
 })
 
@@ -24,7 +22,7 @@ const backend = (state: { session: ReturnType<typeof session>; totp: boolean }) 
     if (path === '/auth/session') return json(200, state.session)
     if (path === '/account/git' && init === undefined) return json(200, { name: 'Initial Name', email: 'initial@example.com' })
     if (path === '/account/git' && init?.method === 'PUT') return json(200, JSON.parse(String(init.body)))
-    if (path === '/users') return json(200, [{ id: 'u1', username: 'admin', name: 'admin', totp: state.totp }])
+    if (path === '/account/second-factor') return json(200, { enabled: state.totp })
     if (path === '/auth/password/change') {
       const body = JSON.parse(String(init?.body)) as { current: string }
       return body.current === 'right password!'
@@ -47,12 +45,16 @@ afterEach(() => {
 })
 
 describe('AccountSection', () => {
-  it('says plainly when the install has no sign-in at all', async () => {
-    vi.stubGlobal('fetch', backend({ session: session({ singleUser: true }), totp: false }).fetch)
+  it('says plainly when the browser has no session to show', async () => {
+    vi.stubGlobal('fetch', (path: string) => Promise.resolve(
+      path === '/auth/session'
+        ? json(401, { error: { code: 'auth.unauthenticated', message: 'Sign in to continue.' } })
+        : json(200, {}),
+    ))
 
     render(<AccountSection />)
 
-    expect(await screen.findByRole('region', { name: 'Single-user mode' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Not signed in' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument()
   })
 

@@ -13,9 +13,7 @@ const session = (overrides: Record<string, unknown> = {}) => ({
   id: 'u1',
   name: 'admin',
   username: 'admin',
-  permissions: [],
   pending: null,
-  singleUser: false,
   ...overrides,
 })
 
@@ -53,7 +51,7 @@ const backend = (initial: ReturnType<typeof session> | null, password = 'right p
 const app = (signOut: (() => void) | undefined) => (
   <div>
     <p>the app</p>
-    {signOut === undefined ? <p>single user</p> : <button onClick={signOut}>app sign out</button>}
+    {signOut === undefined ? <p>no sign-out</p> : <button onClick={signOut}>app sign out</button>}
   </div>
 )
 
@@ -68,13 +66,13 @@ afterEach(() => {
 })
 
 describe('AuthGate', () => {
-  it('passes a single-user install straight through, with nothing to sign out of', async () => {
-    vi.stubGlobal('fetch', backend(session({ singleUser: true })).fetch)
+  it('renders the app for a session the backend already has, offering a way out', async () => {
+    vi.stubGlobal('fetch', backend(session()).fetch)
 
     render(<AuthGate>{app}</AuthGate>)
 
     expect(await screen.findByText('the app')).toBeInTheDocument()
-    expect(screen.getByText('single user')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'app sign out' })).toBeInTheDocument()
   })
 
   it('asks for a password, shows the reason a sign-in failed, and lets the right one in', async () => {

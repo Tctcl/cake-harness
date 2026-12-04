@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 
 import type { Session } from '../../lib/auth-api.ts'
-import { readSession, setInitialPassword, signIn, signOut, verifySecondFactor } from '../../lib/auth-api.ts'
+import { readSession, signIn, signOut, verifySecondFactor } from '../../lib/auth-api.ts'
 import { SIGNED_OUT_EVENT } from '../../lib/http.ts'
 import { Button } from '../ui/button.tsx'
 import { Input } from '../ui/input.tsx'
@@ -17,9 +17,8 @@ type GateState =
 const messageOf = (error: unknown, fallback: string): string => (error instanceof Error ? error.message : fallback)
 
 /**
- * Nothing below this renders until the backend has named who is asking. A single-user install answers with the owner
- * and passes straight through; an install with accounts shows the sign-in form, then whatever step the session still
- * owes (a password an admin chose, or a second factor), then the app.
+ * Nothing below this renders until the backend has named who is asking: the sign-in form, then whatever step the session
+ * still owes (a second factor), then the app.
  *
  * Any call that later answers `auth.unauthenticated` (an expired cookie, a sign-out in another tab) brings the form
  * back, so no screen has to handle a lost session on its own.
@@ -77,14 +76,14 @@ export function AuthGate({ children }: { children: (signOut: (() => void) | unde
   }
 
   const { session } = state
-  if (session.pending === 'password') return <InitialPasswordForm onDone={load} onCancel={leave} />
   if (session.pending === 'totp') return <SecondFactorForm onDone={load} onCancel={leave} />
   if (session.pending === 'totp-setup') {
     return (
       <Centered>
         <p className="max-w-sm text-center text-sm">
-          This install requires a second factor, and enrolling one is not available in the app yet. Ask an admin to turn
-          the requirement off, or enrol through the API (<code>POST /auth/2fa/setup</code>).
+          This install requires a second factor, and enrolling one is not available while signing in. Turn the
+          requirement off in <strong>Settings → Account</strong> after signing in, or enrol through the API
+          (<code>POST /auth/2fa/setup</code>).
         </p>
         <Button variant="outline" onClick={leave}>
           Sign out
@@ -93,7 +92,7 @@ export function AuthGate({ children }: { children: (signOut: (() => void) | unde
     )
   }
 
-  return children(session.singleUser ? undefined : leave)
+  return children(leave)
 }
 
 function Centered({ children }: { children: ReactNode }) {
@@ -238,39 +237,3 @@ function SecondFactorForm({ onDone, onCancel }: { onDone: () => void; onCancel: 
   )
 }
 
-function InitialPasswordForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
-  const [password, setPassword] = useState('')
-  const { busy, error, run } = useSubmit()
-
-  return (
-    <GateForm
-      title="Choose your password"
-      error={error}
-      busy={busy}
-      submitLabel="Save password"
-      onCancel={onCancel}
-      onSubmit={() =>
-        run(async () => {
-          await setInitialPassword(password)
-          onDone()
-        })
-      }
-    >
-      <p className="text-sm text-muted-foreground">
-        An admin set your current password. Replace it before you continue.
-      </p>
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="initial-password">New password</Label>
-        <Input
-          id="initial-password"
-          type="password"
-          autoComplete="new-password"
-          minLength={12}
-          required
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-        />
-      </div>
-    </GateForm>
-  )
-}

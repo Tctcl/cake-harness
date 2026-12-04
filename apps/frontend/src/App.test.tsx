@@ -80,8 +80,7 @@ function stubBackend() {
     // The settings window reads the app's own settings and the keys a workspace may spend; this account has neither.
     if (path === '/settings') {
       return reply({
-        singleUser: true,
-        requireTwoFactor: false,
+              requireTwoFactor: false,
         systemPrompt: '',
         defaultSystemPrompt: '',
         subagentSystemPrompt: '',
