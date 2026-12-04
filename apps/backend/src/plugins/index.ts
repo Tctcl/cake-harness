@@ -10,9 +10,7 @@ import { publicShareRoutes } from '../routes/public-share.js'
 import { shareRoutes } from '../routes/shares.js'
 import { agentRunRoutes } from '../routes/agent-runs.js'
 import { authRoutes } from '../routes/auth.js'
-import { roleRoutes } from '../routes/roles.js'
 import { settingsRoutes } from '../routes/settings.js'
-import { userRoutes } from '../routes/users.js'
 import { registerActor } from './actor.js'
 import { healthRoutes } from '../routes/health.js'
 import { meRoutes } from '../routes/me.js'
@@ -50,8 +48,8 @@ export async function registerPlugins(
     sendIndex,
   })
 
-  // Before every route: it resolves the session once, and a route that wants a permission reads the actor the hook set.
-  // On the root instance, not in a plugin: a hook inside `register` would only see that plugin's own children.
+  // Before every route: it resolves the session once. On the root instance, not in a plugin: a hook inside `register`
+  // would only see that plugin's own children.
   registerActor(server, options.agent.auth)
 
   // Before the routes that upgrade: the plugin owns the upgrade listener, so registering it later would leave those
@@ -78,8 +76,6 @@ export async function registerPlugins(
   await server.register(accountRoutes, { agent: options.agent })
   await server.register(meRoutes, { agent: options.agent })
   await server.register(eventRoutes)
-  await server.register(roleRoutes, { agent: options.agent })
-  await server.register(userRoutes, { agent: options.agent })
   await server.register(threadRoutes, { agent: options.agent })
   await server.register(agentRunRoutes, { agent: options.agent })
   await server.register(workspaceRoutes, { agent: options.agent })

@@ -6,7 +6,6 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 
 import type { Agent, ArchiveQuery, ThreadQuery } from './agent.js'
 import type { Actor } from './auth/actor.js'
-import { ALL_PERMISSIONS } from './auth/permissions.js'
 import type { AuthService } from './auth/service.js'
 import type { CapabilityApi } from './capabilities/api.js'
 import type { AgentProfile } from './agents/agent-repository.js'
@@ -181,10 +180,8 @@ const actorOf = (overrides: Partial<Actor> = {}): Actor => ({
   id: LOCAL_USER_ID,
   displayName: 'Local user',
   username: null,
-  permissions: new Set(ALL_PERMISSIONS),
   pending: null,
-  sessionId: null,
-  singleUser: true,
+  sessionId: 'session-1',
   ...overrides,
 })
 
@@ -192,7 +189,7 @@ const actorOf = (overrides: Partial<Actor> = {}): Actor => ({
 const authOf = (overrides: Partial<AuthService> = {}): AuthService =>
   ({
     resolve: async () => actorOf(),
-    currentSettings: async () => ({ singleUser: true, requireTwoFactor: false }),
+    currentSettings: async () => ({ requireTwoFactor: false }),
     ...overrides,
   }) as unknown as AuthService
 
@@ -381,6 +378,58 @@ describe('GET /health', () => {
   })
 })
 
+/**
+ * The routes that used to declare `config: { permission }`. There is one account now, so "signed in" is the whole check
+ * — and a request without a session gets nothing from any of them, whatever its body says.
+ */
+describe('the routes that used to need a permission', () => {
+  const id = '00000000-0000-4000-8000-000000000001'
+  const requests = [
+    { method: 'POST', url: '/workspaces', payload: { name: 'A workspace' } },
+    { method: 'POST', url: `/workspaces/${id}/agents`, payload: { name: 'An agent' } },
+    {
+      method: 'POST',
+      url: `/workspaces/${id}/subagents`,
+      payload: { name: 'A sub agent', modelId: 'a-model', allowedModels: ['a-model'] },
+    },
+    { method: 'POST', url: '/environments', payload: { name: 'An environment' } },
+    { method: 'POST', url: '/updates' },
+    { method: 'GET', url: `/workspaces/${id}/environments/${id}/terminals` },
+    { method: 'POST', url: `/workspaces/${id}/environments/${id}/terminals`, payload: { label: 'shell' } },
+    { method: 'DELETE', url: `/workspaces/${id}/environments/${id}/terminals/${id}` },
+  ] as const
+
+  it('answers 401 to every one of them without a session', async () => {
+    const server = buildServer(config, { agent: stubAgent({ auth: authOf({ resolve: async () => undefined }) }) })
+
+    try {
+      for (const request of requests) {
+        const response = await server.inject(request)
+
+        expect({ url: request.url, status: response.statusCode }).toEqual({ url: request.url, status: 401 })
+        expect(response.json()).toMatchObject({ error: { code: 'auth.unauthenticated' } })
+      }
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('reaches the handler of every one of them once a session arrives', async () => {
+    const server = buildServer(config, { agent: stubAgent() })
+
+    try {
+      // The stub agent has no such workspace, so the route answers its own "not found" rather than a sign-in refusal.
+      for (const request of requests) {
+        const response = await server.inject(request)
+
+        expect({ url: request.url, status: response.statusCode }).not.toEqual({ url: request.url, status: 401 })
+      }
+    } finally {
+      await server.close()
+    }
+  })
+})
+
 describe('GET /me', () => {
   it('answers with the identity the session resolved to', async () => {
     const server = buildServer(config, { agent })
@@ -394,7 +443,6 @@ describe('GET /me', () => {
         name: 'Local user',
         username: null,
         pending: null,
-        singleUser: true,
       })
 
     } finally {
@@ -402,7 +450,7 @@ describe('GET /me', () => {
     }
   })
 
-  it('asks for a session once the install has accounts', async () => {
+  it('asks for a session when the cookie is not one', async () => {
     const unauthenticated = stubAgent({ auth: authOf({ resolve: async () => undefined }) })
     const server = buildServer(config, { agent: unauthenticated })
 
@@ -437,7 +485,7 @@ describe('account SSH keys', () => {
           remove: unused,
         },
         auth: authOf({
-          resolve: async () => actorOf({ pending: 'password' }),
+          resolve: async () => actorOf({ pending: 'totp' }),
         }),
       }),
     })

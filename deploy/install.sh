@@ -497,9 +497,9 @@ wait_for_app() {
   die "the app did not answer /health within two minutes; see: docker compose -f $INSTALL_DIR/compose.yaml logs app"
 }
 
-# The first sign-in. Without it the install is in single-user mode, where every request is the owner holding every
-# permission, which is no state for a public address. The password is generated here and handed to the app on stdin;
-# it is written only to the root-only credentials file. An owner that already has a password is left alone.
+# The one account. Cake is single-user, so without this row nobody can sign in at all. The password is generated here
+# and handed to the app on stdin; it is written only to the root-only credentials file. An owner that already has a
+# password is left alone.
 bootstrap_admin() {
   step "First admin"
   if [ "$DRY_RUN" = true ]; then

@@ -395,7 +395,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
 
   server.post<{ Body: CreateWorkspaceBody }>(
     '/workspaces',
-    { config: { permission: 'workspaces.create' }, schema: { body: createWorkspaceBody, response: { 201: workspaceSchema } } },
+    { schema: { body: createWorkspaceBody, response: { 201: workspaceSchema } } },
     async (request, reply) => {
       const created = await options.agent.createWorkspace(withPolicy(request.body))
       workspaceListChanged()
@@ -500,7 +500,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
 
   server.post<{ Params: WorkspaceIdParams; Body: CreateAgentBody }>(
     '/workspaces/:workspaceId/agents',
-    { config: { permission: 'agents.create' }, schema: { params: workspaceIdParams, body: createAgentBody, response: { 201: agentSchema } } },
+    { schema: { params: workspaceIdParams, body: createAgentBody, response: { 201: agentSchema } } },
     async (request, reply) => {
       const created = await options.agent.createAgent(request.params.workspaceId, withPolicy(request.body))
 
@@ -567,10 +567,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
 
   server.post<{ Params: WorkspaceIdParams; Body: CreateSubagentBody }>(
     '/workspaces/:workspaceId/subagents',
-    {
-      config: { permission: 'agents.create' },
-      schema: { params: workspaceIdParams, body: createSubagentBody, response: { 201: subagentSchema } },
-    },
+    { schema: { params: workspaceIdParams, body: createSubagentBody, response: { 201: subagentSchema } } },
     async (request, reply) =>
       reply.code(201).send(toSubagent(await options.agent.createSubagent(request.params.workspaceId, request.body))),
   )

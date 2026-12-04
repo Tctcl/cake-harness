@@ -446,7 +446,7 @@ export interface SubmitOptions {
 }
 
 export interface Agent {
-  /** Sessions, permissions and the settings that decide whether there are accounts at all. */
+  /** Sessions, the owner's password and second factor, and the install's own settings. */
   readonly auth: AuthService
   /** Every workspace of the local user, in the order the user arranges them. */
   workspaces(query?: ArchiveQuery): Promise<Workspace[]>

@@ -11,15 +11,6 @@ import {
   DEFAULT_WORKSPACE_ID,
   DEFAULT_WORKSPACE_NAME,
 } from '../../workspaces/defaults.js'
-import { MEMBER_PERMISSIONS } from '../../auth/permissions.js'
-import {
-  ADMIN_ROLE_DESCRIPTION,
-  ADMIN_ROLE_ID,
-  ADMIN_ROLE_NAME,
-  MEMBER_ROLE_DESCRIPTION,
-  MEMBER_ROLE_ID,
-  MEMBER_ROLE_NAME,
-} from '../../auth/roles.js'
 import type { Queryable } from './db.js'
 import { withTransaction } from './db.js'
 
@@ -859,7 +850,13 @@ const reportedStateMigration = (schema: PostgresSchema): readonly string[] => [
  */
 const authMigration = (schema: PostgresSchema): readonly string[] => {
   const { tables, indexes } = schema
-  const memberGrants = MEMBER_PERMISSIONS.map((permission) => `('${MEMBER_ROLE_ID}', '${permission}')`).join(', ')
+  // The role rows are written as literals rather than imported: version 40 drops the tables and the module that named
+  // them, and a released migration is never edited.
+  const adminRole = '00000000-0000-4000-8000-0000000000a1'
+  const memberRole = '00000000-0000-4000-8000-0000000000a2'
+  const memberGrants = ['workspaces.create', 'agents.create', 'environments.create']
+    .map((permission) => `('${memberRole}', '${permission}')`)
+    .join(', ')
 
   return [
     `CREATE TABLE ${tables.roles} (
@@ -914,13 +911,13 @@ const authMigration = (schema: PostgresSchema): readonly string[] => {
     `CREATE UNIQUE INDEX ${indexes.usersByUsername} ON ${tables.users} (username) WHERE username IS NOT NULL`,
 
     `INSERT INTO ${tables.roles} (id, name, description, grants_all, is_builtin) VALUES
-      ('${ADMIN_ROLE_ID}', '${ADMIN_ROLE_NAME}', '${ADMIN_ROLE_DESCRIPTION}', true, true),
-      ('${MEMBER_ROLE_ID}', '${MEMBER_ROLE_NAME}', '${MEMBER_ROLE_DESCRIPTION}', false, true)`,
+      ('${adminRole}', 'admin', 'Everything, including the settings that decide who else may sign in.', true, true),
+      ('${memberRole}', 'member', 'Can create their own workspaces, agents and environments.', false, true)`,
     `INSERT INTO ${tables.rolePermissions} (role_id, permission) VALUES ${memberGrants}`,
 
     // The owner of everything that already exists becomes the admin: an install that upgrades signs in without losing
     // access to what it made.
-    `UPDATE ${tables.users} SET role_id = '${ADMIN_ROLE_ID}' WHERE role_id IS NULL`,
+    `UPDATE ${tables.users} SET role_id = '${adminRole}' WHERE role_id IS NULL`,
 
     // Single-user is what this install was until now — no sign-in, one identity — so an existing database keeps
     // behaving exactly as it did, and enabling accounts is the change an admin makes deliberately.
@@ -1414,6 +1411,30 @@ const providerLoginMigration = (schema: PostgresSchema): readonly string[] => {
   ]
 }
 
+/**
+ * Cake is single-user. The role tables, the columns only they filled and the single-user switch are gone, and so are the
+ * rows of any account that is not the seeded owner — sessions, provider credentials and SSH keys cascade from `users`.
+ *
+ * A second account could never be created through the product (the route that would have made one refused), so a row
+ * that is not the owner can only have been written by hand. The tables that a person owns are not cascaded, so this
+ * deletes nothing of theirs and fails loudly instead of guessing which of their rows to keep.
+ */
+const singleUserMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables } = schema
+
+  return [
+    `DELETE FROM ${tables.users} WHERE id <> ${literal(LOCAL_USER_ID)}`,
+    `ALTER TABLE ${tables.users}
+      DROP COLUMN role_id,
+      DROP COLUMN disabled,
+      DROP COLUMN must_change_password`,
+    `DROP TABLE ${tables.rolePermissions}`,
+    `DROP TABLE ${tables.userPermissionOverrides}`,
+    `DROP TABLE ${tables.roles}`,
+    `DELETE FROM ${tables.appSettings} WHERE key = 'single_user'`,
+  ]
+}
+
 /** Ordered schema history: a released version is never edited, a change appends one. */
 export const MIGRATIONS: readonly { version: number; statements: (schema: PostgresSchema) => readonly string[] }[] = [
   // Versions 1, 3 and 8 created and repaired the durable log's tables, which no longer exist. They are gone from the list
@@ -1459,6 +1480,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 37, statements: approvalPolicyMigration },
   { version: 38, statements: artifactsMigration },
   { version: 39, statements: shareLinksMigration },
+  { version: 40, statements: singleUserMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0
