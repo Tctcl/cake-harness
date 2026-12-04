@@ -112,7 +112,7 @@ What it does, in order: checks Docker, resolves the release it was asked for, co
 (`/var/lib/cake-harness`), writes `.env` with generated `POSTGRES_PASSWORD` and
 `SECRET_KEY`, generates the store's keyfile, initialises the store and creates the
 backend's reader consumer (its key goes into `.env`), runs `docker compose pull &&
-docker compose up -d`, waits for `/health`, and creates the first admin account. The
+docker compose up -d`, waits for `/health`, and sets the owner account's password. The
 password and the CipherGate admin key are written to
 `/var/lib/cake-harness/first-run-credentials`, root only:
 

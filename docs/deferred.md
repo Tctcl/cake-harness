@@ -94,25 +94,25 @@ method, an archived view in the left sidebar, and a title strategy (first line o
 the first message, or a generated one) so the rename route has something to
 correct.
 
-## 7. Accounts exist, but the routes still answer as one owner
+## 7. A second person would need ownership per request
 
-**Missing:** per-request ownership, so a second account can be created and
-actually used.
+**Missing:** any way to give a second person an account.
 
-**Where it stands:** sessions, roles, permissions, TOTP, the sign-in screen
-(`apps/frontend/src/components/auth/auth-gate.tsx`) and the installer's
-first-admin step (`bootstrap-admin.js`, `docs/auth.md`) are in place. A deployed
-install has exactly one account, the seeded owner, and signs in. What is not in
-place: `apps/backend/src/agent.ts` closes over one `ownerId` from
-`ensureLocalUser`, so workspaces, agents, threads and environments all resolve to
-the seeded row whoever asks. Until that changes, `PUT /settings` refuses
-`{"singleUser": false}` and `POST /users` refuses every new account, both with
-`409 auth.accounts_pending`. Enrolling a second factor has no screen.
+**Where it stands:** Cake is single-user on purpose. Sessions, TOTP, the sign-in
+screen (`apps/frontend/src/components/auth/auth-gate.tsx`) and the installer's
+owner step (`bootstrap-admin.js`, `docs/auth.md`) are in place, and the roles and
+permissions that once sat beside them were removed rather than left unused. What
+stands in the way of a second account is `apps/backend/src/agent.ts`: it closes
+over one `ownerId` from `ensureLocalUser`, so workspaces, agents, threads and
+environments all resolve to the seeded row whoever asks. Enrolling a second
+factor has no screen either.
 
 **What it would take:** threading the actor's id through the `Agent` API in place
 of the captured `ownerId` (workspaces, agents, threads, environments and the
-capability links that hang off workspaces), a user-management screen, and then
-deleting the `MULTI_USER_WIRED` guard in `apps/backend/src/auth/service.ts`.
+capability links that hang off workspaces), a user list and its routes, and some
+model for what a person may do — roles, or something simpler. The three tables
+that did this before are dropped by migration 40, so it starts from the
+ownership question rather than from restoring them.
 
 ## 8. A run's steps are a flat list, not a timeline
 
@@ -274,12 +274,12 @@ edit. Both are architecture decisions, not follow-ups.
 
 **Where it stands:** the Files tab and its routes (`docs/files.md`) read. Every route is a `GET`, and the tab offers
 open, download, copy path, copy relative path and copy link. Writes are a different problem from reads: they need a
-confirmation step, an answer for a write that fails halfway, and a permission story — reading a workspace is what owning
-it already means, but writing one is not obviously the same grant.
+confirmation step, an answer for a write that fails halfway, and a decision about scope — reading a workspace is what
+owning it already means, but writing one is a bigger grant to hand a conversation.
 
 **What it would take:** `PUT`/`DELETE` routes over the same `ExecutionEnv` (`writeFile`, `renameFile`, `remove` are all
-already there), a `files.write` permission in `auth/permissions.ts` if it should not follow workspace ownership, and a
-confirmation UI for anything destructive. Git diff per file would need the porcelain status the tab already fetches plus
+already there), a place to say which agents may write (today that is the workspace's tool grants, not a per-route
+permission), and a confirmation UI for anything destructive. Git diff per file would need the porcelain status the tab already fetches plus
 one `git diff -- <path>` through `buildGitArgv`.
 
 **Also deferred in the same slice:** the remaining `cake://` targets — `snapshot/<turn>`, `subagent/<id>`,

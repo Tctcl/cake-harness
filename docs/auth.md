@@ -1,40 +1,33 @@
-# Sign-in, roles and permissions
+# Sign-in and the single account
 
-The backend resolves one identity per request and checks one permission per route.
-This document is about how that works and what is deliberately not built yet.
+Cake is single-user. An install has exactly one account — the seeded owner
+(`00000000-0000-4000-8000-000000000001`) — and this document is about how that
+person signs in and what protects the account.
 
-## Single-user mode is the default
+There are no users to manage and no roles: a session is the whole check. Every
+route but the public ones (`/health`, `POST /auth/login`, the environment
+bootstrap pair and the `/s/` share links) answers `401 auth.unauthenticated`
+without a cookie.
 
-A fresh install has no accounts to sign in with. `app_settings.single_user` is
-`true`, and in that mode:
+## How the one account gets its password
 
-- no cookie is read, and no session is created or expired;
-- every request is the seeded owner row (`00000000-0000-4000-8000-000000000001`)
-  holding **every** permission;
-- `/auth/*` answers `404`, so nothing hints that accounts exist;
-- the user, role and settings-management routes answer `404` as well — they are
-  not merely hidden in the client.
+A fresh database has the owner row, but nobody can sign in through it: the
+password hash is `NULL`, so `/auth/session` and `/auth/login` both answer `401`.
 
-This is the behaviour the app had before accounts existed, expressed as a
-default rather than a hardcoded assumption. `GET /settings/public` is the only
-unauthenticated read: the client cannot decide whether to draw a login screen
-before it knows whether the install has accounts.
+`node dist/bootstrap-admin.js <username>` (password on stdin) is what gives it a
+name and a password. `deploy/install.sh` runs it once inside the app container
+and writes the generated password to a root-only file. An owner that already has
+a password is left alone (`exists`), so re-running the installer never resets a
+password the owner has since changed.
 
-**An install turns it off once, for the owner alone.** The routes still resolve
-the seeded owner for workspaces, agents, threads and environments, so a second
-account would see the first one's material. Until ownership is per request:
+That is the only account operation there is. Recovering a lost password means
+resetting the row and running `bootstrap-admin.js` again, which is why the
+installer keeps the file root-only.
 
-- `node dist/bootstrap-admin.js <username>` (password on stdin) is the only way
-  out of single-user mode. It gives the seeded owner a username, the `admin` role
-  and a password, then sets `single_user` to `false`. `deploy/install.sh` runs it
-  once inside the app container and writes the generated password to a root-only
-  file. An owner that already has a password is left alone (`exists`), so
-  re-running the installer never resets it.
-- `PUT /settings` still refuses `{"singleUser": false}` and `POST /users` refuses
-  every new account, both with `409 auth.accounts_pending`.
-
-The rest of the model is in place, so per-user ownership is a change to the
-handlers, not a redesign.
+Ownership is a column, not a permission: `workspaces`, `chat_threads`, `agents`,
+`dev_environments`, `user_credentials` and the rest carry an `owner_id`. The
+column stays even though there is one owner, because it is cheap and it keeps
+every row attributable.
 
 ## Sessions
 
@@ -43,7 +36,7 @@ handlers, not a redesign.
 | Cookie | `cake_session`, `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` when `TRUST_PROXY=true` and the request is https |
 | Token | 32 random bytes, base64url; only its SHA-256 is stored in `sessions` |
 | Lifetime | 30 days, sliding — `last_seen_at` is written at most once a minute |
-| Ends | logout, password change, role change, disable, reset, or either direction of the single-user switch |
+| Ends | logout, password change, removing the second factor, or the installer setting the password |
 
 Sign-in is `POST /auth/login { username, password }`. Passwords are hashed with
 `scrypt` from `node:crypto` (per-password salt, `timingSafeEqual` comparison), so
@@ -62,24 +55,24 @@ Passwords are 12 to 200 characters. Anything else answers
 `400 auth.invalid_password`.
 
 The client calls `GET /auth/session` on boot; it answers the same shape as
-`GET /me`, so a reload does not guess.
+`GET /me` — `{ id, name, username, pending }` — so a reload does not guess.
 
 ## Half-signed-in sessions
 
 A session row has `authenticated_at`. While it is `NULL` the session can reach a
 few routes that finish signing in and nothing else — every other route answers
-`401 auth.pending`. Three conditions leave a session in that state, in this
-order:
+`401 auth.pending`. Two conditions leave a session in that state, in this order:
 
-1. `pending: 'password'` — the account was created or reset by an admin, and the
-   password they chose is not the user's. Only `POST /auth/password/initial`.
-2. `pending: 'totp-setup'` — the install requires a second factor and this
+1. `pending: 'totp-setup'` — the install requires a second factor and this
    account has none. Only `POST /auth/2fa/setup` and `POST /auth/2fa/enable`.
-3. `pending: 'totp'` — an enrolled second factor has to be presented. Only
+2. `pending: 'totp'` — an enrolled second factor has to be presented. Only
    `POST /auth/2fa/verify`.
 
-The state is computed from the rows rather than stored, so an admin changing the
-policy takes effect at the next sign-in without a migration.
+`GET /account/second-factor` answers `{ enabled }`, which is how the account
+screen knows whether to draw the enrolment form or the form that turns it off.
+
+The state is computed from the rows rather than stored, so changing the policy
+takes effect at the next sign-in without a migration.
 
 ## Second factor
 
@@ -93,64 +86,36 @@ a database dump on its own is not a second factor as well. `SECRET_KEY` is
 generated once by `install.sh` and must never be regenerated: a new key cannot
 open what the old one sealed, and every enrolled authenticator is lost.
 
-Users may turn their own second factor off with their password. Admins may reset
-an account (`POST /users/:id/reset`), which sets a new password, clears the
-secret and drops every session — that is the only account recovery.
+The second factor is turned off with the password, because the thing being
+weakened protects that very account.
 
-## Permissions
+## There is no permission model
 
-Roles hold permissions; a role with `grants_all` holds every permission including
-ones added later. A person's effective set is:
+Every route used to be either signed-in-only or marked
+`config: { permission }`, and roles held those permissions. All of it is gone:
+migration 40 drops `roles`, `role_permissions` and `user_permission_overrides`
+along with the `role_id`, `disabled` and `must_change_password` columns on
+`users`, and deletes every `users` row that is not the owner. A second account
+could never be created through the product, so no data hangs off one.
 
-```text
-(role ∪ their granted overrides) \ their denied overrides
-```
+`apps/backend/src/plugins/actor.ts` checks one thing now: that a session
+resolved. Ownership is what decides who may read a row, and it is a column on the
+row rather than a boolean someone granted.
 
-A deny beats a grant from the same role, which is the only rule that makes "less
-than the base role" mean anything. The list is `apps/backend/src/auth/permissions.ts`
-and every name in it is checked by a route:
-
-| Permission | What it allows |
-| --- | --- |
-| `workspaces.create` `agents.create` `environments.create` | building your own |
-| `workspaces.manage_any` `agents.manage_any` `environments.manage_any` | the same, on someone else's |
-| `tools.manage` `skills.manage` `mcp.manage` | the catalog the install shares |
-| `updates.manage` | checking for and applying releases |
-| `users.manage` `roles.manage` `settings.manage` | who else may sign in, and as what |
-
-Ownership is **not** a permission. "This workspace is yours" is a column on a
-row, so handlers scope their queries; a boolean cannot express it.
-
-### Where it is enforced
-
-A route declares `config: { permission }` and the actor hook refuses it before
-the handler runs; `apps/backend/src/plugins/actor.ts` is the only place that
-check lives. Marked today: `POST /updates`, `POST /workspaces`,
-`POST /workspaces/:id/agents`, `POST /environments`, and — checked inside the
-handler because the answer depends on the actor, not the route — `/settings`,
-`/users` and `/roles`.
-
-Every other route is signed-in only. Two groups are deliberately unmarked
-until the next slice: the capability catalog writes (`tools.manage` and
-friends), because a permission nothing can be denied by yet is a promise the
-UI would draw and the backend would not keep, and the `manage_any` permissions,
-because "someone else's" needs the ownership refactor to mean anything.
-
-Two seeded roles: `admin` (`grants_all`) and `member` (the three `.create`
-ones). Roles are read-only over HTTP for now — the editor that changes what a
-role holds is the next slice, along with the owner scoping that unlocks
-multi-user mode.
+Adding people back is a different feature, not a switch. It needs ownership per
+request — the actor's id has to reach the handlers instead of the captured
+`ownerId` — a user list, and whatever model replaces roles.
 
 ## Rules that protect the install from itself
 
 - `SECRET_KEY` is required in production; development derives a throwaway one and
   says so once.
-- The last admin cannot be demoted, disabled or deleted
-  (`409 auth.last_admin`) — the settings screen must always have an owner.
-- You cannot disable yourself, change your own role, or reset your own password.
-- Turning single-user mode off requires the caller to have a password, and a
-  confirmed second factor when the install requires one.
-- Either direction of the single-user switch deletes every session.
+- `bootstrap-admin.js` refuses a username of the wrong shape
+  (`400 auth.invalid_username`) and a password under twelve characters
+  (`400 auth.invalid_password`), and writes nothing when either fails.
+- Setting the owner's password for the first time drops every session there is.
+- Changing the password or removing the second factor drops every other session
+  of the account; the one that made the change stays signed in.
 
 ## The public surface
 
@@ -168,7 +133,7 @@ How it is kept narrow:
 
 - The routes carry `config.public`, which is the one thing the actor hook in
   `plugins/actor.ts` reads before it looks for a cookie. Nothing else is public:
-  the built SPA files, `/health` and `/settings/public`.
+  the built SPA files and `/health`.
 - A token is 32 random bytes as base64url (43 characters). Its shape is checked
   before the database is touched, so walking `/s/` costs a regular expression per
   request. Unknown, revoked and expired tokens all answer
@@ -190,8 +155,8 @@ How it is kept narrow:
   there is no second counter to keep in step.
 - Creating a link is an ordinary authenticated route. Ownership is checked where
   the target is read: artifacts are read through a repository scoped by owner, so
-  another person's file is not found, and a conversation is compared against its
-  thread's `owner_id` (`403 SHARE_TARGET_FORBIDDEN`). `GET /shares` and
+  a file of another owner is not found, and a conversation is compared against
+  its thread's `owner_id` (`403 SHARE_TARGET_FORBIDDEN`). `GET /shares` and
   `DELETE /shares/:id` are scoped to the caller in the same way.
 
 The share page itself is a route of the SPA, not a second build: `main.tsx` reads

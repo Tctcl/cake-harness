@@ -10,7 +10,7 @@ sidebar:
 
 ## 1. Anmelden
 
-Melde dich mit Benutzername und Passwort des Owners an, die der Installer angelegt hat. Cake ist auf einen Benutzer ausgelegt: Der Installer aktiviert die Anmeldung per Passwort für diesen Owner, weitere Konten gibt es noch nicht.
+Melde dich mit Benutzername und Passwort des Owners an, die der Installer angelegt hat. Cake ist auf einen Benutzer ausgelegt: Dieser Owner ist das einzige Konto einer Installation, und es gibt keine Rollen zum Einrichten.
 
 Für einen zweiten Faktor öffnest du **Settings → Account**, richtest einen Authenticator mit der angezeigten TOTP-URI ein und bestätigst einen Code. Die Zwei-Faktor-Authentifizierung ist erst nach dieser Bestätigung aktiv.
 

@@ -6,7 +6,7 @@ sidebar:
   label: Accounts and security
 ---
 
-Cake installs as a single-owner system. The installer creates the owner account, enables password sign-in, and writes the generated credentials to the root-only first-run file. Multi-user and an admin page are planned; they are not available today.
+Cake installs as a single-owner system. The installer creates the owner account, enables password sign-in, and writes the generated credentials to the root-only first-run file. There is no multi-user mode, no roles and no admin page: the owner is the only account, and every route needs its session.
 
 ## Passwords and sessions
 
