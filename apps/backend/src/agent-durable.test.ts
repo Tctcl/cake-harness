@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 
 import { chatMessages, createAgent } from './agent.js'
 import { loadConfig } from './config.js'
-import { CredentialRepository } from './credentials/credential-repository.js'
+import { AccountRepository, cachedCatalogOf } from './providers/accounts.js'
 import { openCakeDatabase } from './storage/postgres/index.js'
 import { LOCAL_USER_ID } from './threads/local-user.js'
 
@@ -73,15 +73,17 @@ if (url === undefined) {
         // No update check: it would reach GitHub from a test.
         UPDATE_CHECK_INTERVAL_MS: '0',
       })
-      // createAgent mints no key of its own, and a thread cannot resolve its run settings without one.
+      // createAgent mints no account of its own, and a thread cannot resolve its run settings without one.
       const database = await openCakeDatabase(scratch.url)
-      const credentials = new CredentialRepository(database.pool, database.schema, config.secrets)
-      await credentials.create(LOCAL_USER_ID, {
-        kind: 'provider',
+      const accounts = new AccountRepository(database.pool, database.schema, config.secrets)
+      await accounts.create(LOCAL_USER_ID, {
         provider: 'opencode-go',
+        label: 'chord-postgres',
+        authMethod: 'api-key',
         billing: 'subscription',
-        name: 'chord-postgres',
-        value: 'sk-not-a-real-key',
+        config: {},
+        secret: 'sk-not-a-real-key',
+        models: cachedCatalogOf('opencode-go', {}),
       })
       const agent = await createAgent(config)
       try {

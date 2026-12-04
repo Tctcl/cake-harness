@@ -127,8 +127,8 @@ describe('turnSpendOf', () => {
 describe('totalsOf', () => {
   it('adds every row, so the total is the sum of what is shown under it', () => {
     const totals = totalsOf([
-      { calls: 2, input: 10, output: 4, cacheRead: 6, cacheWrite: 1, billedTokens: 21, costUsd: 0.5, pricedCalls: 2 },
-      { calls: 1, input: 5, output: 2, cacheRead: 0, cacheWrite: 0, billedTokens: 7, costUsd: 0, pricedCalls: 0 },
+      { calls: 2, input: 10, output: 4, cacheRead: 6, cacheWrite: 1, billedTokens: 21, costUsd: 0.5, estimatedCostUsd: 0, pricedCalls: 2 },
+      { calls: 1, input: 5, output: 2, cacheRead: 0, cacheWrite: 0, billedTokens: 7, costUsd: 0, estimatedCostUsd: 0, pricedCalls: 0 },
     ])
 
     expect(totals).toEqual({
@@ -139,6 +139,7 @@ describe('totalsOf', () => {
       cacheWrite: 1,
       billedTokens: 28,
       costUsd: 0.5,
+      estimatedCostUsd: 0,
       pricedCalls: 2,
     })
   })

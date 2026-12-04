@@ -1,57 +1,63 @@
 import { AppError } from '../errors.js'
-import type { ProviderConfig } from '../providers/catalog.js'
-import { providerDescriptor } from '../providers/catalog.js'
-import { splitModel } from '../providers/model-id.js'
+import type { GlobalModel } from '../providers/model-list.js'
 import type { AgentProfile, ThinkingLevel } from './agent-repository.js'
 import { THINKING_LEVELS } from './agent-repository.js'
 
-/** The model an agent runs when it names none: cheap, fast and reasoning, on the provider every install starts with. */
-export const DEFAULT_MODEL_ID = 'opencode-go/deepseek-v4.1-flash'
+/**
+ * The model every run falls back to: cheap, fast and reasoning, on the account every install starts with. A key of the
+ * merged list (`vendor:slug`), because a model — not a key — decides who pays for it.
+ */
+export const DEFAULT_MODEL_KEY = 'deepseek:deepseek-v4.1-flash'
+
+/**
+ * The provider id the merged list answers on. A request for this pair is the router's; a real provider can never collide
+ * with it, because an account's own id is `<provider>~<account id>`.
+ */
+export const ROUTER_PROVIDER = 'router'
 
 const KEY_SEPARATOR = '~'
 
 /**
- * The model-runtime provider id of one stored login: `<provider>~<credential id>`. Each login is registered as its own
- * provider, so a conversation names the key it is paid by through its model reference; pi-durable has no
- * per-conversation credential otherwise.
+ * The model-runtime provider id of one connected account: `<provider>~<account id>`. Each account is registered as its own
+ * provider, so the message a call commits names the account that served it.
  */
-export const providerIdFor = (provider: string, credentialId: string): string =>
-  `${provider}${KEY_SEPARATOR}${credentialId}`
+export const providerIdFor = (provider: string, accountId: string): string => `${provider}${KEY_SEPARATOR}${accountId}`
 
-/** The stored login a model-runtime provider id names, or `undefined` for a bare provider id. */
-export const credentialIdOf = (providerId: string): string | undefined => {
+/** The account a model-runtime provider id names, or `undefined` for a bare provider id. */
+export const accountIdOf = (providerId: string): string | undefined => {
   const at = providerId.indexOf(KEY_SEPARATOR)
 
   return at <= 0 ? undefined : providerId.slice(at + 1)
 }
 
-/** What a workspace makes available to its agents. */
-export interface WorkspaceReach {
-  /** "Reach every capability": every key the owner stored and every model. */
-  readonly allowAll: boolean
-  /** Keys linked on the workspace's Providers tab. */
-  readonly loginIds: readonly string[]
-  readonly allowAllModels: boolean
-  readonly allowedModels: readonly string[]
+/** One row of the merged list, as validation reads it. */
+export interface ModelChoice {
+  readonly key: string
+  readonly name: string
+  readonly active: boolean
+  /** How many accounts offer it. Zero is a model whose every account was removed, which cannot run. */
+  readonly accountCount: number
 }
 
-/** One stored login, as validation sees it: which provider it reaches, with which settings. */
-export interface LoginRef {
-  readonly id: string
-  readonly provider: string
-  readonly config: ProviderConfig
+/** What a saved setting is checked against: the one merged list and nothing per workspace. */
+export interface ModelCatalog {
+  readonly models: ReadonlyMap<string, ModelChoice>
 }
 
-/** The owner's stored logins, newest first, and the provider-qualified models the installed catalog serves. */
-export interface KeyCatalog {
-  readonly logins: readonly LoginRef[]
-  readonly modelIds: ReadonlySet<string>
-}
+/** The catalog a request is validated against, built from the same list the pickers read. */
+export const modelCatalogOf = (models: readonly GlobalModel[]): ModelCatalog => ({
+  models: new Map(
+    models.map((model) => [
+      model.key,
+      { key: model.key, name: model.name, active: model.active, accountCount: model.offerings.length },
+    ]),
+  ),
+})
 
+/** The model a run uses: the router answers it, and its id is the key of the merged list. */
 export interface RunSettings {
   readonly model: { readonly provider: string; readonly modelId: string }
   readonly thinkingLevel: ThinkingLevel
-  readonly credentialId: string
 }
 
 /** One conversation's departures from its agent. Null keeps the agent's setting. */
@@ -74,88 +80,65 @@ export const mergeRunSettings = (agent: AgentProfile, overrides: RunSettingsPatc
   thinkingLevel: overrides.thinkingLevel ?? agent.thinkingLevel,
 })
 
-/** A provider's display name, so a refusal says "Anthropic" rather than an id nobody configured by hand. */
-const providerName = (provider: string): string => providerDescriptor(provider)?.name ?? provider
+/**
+ * Whether a model can run, and why not when it cannot. `selection` is the difference between saving a setting and running
+ * one: a deactivated model cannot be picked afresh, but a conversation that already names it keeps working — deactivating a
+ * model mid-week must not brick a running thread.
+ */
+export const checkModel = (catalog: ModelCatalog, modelKey: string, selection: boolean): ModelChoice => {
+  const model = catalog.models.get(modelKey)
+  if (model === undefined) {
+    throw new AppError(`Cake does not know the model “${modelKey}”.`, {
+      statusCode: 400,
+      code: 'MODEL_UNKNOWN',
+    })
+  }
+  if (selection && !model.active) {
+    throw new AppError(`“${model.name}” is deactivated in Settings → Providers → Models.`, {
+      statusCode: 400,
+      code: 'MODEL_DEACTIVATED',
+    })
+  }
+  if (model.accountCount === 0) {
+    throw new AppError(`No connected account offers “${model.name}” any more. Add one in Settings → Providers.`, {
+      statusCode: 400,
+      code: 'MODEL_NO_ACCOUNT',
+    })
+  }
 
-const loginOf = (credentialId: string, keys: KeyCatalog): LoginRef | undefined =>
-  keys.logins.find((login) => login.id === credentialId)
-
-const keyUsable = (credentialId: string, reach: WorkspaceReach, keys: KeyCatalog): boolean =>
-  loginOf(credentialId, keys) !== undefined && (reach.allowAll || reach.loginIds.includes(credentialId))
-
-const modelAllowed = (modelId: string, reach: WorkspaceReach): boolean =>
-  reach.allowAll || reach.allowAllModels || reach.allowedModels.includes(modelId)
-
-/** A model runs only on a login of the provider that serves it; a key of another provider cannot pay for it. */
-const mismatch = (login: LoginRef | undefined, modelId: string): boolean => {
-  const model = splitModel(modelId)
-
-  return login !== undefined && model !== undefined && login.provider !== model.provider
+  return model
 }
 
 /**
- * Refuses settings an agent could never run with, at the moment they are saved rather than at the first message: a key
- * the workspace does not link, a model the workspace does not allow, one no installed provider serves, or a model and a
- * key that belong to two different providers.
+ * Refuses settings an agent could never run with, at the moment they are saved rather than at the first message: a model
+ * Cake does not know, one the user deactivated, or one whose every account was removed.
  */
 export const validateRunSettings = (
   settings: { readonly credentialId?: string | null | undefined; readonly modelId?: string | null | undefined },
-  reach: WorkspaceReach,
-  keys: KeyCatalog,
+  catalog: ModelCatalog,
 ): void => {
-  const { credentialId, modelId } = settings
-  if (credentialId !== undefined && credentialId !== null && !keyUsable(credentialId, reach, keys)) {
-    throw new AppError('That key is not linked to this workspace. Link it on the workspace’s Providers tab first.', {
-      statusCode: 400,
-      code: 'AGENT_KEY_NOT_LINKED',
-    })
-  }
+  const { modelId } = settings
   if (modelId === undefined || modelId === null) return
 
-  if (!keys.modelIds.has(modelId)) {
-    throw new AppError(`${modelId} is not a model in the installed catalog. Refresh the provider’s models first.`, {
-      statusCode: 400,
-      code: 'AGENT_MODEL_UNKNOWN',
-    })
-  }
-  if (!modelAllowed(modelId, reach)) {
-    throw new AppError(`${modelId} is not allowed in this workspace. Allow it on the Providers tab first.`, {
-      statusCode: 400,
-      code: 'AGENT_MODEL_NOT_ALLOWED',
-    })
-  }
-  const login = credentialId === undefined || credentialId === null ? undefined : loginOf(credentialId, keys)
-  if (login !== undefined && mismatch(login, modelId)) {
-    const provider = splitModel(modelId)?.provider ?? modelId
-    throw new AppError(
-      `A ${providerName(login.provider)} key cannot run ${modelId}: the model belongs to ${providerName(provider)}.`,
-      { statusCode: 400, code: 'AGENT_MODEL_PROVIDER_MISMATCH' },
-    )
-  }
+  checkModel(catalog, modelId, true)
 }
 
-const modelUsable = (modelId: string, reach: WorkspaceReach, keys: KeyCatalog): boolean =>
-  keys.modelIds.has(modelId) && modelAllowed(modelId, reach)
+const modelRunnable = (catalog: ModelCatalog, modelKey: string): boolean => {
+  const model = catalog.models.get(modelKey)
+
+  return model !== undefined && model.accountCount > 0
+}
 
 /**
- * Which of a conversation's overrides the workspace no longer honours: a key it stopped linking, a model it stopped
- * allowing or the catalog stopped serving. Switching the agent is when they are re-checked, so the next message starts
- * from settings that can actually run rather than failing at the first request.
+ * Which of a conversation's overrides the install no longer honours: a model the catalog stopped serving, or one no account
+ * offers any more. A deactivated model stays: the person chose it, and the row says the model is off for new selections.
  */
 export const unusableOverrides = (
   overrides: RunSettingsOverrides,
-  reach: WorkspaceReach,
-  keys: KeyCatalog,
+  catalog: ModelCatalog,
 ): RunSettingsOverrideKey[] => {
   const unusable: RunSettingsOverrideKey[] = []
-  if (overrides.credentialId !== null && !keyUsable(overrides.credentialId, reach, keys)) {
-    unusable.push('credentialId')
-  }
-  if (overrides.modelId !== null && !modelUsable(overrides.modelId, reach, keys)) unusable.push('modelId')
-  const login = overrides.credentialId === null ? undefined : loginOf(overrides.credentialId, keys)
-  if (login !== undefined && overrides.modelId !== null && mismatch(login, overrides.modelId)) {
-    unusable.push('credentialId')
-  }
+  if (overrides.modelId !== null && !modelRunnable(catalog, overrides.modelId)) unusable.push('modelId')
   if (overrides.thinkingLevel !== null && !THINKING_LEVELS.includes(overrides.thinkingLevel)) {
     unusable.push('thinkingLevel')
   }
@@ -170,8 +153,7 @@ export const validateSubagentRunSettings = (
     readonly modelId: string
     readonly allowedModels: readonly string[]
   },
-  reach: WorkspaceReach,
-  keys: KeyCatalog,
+  catalog: ModelCatalog,
 ): void => {
   if (settings.allowedModels.length === 0 || new Set(settings.allowedModels).size !== settings.allowedModels.length) {
     throw new AppError('allowedModels must contain each model at most once', {
@@ -185,48 +167,20 @@ export const validateSubagentRunSettings = (
       code: 'SUBAGENT_DEFAULT_MODEL_NOT_ALLOWED',
     })
   }
-  validateRunSettings({ credentialId: settings.credentialId }, reach, keys)
-  for (const modelId of settings.allowedModels) validateRunSettings({ modelId }, reach, keys)
-  validateRunSettings({ credentialId: settings.credentialId, modelId: settings.modelId }, reach, keys)
+  for (const modelId of settings.allowedModels) validateRunSettings({ modelId }, catalog)
 }
 
 /**
- * What a run uses, filling the agent's gaps: its own key when the workspace still links it and it reaches the model's
- * provider, else the newest linked key of that provider (a workspace that reaches everything uses every key the owner
- * stored); its own model, else the default. Refuses with a message that says what to do, because the alternative is a
- * run that fails somewhere nobody looks.
+ * What a run uses: the agent's own model, else the install's default, resolved to the router. Refuses with a message that
+ * says what to do, because the alternative is a run that fails somewhere nobody looks. A deactivated model is *not* refused
+ * here — a conversation already running on it keeps running.
  */
-export const resolveRunSettings = (agent: AgentProfile, reach: WorkspaceReach, keys: KeyCatalog): RunSettings => {
-  const modelId = agent.modelId ?? DEFAULT_MODEL_ID
-  const model = splitModel(modelId)
-  if (model === undefined) {
-    throw new AppError(`${modelId} is not a provider-qualified model id. Pick a model on the Providers tab.`, {
-      statusCode: 409,
-      code: 'AGENT_MODEL_UNKNOWN',
-    })
-  }
-
-  const usable = (login: LoginRef): boolean =>
-    (reach.allowAll || reach.loginIds.includes(login.id)) && login.provider === model.provider
-  const own = agent.credentialId === null ? undefined : loginOf(agent.credentialId, keys)
-  const credential = own !== undefined && usable(own) ? own : keys.logins.find(usable)
-
-  if (credential === undefined) {
-    throw new AppError(
-      `No ${providerName(model.provider)} key reaches this agent. Add one in Settings → Credentials, then link it on the workspace’s Providers tab.`,
-      { statusCode: 409, code: 'AGENT_NO_KEY' },
-    )
-  }
-  if (!modelAllowed(modelId, reach)) {
-    throw new AppError(`This agent runs ${modelId}, which the workspace does not allow. Allow it on the Providers tab.`, {
-      statusCode: 409,
-      code: 'AGENT_MODEL_NOT_ALLOWED',
-    })
-  }
+export const resolveRunSettings = (agent: AgentProfile, catalog: ModelCatalog): RunSettings => {
+  const modelKey = agent.modelId ?? DEFAULT_MODEL_KEY
+  checkModel(catalog, modelKey, false)
 
   return {
-    model: { provider: providerIdFor(model.provider, credential.id), modelId: model.modelId },
+    model: { provider: ROUTER_PROVIDER, modelId: modelKey },
     thinkingLevel: agent.thinkingLevel,
-    credentialId: credential.id,
   }
 }

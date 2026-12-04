@@ -1,19 +1,20 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
+import type { ModelCatalog } from '../agents/run-settings.js'
 import type { BackgroundModelChain, BackgroundModels } from './model-chain.js'
 import { completeWithBackgroundChain, isOutOfUsageFailure, validateBackgroundModel } from './model-chain.js'
 
-const FIRST = { credentialId: 'first', modelId: 'opencode-go/model-one', thinkingLevel: 'low' } as const
-const SECOND = { credentialId: 'second', modelId: 'opencode-go/model-two', thinkingLevel: 'high' } as const
+const FIRST = { credentialId: 'first', modelId: 'deepseek:model-one', thinkingLevel: 'low' } as const
+const SECOND = { credentialId: 'second', modelId: 'deepseek:model-two', thinkingLevel: 'high' } as const
 const CHAIN: BackgroundModelChain = [FIRST, SECOND]
 
 const answer = (stopReason: AssistantMessage['stopReason'] = 'stop', errorMessage?: string): AssistantMessage => ({
   role: 'assistant',
   content: stopReason === 'stop' ? [{ type: 'text', text: 'A short title' }] : [],
   api: 'openai-completions',
-  provider: 'opencode-go',
-  model: 'model-one',
+  provider: 'router',
+  model: 'deepseek:model-one',
   usage: {
     input: 1,
     output: 1,
@@ -27,17 +28,14 @@ const answer = (stopReason: AssistantMessage['stopReason'] = 'stop', errorMessag
   timestamp: 0,
 })
 
-const modelsWith = (complete: (provider: string, reasoning: string | undefined) => Promise<AssistantMessage>) => {
-  const calls: { provider: string; reasoning: string | undefined }[] = []
+/** The router is the provider every model of the merged list answers on, so a test names no account at all. */
+const modelsWith = (complete: (modelKey: string, reasoning: string | undefined) => Promise<AssistantMessage>) => {
+  const calls: { modelKey: string; reasoning: string | undefined }[] = []
   const models = {
-    getModel: (provider: string, id: string) => ({ provider, id }),
-    completeSimple: async (
-      model: { provider: string },
-      _context: unknown,
-      options: { reasoning?: string },
-    ) => {
-      calls.push({ provider: model.provider, reasoning: options.reasoning })
-      return complete(model.provider, options.reasoning)
+    getModel: (provider: string, id: string) => (provider === 'router' ? { provider, id } : undefined),
+    completeSimple: async (model: { id: string }, _context: unknown, options: { reasoning?: string }) => {
+      calls.push({ modelKey: model.id, reasoning: options.reasoning })
+      return complete(model.id, options.reasoning)
     },
   } as unknown as BackgroundModels
 
@@ -46,18 +44,24 @@ const modelsWith = (complete: (provider: string, reasoning: string | undefined) 
 
 const context = { messages: [{ role: 'user' as const, content: 'title this', timestamp: 0 }] }
 
+const catalog = (keys: readonly string[]): ModelCatalog => ({
+  models: new Map(
+    keys.map((key) => [key, { key, name: key, active: true, accountCount: 1 }]),
+  ),
+})
+
 describe('completeWithBackgroundChain', () => {
-  it('uses the second entry after a 429 GoUsageLimitError from the first key', async () => {
-    const { models, calls } = modelsWith(async (provider) =>
-      provider === 'opencode-go~first'
+  it('uses the second entry after a 429 GoUsageLimitError from the first', async () => {
+    const { models, calls } = modelsWith(async (modelKey) =>
+      modelKey === FIRST.modelId
         ? answer('error', '429 {"error":{"type":"GoUsageLimitError","message":"usage limit reached"}}')
         : answer(),
     )
 
     await expect(completeWithBackgroundChain(models, CHAIN, context)).resolves.toMatchObject({ stopReason: 'stop' })
     expect(calls).toEqual([
-      { provider: 'opencode-go~first', reasoning: 'low' },
-      { provider: 'opencode-go~second', reasoning: 'high' },
+      { modelKey: FIRST.modelId, reasoning: 'low' },
+      { modelKey: SECOND.modelId, reasoning: 'high' },
     ])
   })
 
@@ -68,33 +72,31 @@ describe('completeWithBackgroundChain', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('falls back when the first key is rejected, but not when its model is missing', async () => {
-    const { models, calls } = modelsWith(async (provider) => {
-      if (provider === 'opencode-go~first') throw new Error('401 invalid api key')
+  it('falls back when the first model is rejected, but not when it is not installed', async () => {
+    const { models, calls } = modelsWith(async (modelKey) => {
+      if (modelKey === FIRST.modelId) throw new Error('401 invalid api key')
       return answer()
     })
     await expect(completeWithBackgroundChain(models, CHAIN, context)).resolves.toMatchObject({ stopReason: 'stop' })
     expect(calls).toHaveLength(2)
 
     const missing = {
-      getModel: () => undefined,
-      completeSimple: vi.fn(),
+      getModel: (provider: string, id: string) => (provider === 'router' ? undefined : { provider, id }),
+      completeSimple: async () => answer(),
     } as unknown as BackgroundModels
     await expect(completeWithBackgroundChain(missing, CHAIN, context)).rejects.toThrow('not installed')
-    expect(missing.completeSimple).not.toHaveBeenCalled()
   })
 })
 
 describe('background model settings', () => {
-  it('validates keys and models against the install catalog', () => {
-    const logins = [{ id: 'first', provider: 'opencode-go', config: {} }]
-    const keys = { logins, modelIds: new Set(['opencode-go/model-one']) }
+  it('validates a background model against the one merged list', () => {
+    const keys = catalog(['deepseek:model-one'])
     expect(() => validateBackgroundModel([FIRST], keys)).not.toThrow()
-    expect(() => validateBackgroundModel([SECOND], keys)).toThrow(/key|linked/i)
-    expect(() => validateBackgroundModel(
-      [{ credentialId: 'first', modelId: 'opencode-go/unknown', thinkingLevel: 'low' }],
-      keys,
-    )).toThrow(/not a model/i)
+    // A model no account offers is not runnable, and one Cake does not know is refused by name.
+    expect(() => validateBackgroundModel([SECOND], keys)).toThrow(/does not know/i)
+    expect(() =>
+      validateBackgroundModel([{ credentialId: 'first', modelId: 'deepseek:unknown', thinkingLevel: 'low' }], keys),
+    ).toThrow(/does not know/i)
   })
 
   it('recognizes only explicit quota and key-auth failures', () => {

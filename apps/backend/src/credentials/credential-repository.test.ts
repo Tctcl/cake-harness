@@ -2,7 +2,6 @@ import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { createSecretBox } from '../auth/secret-box.js'
-import { ProviderRepository } from '../providers/provider-repository.js'
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { CredentialRepository } from './credential-repository.js'
@@ -25,7 +24,6 @@ if (url === undefined) {
     use: (
       credentials: CredentialRepository,
       ownerId: string,
-      providers: ProviderRepository,
       read: (sql: string) => Promise<unknown[]>,
     ) => Promise<void>,
   ): Promise<void> => {
@@ -38,7 +36,6 @@ if (url === undefined) {
       await use(
         new CredentialRepository(database.pool, schema, secrets),
         ownerId,
-        new ProviderRepository(database.pool, schema, secrets),
         async (sql) => (await database.pool.query(sql.replaceAll('{credentials}', schema.tables.userCredentials))).rows,
       )
     } finally {
@@ -47,45 +44,19 @@ if (url === undefined) {
   }
 
   describe('CredentialRepository', () => {
-    it('stores the value sealed, and a provider key added here is the key a chat runs with', async () => {
-      await withCredentials(async (credentials, ownerId, providers, read) => {
+    it('stores the value sealed', async () => {
+      await withCredentials(async (credentials, ownerId, read) => {
         const created = await credentials.create(ownerId, {
-          kind: 'provider',
-          provider: 'anthropic',
-          billing: 'metered',
+          kind: 'mcp',
           name: 'work',
           value: 'sk-live-sealed',
+          mcpId: 'github',
         })
 
         const [row] = (await read('SELECT value FROM {credentials}')) as { value: string }[]
         expect(row?.value).not.toContain('sk-live-sealed')
-        await expect(providers.key(ownerId, created.id)).resolves.toBe('sk-live-sealed')
-      })
-    })
-
-    it('records a provider key with its provider, settings, billing kind and no expiry', async () => {
-      await withCredentials(async (credentials, ownerId) => {
-        const created = await credentials.create(ownerId, {
-          kind: 'provider',
-          provider: 'cloudflare-workers-ai',
-          billing: 'metered',
-          config: { accountId: 'acct-1' },
-          name: 'work',
-          value: 'sk-live-1',
-        })
-
-        expect(created).toMatchObject({
-          kind: 'provider',
-          provider: 'cloudflare-workers-ai',
-          config: { accountId: 'acct-1' },
-          billing: 'metered',
-          name: 'work',
-          mcpId: null,
-          note: null,
-          expiresAt: null,
-        })
-        // The secret is written once: it is not part of what the list returns.
-        expect(created).not.toHaveProperty('value')
+        expect(JSON.stringify(await credentials.list(ownerId))).not.toContain('sk-live-sealed')
+        expect(created).toMatchObject({ kind: 'mcp', name: 'work', mcpId: 'github' })
       })
     })
 
@@ -134,13 +105,13 @@ if (url === undefined) {
     })
 
     it('stores a Brave Search key sealed, and opens only the newest one for the search tool', async () => {
-      await withCredentials(async (credentials, ownerId, _providers, read) => {
+      await withCredentials(async (credentials, ownerId, read) => {
         await credentials.create(ownerId, { kind: 'brave-search', name: 'old', value: 'brave_old' })
         const created = await credentials.create(ownerId, { kind: 'brave-search', name: 'current', value: 'brave_new' })
 
         const [row] = (await read('SELECT value FROM {credentials}')) as { value: string }[]
         expect(row?.value).not.toContain('brave_old')
-        expect(created).toMatchObject({ kind: 'brave-search', provider: null, billing: null, mcpId: null })
+        expect(created).toMatchObject({ kind: 'brave-search', mcpId: null })
         expect(JSON.stringify(await credentials.list(ownerId))).not.toContain('brave_new')
         await expect(credentials.readBraveSearchKey(ownerId)).resolves.toBe('brave_new')
         // A GitHub token is a different kind: one is never read as the other.
@@ -151,9 +122,7 @@ if (url === undefined) {
     it('lists newest first and removes only the key it was given', async () => {
       await withCredentials(async (credentials, ownerId) => {
         const first = await credentials.create(ownerId, {
-          kind: 'provider',
-          provider: 'opencode-go',
-          billing: 'subscription',
+          kind: 'github-token',
           name: 'first',
           value: 'a',
         })

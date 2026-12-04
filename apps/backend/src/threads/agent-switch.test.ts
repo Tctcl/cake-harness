@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { chatMessages } from '../agent.js'
 import type { AgentProfile } from '../agents/agent-repository.js'
-import type { KeyCatalog, RunSettingsPatch, WorkspaceReach } from '../agents/run-settings.js'
+import type { ModelCatalog, RunSettingsPatch } from '../agents/run-settings.js'
 import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 import type { AgentSwitchStores } from './agent-switch.js'
 import { AgentSwitchEntry, switchThreadAgent } from './agent-switch.js'
@@ -58,15 +58,17 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   ...overrides,
 })
 
-const reach: WorkspaceReach = { allowAll: false, loginIds: [KEY_ID], allowAllModels: false, allowedModels: ['opencode-go/kimi-k3'] }
-const logins = [{ id: KEY_ID, provider: 'opencode-go', config: {} }]
-const keys: KeyCatalog = { logins, modelIds: new Set(['opencode-go/kimi-k3', 'opencode-go/deepseek-v4.1-flash']) }
+const keys: ModelCatalog = {
+  models: new Map([
+    ['deepseek:kimi-k3', { key: 'deepseek:kimi-k3', name: 'Kimi K3', active: true, accountCount: 1 }],
+    ['deepseek:deepseek-v4.1-flash', { key: 'deepseek:deepseek-v4.1-flash', name: 'Flash', active: true, accountCount: 1 }],
+  ]),
+}
 
 const setup = (options: {
   readonly thread?: ChatThread
   readonly agents?: readonly AgentProfile[]
-  readonly reach?: WorkspaceReach
-  readonly keys?: KeyCatalog
+  readonly keys?: ModelCatalog
 } = {}) => {
   let thread = options.thread ?? threadOf()
   const agents = options.agents ?? [
@@ -91,8 +93,7 @@ const setup = (options: {
       },
     },
     agents: { find: async (id) => agents.find((candidate) => candidate.id === id) },
-    reachOf: async () => options.reach ?? reach,
-    keyCatalog: async () => options.keys ?? keys,
+    modelCatalog: async () => options.keys ?? keys,
     record: async (switched, agent) => {
       recorded.push({ thread: switched, agentName: agent.name })
     },
@@ -160,27 +161,31 @@ describe('switchThreadAgent', () => {
     ).resolves.toBeUndefined()
   })
 
-  it('keeps the overrides that still hold and drops the ones the workspace no longer honours', async () => {
+  it('keeps the overrides that still hold', async () => {
     const fixture = setup({
       thread: threadOf({
-        overrides: { credentialId: 'a-key-that-left', modelId: 'opencode-go/kimi-k3', thinkingLevel: null },
+        overrides: { credentialId: 'an-account-that-left', modelId: 'deepseek:kimi-k3', thinkingLevel: null },
       }),
     })
 
     const switched = await switchThreadAgent(fixture.stores, fixture.thread().id, REVIEWER_ID)
 
-    expect(switched?.clearedOverrides).toEqual(['credentialId'])
-    expect(switched?.thread.overrides).toEqual({ credentialId: null, modelId: 'opencode-go/kimi-k3', thinkingLevel: null })
+    // An account no longer selects who pays, so an override naming a deleted one is kept and simply unused.
+    expect(switched?.clearedOverrides).toEqual([])
+    expect(switched?.thread.overrides).toEqual({
+      credentialId: 'an-account-that-left',
+      modelId: 'deepseek:kimi-k3',
+      thinkingLevel: null,
+    })
     expect(fixture.recorded).toHaveLength(1)
   })
 
-  it('reports a model the workspace stopped allowing and a level the run cannot use', async () => {
+  it('reports a model the merged list stopped serving and a level the run cannot use', async () => {
     const fixture = setup({
       thread: threadOf({
         // A row edited by hand: the column's check constraint is what normally keeps the level in its list.
-        overrides: { credentialId: KEY_ID, modelId: 'opencode-go/retired-model', thinkingLevel: 'enormous' as never },
+        overrides: { credentialId: KEY_ID, modelId: 'deepseek:retired-model', thinkingLevel: 'enormous' as never },
       }),
-      keys: { logins, modelIds: new Set(['opencode-go/kimi-k3']) },
     })
 
     const switched = await switchThreadAgent(fixture.stores, fixture.thread().id, REVIEWER_ID)

@@ -2,7 +2,7 @@ import { defineEntry } from '@earendil-works/pi-durable'
 import type { JsonValue } from '@earendil-works/chord/json'
 
 import type { AgentProfile, AgentRepository } from '../agents/agent-repository.js'
-import type { KeyCatalog, RunSettingsOverrideKey, WorkspaceReach } from '../agents/run-settings.js'
+import type { ModelCatalog, RunSettingsOverrideKey } from '../agents/run-settings.js'
 import { unusableOverrides } from '../agents/run-settings.js'
 import { AppError } from '../errors.js'
 import type { ChatThread, ThreadRepository } from './thread-repository.js'
@@ -32,8 +32,7 @@ export const switchedAgentOf = (data: JsonValue | undefined): SwitchedAgent | un
 export interface AgentSwitchStores {
   readonly threads: Pick<ThreadRepository, 'find' | 'setAgent' | 'updateRunSettings'>
   readonly agents: Pick<AgentRepository, 'find'>
-  readonly reachOf: (workspaceId: string) => Promise<WorkspaceReach>
-  readonly keyCatalog: () => Promise<KeyCatalog>
+  readonly modelCatalog: () => Promise<ModelCatalog>
   /** Write the divider, once the row already names the new agent: the row is the state, the entry its history. */
   readonly record: (thread: ChatThread, agent: AgentProfile) => Promise<void>
 }
@@ -78,8 +77,7 @@ export const switchThreadAgent = async (
   // Switching to the agent already running the conversation changes nothing, so it writes no divider either.
   if (thread.agentId === agent.id) return { thread, clearedOverrides: [] }
 
-  const [reach, keys] = await Promise.all([stores.reachOf(thread.workspaceId), stores.keyCatalog()])
-  const clearedOverrides = unusableOverrides(thread.overrides, reach, keys)
+  const clearedOverrides = unusableOverrides(thread.overrides, await stores.modelCatalog())
   const switched = await stores.threads.setAgent(id, agent.id)
   if (switched === undefined) return undefined
 

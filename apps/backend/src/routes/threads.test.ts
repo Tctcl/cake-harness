@@ -3,14 +3,13 @@ import { afterAll, describe, expect, it } from 'vitest'
 
 import type { Agent } from '../agent.js'
 import { AgentRepository } from '../agents/agent-repository.js'
-import { DEFAULT_MODEL_ID } from '../agents/run-settings.js'
-import type { WorkspaceReach } from '../agents/run-settings.js'
+import { DEFAULT_MODEL_KEY, modelCatalogOf } from '../agents/run-settings.js'
 import { AuthService } from '../auth/service.js'
 import { loadConfig } from '../config.js'
 import type { ThreadInsights } from '../insights.js'
-import { CredentialRepository } from '../credentials/credential-repository.js'
 import { AppError } from '../errors.js'
-import { ProviderRepository } from '../providers/provider-repository.js'
+import { AccountRepository } from '../providers/accounts.js'
+import type { GlobalModel } from '../providers/model-list.js'
 import { buildServer } from '../server.js'
 import { createPool } from '../storage/postgres/db.js'
 import { CURRENT_SCHEMA_VERSION, createSchema, migrate } from '../storage/postgres/schema.js'
@@ -39,7 +38,7 @@ const insightsFixture: ThreadInsights = {
       index: 1,
       at: 1_000,
       provider: 'opencode-go',
-      model: DEFAULT_MODEL_ID,
+      model: DEFAULT_MODEL_KEY,
       input: 20_000,
       output: 500,
       cacheRead: 5_000,
@@ -58,7 +57,7 @@ const insightsFixture: ThreadInsights = {
       kind: 'main',
       status: null,
       segments: [
-        { kind: 'model', category: 'model', name: DEFAULT_MODEL_ID, start: 600, end: 1_000 },
+        { kind: 'model', category: 'model', name: DEFAULT_MODEL_KEY, start: 600, end: 1_000 },
         { kind: 'tool', category: 'shell', name: 'bash', start: 1_000, end: 1_600 },
       ],
     },
@@ -67,7 +66,7 @@ const insightsFixture: ThreadInsights = {
   models: [
     {
       provider: 'opencode-go',
-      model: DEFAULT_MODEL_ID,
+      model: DEFAULT_MODEL_KEY,
       calls: 1,
       input: 20_000,
       output: 500,
@@ -203,8 +202,7 @@ if (url === undefined) {
     const threads = new ThreadRepository(pool, schema)
     const agents = new AgentRepository(pool, schema)
     const workspaces = new WorkspaceRepository(pool, schema)
-    const providers = new ProviderRepository(pool, schema, config.secrets)
-    const credentials = new CredentialRepository(pool, schema, config.secrets)
+    const accounts = new AccountRepository(pool, schema, config.secrets)
     const workspace = await workspaces.create(
       LOCAL_USER_ID,
       { name: 'Restricted', description: '', allowAll: false },
@@ -221,41 +219,42 @@ if (url === undefined) {
     const stranger = await agents.default(elsewhere.id)
     if (stranger === undefined) throw new Error('the second workspace was created without its default agent')
 
-    const key = await credentials.create(LOCAL_USER_ID, {
-      kind: 'provider',
+    const key = await accounts.create(LOCAL_USER_ID, {
       provider: 'opencode-go',
+      label: 'Workspace key',
+      authMethod: 'api-key',
       billing: 'subscription',
-      name: 'Workspace key',
-      value: 'sk-route-test',
-    })
-    await providers.setWorkspaceProviders(LOCAL_USER_ID, workspace.id, {
-      loginIds: [key.id],
-      allowedModels: [DEFAULT_MODEL_ID],
-      allowAllModels: false,
+      config: {},
+      secret: 'sk-route-test',
+      models: [],
     })
     const thread = await threads.create(LOCAL_USER_ID, 1, { workspaceId: workspace.id, agentId: profile.id })
+    void key
 
-    const reachOf = async (workspaceId: string): Promise<WorkspaceReach> => {
-      const [current, linked] = await Promise.all([
-        workspaces.find(workspaceId),
-        providers.workspaceProviders(LOCAL_USER_ID, workspaceId),
-      ])
-      if (current === undefined || linked === undefined) throw new Error('the test workspace is missing')
-
-      return { allowAll: current.allowAll, ...linked }
-    }
+    // The one merged list this suite validates against: every account is usable everywhere, so no workspace narrowing.
+    const models: GlobalModel[] = [DEFAULT_MODEL_KEY, 'deepseek:kimi-k3'].map((modelKey) => ({
+      key: modelKey,
+      name: modelKey,
+      vendor: modelKey.split(':')[0] ?? 'other',
+      contextWindow: 100_000,
+      maxOutput: 8_192,
+      active: true,
+      offerings: [
+        {
+          accountId: key.id,
+          label: key.label,
+          provider: key.provider,
+          billing: key.billing,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          modelId: modelKey.split(':')[1] ?? modelKey,
+          createdAt: key.createdAt,
+        },
+      ],
+    }))
     const stores = {
       threads,
       agents,
-      reachOf,
-      keyCatalog: async () => ({
-        logins: (await providers.logins(LOCAL_USER_ID)).map((login) => ({
-          id: login.id,
-          provider: login.provider,
-          config: login.config,
-        })),
-        modelIds: new Set([DEFAULT_MODEL_ID, 'opencode-go/kimi-k3']),
-      }),
+      modelCatalog: async () => modelCatalogOf(models),
     }
     const dividers: string[] = []
     const stopped: string[] = []
@@ -295,8 +294,7 @@ if (url === undefined) {
           {
             threads,
             agents,
-            reachOf,
-            keyCatalog: stores.keyCatalog,
+            modelCatalog: stores.modelCatalog,
             record: async (_switched, next) => {
               dividers.push(next.name)
             },
@@ -437,16 +435,16 @@ if (url === undefined) {
         const changed = await server.inject({
           method: 'PATCH',
           url: `/threads/${thread.id}/run-settings`,
-          payload: { credentialId: key.id, modelId: DEFAULT_MODEL_ID, thinkingLevel: 'high' },
+          payload: { credentialId: key.id, modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' },
         })
 
         expect(changed.statusCode).toBe(200)
         expect(changed.json()).toMatchObject({
-          overrides: { credentialId: key.id, modelId: DEFAULT_MODEL_ID, thinkingLevel: 'high' },
+          overrides: { credentialId: key.id, modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' },
         })
 
         for (const [field, expected] of [
-          ['credentialId', { credentialId: null, modelId: DEFAULT_MODEL_ID, thinkingLevel: 'high' }],
+          ['credentialId', { credentialId: null, modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' }],
           ['modelId', { credentialId: null, modelId: null, thinkingLevel: 'high' }],
           ['thinkingLevel', { credentialId: null, modelId: null, thinkingLevel: null }],
         ] as const) {
@@ -664,16 +662,16 @@ if (url === undefined) {
       }
     })
 
-    it('refuses a known model the workspace does not allow', async () => {
+    it('refuses a model no account offers', async () => {
       const { server, thread, threads } = await serve()
       try {
         const refused = await server.inject({
           method: 'PATCH',
           url: `/threads/${thread.id}/run-settings`,
-          payload: { modelId: 'opencode-go/kimi-k3' },
+          payload: { modelId: 'deepseek:retired-model' },
         })
         expect(refused.statusCode).toBe(400)
-        expect(refused.json()).toMatchObject({ error: { code: 'AGENT_MODEL_NOT_ALLOWED' } })
+        expect(refused.json()).toMatchObject({ error: { code: 'MODEL_UNKNOWN' } })
         await expect(threads.find(thread.id)).resolves.toMatchObject({
           overrides: { credentialId: null, modelId: null, thinkingLevel: null },
         })

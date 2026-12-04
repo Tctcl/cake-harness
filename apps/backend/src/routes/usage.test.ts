@@ -25,6 +25,7 @@ const usageOf = (overrides: Partial<WorkspaceUsage> = {}): WorkspaceUsage => ({
     cacheWrite: 0,
     billedTokens: 1_200,
     costUsd: 0.5,
+    estimatedCostUsd: 0,
     pricedCalls: 3,
   },
   models: [
@@ -38,6 +39,7 @@ const usageOf = (overrides: Partial<WorkspaceUsage> = {}): WorkspaceUsage => ({
       cacheWrite: 0,
       billedTokens: 1_200,
       costUsd: 0.5,
+      estimatedCostUsd: 0,
       pricedCalls: 3,
     },
   ],
@@ -52,6 +54,7 @@ const usageOf = (overrides: Partial<WorkspaceUsage> = {}): WorkspaceUsage => ({
       cacheWrite: 0,
       billedTokens: 1_200,
       costUsd: 0.5,
+      estimatedCostUsd: 0,
       pricedCalls: 3,
     },
   ],

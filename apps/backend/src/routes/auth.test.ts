@@ -39,7 +39,7 @@ if (url === undefined) {
   const install = async (
     environment: Record<string, string> = {},
     now: () => number = Date.now,
-    providers: Pick<ProviderApi, 'logins' | 'models'> = { logins: async () => [], models: async () => [] },
+    providers: Pick<ProviderApi, 'loginMethods' | 'models'> = { loginMethods: () => [], models: async () => [] },
   ) => {
     const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key', ...environment })
     const pool = createPool(url, { max: 2 })
@@ -69,7 +69,7 @@ if (url === undefined) {
   const installed = async (
     environment: Record<string, string> = {},
     now: () => number = Date.now,
-    providers?: Pick<ProviderApi, 'logins' | 'models'>,
+    providers?: Pick<ProviderApi, 'loginMethods' | 'models'>,
   ) => {
     const result = await install(environment, now, providers)
     await result.auth.bootstrapOwner('admin', PASSWORD)
@@ -149,30 +149,28 @@ if (url === undefined) {
     })
 
     it('validates and persists the ordered background model chain', async () => {
-      const entry = { credentialId: 'key-1', modelId: 'opencode-go/model-1', thinkingLevel: 'low' } as const
-      const login = {
-        id: 'key-1',
-        provider: 'opencode-go',
-        label: 'Key',
-        config: {},
-        billing: 'subscription',
-        createdAt: new Date(0).toISOString(),
-      } as const
+      const entry = { credentialId: 'key-1', modelId: 'deepseek:model-1', thinkingLevel: 'low' } as const
       const model = {
-        id: 'opencode-go/model-1',
-        provider: 'opencode-go',
+        key: 'deepseek:model-1',
         name: 'Model',
+        vendor: 'deepseek',
+        active: true,
         contextWindow: 1000,
         maxOutput: 100,
-        inputUsdPerMillion: null,
-        outputUsdPerMillion: null,
-        supportsReasoning: true,
-        supportsTools: true,
-      }
-      const { server, cookie } = await installed({}, Date.now, {
-        logins: async () => [login],
-        models: async () => [model],
-      })
+        costClass: 'exact',
+        offerings: [
+          {
+            accountId: 'account-1',
+            label: 'Key',
+            provider: 'opencode-go',
+            billing: 'subscription',
+            costClass: 'exact',
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          },
+        ],
+        route: { tiers: [], isDefault: true },
+      } as const
+      const { server, cookie } = await installed({}, Date.now, { loginMethods: () => [], models: async () => [model] })
       try {
         const saved = await server.inject({
           method: 'PUT',
@@ -186,14 +184,15 @@ if (url === undefined) {
         expect(loaded.statusCode).toBe(200)
         expect(loaded.json()).toMatchObject({ backgroundModel: [entry] })
 
-        const unknownKey = await server.inject({
+        // An account no longer selects who pays, so a background entry naming a deleted one is kept as it was written:
+        // only the model decides, and the router resolves it at the call.
+        const staleAccount = await server.inject({
           method: 'PUT',
           url: '/settings',
           headers: { cookie },
           payload: { backgroundModel: [{ ...entry, credentialId: 'missing' }] },
         })
-        expect(unknownKey.statusCode).toBe(400)
-        expect(unknownKey.json()).toMatchObject({ error: { code: 'AGENT_KEY_NOT_LINKED' } })
+        expect(staleAccount.statusCode).toBe(200)
 
         const unknownModel = await server.inject({
           method: 'PUT',
@@ -202,7 +201,7 @@ if (url === undefined) {
           payload: { backgroundModel: [{ ...entry, modelId: 'missing' }] },
         })
         expect(unknownModel.statusCode).toBe(400)
-        expect(unknownModel.json()).toMatchObject({ error: { code: 'AGENT_MODEL_UNKNOWN' } })
+        expect(unknownModel.json()).toMatchObject({ error: { code: 'MODEL_UNKNOWN' } })
       } finally {
         await server.close()
       }

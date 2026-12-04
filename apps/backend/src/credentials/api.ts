@@ -1,6 +1,5 @@
 import type { SearchKeyCheck } from '../capabilities/web-search.js'
 import { AppError } from '../errors.js'
-import type { ProviderLogins } from '../providers/login-service.js'
 import type { Credential, CredentialInput, CredentialRepository } from './credential-repository.js'
 
 /**
@@ -15,8 +14,6 @@ export interface SearchKeyHooks {
 export interface CredentialApiOptions {
   readonly ownerId: string
   readonly credentials: CredentialRepository
-  /** Absent only in a build that does not serve provider logins; a `provider` key is then refused rather than stored. */
-  readonly providerLogins?: ProviderLogins
   readonly searchKeys?: SearchKeyHooks
 }
 
@@ -48,23 +45,8 @@ export const createCredentialApi = (options: CredentialApiOptions): CredentialAp
       return options.credentials.create(options.ownerId, input)
     }
 
-    // A `provider` key is proven against the provider it names before it is stored, so a mistyped key is refused on the
-    // page that took it and a stored one is a login the model runtime can use.
-    if (input.kind !== 'provider') return options.credentials.create(options.ownerId, input)
-
-    const logins = options.providerLogins
-    if (logins === undefined) {
-      throw new AppError('provider logins are not configured on this server', {
-        statusCode: 503,
-        code: 'PROVIDER_LOGINS_UNAVAILABLE',
-      })
-    }
-
-    const verified = await logins.verify(input)
-    const created = await options.credentials.create(options.ownerId, verified)
-    await logins.added(created)
-
-    return created
+    // A provider account is added through the Providers page, which proves its key against its provider first.
+    return options.credentials.create(options.ownerId, input)
   },
 
   remove: (id) => options.credentials.remove(options.ownerId, id),

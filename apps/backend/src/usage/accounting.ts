@@ -39,6 +39,22 @@ export interface UsageCall extends CallSpend {
   readonly workspaceId: string | null
   /** The agent that answered, as the workspace's row names it. */
   readonly agentId: string | null
+  /** The account that paid, read from the provider id the committed message carries. */
+  readonly accountId: string | null
+  /** True when the figure is the equivalent API price of a subscription that does not bill per token. */
+  readonly estimated: boolean
+  /** How many accounts the call was refused by before the one that answered. */
+  readonly failovers: number
+  /** What each refused attempt was: never replayed into a prompt, only read by accounting. */
+  readonly attempts: readonly CallAttempt[]
+}
+
+/** One discarded attempt of a call: which account, what it answered, and how long it took. */
+export interface CallAttempt {
+  readonly accountId: string
+  readonly status: number | null
+  readonly ms: number
+  readonly detail: string | null
 }
 
 /**
@@ -122,6 +138,8 @@ export interface ModelSpend {
   /** `input + output + cacheRead + cacheWrite` over the calls in the group. */
   readonly billedTokens: number
   readonly costUsd: number
+  /** How much of `costUsd` is an estimate rather than a price the provider itself stated. */
+  readonly estimatedCostUsd: number
   /** Calls the catalog could price; `calls - pricedCalls` were counted in tokens only. */
   readonly pricedCalls: number
 }
@@ -149,7 +167,18 @@ export const totalsOf = (groups: readonly Omit<ModelSpend, 'provider' | 'model'>
       cacheWrite: total.cacheWrite + group.cacheWrite,
       billedTokens: total.billedTokens + group.billedTokens,
       costUsd: total.costUsd + group.costUsd,
+      estimatedCostUsd: total.estimatedCostUsd + group.estimatedCostUsd,
       pricedCalls: total.pricedCalls + group.pricedCalls,
     }),
-    { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, billedTokens: 0, costUsd: 0, pricedCalls: 0 },
+    {
+      calls: 0,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      billedTokens: 0,
+      costUsd: 0,
+      estimatedCostUsd: 0,
+      pricedCalls: 0,
+    },
   )

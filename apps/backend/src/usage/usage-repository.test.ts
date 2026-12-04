@@ -75,6 +75,10 @@ if (url === undefined) {
     at: new Date('2026-05-12T09:30:00.000Z'),
     workspaceId: null,
     agentId: null,
+    accountId: null,
+    estimated: false,
+    failovers: 0,
+    attempts: [],
     ...overrides,
   })
 
