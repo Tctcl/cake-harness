@@ -4,6 +4,8 @@ import { calledByTool, startJob } from '../jobs/start-job.js'
 import { jobLabel } from '../jobs/job-work.js'
 import { fetchWeb, HARD_MAX_BYTES } from './web-fetch.js'
 import type { WebFetchInput } from './web-fetch.js'
+import { DEFAULT_RESULTS, FRESHNESS_VALUES, MAX_RESULTS, searchWeb } from './web-search.js'
+import type { WebSearchBackend, WebSearchInput } from './web-search.js'
 
 /** What the tool accepts: the page to read, and whether to wait for it. */
 interface WebFetchToolInput extends WebFetchInput {
@@ -55,12 +57,75 @@ export const webFetchTool = defineTool({
       return { output: [{ type: 'text' as const, text: await fetchWeb(input) }] }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-
       return { output: [{ type: 'text' as const, text: `web_fetch failed: ${message}` }], isError: true }
     }
   },
 })
 
+const webSearchParameters = {
+  type: 'object',
+  properties: {
+    query: { type: 'string', description: 'What to search for, in words rather than a URL' },
+    count: {
+      type: 'integer',
+      minimum: 1,
+      maximum: MAX_RESULTS,
+      default: DEFAULT_RESULTS,
+      description: `How many results to return, 1 to ${String(MAX_RESULTS)} (default ${String(DEFAULT_RESULTS)})`,
+    },
+    freshness: {
+      type: 'string',
+      enum: [...FRESHNESS_VALUES],
+      description: 'Only results no older than this, when the backend supports it',
+    },
+  },
+  required: ['query'],
+  additionalProperties: false,
+} as const
+
+/** Where the call searches. Read per call, so a backend switched on in Settings applies to the next search. */
+export type WebSearchResolver = () => Promise<WebSearchBackend | undefined>
+
+const NO_BACKEND = 'no web search backend is configured; choose Brave or SearXNG in Settings -> Application settings'
+
+/**
+ * Searches the web and answers what it found: a title, a URL and a snippet per result. The tool is only offered when a
+ * backend is configured, so the missing-backend answer is what a run sees if the key is deleted mid-turn: an error the
+ * model can report, not a failure that ends the turn.
+ */
+export const webSearchTool = (search: WebSearchResolver) =>
+  defineTool({
+    name: 'web_search',
+    description: 'Search the web and return a title, a URL and a snippet for each result. Use it when you need pages,'
+      + ' not when you already know the address: web_fetch reads a URL you have. Results are a starting point; fetch'
+      + ' the pages worth reading.',
+    parameters: webSearchParameters,
+    replay: 'safe',
+    outputLimits: { maxBytes: 16 * 1024, retain: 'head' },
+    async execute(args) {
+      // The harness validates this plain JSON schema before execute; its static type cannot infer schema properties.
+      const input = args as WebSearchInput
+      try {
+        const backend = await search()
+        if (backend === undefined) {
+          return { output: [{ type: 'text' as const, text: `web_search failed: ${NO_BACKEND}` }], isError: true }
+        }
+
+        return { output: [{ type: 'text' as const, text: await searchWeb(input, backend) }] }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+
+        return { output: [{ type: 'text' as const, text: `web_search failed: ${message}` }], isError: true }
+      }
+    },
+  })
+
+/** How the two backends are reached. The `web` extension is the only place either tool is defined. */
+export interface WebExtensionOptions {
+  /** The install's web-search backend, read per call; `undefined` until one is configured. */
+  readonly webSearch: WebSearchResolver
+}
+
 /** Env-free by construction: this extension never reads ToolExecutionApi.env. */
-export const createWebExtension = () =>
-  defineExtension({ name: 'web', tools: [webFetchTool] })
+export const createWebExtension = ({ webSearch }: WebExtensionOptions) =>
+  defineExtension({ name: 'web', tools: [webFetchTool, webSearchTool(webSearch)] })

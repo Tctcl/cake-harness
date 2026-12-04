@@ -18,6 +18,9 @@ prompt and tool grants.
 - A workspace is a Docker container. `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`
   and `git` run inside it through a pi-env daemon, and no port is published per tool. The
   same container has a browser terminal and an SSH port for VS Code Remote-SSH.
+- Web search and page fetch. `web_search` queries Brave's Search API or a self-hosted
+  SearXNG instance, whichever is chosen in Settings, and answers a title, a URL and a snippet
+  per result; `web_fetch` reads a page you already know.
 - As many agent profiles per workspace as the work needs: model, provider key, thinking
   level, system prompt append, instructions, and either every tool or an explicit grant.
   A new workspace starts with **Build** (everything) and **Plan** (read-only).
@@ -45,10 +48,6 @@ prompt and tool grants.
   reminder and its instructions load on demand through the `skill` tool; a granted MCP server's
   tools appear as `mcp__<server>__<tool>`, called from the backend for an endpoint and run inside
   the workspace container for a command.
-
-## What it does not do yet
-
-- There is no web search. `web_fetch` retrieves a URL you already know.
 
 ## Try it
 

@@ -33,7 +33,7 @@ if (url === undefined) {
         const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 })
         registry.install(createCodingTools())
         registry.install(createReadonlyToolsExtension())
-        registry.install(createWebExtension())
+        registry.install(createWebExtension({ webSearch: async () => undefined }))
         registry.install(createCodemodeExtension({ sandbox, models: false }))
         registry.install(createAskUserExtension())
         const tools = new ToolRepository(database.pool, database.schema)
@@ -53,6 +53,7 @@ if (url === undefined) {
             'ls',
             'read',
             'web_fetch',
+            'web_search',
             'write',
           ])
         } finally {

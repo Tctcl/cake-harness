@@ -32,7 +32,6 @@ Der Workspace **General** ist bewusst anders: Sein Container dient Skills, MCP-S
 ## Was noch nicht angebunden ist
 
 - MCP-Server und Skills erreichen noch keine Runs. Das ist geplant.
-- Eine Websuche ist geplant. `web_fetch` ruft eine URL ab und ist keine Suchmaschine.
 - Mehrere Benutzer und eine Admin-Seite sind geplant. Standardmäßig ist Cake auf einen Benutzer ausgelegt.
 
 ## Wie es weitergeht

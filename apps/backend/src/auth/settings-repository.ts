@@ -1,5 +1,6 @@
 import type { Pool } from 'pg'
 
+import type { WebSearchBackendKind } from '../capabilities/web-search.js'
 import { withClient } from '../storage/postgres/db.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 import { DEFAULT_SUBAGENT_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT } from '../agents/base-prompt.js'
@@ -27,6 +28,10 @@ export interface Settings {
   readonly coAuthorName: string
   /** The custom co-author's email; empty means the built-in address answers for it. */
   readonly coAuthorEmail: string
+  /** Which search backend `web_search` spends; `none` withholds the tool from every agent. */
+  readonly webSearchBackend: WebSearchBackendKind
+  /** The self-hosted SearXNG instance's base URL, kept while another backend is selected. */
+  readonly webSearchUrl: string
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -38,6 +43,8 @@ export const DEFAULT_SETTINGS: Settings = {
   addCoAuthor: false,
   coAuthorName: '',
   coAuthorEmail: '',
+  webSearchBackend: 'none',
+  webSearchUrl: '',
 }
 
 const SINGLE_USER = 'single_user'
@@ -48,6 +55,8 @@ const BACKGROUND_MODEL = 'background_model'
 const ADD_CO_AUTHOR = 'add_co_author'
 const CO_AUTHOR_NAME = 'co_author_name'
 const CO_AUTHOR_EMAIL = 'co_author_email'
+const WEB_SEARCH_BACKEND = 'web_search_backend'
+const WEB_SEARCH_URL = 'web_search_url'
 
 interface SettingRow {
   readonly key: string
@@ -84,6 +93,8 @@ export class SettingsRepository {
       addCoAuthor: booleanOr(values.get(ADD_CO_AUTHOR), DEFAULT_SETTINGS.addCoAuthor),
       coAuthorName: stringOr(values.get(CO_AUTHOR_NAME), DEFAULT_SETTINGS.coAuthorName),
       coAuthorEmail: stringOr(values.get(CO_AUTHOR_EMAIL), DEFAULT_SETTINGS.coAuthorEmail),
+      webSearchBackend: backendOr(values.get(WEB_SEARCH_BACKEND)),
+      webSearchUrl: stringOr(values.get(WEB_SEARCH_URL), DEFAULT_SETTINGS.webSearchUrl),
     }
   }
 
@@ -99,6 +110,8 @@ export class SettingsRepository {
     if (patch.addCoAuthor !== undefined) entries.push([ADD_CO_AUTHOR, patch.addCoAuthor])
     if (patch.coAuthorName !== undefined) entries.push([CO_AUTHOR_NAME, patch.coAuthorName])
     if (patch.coAuthorEmail !== undefined) entries.push([CO_AUTHOR_EMAIL, patch.coAuthorEmail])
+    if (patch.webSearchBackend !== undefined) entries.push([WEB_SEARCH_BACKEND, patch.webSearchBackend])
+    if (patch.webSearchUrl !== undefined) entries.push([WEB_SEARCH_URL, patch.webSearchUrl])
 
     for (const [key, value] of entries) {
       await withClient(this.#pool, (client) => client.query(this.#upsert, [key, JSON.stringify(value)]))
@@ -110,3 +123,10 @@ export class SettingsRepository {
 
 const booleanOr = (value: unknown, fallback: boolean): boolean => (typeof value === 'boolean' ? value : fallback)
 const stringOr = (value: unknown, fallback: string): string => (typeof value === 'string' ? value : fallback)
+
+/** A backend this build does not have is `none`: a row written by a newer version must not break this one. */
+const backendOr = (value: unknown): WebSearchBackendKind => {
+  if (value === 'brave' || value === 'searxng') return value
+
+  return 'none'
+}

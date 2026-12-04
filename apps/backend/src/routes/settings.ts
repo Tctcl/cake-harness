@@ -7,6 +7,8 @@ import { DEFAULT_SETTINGS } from '../auth/settings-repository.js'
 import type { Agent } from '../agent.js'
 import { THINKING_LEVELS } from '../agents/agent-repository.js'
 import { validateBackgroundModel } from '../background/model-chain.js'
+import { searxngUrlProblem, WEB_SEARCH_BACKENDS } from '../capabilities/web-search.js'
+import { AppError } from '../errors.js'
 
 const backgroundModelSchema = {
   type: 'array',
@@ -36,6 +38,8 @@ const settingsSchema = {
     addCoAuthor: { type: 'boolean' },
     coAuthorName: { type: 'string' },
     coAuthorEmail: { type: 'string' },
+    webSearchBackend: { type: 'string', enum: [...WEB_SEARCH_BACKENDS] },
+    webSearchUrl: { type: 'string' },
   },
   required: [
     'singleUser',
@@ -48,6 +52,8 @@ const settingsSchema = {
     'addCoAuthor',
     'coAuthorName',
     'coAuthorEmail',
+    'webSearchBackend',
+    'webSearchUrl',
   ],
 } as const
 
@@ -63,6 +69,8 @@ const patchSchema = {
     // The pair is validated where it is read: only both together are a custom co-author.
     coAuthorName: { type: 'string', maxLength: 120 },
     coAuthorEmail: { type: 'string', maxLength: 320 },
+    webSearchBackend: { type: 'string', enum: [...WEB_SEARCH_BACKENDS] },
+    webSearchUrl: { type: 'string', maxLength: 2000 },
   },
   additionalProperties: false,
 } as const
@@ -78,6 +86,8 @@ type SettingsPatch = Partial<
     | 'addCoAuthor'
     | 'coAuthorName'
     | 'coAuthorEmail'
+    | 'webSearchBackend'
+    | 'webSearchUrl'
   >
 >
 
@@ -120,6 +130,15 @@ export const settingsRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serve
           logins: logins.map((login) => ({ id: login.id, provider: login.provider, config: login.config })),
           modelIds: new Set(models.map((model) => model.id)),
         })
+      }
+
+      // A SearXNG backend is a URL the tool will call, so the one that would not parse is refused where it is written
+      // rather than silently leaving `web_search` unoffered. Any other backend keeps the URL for when it is chosen again.
+      if (request.body.webSearchBackend === 'searxng') {
+        const problem = searxngUrlProblem(request.body.webSearchUrl ?? (await auth().currentSettings()).webSearchUrl)
+        if (problem !== undefined) {
+          throw new AppError(problem, { statusCode: 400, code: 'WEB_SEARCH_URL_INVALID' })
+        }
       }
 
       // A pair is validated before it is stored, so an install cannot hold a name that would break the trailer or an

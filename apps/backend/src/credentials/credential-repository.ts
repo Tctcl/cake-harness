@@ -8,11 +8,12 @@ import { storedConfig } from '../providers/catalog.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 
 /**
+/**
  * What a credential is for. A `provider` key authenticates one pi-ai provider and names it in `provider`; an `mcp` key
- * authenticates one MCP server, which is what `mcpId` says. The table's check constraint keeps a row from carrying the
- * fields of two kinds.
+ * authenticates one MCP server, which is what `mcpId` says; a `brave-search` key is what `web_search` spends. The kinds
+ * carry different fields, and the table's check constraint keeps a row from carrying the wrong ones.
  */
-export type CredentialKind = 'provider' | 'mcp' | 'github-token'
+export type CredentialKind = 'provider' | 'mcp' | 'github-token' | 'brave-search'
 
 /** A credential as the API serves it: the secret is written, never read back. */
 export interface Credential {
@@ -146,10 +147,19 @@ export class CredentialRepository {
 
   /** The newest GitHub token is the one delivered to newly started workspace containers. */
   async readGithubToken(ownerId: string): Promise<string | undefined> {
+    return await this.#latest(ownerId, 'github-token')
+  }
+
+  /** The newest Brave Search key is the one `web_search` spends; `undefined` until one is added. */
+  async readBraveSearchKey(ownerId: string): Promise<string | undefined> {
+    return await this.#latest(ownerId, 'brave-search')
+  }
+
+  async #latest(ownerId: string, kind: CredentialKind): Promise<string | undefined> {
     const { rows } = await this.pool.query<{ readonly value: string }>(
       `SELECT value FROM ${this.schema.tables.userCredentials}
-        WHERE owner_id = $1 AND kind = 'github-token' ORDER BY created_at DESC, id DESC LIMIT 1`,
-      [ownerId],
+        WHERE owner_id = $1 AND kind = $2 ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [ownerId, kind],
     )
     const row = rows[0]
 

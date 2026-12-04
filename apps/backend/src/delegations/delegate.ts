@@ -24,38 +24,16 @@ import type { AgentRepository, ThinkingLevel } from '../agents/agent-repository.
 import type { RunSettings } from '../agents/run-settings.js'
 import type { ToolSelection } from '../agents/tool-selection.js'
 import { composeSystemAppend } from '../agents/base-prompt.js'
-import { createSnapshotVerifyExtension } from '../capabilities/snapshots.js'
 import { renderReminder, turnSubmission } from '../agents/turn-reminder.js'
 import type { ChatThread, ThreadRepository } from '../threads/thread-repository.js'
 import type { ConversationTodosRepository } from '../threads/conversation-todos.js'
 import { idFromNumber } from '../storage/postgres/ids.js'
 import type { CallableSubagent, SubagentRepository } from '../subagents/subagent-repository.js'
 import { DelegationRepository } from './delegation-repository.js'
+import { readOnlySelection } from './read-only-tools.js'
 import { createWorktree, worktreePlan } from './worktree.js'
 
 export const DELEGATION_TIMEOUT_MS = 30 * 60 * 1000
-
-/**
- * The tools a verify delegation may keep: what can only look. An allowlist rather than a list of writes, because a tool
- * added upstream, to an extension, or to a sub agent's grants has to be judged read-only before a verify child gets it.
- * `state` is absent on purpose: it replaces the conversation's pinned block, so it is a write like any other.
- */
-const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
-  'read',
-  'grep',
-  'find',
-  'ls',
-  'git',
-  'web_fetch',
-  // Reading the store is listing what changed, so a verification keeps it — through a wrapper that refuses `restore`.
-  'snapshots',
-])
-
-const readOnlySelection = (selection: ToolSelection): ToolSelection => ({
-  ...selection,
-  extensions: [...selection.extensions, createSnapshotVerifyExtension()],
-  tools: selection.tools.filter((tool) => READ_ONLY_TOOLS.has(tool.name)),
-})
 
 /** What a verify child is told, on top of its own instructions: the tools it lacks already say most of it. */
 const VERIFY_INSTRUCTION = 'Verify only: examine what exists, report what is wrong with evidence, and change nothing.'

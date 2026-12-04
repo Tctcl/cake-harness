@@ -21,6 +21,7 @@ Each agent either receives every tool available in its workspace or exactly its 
 | `ls` | Lists entries with their type and size | Unavailable |
 | `git` | Reads status, history, diffs, file history, branches, and remotes | Unavailable |
 | `web_fetch` | Retrieves a public URL when granted | Available as the environment-free tool |
+| `web_search` | Searches the web through the configured backend and returns a title, URL and snippet per result | Available as the environment-free tool |
 | `codemode` | Runs JavaScript in a QuickJS sandbox; scripts can call only the tools offered to that conversation | Available, but scripts can call only General's offered tools |
 | `ask_user` | Asks a blocking question in the chat and waits for an answer | Available as the environment-free tool |
 | `todo_update` | Writes the conversation's task list, in order, with the checks each item carries | Available; the list is not tied to a container |
@@ -42,7 +43,16 @@ A pi-env daemon inside the workspace container performs file and shell operation
 
 `bash` has two modes. By default it waits for the command and returns its output. With `background: true` the command becomes a job: the call answers with a job id at once, the command keeps running, and its output arrives in the chat as a message when it finishes. A job is not resumed after a backend restart, because re-running a command whose side effects already happened is worse than losing its output.
 
-General has a container for skills, MCP servers and user terminals, but its agent receives only environment-free tools, currently `web_fetch`, `codemode` and `ask_user`; it is not a host or container shell and cannot use coding tools against either filesystem. Code mode itself has no filesystem, shell, or network access: JavaScript can only call the conversation's offered tools as `tools.<name>(args)`. It cannot call a tool the agent was not granted or that is unavailable in General. Code mode cannot make model calls. `web_fetch` refuses private addresses to keep it from becoming a proxy into the install's private network. It fetches known URLs rather than performing web search.
+General has a container for skills, MCP servers and user terminals, but its agent receives only environment-free tools, currently `web_fetch`, `web_search`, `codemode` and `ask_user`; it is not a host or container shell and cannot use coding tools against either filesystem. Code mode itself has no filesystem, shell, or network access: JavaScript can only call the conversation's offered tools as `tools.<name>(args)`. It cannot call a tool the agent was not granted or that is unavailable in General. Code mode cannot make model calls. `web_fetch` refuses private addresses to keep it from becoming a proxy into the install's private network. It reads a URL you already know.
+
+`web_search` asks a search backend and answers a title, a URL and a snippet per result. It takes a `query`, an optional `count` from one to ten (five by default) and an optional `freshness` of `day`, `week`, `month` or `year`. The install chooses the backend in **Settings → Application settings**:
+
+- **Brave Search API** spends a key added on the **Credentials** page as a **Brave Search key**. The key is checked by running one search when it is saved, so a mistyped key is refused there rather than on the first search.
+- **SearXNG** spends the base URL of your own instance. Enable the `json` output format in its `settings.yml`; the tool asks `/search?format=json` and cannot read an HTML page.
+
+Until one is configured the tool is not offered to any agent, whatever its grants say, because a search that cannot run is worse than an absent tool. Grants work as they do for every other tool: an allow-all agent gets `web_search` once a backend exists, and a restricted agent needs the grant. With the backend off, the tool disappears from the next turn and comes back when it is switched on. There is no key or address for the tool to leak: a search is made by the backend, so the workspace container never reaches the search provider.
+
+`web_search` changes nothing, so a `verify` delegation may use it: a sub agent that is checking work can read the web but still cannot write, edit or run a shell.
 
 ## Skills
 
@@ -86,4 +96,4 @@ Provider permissions are separate: the **Providers** tab controls keys and model
 
 ## What is not connected yet
 
-Web search is planned. A delegated sub agent runs with its own tools but not with its own skill or MCP server grants, and a credential is passed to a server under one fixed name rather than mapped per variable.
+A delegated sub agent runs with its own tools but not with its own skill or MCP server grants, and a credential is passed to a server under one fixed name rather than mapped per variable.

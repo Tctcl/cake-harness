@@ -3,16 +3,29 @@ import type { JsonValue } from '@earendil-works/chord/json'
 import type { TaskId, ToolExecutionApi, ToolExecutionResult } from '@earendil-works/pi-durable'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { WebSearchBackend } from './web-search.js'
+import { searchWeb } from './web-search.js'
 import { fetchWeb } from './web-fetch.js'
-import { webFetchTool } from './web.js'
+import { webFetchTool, webSearchTool } from './web.js'
 
 const CONTEXT = BACKGROUND_CONTEXT
 
-// The page is not what this file tests: the tool's two modes are, so the read itself is stubbed.
+/** What the stubbed search answers: the shape `formatHits` produces, which the tool passes through untouched. */
+const { SEARCH_TEXT } = vi.hoisted(() => ({
+  SEARCH_TEXT: '1 result for "cake":\n\n1. Cake\n   https://example.com/cake',
+}))
+
+// The page and the index are not what this file tests: how the two tools wrap a result is, so both reads are stubbed.
 vi.mock('./web-fetch.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./web-fetch.js')>()
 
   return { ...actual, fetchWeb: vi.fn(async () => 'the page text') }
+})
+
+vi.mock('./web-search.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./web-search.js')>()
+
+  return { ...actual, searchWeb: vi.fn(async () => SEARCH_TEXT) }
 })
 
 const apiOf = (nested: boolean): { api: ToolExecutionApi; started: JsonValue[] } => {
@@ -33,6 +46,7 @@ const apiOf = (nested: boolean): { api: ToolExecutionApi; started: JsonValue[] }
 
 beforeEach(() => {
   vi.mocked(fetchWeb).mockClear()
+  vi.mocked(searchWeb).mockClear()
 })
 
 const outputText = (result: { readonly output?: ToolExecutionResult['output'] }): string =>
@@ -88,5 +102,46 @@ describe('web_fetch with background', () => {
 describe('the web_fetch schema', () => {
   it('defaults background to false', () => {
     expect(webFetchTool.parameters.properties?.['background']).toMatchObject({ type: 'boolean', default: false })
+  })
+})
+
+describe('web_search', () => {
+  const API = apiOf(false).api
+  const brave: WebSearchBackend = { kind: 'brave', key: 'brave-key' }
+
+  it('returns what the configured backend found', async () => {
+    const tool = webSearchTool(async () => brave)
+    const result = await tool.execute({ query: 'cake', count: 3, freshness: 'week' }, API, CONTEXT)
+
+    expect(outputText(result)).toBe(SEARCH_TEXT)
+    expect(result.isError).toBeUndefined()
+    expect(searchWeb).toHaveBeenCalledWith({ query: 'cake', count: 3, freshness: 'week' }, brave)
+  })
+
+  it('offers one to ten results, defaulting to five', () => {
+    const properties = webSearchTool(async () => brave).parameters.properties
+
+    expect(properties?.['count']).toMatchObject({ type: 'integer', minimum: 1, maximum: 10, default: 5 })
+    expect(properties?.['query']).toBeDefined()
+    expect(properties?.['freshness']).toMatchObject({ type: 'string', enum: ['day', 'week', 'month', 'year'] })
+  })
+
+  it('fails the call, not the turn, when no backend is configured', async () => {
+    vi.mocked(searchWeb).mockClear()
+    const tool = webSearchTool(async () => undefined)
+    const result = await tool.execute({ query: 'cake' }, API, CONTEXT)
+
+    expect(result.isError).toBe(true)
+    expect(outputText(result)).toContain('no web search backend is configured')
+    expect(searchWeb).not.toHaveBeenCalled()
+  })
+
+  it('turns a refused backend into an error result the model can report', async () => {
+    vi.mocked(searchWeb).mockRejectedValueOnce(new Error('Brave Search refused the key (401)'))
+    const tool = webSearchTool(async () => brave)
+    const result = await tool.execute({ query: 'cake' }, API, CONTEXT)
+
+    expect(result.isError).toBe(true)
+    expect(outputText(result)).toBe('web_search failed: Brave Search refused the key (401)')
   })
 })

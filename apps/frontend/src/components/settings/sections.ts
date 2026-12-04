@@ -21,7 +21,7 @@ export const SECTIONS = [
     label: 'Application settings',
     icon: SettingsIcon,
     title: 'Application settings',
-    description: 'How Cake looks in this browser, and the global prompts ordinary agents and sub agents start from.',
+    description: 'How Cake looks in this browser, the global prompts ordinary agents and sub agents start from, and the web search backend.',
   },
   {
     id: 'credentials',
@@ -29,7 +29,7 @@ export const SECTIONS = [
     icon: KeyRoundIcon,
     title: 'Credentials',
     description:
-      'Your provider, MCP and GitHub keys. A provider key is checked against its provider, then linked to a workspace on its Providers tab.',
+      'Your provider, MCP, GitHub and web search keys. A provider key is checked against its provider, then linked to a workspace on its Providers tab.',
   },
   {
     id: 'ssh-keys',

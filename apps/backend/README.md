@@ -97,8 +97,10 @@ a server an agent still names.
 Tool grants are read when a conversation is created and before every submission.
 The workspace grant set is the ceiling and the agent selection is intersected with
 it. `read`, `write`, `edit` and `bash` run only in a non-default workspace with an
-environment; the env-free `web_fetch` can run in General too. MCP and skill
-grants are still stored without a runtime consumer.
+environment; the env-free `web_fetch` and `web_search` can run in General too.
+`web_search` is additionally offered only while a search backend is configured
+(`capabilities/web-search.ts`), so a grant naming it is inert without one. MCP
+and skill grants are still stored without a runtime consumer.
 
 Migration 7 dropped the `text[]` columns (`workspaces.allowed_*`, `agents.tools`,
 `mcp_servers`, `skills`) that used to hold the same information, so the link tables

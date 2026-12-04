@@ -41,7 +41,6 @@ in Postgres, nicht im Container — ein Neustart nimmt das Transcript also nicht
 ## Was noch nicht geht
 
 - MCP-Server und Skills lassen sich speichern und gewähren, aber kein Run nutzt sie.
-- Es gibt keine Websuche. `web_fetch` ruft eine URL ab, die du schon kennst.
 
 Cake ist vor 1.0, seine Oberflächen und APIs ändern sich zwischen Minor-Releases. Wenn du eine
 Installation willst, die stillhält, folge einem veröffentlichten Release statt dem

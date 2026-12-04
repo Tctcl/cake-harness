@@ -5,6 +5,7 @@ import type { Agent } from '../agent.js'
 import { AuthService } from '../auth/service.js'
 import { loadConfig } from '../config.js'
 import { createCredentialApi } from '../credentials/api.js'
+import type { SearchKeyHooks } from '../credentials/api.js'
 import { CredentialRepository } from '../credentials/credential-repository.js'
 import { createProviderLogins } from '../providers/login-service.js'
 import { ProviderRepository } from '../providers/provider-repository.js'
@@ -32,7 +33,7 @@ if (url === undefined) {
     await Promise.all(pools.map((pool) => pool.end()))
   })
 
-  const serve = async () => {
+  const serve = async (hooks: { readonly searchKeys?: SearchKeyHooks } = {}) => {
     const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
     const pool = createPool(url, { max: 2 })
     pools.push(pool)
@@ -49,6 +50,7 @@ if (url === undefined) {
         providers,
         fetcher: async () => new Response('[]', { status: 200 }),
       }),
+      ...hooks,
     })
     // Single-user mode, as a fresh install is: every request is the owner. The catalogs are looked up at registration.
     const agent = { auth, credentials, capabilities: { skills: {} } } as unknown as Agent
@@ -97,6 +99,67 @@ if (url === undefined) {
         expect(created.json()).toMatchObject({ kind: 'github-token', provider: null, note: null, mcpId: null })
         expect(created.body).not.toContain('ghp-never-returned')
         expect((await server.inject({ method: 'GET', url: '/credentials' })).body).not.toContain('ghp-never-returned')
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('checks a Brave Search key before storing it, and stores nothing when the key is refused', async () => {
+      const checked: string[] = []
+      const server = await serve({
+        searchKeys: {
+          check: async (key) => {
+            checked.push(key)
+
+            return key === 'brave-good'
+              ? { ok: true }
+              : { ok: false, problem: 'invalid', message: 'Brave Search refused the key (401)' }
+          },
+        },
+      })
+      try {
+        const refused = await server.inject({
+          method: 'POST',
+          url: '/credentials',
+          payload: { kind: 'brave-search', name: 'search', value: 'brave-bad' },
+        })
+        expect(refused.statusCode).toBe(400)
+        expect(refused.json()).toMatchObject({ error: { code: 'BRAVE_SEARCH_KEY_INVALID' } })
+        const listed = await server.inject({ method: 'GET', url: '/credentials' })
+        expect(listed.json()).toMatchObject({ credentials: [] })
+
+        const accepted = await server.inject({
+          method: 'POST',
+          url: '/credentials',
+          payload: { kind: 'brave-search', name: 'search', value: 'brave-good' },
+        })
+        expect(accepted.statusCode).toBe(201)
+        expect(accepted.json()).toMatchObject({ kind: 'brave-search', provider: null, billing: null, mcpId: null })
+        expect(accepted.body).not.toContain('brave-good')
+        expect(checked).toEqual(['brave-bad', 'brave-good'])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('calls an unreachable search API a bad gateway, not a bad key', async () => {
+      const server = await serve({
+        searchKeys: {
+          check: async () => ({
+            ok: false,
+            problem: 'unavailable',
+            message: 'Brave Search could not be reached: getaddrinfo ENOTFOUND',
+          }),
+        },
+      })
+      try {
+        const answer = await server.inject({
+          method: 'POST',
+          url: '/credentials',
+          payload: { kind: 'brave-search', name: 'search', value: 'brave-any' },
+        })
+        expect(answer.statusCode).toBe(502)
+        expect(answer.json()).toMatchObject({ error: { code: 'BRAVE_SEARCH_UNAVAILABLE' } })
       } finally {
         await server.close()
       }

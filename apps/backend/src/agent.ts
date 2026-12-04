@@ -102,6 +102,8 @@ import { conversationLocation, createProjectApi, projectBinding } from './projec
 import type { ProjectApi } from './projects/api.js'
 import { ProjectItemRepository } from './projects/item-repository.js'
 import { ProjectRepository } from './projects/project-repository.js'
+import { probeBraveKey, resolveWebSearchBackend } from './capabilities/web-search.js'
+import type { WebSearchBackend } from './capabilities/web-search.js'
 import type { PreviousTurn } from './agents/turn-reminder.js'
 import type { TurnReminderInput } from './agents/turn-reminder.js'
 import { offerReminder, reminderOf } from './agents/turn-reminder.js'
@@ -1206,6 +1208,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     ownerId,
     credentials: credentialRepository,
     providerLogins: createProviderLogins({ models, providers: providerRepository }),
+    // A search key is checked by searching with it; a key that answers one search is a key that works.
+    searchKeys: { check: (key) => probeBraveKey(key) },
   })
   // The catalog the pages read is the installed one: a stale or missing cache is refreshed at boot rather than served.
   await providers.refresh()
@@ -1255,6 +1259,23 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     validateSubagentRunSettings(settings, reach, keys)
   }
   const auth = new AuthService({ pool: database.pool, schema: database.schema, secrets: config.secrets })
+  /**
+   * Where `web_search` searches, resolved per call: a backend switched on in Settings, a key added or deleted, or a
+   * SearXNG address edited applies to the next search, with no restart and nothing cached here. The key is read only
+   * when the Brave backend would spend it.
+   */
+  const webSearchBackend = async (): Promise<WebSearchBackend | undefined> => {
+    const settings = await auth.currentSettings()
+
+    return resolveWebSearchBackend({
+      backend: settings.webSearchBackend,
+      searxngUrl: settings.webSearchUrl,
+      braveKey: settings.webSearchBackend === 'brave'
+        ? await credentialRepository.readBraveSearchKey(ownerId)
+        : undefined,
+    })
+  }
+
   // One registry for the process, so startup and every session agree about which tools exist.
   const codemodeSandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 })
   // The agent's shell runs live in this process, like terminal sessions: they are what the agent shell tab watches, and
@@ -1316,6 +1337,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     // Read per call, not per container: turning the setting on or editing the address applies to the next command.
     coAuthor: async () => coAuthorTrailer(await auth.currentSettings()),
     projects: projects.tools,
+    webSearch: webSearchBackend,
   })
 
 
@@ -1478,6 +1500,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       workspace: { isDefault: workspace.isDefault },
       agent: { allowAll: profile.allowAll, toolGrants: agentGrants.tools },
       hasEnvironment: attached.length > 0,
+      // Offered only when a call could search: a backend with no key, or a SearXNG URL that cannot be used, is not one.
+      webSearch: (await webSearchBackend()) !== undefined,
       catalog: new Map(catalog.map((tool) => [tool.id, tool.name])),
       registry: registry.snapshot(),
       subagent: profile.kind === 'subagent',

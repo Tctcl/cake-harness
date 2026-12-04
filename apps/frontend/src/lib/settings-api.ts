@@ -7,6 +7,9 @@ export interface BackgroundModelEntry {
   readonly thinkingLevel: ThinkingLevel
 }
 
+/** Which backend `web_search` spends; `none` withholds the tool from every agent. */
+export type WebSearchBackend = 'none' | 'brave' | 'searxng'
+
 export interface ApplicationSettings {
   readonly singleUser: boolean
   readonly requireTwoFactor: boolean
@@ -18,6 +21,9 @@ export interface ApplicationSettings {
   readonly addCoAuthor: boolean
   readonly coAuthorName: string
   readonly coAuthorEmail: string
+  readonly webSearchBackend: WebSearchBackend
+  /** The self-hosted SearXNG instance's base URL, kept while another backend is selected. */
+  readonly webSearchUrl: string
 }
 
 export type SettingsPatch = Partial<
@@ -29,6 +35,8 @@ export type SettingsPatch = Partial<
     | 'addCoAuthor'
     | 'coAuthorName'
     | 'coAuthorEmail'
+    | 'webSearchBackend'
+    | 'webSearchUrl'
   >
 >
 

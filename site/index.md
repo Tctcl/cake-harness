@@ -37,7 +37,6 @@ in the container, so a restart does not take the transcript with it.
 ## What it does not do yet
 
 - MCP servers and skills can be stored and granted, but no run uses them.
-- There is no web search. `web_fetch` retrieves a URL you already know.
 
 Cake is pre-1.0 and its screens and APIs change between minor releases. Follow a released
 version rather than the `staging` channel when you want an install that holds still.

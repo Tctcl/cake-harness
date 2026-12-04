@@ -7,6 +7,7 @@ import { Label } from '../ui/label.tsx'
 import { Textarea } from '../ui/textarea.tsx'
 import { BackgroundModelSettings } from './background-model-settings.tsx'
 import { CoAuthorSettings } from './co-author-settings.tsx'
+import { WebSearchSettings } from './web-search-settings.tsx'
 
 type PromptField = 'systemPrompt' | 'subagentSystemPrompt'
 
@@ -95,6 +96,10 @@ export function ApplicationSettings() {
           coAuthorName: settings.coAuthorName,
           coAuthorEmail: settings.coAuthorEmail,
         }}
+        onSaved={setSettings}
+      />
+      <WebSearchSettings
+        initial={{ webSearchBackend: settings.webSearchBackend, webSearchUrl: settings.webSearchUrl }}
         onSaved={setSettings}
       />
       <PromptEditor

@@ -31,7 +31,6 @@ The **General** workspace is deliberately different: its container serves skills
 
 ## What is not wired up yet
 
-- Web search is planned. `web_fetch` retrieves a URL; it is not a search engine.
 - Multi-user and an admin page are planned. Cake is single-user by default.
 
 ## Read next
