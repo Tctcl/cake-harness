@@ -121,6 +121,12 @@ export interface ProviderRouter {
   adopt(account: ProviderAccount): void
 }
 
+/**
+ * Whether a failure's text is the sentence `outOfAllowance` composes. The run's own record comes from durable, which keeps
+ * only the message, so the one place that composes it is also the one place that recognises it.
+ */
+export const isOutOfAllowance = (detail: string): boolean => detail.includes('is out of allowance on ')
+
 const seconds = (ms: number): number => Math.max(0, Math.round(ms / 1000))
 
 /** "2 h 10 m", "45 s": the wait a refusal sentence names. */

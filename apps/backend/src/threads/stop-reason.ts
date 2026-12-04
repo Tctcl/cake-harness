@@ -1,5 +1,7 @@
 import type { LiveState, RunFailure } from '@earendil-works/pi-durable'
 
+import { isOutOfAllowance } from '../providers/router-models.js'
+
 import type { TodoItem } from './conversation-todos.js'
 
 /**
@@ -21,6 +23,8 @@ export type StopReason =
   | { readonly kind: 'budget'; readonly detail: string | null }
   /** The session died under the run: a storage, model or provider error, with the text that named it. */
   | { readonly kind: 'failed'; readonly detail: string }
+  /** Every account that offers the model is out of allowance; the detail says when the first one resets. */
+  | { readonly kind: 'exhausted'; readonly detail: string }
   /** A restart interrupted the run: it was picked up again, or it was not and `detail` says why. */
   | { readonly kind: 'restarted'; readonly resumed: boolean; readonly detail: string | null }
 
@@ -67,8 +71,13 @@ const failureOf = (failure: RunFailure): StopReason => {
     case 'reset':
     case 'nothing_to_answer':
       return { kind: 'completed' }
-    // Every other reason is a failure of the thing that should have answered: the model, the provider, the session.
+    // A model error that names an exhausted allowance is its own reason: the person can act on it, and the banner says
+    // how long the wait is instead of showing a failure they cannot fix by retrying now.
     case 'model_error':
+      return isOutOfAllowance(failure.detail ?? '')
+        ? { kind: 'exhausted', detail: failure.detail ?? '' }
+        : { kind: 'failed', detail: failure.detail ?? failure.reason }
+    // Every other reason is a failure of the thing that should have answered: the model, the provider, the session.
     case 'no_model':
     case 'faulted':
     case 'orphaned':

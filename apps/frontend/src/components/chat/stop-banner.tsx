@@ -28,6 +28,8 @@ const sentenceOf = (stop: ChatStopReason): string | null => {
       return `The run reached its turn limit${stop.detail === null ? '' : ` (${stop.detail})`}.`
     case 'failed':
       return `The session failed: ${stop.detail}`
+    case 'exhausted':
+      return stop.detail
     case 'restarted':
       return stop.resumed
         ? 'A restart interrupted this run; it was picked up again.'
@@ -38,7 +40,7 @@ const sentenceOf = (stop: ChatStopReason): string | null => {
 /** A failure is the one reason that gets the alarm styling; a check is a warning; the rest are notes. */
 const toneOf = (stop: ChatStopReason): string => {
   if (stop.kind === 'failed') return 'border-destructive/40 text-destructive'
-  if (stop.kind === 'check') return 'border-amber-500/40'
+  if (stop.kind === 'check' || stop.kind === 'exhausted') return 'border-amber-500/40'
 
   return 'border-border'
 }
@@ -60,6 +62,8 @@ export function StopBanner({
     stop.kind === 'stopped' ||
     stop.kind === 'budget' ||
     stop.kind === 'failed' ||
+    // An exhausted allowance is retryable: the account may have been topped up, or another tier may have recovered.
+    stop.kind === 'exhausted' ||
     (stop.kind === 'restarted' && !stop.resumed)
   const icon =
     stop.kind === 'failed' ? (

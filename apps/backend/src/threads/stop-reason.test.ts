@@ -79,6 +79,15 @@ describe('stopReasonOf', () => {
       .toEqual({ kind: 'failed', detail: 'deepseek-v4.1-flash' })
   })
 
+  it('names an exhausted allowance as its own reason, so the banner can say how long the wait is', () => {
+    const detail = 'Claude Fable 5 is out of allowance on 2 accounts — the Work key account resets in 2 h 10 m.'
+
+    expect(stopReasonOf({ live: ended(failure('model_error', detail)), todos: [], recorded: undefined })).toEqual({
+      kind: 'exhausted',
+      detail,
+    })
+  })
+
   it('counts an interrupted or cut-off run as a restart even without a record of its own', () => {
     expect(stopReasonOf({ live: ended(failure('interrupted', 'the model request was cut off once')), todos: [], recorded: undefined }))
       .toEqual({ kind: 'restarted', resumed: false, detail: 'the model request was cut off once' })

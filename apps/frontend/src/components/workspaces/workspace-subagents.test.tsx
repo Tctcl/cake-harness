@@ -43,16 +43,18 @@ const agents = [
   },
 ]
 
-const models = ['model-1', 'model-2', 'model-3'].map((id, index) => ({
-  id,
-  provider: 'opencode-go',
+/** The one merged list: a model's key is what a sub agent's ceiling names. */
+const models = ['deepseek:model-1', 'deepseek:model-2', 'deepseek:model-3'].map((key, index) => ({
+  key,
+  id: key,
+  vendor: 'deepseek',
   name: `Model ${index + 1}`,
+  active: true,
   contextWindow: 1000,
   maxOutput: 100,
-  inputUsdPerMillion: null,
-  outputUsdPerMillion: null,
-  supportsReasoning: true,
-  supportsTools: true,
+  costClass: 'exact',
+  offerings: [],
+  route: { tiers: [], isDefault: true },
 }))
 
 const tools = [
@@ -70,9 +72,9 @@ const profile = (overrides: Partial<ChatSubagent> = {}): ChatSubagent => ({
   systemPromptAppend: '',
   instructions: '',
   credentialId: null,
-  modelId: 'model-1',
+  modelId: 'deepseek:model-1',
   thinkingLevel: 'high',
-  allowedModels: ['model-1'],
+  allowedModels: ['deepseek:model-1'],
   callableBy: ['agent-1'],
   archivedAt: null,
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -88,11 +90,7 @@ const commonResponse = (url: string, stored: readonly ChatSubagent[]): unknown =
   if (url === '/workspaces/workspace-1/agents') return { agents }
   if (url === '/workspaces/workspace-1/subagents?archived=true') return { subagents: [] }
   if (url === '/workspaces/workspace-1/subagents') return { subagents: stored }
-  if (url === '/providers/logins') return { logins: [{ id: 'key', label: 'Work' }] }
-  if (url === '/providers/models') return { models }
-  if (url === '/workspaces/workspace-1/providers') {
-    return { loginIds: ['key'], allowedModels: models.map((model) => model.id), allowAllModels: false }
-  }
+  if (url === '/models') return { models }
   if (url === '/tools') return { tools }
 
   return undefined
@@ -130,14 +128,14 @@ describe('WorkspaceSubagents', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'New sub agent' }))
 
     const defaultModel = screen.getByRole('combobox', { name: 'Default model' })
-    expect(defaultModel).toHaveValue('model-1')
+    expect(defaultModel).toHaveValue('deepseek:model-1')
     const firstAllowed = screen.getByRole('checkbox', { name: 'Allowed model Model 1' })
     expect(firstAllowed).toBeChecked()
     expect(firstAllowed).toBeDisabled()
     fireEvent.click(firstAllowed)
     expect(firstAllowed).toBeChecked()
 
-    fireEvent.change(defaultModel, { target: { value: 'model-2' } })
+    fireEvent.change(defaultModel, { target: { value: 'deepseek:model-2' } })
     const secondAllowed = screen.getByRole('checkbox', { name: 'Allowed model Model 2' })
     expect(secondAllowed).toBeChecked()
     expect(secondAllowed).toBeDisabled()
@@ -160,9 +158,9 @@ describe('WorkspaceSubagents', () => {
       expect(created?.body).toEqual(expect.objectContaining({
         name: 'Implementer',
         description: 'Implement a scoped task',
-        modelId: 'model-2',
+        modelId: 'deepseek:model-2',
         thinkingLevel: 'low',
-        allowedModels: ['model-2', 'model-3'],
+        allowedModels: ['deepseek:model-2', 'deepseek:model-3'],
         callableBy: ['agent-2'],
       }))
     })
@@ -173,7 +171,7 @@ describe('WorkspaceSubagents', () => {
   })
 
   it('keeps the saved model, allowed models, callers and fields visible after reload', async () => {
-    let stored = profile({ allowedModels: ['model-1', 'model-2'] })
+    let stored = profile({ allowedModels: ['deepseek:model-1', 'deepseek:model-2'] })
     let saved = false
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = urlOf(input)
@@ -196,7 +194,7 @@ describe('WorkspaceSubagents', () => {
     render(<WorkspaceSubagents workspace={workspace} onOpenProviders={() => {}} />)
     await screen.findByRole('checkbox', { name: 'read' })
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Review the final diff' } })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Default model' }), { target: { value: 'model-2' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Default model' }), { target: { value: 'deepseek:model-2' } })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Allowed model Model 3' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Reviewer parent' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -204,13 +202,13 @@ describe('WorkspaceSubagents', () => {
     await waitFor(() => expect(stored.description).toBe('Review the final diff'))
     await new Promise((resolve) => setTimeout(resolve, 300))
     await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('Review the final diff'))
-    expect(screen.getByRole('combobox', { name: 'Default model' })).toHaveValue('model-2')
+    expect(screen.getByRole('combobox', { name: 'Default model' })).toHaveValue('deepseek:model-2')
     expect(screen.getByRole('checkbox', { name: 'Allowed model Model 2' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Allowed model Model 2' })).toBeDisabled()
     expect(screen.getByRole('checkbox', { name: 'Allowed model Model 3' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Builder' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Reviewer parent' })).toBeChecked()
     expect(stored.callableBy).toEqual(['agent-1', 'agent-2'])
-    expect(stored.allowedModels).toEqual(['model-2', 'model-1', 'model-3'])
+    expect(stored.allowedModels).toEqual(['deepseek:model-2', 'deepseek:model-1', 'deepseek:model-3'])
   })
 })

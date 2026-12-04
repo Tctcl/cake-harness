@@ -69,7 +69,7 @@ function stubBackend() {
     if (path.endsWith('/projects')) return reply({ projects: [] })
     // Account, which the user menu opens, reads the git identity and whether there are other accounts.
     if (path === '/account/git') return reply({ name: 'Cake', email: 'cake@example.com' })
-    if (path === '/users') return reply([])
+    if (path === '/account/second-factor') return reply({ enabled: false })
     // The MCP section and the panel's MCP count read their own routes; an install with no server is a valid state.
     if (path.startsWith('/mcp/servers')) return reply({ servers: [] })
     if (path.endsWith('/mcp')) return reply({ servers: [] })
@@ -98,8 +98,25 @@ function stubBackend() {
         coAuthorEmail: '',
       })
     }
-    if (path === '/providers/logins') return reply({ logins: [] })
-    if (path === '/providers/models') return reply({ models: [] })
+    if (path === '/providers/logins') return reply({ methods: [] })
+    // The one merged list: the pickers and the agent editor read it, so a fixture with no model would hide the editor.
+    if (path === '/models') {
+      return reply({
+        models: [
+          {
+            key: 'deepseek:deepseek-v4.1-flash',
+            name: 'DeepSeek Flash',
+            vendor: 'deepseek',
+            active: true,
+            contextWindow: 1000,
+            maxOutput: 100,
+            costClass: 'exact',
+            offerings: [],
+            route: { tiers: [], isDefault: true },
+          },
+        ],
+      })
+    }
     // The catalogue the Providers tab and the credentials page read; one addable provider is enough to draw both.
     if (path === '/providers') {
       return reply({
@@ -116,6 +133,7 @@ function stubBackend() {
         ],
       })
     }
+    if (path === '/provider-accounts') return reply({ accounts: [] })
     if (path === '/credentials') return reply({ credentials: [] })
     if (init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as { title: string | null }
@@ -405,7 +423,14 @@ describe('App', () => {
   })
 
   it('opens the settings window on the section another screen sends it to', async () => {
-    vi.stubGlobal('fetch', stubBackend())
+    const backend = stubBackend()
+    // No model on offer: the agent editor sends the person to Settings → Providers to connect an account.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) =>
+        path === '/models' ? reply({ models: [] }) : backend(path, init),
+      ),
+    )
 
     render(<App />)
     await screen.findByText('General chat')
@@ -415,10 +440,13 @@ describe('App', () => {
 
     const workspacesWindow = await screen.findByRole('dialog', { name: 'Workspaces' })
     fireEvent.click(await within(workspacesWindow).findByRole('button', { name: /platform/i }))
-    fireEvent.click(within(workspacesWindow).getByRole('tab', { name: 'Providers' }))
-    fireEvent.click(await within(workspacesWindow).findByRole('button', { name: 'Add a key' }))
+    fireEvent.click(within(workspacesWindow).getByRole('tab', { name: 'Agents' }))
+    fireEvent.click(await within(workspacesWindow).findByRole('button', { name: /Generalist/ }))
+    const [addAccount] = await within(workspacesWindow).findAllByRole('button', { name: 'Add a provider account' })
+    if (addAccount === undefined) throw new Error('the agent editor offers no way to add an account')
+    fireEvent.click(addAccount)
 
-    // The workspace manager asks for the keys, so the window opens on Providers rather than on its first section.
+    // The editor asks for the accounts, so the window opens on Providers rather than on its first section.
     const settings = await screen.findByRole('dialog', { name: 'Settings' })
     expect(within(settings).getByRole('heading', { level: 1, name: 'Providers' })).toBeInTheDocument()
     expect(within(settings).getByRole('button', { name: 'Providers' })).toHaveAttribute('aria-current', 'page')

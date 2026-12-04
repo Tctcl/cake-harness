@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { AgentDraft } from '../../lib/agent-api.ts'
 import { createAgent, deleteAgent, listWorkspaceAgents, setAgentArchived, updateAgent } from '../../lib/agent-api.ts'
 import type { ChatAgent, WorkspaceSummary } from '../../lib/chat-api.ts'
-import { getWorkspaceProviders, listProviderLogins, listProviderModels } from '../../lib/provider-api.ts'
+import { listProviderModels } from '../../lib/provider-api.ts'
 import type { ChatSubagent, SubagentDraft } from '../../lib/subagent-api.ts'
 import {
   createSubagent,
@@ -56,18 +56,16 @@ export function WorkspaceProfiles({
       listWorkspaceAgents(workspace.id, true),
       listWorkspaceSubagents(workspace.id),
       listWorkspaceSubagents(workspace.id, true),
-      listProviderLogins(),
       listProviderModels(),
-      getWorkspaceProviders(workspace.id),
     ]).then(
-      ([agents, archivedAgents, subagents, archivedSubagents, logins, models, providers]) => {
+      ([agents, archivedAgents, subagents, archivedSubagents, models]) => {
         if (cancelled) return
         setData({
           agents,
           archivedAgents,
           subagents,
           archivedSubagents,
-          choices: choicesOf(workspace, logins, models, providers),
+          choices: choicesOf(models),
         })
         setError(null)
         setLoaded((value) => value + 1)
@@ -193,14 +191,14 @@ export function WorkspaceProfiles({
     <div className="flex flex-col gap-4 text-sm">
       <p className="max-w-3xl text-muted-foreground">
         {kind === 'agent'
-          ? 'An agent is who answers in a conversation: its model, key, thinking level, prompt and tools. Pick one when you start a conversation in this workspace.'
+          ? 'An agent is who answers in a conversation: its model, thinking level, prompt and tools. Pick one when you start a conversation in this workspace.'
           : 'A sub agent is a throwaway worker a parent agent calls with delegate. Set its default and allowed models, which agents may call it, and the prompt and tools each delegation gets.'}
       </p>
-      {data.choices.keys.length === 0 ? (
+      {data.choices.models.length === 0 ? (
         <p className="rounded-md border border-dashed p-3 text-muted-foreground">
-          No key reaches this workspace yet, so its {kind === 'agent' ? 'agents' : 'sub agents'} cannot answer.{' '}
+          No model is on offer yet, so its {kind === 'agent' ? 'agents' : 'sub agents'} cannot answer.{' '}
           <button type="button" className="underline" onClick={onOpenProviders}>
-            Link a key on the Providers tab
+            Add a provider account
           </button>
           .
         </p>

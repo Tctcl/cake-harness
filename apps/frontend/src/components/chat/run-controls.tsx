@@ -44,8 +44,8 @@ export interface ComposerAgentState {
 }
 
 /**
- * Quick settings for one conversation, inside the composer's box: who answers it, and the model, thinking level and key
- * its next message runs with. Every change is written immediately and reverted if the backend refuses it.
+ * Quick settings for one conversation, inside the composer's box: who answers it, and the model and thinking level its next
+ * message runs with. Which account pays is not a setting here: the model's route decides that.
  */
 export function RunControls({
   value,
@@ -60,17 +60,8 @@ export function RunControls({
   const [busy, setBusy] = useState(false)
 
   const defaultModelId = agent.modelId ?? DEFAULT_MODEL_ID
-  // This mirrors resolveRunSettings: an agent key no longer reachable here falls back to the newest usable key.
-  const agentKeyUsable =
-    agent.credentialId !== null && choices.keys.some((key) => key.id === agent.credentialId)
-  const defaultCredentialId = agentKeyUsable ? agent.credentialId : (choices.keys[0]?.id ?? null)
-  const defaultKey = choices.keys.find((key) => key.id === defaultCredentialId)
-  const defaultKeyLabel = defaultKey?.label ?? defaultCredentialId ?? 'no key'
   const modelMissing =
     thread.overrides.modelId !== null && !choices.models.some((model) => model.id === thread.overrides.modelId)
-  const keyMissing =
-    thread.overrides.credentialId !== null &&
-    !choices.keys.some((key) => key.id === thread.overrides.credentialId)
 
   const effectiveModelId = thread.overrides.modelId ?? defaultModelId
   const effectiveModelName =
@@ -212,29 +203,6 @@ export function RunControls({
             </DropdownMenuSubContent>
           </DropdownMenuSub>
 
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>Key</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup
-                value={thread.overrides.credentialId ?? AGENT_DEFAULT}
-                onValueChange={(next) => change({ credentialId: next === AGENT_DEFAULT ? null : next })}
-              >
-                <DropdownMenuRadioItem value={AGENT_DEFAULT}>
-                  Agent default ({defaultKeyLabel})
-                </DropdownMenuRadioItem>
-                {keyMissing ? (
-                  <DropdownMenuRadioItem value={thread.overrides.credentialId ?? AGENT_DEFAULT}>
-                    A key not linked here
-                  </DropdownMenuRadioItem>
-                ) : null}
-                {choices.keys.map((key) => (
-                  <DropdownMenuRadioItem key={key.id} value={key.id}>
-                    {key.label}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

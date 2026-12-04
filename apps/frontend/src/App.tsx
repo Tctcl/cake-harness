@@ -288,8 +288,8 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   const renameInList = (renamed: ChatThread): void =>
     setThreads((current) => current.map((thread) => (thread.id === renamed.id ? renamed : thread)))
 
-  /** The fix for a missing key or a disallowed model lives on the workspace's Providers tab. */
-  const setUpKeys = (workspaceId: string | null): void => openWorkspaces({ workspaceId, tab: 'providers' })
+  /** The fix for a missing account or a model nobody offers lives in Settings → Providers, which is install-wide. */
+  const setUpKeys = (): void => openSettings('providers')
 
   /** The "+" of a workspace: straight in when it has one agent, otherwise ask which one answers. */
   async function newConversation(workspaceId: string, projectId?: string) {
@@ -326,7 +326,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     } catch (failure) {
       setError(problemOf(failure, 'the conversation failed to start'))
       // Remembered so the banner's fix opens the workspace whose agent could not start.
-      setWorkspacesTarget({ workspaceId, tab: 'providers' })
+      setWorkspacesTarget({ workspaceId, tab: 'overview' })
     }
   }
 
@@ -460,7 +460,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
             <button
               type="button"
               className="font-medium underline"
-              onClick={() => setUpKeys(workspacesTarget.workspaceId)}
+              onClick={() => setUpKeys()}
             >
               Set up a key
             </button>
@@ -491,7 +491,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       <div className="min-h-0 flex-1">
         <ChatPane
           threadId={threadId}
-          onSetUpKeys={() => setUpKeys(selectedWorkspace?.id ?? null)}
+          onSetUpKeys={() => setUpKeys()}
           onOpenTodos={() => intent.openPanel('todos')}
           onWatchRun={watchRun}
           agentShellOpen={agentShellOpen}

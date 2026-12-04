@@ -12,7 +12,7 @@ import type { FileTarget } from './files-panel.tsx'
 import { InsightsPanel } from './insights-panel.tsx'
 import { ScrollArea } from '../ui/scroll-area.tsx'
 import { PANEL_KIND_ICON } from './panel-kinds.tsx'
-import { ProviderUsagePanel } from './provider-usage.tsx'
+import { WorkspaceUsagePanel } from '../workspaces/workspace-usage.tsx'
 import { TerminalPanel } from './terminal-panel.tsx'
 import { TodosPanel } from './todos-panel.tsx'
 import { ThreadInfoSidebar } from './thread-info.tsx'
@@ -94,7 +94,7 @@ export function PanelBody({
             {workspace === null ? (
               <p className="text-xs text-muted-foreground">Open a conversation to see what its workspace spends.</p>
             ) : (
-              <ProviderUsagePanel workspaceId={workspace.id} />
+              <WorkspaceUsagePanel workspaceId={workspace.id} />
             )}
           </div>
         </ScrollArea>

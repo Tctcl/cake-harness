@@ -96,6 +96,7 @@ describe('SettingsPage', () => {
     for (const label of [
       'Account',
       'Providers',
+      'Keys',
       'MCP',
       'SSH',
       'Agents & prompts',
@@ -201,27 +202,63 @@ describe('SettingsPage', () => {
 
   it('adds, reorders and saves the background model chain', async () => {
     const fetch = vi.mocked(globalThis.fetch)
+    // The chain names models of the one merged list; no account is chosen here any more.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        if (path === '/models' && init === undefined) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                models: ['deepseek:model-one', 'deepseek:model-two'].map((key) => ({
+                  key,
+                  name: key,
+                  vendor: 'deepseek',
+                  active: true,
+                  contextWindow: 1000,
+                  maxOutput: 100,
+                  costClass: 'exact',
+                  offerings: [
+                    {
+                      accountId: 'account-1',
+                      label: 'Work key',
+                      provider: 'opencode-go',
+                      billing: 'subscription',
+                      costClass: 'exact',
+                      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+                    },
+                  ],
+                  route: { tiers: [], isDefault: true },
+                })),
+              }),
+          })
+        }
+
+        return fetch(path, init)
+      }),
+    )
     renderPage('application')
 
     const add = await screen.findByRole('button', { name: 'Add entry' })
     await waitFor(() => expect(add).toBeEnabled())
     fireEvent.click(add)
     fireEvent.click(add)
-    fireEvent.change(screen.getByRole('combobox', { name: 'Key 2' }), { target: { value: 'key-two' } })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Model 2' }), { target: { value: 'model-two' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Model 2' }), { target: { value: 'deepseek:model-two' } })
 
-    const secondRow = screen.getByRole('combobox', { name: 'Key 2' }).closest('li')
+    const secondRow = screen.getByRole('combobox', { name: 'Model 2' }).closest('li')
     if (secondRow === null) throw new Error('the second background entry is missing')
     fireEvent.click(within(secondRow).getByRole('button', { name: 'Move up' }))
-    expect(screen.getByRole('combobox', { name: 'Key 1' })).toHaveValue('key-two')
+    expect(screen.getByRole('combobox', { name: 'Model 1' })).toHaveValue('deepseek:model-two')
 
     fireEvent.click(screen.getByRole('button', { name: 'Save background model' }))
     await screen.findByText('Background model saved.')
     expect(fetch).toHaveBeenLastCalledWith('/settings', expect.objectContaining({
       method: 'PUT',
       body: JSON.stringify({ backgroundModel: [
-        { credentialId: 'key-two', modelId: 'model-two', thinkingLevel: 'off' },
-        { credentialId: 'key-one', modelId: 'model-one', thinkingLevel: 'off' },
+        { credentialId: '', modelId: 'deepseek:model-two', thinkingLevel: 'off' },
+        { credentialId: '', modelId: 'deepseek:model-one', thinkingLevel: 'off' },
       ] }),
     }))
   })

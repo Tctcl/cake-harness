@@ -223,6 +223,8 @@ export type ChatStopReason =
   | { readonly kind: 'check'; readonly itemId: number; readonly title: string; readonly check: string }
   | { readonly kind: 'budget'; readonly detail: string | null }
   | { readonly kind: 'failed'; readonly detail: string }
+  /** Every account that offers the model is out of allowance; `detail` says when the first one resets. */
+  | { readonly kind: 'exhausted'; readonly detail: string }
   /** A restart interrupted the run: picked up again, or not and `detail` says why. */
   | { readonly kind: 'restarted'; readonly resumed: boolean; readonly detail: string | null }
 
@@ -335,8 +337,8 @@ export interface ChatAgent {
 export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number]
 
-/** The model an agent runs when it names none; mirrors `DEFAULT_MODEL_ID` in the backend. */
-export const DEFAULT_MODEL_ID = 'deepseek-v4.1-flash'
+/** The model an agent runs when it names none; mirrors `DEFAULT_MODEL_KEY` in the backend. */
+export const DEFAULT_MODEL_ID = 'deepseek:deepseek-v4.1-flash'
 
 /** One page of transcript: `nextCursor` asks for the lines above it, a null cursor means the start is reached. */
 export interface TranscriptPage {
