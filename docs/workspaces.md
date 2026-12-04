@@ -64,18 +64,37 @@ A grant is not the last word on a call: the approval policy decides what happens
 one call of a granted tool — run it, stop and ask a person, or refuse it — and keeps
 a durable record of every answer. See [`docs/approvals.md`](./approvals.md).
 
-The registry syncs into the tool catalog at startup. Every new non-default
-workspace starts with **Build**, its default allow-all agent, and **Plan**, which
-is granted `read`, `web_fetch`, `todo_update` and the read-and-add half of the project tools
-(`project_read`, `project_item_add`, `project_link`) — it may write the list it is
-planning, but not `todo_complete`, which runs the container's checks and would need
-a container plan mode does not get. The two todo tools are grants like any other:
-an allow-all agent receives both, a restricted one receives the ones it was given.
-Agent tool grants are edited on the **Agents** tab. General keeps its allow-all
-**General** agent, but environment tools are deliberately unavailable there: its
-container serves skills and MCP servers, never the agent's own tools. `todo_update`
-is env-free, so General can keep a list; `todo_complete` refuses with an error when
-there is no container to run its checks in.
+The registry syncs into the tool catalog at startup, and the global profiles are
+seeded once per owner from that catalog. An agent is a profile, not a place: a
+profile with no workspace of its own (`agents.workspace_id IS NULL`) is **global**,
+and every workspace sees the global profiles plus its own. Three are seeded:
+
+- **Build** is the global default: allow-all, and the agent a workspace with no
+  default of its own answers with.
+- **Plan** is granted `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`,
+  `todo_update` and the read-and-add half of the project tools (`project_read`,
+  `project_item_add`, `project_link`) — it may write the list it is planning, but
+  not `todo_complete`, which runs the container's checks, and plan mode has no
+  container.
+- **Explore** is a sub agent with read-only grants (`read`, `grep`, `find`, `ls`,
+  `git`, `web_fetch`, `project_read`) and `callable_by_all`, so `delegate` exists in
+  every workspace without anyone creating a sub agent first. A sub agent is
+  callable by the agents its editor names, and by every agent in reach when
+  `callable_by_all` is set: global, or filed in the workspace the run happens in.
+
+A new workspace is not seeded with a pair of its own. General keeps its allow-all
+**General** agent as its default, but environment tools are deliberately unavailable
+there: its container serves skills and MCP servers, never the agent's own tools.
+`todo_update` is env-free, so General can keep a list; `todo_complete` refuses with
+an error when there is no container to run its checks in.
+
+A global profile's grants are resolved per workspace at run time: `grant ∩ what
+that workspace links ∩ what the registry offers`. A tool, skill or MCP server the
+workspace does not link is dropped silently for that run, and a workspace's Agents
+and Sub agents tabs show global rows read-only, naming what is unavailable there
+and linking to Settings → Agents & prompts, the one place a global profile is
+edited. A workspace-owned agent stays bounded when its grant is written, and its
+grants are still edited on its own workspace tab.
 
 ## Co-author on commits
 
@@ -270,7 +289,7 @@ conversation is a thread of work that may pass through more than one agent.
 | --- | --- | --- |
 | workspace | owner | the scope conversations and agents live in; holds the **skills** ceiling and the MCP enable list |
 | environment | owner | a place to run: kind, folder, image, container. Named by projects and by conversations, never by a workspace |
-| agent | workspace | a profile: name, prompt, instructions, capability selection, **model**, **thinking level** |
+| agent | owner, or a workspace | a profile: name, prompt, instructions, capability selection, **model**, **thinking level**. `workspace_id IS NULL` makes it global: visible in every workspace of its owner |
 | conversation | workspace | carries the id of the agent **currently** running it, which may change |
 
 Two invariants worth stating because they drive the code:
@@ -279,7 +298,8 @@ Two invariants worth stating because they drive the code:
    starts in. The tools it is missing are not offered, so a call never fails for a
    container the user did not name.
 2. An agent never "needs" a container, and never names one. `agents` and
-   `environments` have no relationship to decide.
+   `environments` have no relationship to decide. A global agent is no different: it
+   runs where the conversation runs, which the thread and its project decide.
 
 ## Agents
 
