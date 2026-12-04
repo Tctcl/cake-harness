@@ -19,6 +19,16 @@ export interface ResolvedMcpServer {
   readonly auth: McpAuthLaunch | null
 }
 
+/** Where a run happens, for the two questions a project answers: which servers it may reach, and which auth it picks. */
+export interface McpResolveScope {
+  /** The project the thread is filed under; a thread filed under none passes nothing and sees the owner-wide catalogue. */
+  readonly projectId: string
+  /** Whether that project excluded this server. An excluded server is not reachable, whatever the agent was granted. */
+  readonly excluded?: boolean | undefined
+  /** The auth the project chose for this server, when the agent did not name one. */
+  readonly mcpAuthId?: string | null | undefined
+}
+
 export interface McpCatalogOptions {
   readonly ownerId: string
   readonly servers: McpServerRepository
@@ -96,9 +106,18 @@ export type { AgentMcpLink, McpServerUsage, WorkspaceMcpLink }
 
 export interface McpCatalog {
   readonly servers: {
-    list(query?: { archived?: boolean | undefined }): Promise<McpServer[]>
+    /**
+     * The owner-wide servers by default; with a `projectId`, everything that project may reach — its own rows and the
+     * shared ones it did not exclude. `excluded` is the project's own set, read by the caller that already has it.
+     */
+    list(query?: {
+      archived?: boolean | undefined
+      projectId?: string | undefined
+      excluded?: ReadonlySet<string> | undefined
+    }): Promise<McpServer[]>
     find(id: string): Promise<McpServer | undefined>
-    create(input: McpServerInput): Promise<McpServer>
+    /** `projectId` files the server under one project; `null` is the owner-wide catalogue. */
+    create(input: McpServerInput, projectId?: string | null): Promise<McpServer>
     update(id: string, patch: McpServerPatch): Promise<McpServer>
     archive(id: string): Promise<McpServer>
     restore(id: string): Promise<McpServer>
@@ -116,10 +135,16 @@ export interface McpCatalog {
   agentServers(agentId: string): Promise<AgentMcpLink[]>
   setAgentServers(agentId: string, links: readonly { serverId: string; authId?: string | null }[]): Promise<AgentMcpLink[]>
   /**
-   * The server and the auth a run uses, resolved the one documented way. The server must be enabled for the workspace;
-   * an archived server is `undefined`, which is what a turn treats as gone.
+   * The server and the auth a run uses, resolved the one documented way. A workspace-wide server must be enabled for the
+   * workspace and not excluded by the thread's project; a project-owned one needs no workspace link, because the project
+   * that owns it is the whole of its reach. An archived server is `undefined`, which is what a turn treats as gone.
    */
-  resolve(workspaceId: string, serverId: string, agentAuthId?: string | null): Promise<ResolvedMcpServer | undefined>
+  resolve(
+    workspaceId: string,
+    serverId: string,
+    agentAuthId?: string | null,
+    scope?: McpResolveScope,
+  ): Promise<ResolvedMcpServer | undefined>
 }
 
 const notFound = (what: string): AppError =>
@@ -190,17 +215,24 @@ export const createMcpCatalog = (options: McpCatalogOptions): McpCatalog => {
     return await agentServers(agentId)
   }
 
-  const resolve: McpCatalog['resolve'] = async (workspaceId, serverId, agentAuthId) => {
-    const enabled = (await workspaceServers(workspaceId)).find((link) => link.serverId === serverId)
-    if (enabled === undefined) return undefined
+  const resolve: McpCatalog['resolve'] = async (workspaceId, serverId, agentAuthId, scope) => {
     const server = await options.servers.find(ownerId, serverId)
     if (server === undefined || server.archivedAt !== null) return undefined
+    const enabled = (await workspaceServers(workspaceId)).find((link) => link.serverId === serverId)
+    if (server.projectId === null) {
+      // The shared catalogue: the workspace decides whether it is on at all, the project whether this thread may use it.
+      if (enabled === undefined || scope?.excluded === true) return undefined
+    } else if (scope?.projectId !== server.projectId) {
+      // A project-owned server is reachable only from its own project; no workspace link is asked for.
+      return undefined
+    }
 
     const rows = await options.auths.list(ownerId, serverId)
     const auths: AuthCandidate[] = rows.map((auth) => ({ id: auth.id, label: auth.label }))
     const chosen = chooseAuth(server.name, auths, {
       agentAuthId: agentAuthId ?? undefined,
-      workspaceDefaultAuthId: enabled.defaultAuthId ?? undefined,
+      projectAuthId: scope?.mcpAuthId ?? undefined,
+      workspaceDefaultAuthId: enabled?.defaultAuthId ?? undefined,
     })
     if (chosen === null) return { server, auth: null }
 
@@ -221,7 +253,7 @@ export const createMcpCatalog = (options: McpCatalogOptions): McpCatalog => {
     servers: {
       list: (query) => options.servers.list(ownerId, query ?? {}),
       find: (id) => options.servers.find(ownerId, id),
-      create: (input) => options.servers.create(ownerId, input),
+      create: (input, projectId) => options.servers.create(ownerId, input, projectId ?? null),
       update: (id, patch) => options.servers.update(ownerId, id, patch),
       archive: (id) => options.servers.archive(ownerId, id),
       restore: (id) => options.servers.restore(ownerId, id),

@@ -6,6 +6,7 @@ import type { Extension } from '@earendil-works/pi-durable'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { AgentProfile } from '../agents/agent-repository.js'
+import { NO_EXCLUSIONS } from '../projects/overrides.js'
 import type { McpAuthLaunch } from './auth-resolution.js'
 import type { McpServer } from './server-repository.js'
 import { createMcpSessions } from './sessions.js'
@@ -93,6 +94,7 @@ const startFakeServer = async (): Promise<FakeServer> => {
 
 const serverRow = (overrides: Partial<McpServer> = {}): McpServer => ({
   id: 'server-1',
+  projectId: null,
   name: 'github',
   description: '',
   icon: null,
@@ -130,6 +132,8 @@ const world = (servers: readonly McpServer[], granted: readonly string[]): World
   const warnings: World['warnings'] = []
   const sessions = createMcpSessions({
     ownerId: OWNER,
+    // No project's exclusions apply to this turn: the catalog as the owner wrote it is what reaches the extension.
+    overrides: { exclusions: async () => NO_EXCLUSIONS, mcpAuths: async () => new Map() },
     catalog: {
       agentServers: async () => granted.map((serverId) => ({ agentId: 'agent-1', serverId, authId: null })),
       resolve: async (_workspaceId, serverId) => {

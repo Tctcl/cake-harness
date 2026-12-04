@@ -18,6 +18,7 @@ import {
 } from '../../workspaces/defaults.js'
 import { globalAgentSeedStatements, GLOBAL_PLAN_TOOL_NAMES } from '../../agents/global-defaults.js'
 import type { Queryable } from './db.js'
+import { projectOverridesMigration } from './project-overrides-migration.js'
 import { withTransaction } from './db.js'
 
 /**
@@ -108,6 +109,12 @@ export type PostgresSchema = {
     readonly artifactContents: string
     /** Bearer capabilities that make one artifact or one conversation readable without a session. */
     readonly shareLinks: string
+    /** A global agent one project does not use. The three exclusion tables are why projects need no adoption table. */
+    readonly projectAgentExclusions: string
+    readonly projectSkillExclusions: string
+    readonly projectMcpExclusions: string
+    /** Which of a global MCP server's auth methods one project's runs use, when the agent named none. */
+    readonly projectMcpAuths: string
   }
   readonly indexes: {
     readonly chatThreadsByOwner: string
@@ -220,6 +227,10 @@ const PLATFORM_TABLE_NAMES = {
   artifacts: 'artifacts',
   artifactContents: 'artifact_contents',
   shareLinks: 'share_links',
+  projectAgentExclusions: 'project_agent_exclusions',
+  projectSkillExclusions: 'project_skill_exclusions',
+  projectMcpExclusions: 'project_mcp_exclusions',
+  projectMcpAuths: 'project_mcp_auths',
 } as const
 
 const PLATFORM_INDEX_NAMES = {
@@ -1927,6 +1938,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   // 44 comes after 43 because the two features merged in that order: a database that applied one must not read the
   // other's version as already applied.
   { version: 44, statements: globalAgentsMigration },
+  { version: 45, statements: projectOverridesMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

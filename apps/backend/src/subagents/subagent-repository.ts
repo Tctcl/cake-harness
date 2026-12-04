@@ -15,6 +15,8 @@ export interface SubagentProfile {
   readonly ownerId: string
   /** `null` for a global sub agent: visible in every workspace of its owner. */
   readonly workspaceId: string | null
+  /** The project that owns it; `null` for a profile a workspace or the owner owns. */
+  readonly projectId: string | null
   readonly name: string
   readonly description: string
   readonly allowAll: boolean
@@ -53,6 +55,7 @@ interface SubagentRow extends QueryResultRow {
   readonly id: string
   readonly owner_id: string
   readonly workspace_id: string | null
+  readonly project_id: string | null
   readonly name: string
   readonly description: string
   readonly allow_all: boolean
@@ -72,6 +75,7 @@ const SUBAGENT_COLUMNS = [
   'id',
   'owner_id',
   'workspace_id',
+  'project_id',
   'name',
   'description',
   'allow_all',
@@ -96,6 +100,7 @@ const toSubagent = (row: SubagentRow, callableBy: readonly string[]): SubagentPr
   id: row.id,
   ownerId: row.owner_id,
   workspaceId: row.workspace_id,
+  projectId: row.project_id,
   name: row.name,
   description: row.description,
   allowAll: row.allow_all,
@@ -350,7 +355,7 @@ export class SubagentRepository {
         && caller.kind === 'agent'
         && caller.archivedAt === null
         && caller.ownerId === scope.ownerId
-        && (scope.workspaceId === null || agentInScope(caller, scope.workspaceId))
+        && (scope.workspaceId === null || agentInScope(caller, { workspaceId: scope.workspaceId }))
       if (reachable) continue
 
       throw new AppError('callableBy must name live agents of the same workspace or a global agent', {

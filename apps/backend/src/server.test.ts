@@ -53,6 +53,7 @@ const agentOf = (overrides: Partial<AgentProfile> = {}): AgentProfile => ({
   kind: 'agent',
   ownerId: '00000000-0000-4000-8000-000000000001',
   workspaceId: WORKSPACE_ID,
+  projectId: null,
   name: 'General',
   description: '',
   isDefault: true,
@@ -74,6 +75,7 @@ const subagentOf = (overrides: Partial<SubagentProfile> = {}): SubagentProfile =
   id: SUBAGENT_ID,
   ownerId: '00000000-0000-4000-8000-000000000001',
   workspaceId: WORKSPACE_ID,
+  projectId: null,
   name: 'Reviewer',
   description: 'Reviews code',
   allowAll: false,
@@ -185,6 +187,21 @@ const authOf = (overrides: Partial<AuthService> = {}): AuthService =>
     ...overrides,
   }) as unknown as AuthService
 
+/** The project page's own reads and writes: an empty catalogue, since the repository suite owns them. */
+const overridesOf = (): Agent['projectOverrides'] => ({
+  exclusions: async () => ({ agents: new Set(), skills: new Set(), mcp: new Set() }),
+  setExcluded: unused,
+  agents: async () => [],
+  createAgent: unused,
+  agent: async () => undefined,
+  skills: async () => [],
+  createSkill: unused,
+  mcp: async () => [],
+  createServer: unused,
+  mcpAuths: async () => new Map(),
+  setMcpAuth: unused,
+})
+
 /** Only what the project routes need to register: the real repository suites own the behaviour. */
 const projectsOf = (): Agent['projects'] => ({
   list: async () => [],
@@ -240,6 +257,8 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     },
     mcpOauth: { start: unused, finish: unused },
     projects: projectsOf(),
+    // Only the project-override routes read this; their own repository suite owns the behaviour.
+    projectOverrides: overridesOf(),
     environments: environmentsOf(),
     // Only the credential routes read a key; a test that needs another store stubs that one instead.
     credentials: { list: async () => [], create: unused, remove: unused },

@@ -21,6 +21,7 @@ const agent = (overrides: Partial<AgentProfile> = {}): AgentProfile => ({
   kind: 'agent',
   ownerId: 'user-1',
   workspaceId: 'ws-1',
+  projectId: null,
   name: 'Coder',
   description: '',
   isDefault: false,

@@ -81,6 +81,18 @@ describe('choosing one auth method for a run', () => {
     expect(chooseAuth('github', [], {})).toBeNull()
   })
 
+  it('puts the project’s choice between the agent’s and the workspace default', () => {
+    const third = { id: 'a3', label: 'team' }
+    const three = [...auths, third]
+
+    // The per-agent credential still wins: a project cannot spend an agent's key behind its back.
+    expect(
+      chooseAuth('github', three, { agentAuthId: 'a2', projectAuthId: 'a3', workspaceDefaultAuthId: 'a1' })?.id,
+    ).toBe('a2')
+    expect(chooseAuth('github', three, { projectAuthId: 'a3', workspaceDefaultAuthId: 'a1' })?.id).toBe('a3')
+    expect(chooseAuth('github', three, { projectAuthId: 'gone', workspaceDefaultAuthId: 'a1' })?.id).toBe('a1')
+  })
+
   it('refuses to guess when several methods and no choice', () => {
     expect(() => chooseAuth('github', auths, {})).toThrow(/2 auth methods/)
     try {
