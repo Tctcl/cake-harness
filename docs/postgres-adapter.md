@@ -10,7 +10,9 @@ entry is pi-durable's own `StoreStorage` over a Postgres chord store — the sam
 shape, without Cake maintaining a fork of it. The log's tables now live in a Postgres
 schema of their own (`cake_durable`); Cake keeps only its own tables and their migration
 history. The old tables are dropped by migration 29, and the data in them was declared
-disposable rather than migrated.
+disposable rather than migrated. The pins follow pi's release line: `pi-durable@1.8.0`
+with `chord-postgres@0.2.0` today, recorded in
+[`docs/port-pi-durable-1.7.0-to-1.8.0.md`](./port-pi-durable-1.7.0-to-1.8.0.md).
 
 This note is kept as the record of what was built here and what it cost: `apps/backend`
 carried ~1,900 lines of storage code, a `commit` implementation with the document engine
@@ -213,7 +215,9 @@ Mapping decisions, each a deviation from the SQLite original:
   still guards `mintId`.
 - **Indexed strings stay JSON-encoded** (`"kind"`, `"request-id"`), as in SQLite, so a lone
   surrogate cannot reach a text column and an address key built from stored columns still
-  equals one built from a record in memory.
+  equals one built from a record in memory. (`pi-durable` 1.8 stores them as plain text
+  instead and refuses the values a text column could not hold; `chord-postgres` 0.2.0 is
+  what carries that, see the port note above.)
 - **Prefixes instead of schemas.** `createSchema('t1_')` gives each conformance case its own
   tables, which is why the suite runs 33 isolated cases against one database.
 
