@@ -26,6 +26,7 @@ Cake wird aktiv entwickelt. APIs und Oberflächen können sich ändern. Wenn du 
 - **Echte Tool-Grants.** Die Registry wird beim Start synchronisiert. Jeder Agent bekommt alle Tools, die in seinem Workspace laufen können, oder genau die Grants, die du in seinem Profil auswählst. Agents mit Container führen `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `git` und den Rest über einen pi-env-Daemon im Workspace-Container aus.
 - **Sub Agents und eine Todo-Liste.** Ein Agent gibt eine Aufgabe an einen Sub Agent weiter; im Modus `verify` bekommt der Sub Agent nur Tools zum Nachsehen. Jede Unterhaltung hat eine Aufgabenliste, und ein Item wird erst `done`, wenn das Harness seine Checks im Container ausgeführt hat.
 - **Snapshots.** Jeder Turn, der Dateien geändert hat, ist ein Commit in einem Shadow-Git-Store im Workspace-Container, und jeder davon lässt sich zurückholen, ganz oder nach Pfad.
+- **Artefakte und Freigaben.** Ein Agent sendet eine Datei mit `artifact_send`; der Chat zeichnet eine Karte mit Vorschau und Download. Ein Artefakt, eine ganze Unterhaltung oder ausgewählte Nachrichten daraus lassen sich als Link teilen, der sich ohne Konto öffnen lässt, und in den Einstellungen widerrufen.
 
 Der Workspace **General** ist bewusst anders: Sein Container dient Skills, MCP-Servern und Benutzer-Terminals, sein Agent bekommt nur Tools ohne Umgebung und keine Shell- oder Datei-Tools.
 

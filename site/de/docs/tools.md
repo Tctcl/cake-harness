@@ -2,7 +2,7 @@
 title: Tools
 description: Wo Cake-Tools ausgeführt werden und wie die Grants eines Agent funktionieren.
 sidebar:
-  order: 10
+  order: 11
   label: Tools
 ---
 
@@ -29,6 +29,7 @@ Jeder Agent bekommt entweder alle in seinem Workspace verfügbaren Tools oder ge
 | `snapshots` | Listet die Snapshots pro Turn und holt einen Turn zurück, ganz oder nach Pfad | Nicht verfügbar |
 | `render` | Macht aus einem Bild, einem SVG oder einer PDF-Seite im Workspace etwas, das das Modell ansehen kann | Nicht verfügbar |
 | `state` | Pinnt einen kurzen Block aus Entscheidungen, offenen Fragen und Sackgassen, der in jedem Turn erneut erscheint | Verfügbar als Tool ohne Umgebung |
+| `artifact_send` | Kopiert eine Datei aus dem Workspace oder einen Text als Artefakt in die Unterhaltung, mit Vorschau und Download | Nicht verfügbar |
 | `delegate` | Gibt eine abgeschlossene Aufgabe an einen Sub Agent des Workspace und wartet auf seine Antwort | Verfügbar; der Sub Agent hat nur, was sein eigener Workspace bietet |
 
 Ein pi-env-Daemon im Workspace-Container führt Datei- und Shell-Operationen aus. Die rein lesenden Tools `grep`, `find`, `ls` und `git` lösen Pfade innerhalb von `/home/dev/workspace` auf, nutzen argv statt zusammengesetzter Shell-Befehle und begrenzen ihre Ausgabe. `git` akzeptiert nur `status`, `log`, `diff`, `show`, `blame`, `branch` und `remote`; es lehnt Optionen ab, die schreiben, auf Pfade außerhalb zugreifen oder Befehle ausführen können. Branch- und Remote-Operationen sind auf rein lesendes Auflisten und Nachschlagen beschränkt. Cake veröffentlicht für keinen Tool-Aufruf einen Container-Port. Der Workspace-Container tritt weder dem Datenbank-Netz noch dem Docker-Socket-Proxy oder dem Secrets-Netz bei.

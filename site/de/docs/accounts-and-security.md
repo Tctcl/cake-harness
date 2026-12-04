@@ -2,7 +2,7 @@
 title: Konten und Sicherheit
 description: Anmeldung mit einem Owner, Sessions, TOTP, verschlüsselte Credentials und Docker-Zugriff in Cake betreiben.
 sidebar:
-  order: 12
+  order: 13
   label: Konten und Sicherheit
 ---
 
