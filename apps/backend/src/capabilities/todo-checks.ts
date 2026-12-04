@@ -1,7 +1,9 @@
 import type { Context } from '@earendil-works/chord/context'
 import type { ExecutionEnv } from '@earendil-works/pi-durable/env'
 
-import type { TodoCheck, TodoCheckResult, TodoExpectation } from '../threads/conversation-todos.js'
+import type { RepoChecks, RepoCheckEnvironment } from './repo-checks.js'
+import { readRepoChecks, REPO_CHECKS_PATH } from './repo-checks.js'
+import type { TodoCheck, TodoCheckResult, TodoCommandCheck, TodoExpectation } from '../threads/conversation-todos.js'
 import {
   TODO_CHECK_TIMEOUT_MAX_SECONDS,
   TODO_CHECK_TIMEOUT_SECONDS,
@@ -49,7 +51,7 @@ export const expectationHolds = (
   }
 }
 
-const timeoutOf = (check: TodoCheck, remainingMs: number): number =>
+const timeoutOf = (check: TodoCommandCheck, remainingMs: number): number =>
   Math.max(
     1,
     Math.min(
@@ -69,7 +71,7 @@ type CheckExec =
  * a timed-out command, a dead container and an exit code the check did not expect are all answers the model must read.
  */
 export const runTodoCheck = async (
-  check: TodoCheck,
+  check: TodoCommandCheck,
   env: CheckEnvironment,
   context: Context,
   options: { readonly now: () => number; readonly deadline: number },
@@ -141,7 +143,7 @@ export const runTodoCheck = async (
  * finish before the test after it means anything, and because one shared container makes parallel runs flaky for no gain.
  */
 export const runTodoChecks = async (
-  checks: readonly TodoCheck[],
+  checks: readonly TodoCommandCheck[],
   env: CheckEnvironment,
   context: Context,
   options: { readonly now: () => number; readonly deadline: number },
@@ -157,4 +159,68 @@ export const runTodoChecks = async (
   }
 
   return { results, ran }
+}
+
+/** A check that cannot run, recorded the way an unrun one is: no exit code, and the reason in its output. */
+const unresolved = (reason: string, now: number): TodoCheckResult => ({
+  passed: false,
+  exitCode: null,
+  output: reason,
+  at: now,
+  durationMs: 0,
+})
+
+/** The names a repository does declare, for the message that says a reference is not one of them. */
+const declaredNames = (repo: RepoChecks): string => repo.kind === 'declared' && repo.checks.length > 0
+  ? `it declares ${repo.checks.map((check) => check.name).join(', ')}`
+  : 'it declares none'
+
+/** Why one reference did not resolve to something Cake can run. */
+const reasonOf = (repo: RepoChecks, name: string): string => {
+  switch (repo.kind) {
+    case 'absent':
+      return `there is no ${REPO_CHECKS_PATH} in this work tree, so there is no check named "${name}" to run`
+    case 'invalid':
+      return `${REPO_CHECKS_PATH} cannot be used (${repo.problem}), so the check "${name}" cannot be resolved`
+    case 'declared':
+      return `the repository declares no check named "${name}"; ${declaredNames(repo)}`
+  }
+}
+
+/**
+ * Turn an item's checks into what the harness can run. A spelled-out command is already runnable; a reference is looked up
+ * in the repository's file, read here rather than at `todo_update` time so an item is held to the file as it is when it is
+ * completed. A reference that resolves to nothing is a failed check with the reason, never a pass and never a thrown
+ * error: the model has to read what went wrong and fix the file or the item.
+ */
+export const resolveTodoChecks = async (
+  checks: readonly TodoCheck[],
+  env: RepoCheckEnvironment,
+  context: Context,
+  now: () => number,
+): Promise<{
+  readonly runnable: readonly TodoCommandCheck[]
+  readonly failed: Readonly<Record<string, TodoCheckResult>>
+}> => {
+  // Most items spell their checks out; a container round trip for a file nothing references would be a per-completion tax.
+  const repo: RepoChecks = checks.some((check) => check.kind === 'repo')
+    ? await readRepoChecks(env, context)
+    : { kind: 'absent' }
+  const runnable: TodoCommandCheck[] = []
+  const failed: Record<string, TodoCheckResult> = {}
+
+  for (const check of checks) {
+    if (check.kind === 'command') {
+      runnable.push(check)
+      continue
+    }
+    const declared = repo.kind === 'declared' ? repo.checks.find((entry) => entry.name === check.name) : undefined
+    if (declared === undefined) {
+      failed[check.name] = unresolved(reasonOf(repo, check.name), now())
+      continue
+    }
+    runnable.push(declared)
+  }
+
+  return { runnable, failed }
 }

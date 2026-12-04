@@ -103,6 +103,7 @@ const todosFixture = {
       detail: 'Route the gate drivers to the half bridge.',
       status: 'in_progress' as const,
       checks: [{
+        kind: 'command' as const,
         name: 'erc',
         command: 'kicad-cli pcb drc',
         expect: { kind: 'exit' as const, code: 0 },

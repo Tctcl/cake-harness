@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { PostgresConversationTodos } from './conversation-todos.js'
-import type { TodoCheck, TodoItemDraft } from './conversation-todos.js'
+import type { TodoCommandCheck, TodoItemDraft, TodoRepoCheck } from './conversation-todos.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 
 /**
@@ -35,13 +35,14 @@ if (url === undefined) {
     }
   }
 
-  const erc: TodoCheck = {
+  const erc: TodoCommandCheck = {
+    kind: 'command',
     name: 'erc',
     command: 'kicad-cli pcb drc',
     expect: { kind: 'exit', code: 0 },
     timeoutSeconds: 60,
   }
-  const checks: readonly TodoCheck[] = [erc]
+  const checks: readonly TodoCommandCheck[] = [erc]
 
   const draft = (overrides: Partial<TodoItemDraft> & Pick<TodoItemDraft, 'title' | 'status'>): TodoItemDraft => ({
     checks: [],
@@ -121,6 +122,28 @@ if (url === undefined) {
         expect(changed[0]?.results).toEqual({})
         expect(changed[0]?.verifiedEntry).toBeNull()
         expect(changed[0]?.verifiedAt).toBeNull()
+      })
+    })
+
+    it('keeps the evidence of a reference that did not change, across a jsonb round trip', async () => {
+      await withTodos(async (todos) => {
+        const reference: TodoRepoCheck = { kind: 'repo', name: 'typecheck' }
+        await todos.replace(5, [draft({ title: 'Type the API', status: 'in_progress', checks: [reference] })])
+        const result = { passed: true, exitCode: 0, output: 'clean', at: 1_000, durationMs: 20 }
+        await todos.record(5, 1, {
+          status: 'done',
+          results: { typecheck: result },
+          verifiedAt: 2_000,
+          verifiedEntry: 9,
+        })
+
+        const kept = await todos.replace(5, [
+          draft({ id: 1, title: 'Type the API', status: 'done', checks: [reference] }),
+        ])
+
+        expect(kept[0]?.checks).toEqual([reference])
+        expect(kept[0]?.results).toEqual({ typecheck: result })
+        expect(kept[0]?.verifiedEntry).toBe(9)
       })
     })
 

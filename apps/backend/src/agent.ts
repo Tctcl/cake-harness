@@ -116,6 +116,7 @@ import type { AgentRunView, ShellRunSink } from './shells/runs.js'
 import type { ShellRunAttachment } from './shells/runs.js'
 import { TodoCheckEntry, todoCheckLineOf } from './capabilities/todo-entry.js'
 import type { TodoCheckLine } from './capabilities/todo-entry.js'
+import { createRepoChecks } from './capabilities/repo-checks.js'
 import { PostgresConversationState } from './threads/conversation-state.js'
 import { PostgresConversationTodos } from './threads/conversation-todos.js'
 import type { ConversationTodosRepository, TodoItem } from './threads/conversation-todos.js'
@@ -1252,6 +1253,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const manifests = createCapabilityManifests({ open: (target, context) => executionEnvironment.open(target, context) })
   // The same environment again, for one `git diff` before each reminder: the store lives in the container, not here.
   const reports = createSnapshotReports({ open: (target, context) => executionEnvironment.open(target, context) })
+  // And once more for the checks the repository declares, which every reminder names and every completion resolves.
+  const repoChecks = createRepoChecks({ open: (target, context) => executionEnvironment.open(target, context) })
   const supervisor = new Supervisor(async () => {
     const storage = await openDurableStorage()
     try {
@@ -1362,7 +1365,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     const previous = conversationId === undefined
       ? undefined
       : await previousTurnOf(conversationId).catch(() => undefined)
-    const [selection, granted, environment, state, report, todoItems] = await Promise.all([
+    const [selection, granted, environment, state, report, todoItems, repoCheckFacts] = await Promise.all([
       toolSelectionOf(profile, callable),
       grantedSkillsOf(profile.id),
       // A manifest that cannot be read is not the user's problem: the turn goes ahead without the environment section.
@@ -1380,6 +1383,10 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
           .catch(() => undefined),
       // The list is its own half of the reminder: it moves constantly, so it must not re-buy the offer on every edit.
       conversationId === undefined ? undefined : todos.read(conversationId).catch(() => undefined),
+      // The repository's declared checks: a menu the model names instead of spelling commands, so it rides the stable half.
+      conversationId === undefined
+        ? undefined
+        : repoChecks.of(idFromNumber<ConversationId>(conversationId), CONTEXT).catch(() => undefined),
     ])
     const snapshot = report === undefined ? undefined : snapshotSummary(report)
     const todoLinks = threadId === undefined || todoItems === undefined
@@ -1394,6 +1401,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       state,
       snapshot,
       ...(todoItems === undefined ? {} : { todos: todoItems }),
+      ...(repoCheckFacts === undefined ? {} : { repoChecks: repoCheckFacts }),
       ...(todoLinks === undefined ? {} : { todoLinks }),
     }
 

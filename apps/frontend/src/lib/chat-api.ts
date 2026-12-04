@@ -57,11 +57,14 @@ export type ChatTodoExpectation =
 
 /** One acceptance check: a command the harness runs in the workspace container, and what its result must show. */
 export interface ChatTodoCheck {
+  /** `repo` names a check the repository declares in `.cake/checks.json`, which completion resolves from the file. */
+  readonly kind: 'command' | 'repo'
   readonly name: string
-  /** Null in a stream frame, which carries status only; the GET routes carry the command. */
+  /** Null for a repository check, and in a stream frame, which carries status only; the GET routes carry the command. */
   readonly command: string | null
-  readonly expect: ChatTodoExpectation
-  readonly timeoutSeconds: number
+  /** Null for a repository check: the file owns the command's expectation and timeout. */
+  readonly expect: ChatTodoExpectation | null
+  readonly timeoutSeconds: number | null
 }
 
 /** What one run of one check produced; the output is there on the routes and null in a stream frame. */

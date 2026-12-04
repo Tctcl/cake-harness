@@ -1,8 +1,9 @@
 import type { Context } from '@earendil-works/chord/context'
 import { describe, expect, it } from 'vitest'
 
-import type { TodoCheck } from '../threads/conversation-todos.js'
-import { expectationHolds, runTodoChecks } from './todo-checks.js'
+import type { TodoCheck, TodoCommandCheck } from '../threads/conversation-todos.js'
+import type { RepoCheckEnvironment } from './repo-checks.js'
+import { expectationHolds, resolveTodoChecks, runTodoChecks } from './todo-checks.js'
 import type { CheckEnvironment } from './todo-checks.js'
 
 /** The tools run one command at a time and never read the context themselves; a stub stands in for the real one. */
@@ -35,7 +36,10 @@ const environment = (
   } as unknown as CheckEnvironment
 }
 
-const check = (overrides: Partial<TodoCheck> & Pick<TodoCheck, 'name' | 'command'>): TodoCheck => ({
+const check = (
+  overrides: Partial<TodoCommandCheck> & Pick<TodoCommandCheck, 'name' | 'command'>,
+): TodoCommandCheck => ({
+  kind: 'command',
   expect: { kind: 'exit', code: 0 },
   timeoutSeconds: 60,
   ...overrides,
@@ -132,5 +136,107 @@ describe('runTodoChecks', () => {
     expect(ran).toBe(false)
     expect(results['first']?.output).toContain('not run')
     expect(results['second']?.passed).toBe(false)
+  })
+})
+
+/** The environment a resolution reads: the checks file's answer, and whether anything was asked for it. */
+const repoEnvironment = (outcome: { text: string } | { error: { code: string; message: string } }) => {
+  const reads: string[] = []
+  const env = {
+    cwd: '/home/dev/workspace',
+    async readTextFile(path: string) {
+      reads.push(path)
+
+      return 'text' in outcome
+        ? { ok: true, value: outcome.text }
+        : { ok: false, error: { code: outcome.error.code, message: outcome.error.message } }
+    },
+  } as unknown as RepoCheckEnvironment
+
+  return { env, reads }
+}
+
+const checksFile = (checks: unknown): string => JSON.stringify({ checks })
+const use = (name: string): TodoCheck => ({ kind: 'repo', name })
+
+describe('resolveTodoChecks', () => {
+  it('resolves a reference to the command the repository declares for it', async () => {
+    const { env, reads } = repoEnvironment({
+      text: checksFile({ typecheck: { command: 'pnpm typecheck', expect: { kind: 'exit', code: 0 }, timeoutSeconds: 300 } }),
+    })
+
+    const { runnable, failed } = await resolveTodoChecks([use('typecheck')], env, CONTEXT, () => NOW)
+
+    expect(reads).toEqual(['/home/dev/workspace/.cake/checks.json'])
+    expect(runnable).toEqual([{
+      kind: 'command',
+      name: 'typecheck',
+      command: 'pnpm typecheck',
+      expect: { kind: 'exit', code: 0 },
+      timeoutSeconds: 300,
+    }])
+    expect(failed).toEqual({})
+  })
+
+  it('does not read the file for an item whose checks are all spelled out', async () => {
+    const { env, reads } = repoEnvironment({ text: checksFile({}) })
+
+    const { runnable } = await resolveTodoChecks(
+      [check({ name: 'drc', command: 'kicad-cli pcb drc' })],
+      env,
+      CONTEXT,
+      () => NOW,
+    )
+
+    expect(runnable).toHaveLength(1)
+    expect(reads).toEqual([])
+  })
+
+  it('records a name the repository does not declare as a failed check naming the ones it does', async () => {
+    const { env } = repoEnvironment({
+      text: checksFile({
+        typecheck: { command: 'pnpm typecheck', expect: { kind: 'exit', code: 0 } },
+        lint: { command: 'pnpm lint', expect: { kind: 'exit', code: 0 } },
+      }),
+    })
+
+    const { runnable, failed } = await resolveTodoChecks([use('tests')], env, CONTEXT, () => NOW)
+
+    expect(runnable).toEqual([])
+    expect(failed['tests']).toMatchObject({ passed: false, exitCode: null, at: NOW, durationMs: 0 })
+    expect(failed['tests']?.output).toContain('declares no check named "tests"')
+    expect(failed['tests']?.output).toContain('lint, typecheck')
+  })
+
+  it('records a missing file as a failure rather than passing an item it could not verify', async () => {
+    const { env } = repoEnvironment({ error: { code: 'not_found', message: 'no such file' } })
+
+    const { runnable, failed } = await resolveTodoChecks([use('typecheck')], env, CONTEXT, () => NOW)
+
+    expect(runnable).toEqual([])
+    expect(failed['typecheck']?.passed).toBe(false)
+    expect(failed['typecheck']?.output).toContain('there is no .cake/checks.json in this work tree')
+  })
+
+  it('records an invalid file as a failure, with the reason the file is unusable', async () => {
+    const { env } = repoEnvironment({ text: '{"checks": {' })
+
+    const { failed } = await resolveTodoChecks([use('typecheck')], env, CONTEXT, () => NOW)
+
+    expect(failed['typecheck']?.output).toContain('.cake/checks.json cannot be used')
+    expect(failed['typecheck']?.output).toContain('not JSON')
+  })
+
+  it('keeps the item’s own order, resolving what it can and failing only the references it cannot', async () => {
+    const { env } = repoEnvironment({ text: checksFile({ lint: { command: 'pnpm lint', expect: { kind: 'exit', code: 0 } } }) })
+
+    const { runnable, failed } = await resolveTodoChecks([
+      check({ name: 'build', command: 'pnpm build' }),
+      use('lint'),
+      use('audit'),
+    ], env, CONTEXT, () => NOW)
+
+    expect(runnable.map((entry) => entry.name)).toEqual(['build', 'lint'])
+    expect(Object.keys(failed)).toEqual(['audit'])
   })
 })

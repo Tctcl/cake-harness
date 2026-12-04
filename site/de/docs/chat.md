@@ -75,6 +75,29 @@ eine Erwartung: Exit-Code, Ausgabe enthält einen Text, oder Ausgabe passt auf e
 - Ein Item ohne Checks wird dem Agent geglaubt; Cake sagt das auch und schreibt keine Evidenz,
   die es nicht hat.
 
+Ein Repository kann seine Checks einmal deklarieren, in `.cake/checks.json` im Wurzelverzeichnis
+des Work Trees, und ein Item kann einen davon nennen, statt den Befehl auszuschreiben:
+
+```json
+{
+  "checks": {
+    "typecheck": { "command": "pnpm typecheck", "expect": { "kind": "exit", "code": 0 }, "timeoutSeconds": 300 },
+    "lint": { "command": "pnpm lint", "expect": { "kind": "exit", "code": 0 } }
+  }
+}
+```
+
+Ein Item trägt dann `"checks": [{"use": "typecheck"}]`. Die Datei wird beim Abschließen des
+Items gelesen, nicht beim Schreiben, ein Item wird also an der Datei gemessen, wie sie dann ist.
+
+- Namen sind Identifier: Buchstaben, Ziffern, `.`, `:`, `_` oder `-`, höchstens 60 Zeichen.
+- Eine Datei, die fehlt, nicht lesbar ist, kein gültiges JSON ist oder nicht zum Format passt,
+  ist ein fehlgeschlagener Check mit Begründung — nie ein stillschweigend erledigtes Item.
+- Ebenso ein Name, den die Datei nicht deklariert; die Fehlermeldung nennt die, die sie hat.
+- Der Reminder des Agenten nennt die deklarierten Checks, damit er einen wählen kann, ohne zu
+  raten. Er sagt auch, wenn die Datei nicht brauchbar ist, weil der Agent sonst Namen nennt,
+  die scheitern.
+
 Snapshots sind die andere Hälfte. Nach jedem Turn, der etwas unter `/home/dev/workspace` geändert
 hat, committet Cake den Tree in einen Shadow-Git-Store unter `/home/dev/.cake/snapshots` im
 Container. Das Tool `snapshots` listet diese Turns und holt einen davon zurück; der Abschnitt

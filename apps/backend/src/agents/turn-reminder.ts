@@ -1,6 +1,8 @@
 import type { InputSubmissionDraft } from '@earendil-works/pi-durable'
 
 import type { EnvironmentCapabilities } from '../environments/capabilities.js'
+import type { RepoChecks } from '../capabilities/repo-checks.js'
+import { repoChecksLine } from '../capabilities/repo-checks.js'
 import type { CallableSubagent } from '../subagents/subagent-repository.js'
 import type { TodoItem } from '../threads/conversation-todos.js'
 import type { TodoLinkSummary } from '../threads/todo-render.js'
@@ -40,6 +42,8 @@ export interface TurnReminderInput {
   readonly state?: string | undefined
   /** The conversation's own task list; absent when it has none. */
   readonly todos?: readonly TodoItem[] | undefined
+  /** The checks the repository declares in `.cake/checks.json`, which an item may reference by name. */
+  readonly repoChecks?: RepoChecks | undefined
   /** How far each linked sub agent got, by parent item id: counts only, never the child's items. */
   readonly todoLinks?: ReadonlyMap<number, readonly TodoLinkSummary[]> | undefined
   /** The clock relative facts are rendered with; the wall clock of the turn when the caller has none of its own. */
@@ -166,6 +170,10 @@ const stableSections = (input: TurnReminderInput): string[] => {
     )
   }
   if (input.skills.length > 0) sections.push(`Skills: ${input.skills.map(skillLine).join(', ')}`)
+  // The repository's own checks: what an item may name instead of spelling a command out. Stable, because a changed file
+  // changes the offer the same way a changed tool grant does.
+  const repoChecks = input.repoChecks === undefined ? undefined : repoChecksLine(input.repoChecks)
+  if (repoChecks !== undefined) sections.push(repoChecks)
 
   return sections
 }
