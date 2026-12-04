@@ -3,6 +3,7 @@ import { ThemePicker } from './theme-picker.tsx'
 import { AccountSection } from './account-section.tsx'
 import { CredentialsPage } from './credentials-page.tsx'
 import { SshKeysPage } from './ssh-keys-page.tsx'
+import { SharedLinksPage } from './shared-links-page.tsx'
 import { ApplicationSettings } from './application-settings.tsx'
 import type { Section, SectionId } from './sections.ts'
 import { SECTIONS, sectionOf } from './sections.ts'
@@ -28,6 +29,8 @@ function SectionBody({ section }: { section: Section }) {
       return <CredentialsPage />
     case 'ssh-keys':
       return <SshKeysPage />
+    case 'shared-links':
+      return <SharedLinksPage />
     case 'user':
       return <AccountSection />
     default:

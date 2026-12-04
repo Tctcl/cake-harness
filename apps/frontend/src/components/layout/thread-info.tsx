@@ -10,6 +10,7 @@ import type { DevEnvironment } from '../../lib/environment-api.ts'
 import { getAgentEnvironment } from '../../lib/environment-api.ts'
 import { Input } from '../ui/input.tsx'
 import { AgentEnvironment } from './agent-environment.tsx'
+import { ArtifactList } from './artifact-list.tsx'
 import { EnvironmentCard } from './environment-card.tsx'
 import { InfoSection, SectionRule } from './info-section.tsx'
 import { SnapshotList } from './snapshot-list.tsx'
@@ -226,6 +227,13 @@ export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSi
               : `${running} of ${state.delegations.length} running`}
           </Field>
         </dl>
+      </InfoSection>
+
+      <SectionRule />
+
+      {/* The files this conversation collected: a copy stays here even after the container that made it is gone. */}
+      <InfoSection title="Artifacts">
+        <ArtifactList threadId={thread.id} />
       </InfoSection>
 
       {workspace === null || workspace.isDefault || environment === null ? null : (

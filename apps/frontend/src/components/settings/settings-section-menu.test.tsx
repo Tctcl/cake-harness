@@ -41,6 +41,7 @@ describe('SettingsSectionMenu', () => {
       'Application settings',
       'Credentials',
       'SSH keys',
+      'Shared links',
       'Account',
     ])
     expect(screen.getByRole('menuitemradio', { name: 'Credentials' })).toHaveAttribute('aria-checked', 'true')
