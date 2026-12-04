@@ -9,7 +9,17 @@
  * - tab and group ids are unique, and a group's `activeId` names one of its own tabs.
  */
 
-export const PANEL_KINDS = ['agent-shell', 'files', 'info', 'insights', 'subagents', 'todos', 'terminal', 'usage'] as const
+export const PANEL_KINDS = [
+  'agent-shell',
+  'files',
+  'info',
+  'insights',
+  'subagents',
+  'todos',
+  'terminal',
+  'triggers',
+  'usage',
+] as const
 export type PanelKind = (typeof PANEL_KINDS)[number]
 
 /** What the kind is called when there is room for it: the menu that opens a tab, and a close button's label. */
@@ -21,6 +31,7 @@ export const PANEL_KIND_LABEL: Readonly<Record<PanelKind, string>> = {
   subagents: 'Sub agents',
   todos: 'Todos',
   terminal: 'Terminal',
+  triggers: 'Triggers',
   usage: 'Provider usage',
 }
 
@@ -33,6 +44,7 @@ export const PANEL_KIND_TITLE: Readonly<Record<PanelKind, string>> = {
   subagents: 'Sub agents',
   todos: 'Todos',
   terminal: 'Terminal',
+  triggers: 'Triggers',
   usage: 'Usage',
 }
 

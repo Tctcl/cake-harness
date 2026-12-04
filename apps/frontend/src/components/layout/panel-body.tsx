@@ -15,6 +15,7 @@ import { PANEL_KIND_ICON } from './panel-kinds.tsx'
 import { WorkspaceUsagePanel } from '../workspaces/workspace-usage.tsx'
 import { TerminalPanel } from './terminal-panel.tsx'
 import { TodosPanel } from './todos-panel.tsx'
+import { TriggersPanel } from '../triggers/triggers-panel.tsx'
 import { ThreadInfoSidebar } from './thread-info.tsx'
 
 type PanelBodyProps = {
@@ -110,6 +111,9 @@ export function PanelBody({
           </div>
         </ScrollArea>
       )
+    case 'triggers':
+      // Triggers are owner-level, not conversation-level: the tab lists every one of them, not this thread's.
+      return <TriggersPanel workspaceId={workspace?.id ?? null} />
     case 'terminal': {
       // A tab that pinned an environment keeps it; one opened from the launcher follows the conversation, and a
       // conversation that runs nowhere has no container to attach to.
