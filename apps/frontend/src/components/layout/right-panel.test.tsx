@@ -11,7 +11,7 @@ import { RightPanel } from './right-panel.tsx'
 vi.mock('@xterm/xterm', () => ({ Terminal: class { loadAddon() {} open() {} dispose() {} } }))
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }))
 
-const tab = (id: string, kind: PanelTab['kind'] = 'info'): PanelTab => ({ id, kind, workspaceId: null })
+const tab = (id: string, kind: PanelTab['kind'] = 'info'): PanelTab => ({ id, kind, environmentId: null })
 
 const group = (id: string, ...tabs: PanelTab[]): PanelGroup => ({
   type: 'group',
@@ -42,6 +42,7 @@ function Harness({ initial, onChange }: { initial: PanelNode; onChange: (next: P
         }}
         thread={null}
         workspace={null}
+        environmentId={null}
         onRenamed={() => {}}
         onHide={() => {}}
       />

@@ -7,6 +7,8 @@ import type { DevEnvironment } from '../../lib/environment-api.ts'
 const environment = (overrides: Partial<DevEnvironment> = {}): DevEnvironment => ({
   id: 'environment-1',
   name: 'Platform',
+  kind: 'docker-container',
+  folder: '/home/dev/workspace',
   image: 'cake-harness/dev-env:latest',
   tooling: [],
   containerId: 'container-1',

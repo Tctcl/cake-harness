@@ -4,7 +4,7 @@ import { PlusIcon, XIcon } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import '@xterm/xterm/css/xterm.css'
 
-import { getWorkspaceEnvironment } from '../../lib/environment-api.ts'
+import { getEnvironment } from '../../lib/environment-api.ts'
 import type { TerminalAttachment, TerminalPayload } from '../../lib/terminal-api.ts'
 import {
   attachTerminal,
@@ -28,7 +28,6 @@ function palette() {
 }
 
 type TerminalViewProps = {
-  workspaceId: string
   environmentId: string
   terminal: TerminalPayload
   active: boolean
@@ -41,7 +40,7 @@ type TerminalViewProps = {
  * background is not lost. The server is told the size on every fit and on being shown again, because a hidden panel
  * measures 0×0 and the backend would otherwise keep the size it had before.
  */
-function TerminalView({ workspaceId, environmentId, terminal, active, onGone }: TerminalViewProps) {
+function TerminalView({ environmentId, terminal, active, onGone }: TerminalViewProps) {
   const host = useRef<HTMLDivElement>(null)
   const emulator = useRef<Terminal | null>(null)
   const fit = useRef<FitAddon | null>(null)
@@ -79,7 +78,7 @@ function TerminalView({ workspaceId, environmentId, terminal, active, onGone }: 
     emulator.current = view
     fit.current = fitAddon
 
-    const link = attachTerminal(workspaceId, environmentId, terminal.id, {
+    const link = attachTerminal(environmentId, terminal.id, {
       // Before the replay: a full-screen program addresses the cursor with the size the emulator reports here.
       onReady: (ready) => {
         view.resize(ready.size.cols, ready.size.rows)
@@ -129,7 +128,7 @@ function TerminalView({ workspaceId, environmentId, terminal, active, onGone }: 
       emulator.current = null
       fit.current = null
     }
-  }, [workspaceId, environmentId, terminal.id, report])
+  }, [environmentId, terminal.id, report])
 
   // Coming back to a tab: the element has a size again, so the emulator and the server are brought up to date.
   useEffect(() => {
@@ -143,16 +142,15 @@ function TerminalView({ workspaceId, environmentId, terminal, active, onGone }: 
 }
 
 type TerminalPanelProps = {
-  workspaceId: string
+  environmentId: string
 }
 
 /**
- * Shell sessions in the workspace's one environment, including General's user-only container. Sessions belong to the
- * backend and outlive this panel, so opening it lists what already exists instead of starting from nothing, and a tab
- * is closed through the backend rather than by dropping a socket.
+ * Shell sessions in one environment's container. Sessions belong to the backend and outlive this panel, so opening it
+ * lists what already exists instead of starting from nothing, and a tab is closed through the backend rather than by
+ * dropping a socket.
  */
-export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
-  const [environmentId, setEnvironmentId] = useState<string | null>(null)
+export function TerminalPanel({ environmentId }: TerminalPanelProps) {
   const [sessions, setSessions] = useState<TerminalPayload[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
@@ -162,11 +160,11 @@ export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
 
   useEffect(() => {
     let cancelled = false
-    void getWorkspaceEnvironment(workspaceId).then(
+    void getEnvironment(environmentId).then(
       (environment) => {
         if (cancelled) return
-        setLoadingSessions(true)
-        setEnvironmentId(environment?.id ?? null)
+        // A stopped environment is a state to report: the backend refuses a session until it is started.
+        if (environment.containerId === null) setError('start this environment before opening a terminal')
       },
       (failure: unknown) => {
         if (!cancelled) setError(message(failure))
@@ -176,13 +174,11 @@ export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
     return () => {
       cancelled = true
     }
-  }, [workspaceId])
+  }, [environmentId])
 
   useEffect(() => {
-    if (environmentId === null) return
-
     let cancelled = false
-    void listTerminals(workspaceId, environmentId).then(
+    void listTerminals(environmentId).then(
       (loaded) => {
         if (cancelled) return
         setSessions(loaded)
@@ -203,15 +199,13 @@ export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
     return () => {
       cancelled = true
     }
-  }, [workspaceId, environmentId])
+  }, [environmentId])
 
   async function openSession() {
-    if (environmentId === null) return
-
     setCreating(true)
     setError(null)
     try {
-      const created = await createTerminal(workspaceId, environmentId)
+      const created = await createTerminal(environmentId)
       setSessions((current) => [...current, created])
       setActiveId(created.id)
     } catch (failure) {
@@ -222,10 +216,8 @@ export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
   }
 
   async function closeSession(terminal: TerminalPayload) {
-    if (environmentId === null) return
-
     try {
-      await deleteTerminal(workspaceId, environmentId, terminal.id)
+      await deleteTerminal(environmentId, terminal.id)
     } catch (failure) {
       setError(message(failure))
 
@@ -243,10 +235,6 @@ export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
     setSessions(remaining)
     setActiveId((current) => (current === terminalId ? (remaining[0]?.id ?? null) : current))
     setError('that terminal is gone: the backend restarted, or the program exited')
-  }
-
-  if (environmentId === null) {
-    return <Hint>This workspace has no environment attached.</Hint>
   }
 
   return (
@@ -309,7 +297,6 @@ export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
           sessions.map((session) => (
             <TerminalView
               key={session.id}
-              workspaceId={workspaceId}
               environmentId={environmentId}
               terminal={session}
               active={session.id === activeId}

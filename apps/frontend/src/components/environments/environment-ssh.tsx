@@ -17,10 +17,11 @@ const readIdentityFile = (): string => {
   }
 }
 
-const aliasOf = (workspaceName: string): string => {
-  const slug = workspaceName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+/** The host alias in an `~/.ssh/config`, derived from the environment's name (`ssh cake-node`). */
+const aliasOf = (environmentName: string): string => {
+  const slug = environmentName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
-  return `cake-${slug || 'workspace'}`
+  return `cake-${slug || 'environment'}`
 }
 
 function CopyButton({ label, value }: { label: string; value: string }) {
@@ -139,19 +140,22 @@ function ListeningPorts({ environmentId, running, alias }: { environmentId: stri
 
 export function EnvironmentSsh({
   environmentId,
-  workspaceName,
+  environmentName,
+  folder,
   access,
   onOpenSshKeys,
 }: {
   environmentId: string
-  workspaceName: string
+  environmentName: string
+  /** The working root a VS Code window opens at, so a remote session lands in the person's work. */
+  folder: string
   access: SshAccess | null
   onOpenSshKeys: () => void
 }) {
   const [identityFile, setIdentityFile] = useState(readIdentityFile)
   const [hasKeys, setHasKeys] = useState<boolean | null>(null)
   const [keysError, setKeysError] = useState<string | null>(null)
-  const alias = aliasOf(workspaceName)
+  const alias = aliasOf(environmentName)
 
   useEffect(() => {
     let active = true
@@ -184,7 +188,7 @@ export function EnvironmentSsh({
     '    ServerAliveCountMax 3',
   ].join('\n')
   const command = `ssh ${alias}`
-  const vscodeHref = `vscode://vscode-remote/ssh-remote+${alias}/home/dev/workspace`
+  const vscodeHref = `vscode://vscode-remote/ssh-remote+${alias}${folder}`
 
   return (
     <section aria-label="SSH access" className="flex flex-col gap-3 rounded-md border p-4">
@@ -232,7 +236,7 @@ export function EnvironmentSsh({
       <ol className="list-inside list-decimal text-xs text-muted-foreground">
         <li>Save your private key in <code>~/.ssh</code>.</li>
         <li>Paste this block into <code>~/.ssh/config</code>.</li>
-        <li>Click Open in VS Code to connect to <code>/home/dev/workspace</code>.</li>
+        <li>Click Open in VS Code to connect to <code>{folder}</code>.</li>
       </ol>
       {hasKeys === false ? (
         <p className="rounded-md border border-primary/40 bg-primary/5 p-3">

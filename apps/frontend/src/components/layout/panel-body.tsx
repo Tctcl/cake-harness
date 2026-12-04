@@ -21,6 +21,11 @@ type PanelBodyProps = {
   tab: PanelTab
   thread: ChatThread | null
   workspace: WorkspaceSummary | null
+  /**
+   * Where the open conversation runs, resolved by the shell from its project or from its own environment. A tab may
+   * pin one; the others follow the chat, and a conversation that runs nowhere says so.
+   */
+  environmentId: string | null
   /** Reported by the info tab's rename, so the conversation list keeps the new title without a reload. */
   onRenamed: (thread: ChatThread) => void
   /** The run the agent shell tab shows, and the way to change it from anywhere in the column. */
@@ -40,6 +45,7 @@ export function PanelBody({
   tab,
   thread,
   workspace,
+  environmentId,
   onRenamed,
   agentRun,
   onSelectAgentRun,
@@ -50,22 +56,27 @@ export function PanelBody({
     case 'agent-shell':
       return <AgentShellPanel thread={thread} runId={agentRun} onSelectRun={onSelectAgentRun} />
     case 'files': {
-      // Files belong to a workspace, not to a conversation: a tab that pinned one keeps it, the others follow the chat.
-      const workspaceId = tab.workspaceId ?? workspace?.id ?? null
+      // Files belong to an environment: a tab that pinned one keeps it, the others follow the chat.
+      const filesOf = tab.environmentId ?? environmentId
 
-      return workspaceId === null ? (
+      return filesOf === null ? (
         <p className="px-3 py-2 text-xs text-muted-foreground">
-          Open a conversation or a workspace’s Environment tab to browse its files.
+          This conversation runs in no environment, so there are no files to browse.
         </p>
       ) : (
-        <FilesPanel workspaceId={workspaceId} target={fileTarget ?? null} />
+        <FilesPanel environmentId={filesOf} target={fileTarget ?? null} />
       )
     }
     case 'info':
       return (
         <ScrollArea className="min-h-0 flex-1">
           <div className="flex flex-col p-3">
-            <ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={onRenamed} />
+            <ThreadInfoSidebar
+              thread={thread}
+              workspace={workspace}
+              environmentId={environmentId}
+              onRenamed={onRenamed}
+            />
           </div>
         </ScrollArea>
       )
@@ -100,16 +111,16 @@ export function PanelBody({
         </ScrollArea>
       )
     case 'terminal': {
-      // A tab that pinned a workspace keeps it; one opened from the tab bar follows the conversation, and a terminal
-      // without either says how to get one, because there is no container to attach to.
-      const workspaceId = tab.workspaceId ?? workspace?.id ?? null
+      // A tab that pinned an environment keeps it; one opened from the launcher follows the conversation, and a
+      // conversation that runs nowhere has no container to attach to.
+      const terminalOf = tab.environmentId ?? environmentId
 
-      return workspaceId === null ? (
+      return terminalOf === null ? (
         <p className="px-3 py-2 text-xs text-muted-foreground">
-          Open a conversation or a workspace’s Environment tab to use its terminal.
+          This conversation runs in no environment, so there is no shell to open.
         </p>
       ) : (
-        <TerminalPanel workspaceId={workspaceId} />
+        <TerminalPanel environmentId={terminalOf} />
       )
     }
     default:

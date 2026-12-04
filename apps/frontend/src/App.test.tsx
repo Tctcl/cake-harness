@@ -45,8 +45,24 @@ const agents = [
 ]
 
 const threads = [
-  { id: 'a1', title: 'General chat', workspaceId: GENERAL_ID, agentId: 'ag1', projectId: null, areaId: null },
-  { id: 'b1', title: 'Platform chat', workspaceId: OTHER_ID, agentId: 'ag2', projectId: null, areaId: null },
+  {
+    id: 'a1',
+    title: 'General chat',
+    workspaceId: GENERAL_ID,
+    agentId: 'ag1',
+    projectId: null,
+    areaId: null,
+    environmentId: null,
+  },
+  {
+    id: 'b1',
+    title: 'Platform chat',
+    workspaceId: OTHER_ID,
+    agentId: 'ag2',
+    projectId: null,
+    areaId: null,
+    environmentId: null,
+  },
 ]
 
 const reply = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) })
@@ -74,9 +90,8 @@ function stubBackend() {
     if (path.startsWith('/mcp/servers')) return reply({ servers: [] })
     if (path.endsWith('/mcp')) return reply({ servers: [] })
     if (path === '/settings/ssh') return reply({ host: 'cake.example.com', portRange: { first: 22000, last: 22999 } })
-    // The sidebar asks which environment the agent works in; this workspace offers none, which is a valid state.
+    // No environment is a valid state: a conversation that runs nowhere shows only its environment-free tools.
     if (path.endsWith('/environments')) return reply({ environments: [] })
-    if (path.endsWith('/environment')) return reply({ environment: null })
     // Grants before the agent list: both live under /agents, and the panel reads them separately.
     if (path.endsWith('/grants')) {
       return reply({ tools: ['t1', 't2'], skills: [], mcpServers: [] })
@@ -135,6 +150,25 @@ function stubBackend() {
     }
     if (path === '/provider-accounts') return reply({ accounts: [] })
     if (path === '/credentials') return reply({ credentials: [] })
+    if (path === '/threads' && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as {
+        workspaceId: string
+        projectId?: string
+        environmentId?: string
+      }
+
+      return reply({
+        id: 'c1',
+        title: null,
+        titleSource: 'auto',
+        workspaceId: body.workspaceId,
+        agentId: 'ag1',
+        projectId: body.projectId ?? null,
+        areaId: null,
+        environmentId: body.environmentId ?? null,
+        overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+      })
+    }
     if (init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as { title: string | null }
 
@@ -259,6 +293,29 @@ describe('App', () => {
     await waitFor(() =>
       expect(screen.getByRole('region', { name: 'Transcript' })).toBeInTheDocument(),
     )
+  })
+
+  it('asks where a conversation with no project runs before it starts one', async () => {
+    vi.stubGlobal('fetch', stubBackend())
+    vi.stubGlobal(
+      'EventSource',
+      class {
+        addEventListener() {}
+        close() {}
+      },
+    )
+
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'New conversation in General' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Where the conversation runs' })
+    // No project, so the chat picks a place: this install has no environment, which leaves Nowhere.
+    expect(within(dialog).getByRole('button', { name: /Nowhere/ })).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Nowhere/ }))
+
+    // The dialog closes and the conversation is created without an environment.
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Where the conversation runs' })).toBeNull())
   })
 
   it('names the agent of the open conversation in the info panel', async () => {

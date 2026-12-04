@@ -16,7 +16,7 @@ import {
   tabsOf,
 } from './panel-layout.ts'
 
-const tab = (id: string, kind: PanelTab['kind'] = 'info'): PanelTab => ({ id, kind, workspaceId: null })
+const tab = (id: string, kind: PanelTab['kind'] = 'info'): PanelTab => ({ id, kind, environmentId: null })
 
 const group = (id: string, ...tabs: PanelTab[]): PanelGroup => ({
   type: 'group',
@@ -248,8 +248,8 @@ describe('stored layouts', () => {
         direction: 'row',
         sizes: [0.5, 0.5],
         children: [
-          { type: 'group', id: 'g1', tabs: [{ id: 'a', kind: 'info', workspaceId: null }], activeId: 'a' },
-          { type: 'group', id: 'g2', tabs: [{ id: 'b', kind: 'hologram', workspaceId: null }], activeId: 'b' },
+          { type: 'group', id: 'g1', tabs: [{ id: 'a', kind: 'info', environmentId: null }], activeId: 'a' },
+          { type: 'group', id: 'g2', tabs: [{ id: 'b', kind: 'hologram', environmentId: null }], activeId: 'b' },
         ],
       }),
     )
@@ -265,8 +265,8 @@ describe('stored layouts', () => {
         direction: 'column',
         sizes: ['wide', 0],
         children: [
-          { type: 'group', id: 'g1', tabs: [{ id: 'a', kind: 'usage', workspaceId: null }], activeId: 'gone' },
-          { type: 'group', id: 'g2', tabs: [{ id: 'b', kind: 'info', workspaceId: 'w1' }], activeId: null },
+          { type: 'group', id: 'g1', tabs: [{ id: 'a', kind: 'usage', environmentId: null }], activeId: 'gone' },
+          { type: 'group', id: 'g2', tabs: [{ id: 'b', kind: 'info', environmentId: 'w1' }], activeId: null },
         ],
       }),
     )
@@ -276,7 +276,7 @@ describe('stored layouts', () => {
     const [first, second] = groupsOf(parsed)
     expect(first?.activeId).toBe('a')
     expect(second?.activeId).toBe('b')
-    expect(second?.tabs[0]?.workspaceId).toBe('w1')
+    expect(second?.tabs[0]?.environmentId).toBe('w1')
   })
 
   it('drops duplicate ids rather than drawing two tabs a move could confuse', () => {
@@ -285,8 +285,8 @@ describe('stored layouts', () => {
         type: 'group',
         id: 'g1',
         tabs: [
-          { id: 'a', kind: 'info', workspaceId: null },
-          { id: 'a', kind: 'usage', workspaceId: null },
+          { id: 'a', kind: 'info', environmentId: null },
+          { id: 'a', kind: 'usage', environmentId: null },
         ],
         activeId: 'a',
       }),
@@ -296,10 +296,10 @@ describe('stored layouts', () => {
   })
 
   it('builds a group of the right shape for a tab', () => {
-    const built = makeGroup(makeTab('terminal', 'workspace-1'))
+    const built = makeGroup(makeTab('terminal', 'environment-1'))
 
     expect(built.tabs).toHaveLength(1)
     expect(built.activeId).toBe(built.tabs[0]?.id)
-    expect(built.tabs[0]?.workspaceId).toBe('workspace-1')
+    expect(built.tabs[0]?.environmentId).toBe('environment-1')
   })
 })

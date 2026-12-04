@@ -25,7 +25,8 @@ describe('EnvironmentSsh', () => {
     render(
       <EnvironmentSsh
         environmentId="environment-1"
-        workspaceName="My Project"
+        environmentName="My Project"
+        folder="/home/dev/workspace"
         access={{ command: 'ssh -p 22017 dev@ssh.example.test', host: 'ssh.example.test', port: 22017, user: 'dev', running: true }}
         onOpenSshKeys={() => {}}
       />,
@@ -57,7 +58,8 @@ describe('EnvironmentSsh', () => {
     render(
       <EnvironmentSsh
         environmentId="environment-1"
-        workspaceName="Project"
+        environmentName="Project"
+        folder="/home/dev/workspace"
         access={{ command: '', host: 'ssh.example.test', port: 22000, user: 'dev', running: false }}
         onOpenSshKeys={onOpenSshKeys}
       />,

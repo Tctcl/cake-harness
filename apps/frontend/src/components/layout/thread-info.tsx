@@ -8,9 +8,8 @@ import { getAgentGrants } from '../../lib/capability-api.ts'
 import { agentMcpApi } from '../../lib/mcp-api.ts'
 import { snapshotOf, subscribeToThread } from '../../lib/chat-store.ts'
 import type { DevEnvironment } from '../../lib/environment-api.ts'
-import { getAgentEnvironment } from '../../lib/environment-api.ts'
+import { getEnvironment } from '../../lib/environment-api.ts'
 import { Input } from '../ui/input.tsx'
-import { AgentEnvironment } from './agent-environment.tsx'
 import { ArtifactList } from './artifact-list.tsx'
 import { EnvironmentCard } from './environment-card.tsx'
 import { InfoSection, SectionRule } from './info-section.tsx'
@@ -20,6 +19,8 @@ import { SshCard } from './ssh-card.tsx'
 type ThreadInfoSidebarProps = {
   thread: ChatThread | null
   workspace: WorkspaceSummary | null
+  /** Where this conversation runs, resolved by the shell: its project's environment, or the one it named itself. */
+  environmentId: string | null
   /** The renamed conversation, so the list beside the chat shows the new name without a reload. */
   onRenamed: (thread: ChatThread) => void
 }
@@ -112,7 +113,7 @@ function Counts({ grants, mcp }: { grants: ChatAgentGrants | null; mcp: number |
  * capabilities the agent actually carries, and the container it works in. What the conversation carries in its context
  * and what it has spent is the Insights tab's, so nothing here repeats a figure.
  */
-export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSidebarProps) {
+export function ThreadInfoSidebar({ thread, workspace, environmentId, onRenamed }: ThreadInfoSidebarProps) {
   const threadId = thread?.id ?? null
   const subscribe = useCallback(
     (listener: () => void) => (threadId === null ? () => {} : subscribeToThread(threadId, listener)),
@@ -150,17 +151,16 @@ export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSi
   // Grants are ids on the agent; the panel only counts them, so a failure leaves the line blank rather than an error.
   const agentId = thread?.agentId ?? null
 
-  // The container the conversation runs in: the same one the picker offers, so the card below acts on that row.
+  // The container this conversation runs in, which the shell resolved from its project or from its own environment.
   const [environment, setEnvironment] = useState<DevEnvironment | null>(null)
 
   useEffect(() => {
-    if (workspaceId === null || agentId === null) return
+    if (environmentId === null) return
 
     let cancelled = false
-    void getAgentEnvironment(workspaceId, agentId).then(
+    void getEnvironment(environmentId).then(
       (loaded) => {
-        // The endpoint answers `null` for "no container"; a body without the key is the same state, not a missing one.
-        if (!cancelled) setEnvironment(loaded ?? null)
+        if (!cancelled) setEnvironment(loaded)
       },
       () => {
         if (!cancelled) setEnvironment(null)
@@ -170,7 +170,7 @@ export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSi
     return () => {
       cancelled = true
     }
-  }, [workspaceId, agentId])
+  }, [environmentId])
 
   useEffect(() => {
     if (agentId === null) return
@@ -203,6 +203,8 @@ export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSi
   }
 
   const agent = agents.find((candidate) => candidate.id === thread.agentId) ?? null
+  // A reading for another environment is not this conversation's: the shell may have moved on before it arrived.
+  const place = environment !== null && environment.id === environmentId ? environment : null
   const running = state.delegations.filter((delegation) => delegation.status === 'running').length
 
   return (
@@ -247,11 +249,11 @@ export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSi
         <ArtifactList threadId={thread.id} />
       </InfoSection>
 
-      {workspace === null || workspace.isDefault || environment === null ? null : (
+      {place === null ? null : (
         <>
           <SectionRule />
 
-          {/* General runs no shell and file tools, so there is no work tree to snapshot there. */}
+          {/* A conversation with no environment has no work tree, so there is nothing to snapshot. */}
           <InfoSection title="Snapshots" startClosed>
             <SnapshotList threadId={thread.id} />
           </InfoSection>
@@ -261,19 +263,20 @@ export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSi
       <SectionRule />
 
       <InfoSection title="Environment">
-        <AgentEnvironment workspaceId={thread.workspaceId} agentId={thread.agentId} />
-        {environment === null ? (
-          <p className="text-xs text-muted-foreground">This conversation runs in no container.</p>
+        {place === null ? (
+          <p className="text-xs text-muted-foreground">
+            This conversation runs in no environment: only environment-free tools work here.
+          </p>
         ) : (
-          <EnvironmentCard environment={environment} onChanged={setEnvironment} />
+          <EnvironmentCard environment={place} onChanged={setEnvironment} />
         )}
       </InfoSection>
 
-      {environment === null ? null : (
+      {place === null ? null : (
         <>
           <SectionRule />
           <InfoSection title="SSH">
-            <SshCard environmentId={environment.id} />
+            <SshCard environmentId={place.id} />
           </InfoSection>
         </>
       )}

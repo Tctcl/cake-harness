@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { AgentPicker } from './components/chat/agent-picker.tsx'
+import { RunInPicker } from './components/chat/run-in-picker.tsx'
 import { ChatPane } from './components/chat/chat-pane.tsx'
 import { RightPanel } from './components/layout/right-panel.tsx'
 import { PanelIntentContext } from './components/layout/panel-intent.tsx'
@@ -22,6 +23,8 @@ import { createThread, getMe, listAgents, listThreads, listWorkspaces, reorderWo
 import { KEY_PROBLEMS, subscribeToTitles } from './lib/chat-store.ts'
 import type { Project } from './lib/project-api.ts'
 import { listProjects } from './lib/project-api.ts'
+import type { EnvironmentListing } from './lib/environment-api.ts'
+import { listEnvironments } from './lib/environment-api.ts'
 import { HttpError } from './lib/http.ts'
 import { connectLiveLists } from './lib/live-lists.ts'
 import type { PanelChrome, PanelKind, PanelNode } from './lib/panel-layout.ts'
@@ -110,10 +113,20 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   // Which of the agent's shell runs the Agent tab shows. It outlives the tab, so closing and reopening it comes back to
   // the same run rather than to whatever started last.
   const [agentRun, setAgentRun] = useState<string | null>(null)
-  // A new conversation in a workspace with several agents waits here for the user to pick one.
-  const [picking, setPicking] = useState<{ readonly workspace: WorkspaceSummary; readonly agents: ChatAgent[] } | null>(
-    null,
-  )
+  // A new conversation in a workspace with several agents waits here for the user to pick one, carrying the project and
+  // environment it will land in so the pick cannot drop them.
+  const [picking, setPicking] = useState<{
+    readonly workspace: WorkspaceSummary
+    readonly agents: ChatAgent[]
+    readonly projectId?: string | undefined
+    readonly environmentId: string | null
+  } | null>(null)
+  // A conversation with no project runs somewhere chosen per chat, so the "+" asks where before it starts one.
+  const [runIn, setRunIn] = useState<{
+    readonly workspaceId: string
+    readonly environments: readonly EnvironmentListing[]
+    readonly loading: boolean
+  } | null>(null)
   // A link in a reply names a file: the files tab consumes this once, and the nonce makes a second click reveal it again.
   const [fileTarget, setFileTarget] = useState<FileTarget | null>(null)
 
@@ -207,6 +220,14 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   // The conversation names its workspace; there is no separate workspace selection to fall out of step with it.
   const selectedWorkspace =
     workspaces.find((workspace) => workspace.id === selectedThread?.workspaceId) ?? null
+  // Where the open conversation runs, read the way the backend reads it: a project decides for its conversations, and a
+  // conversation with no project runs in the environment it named for itself (or nowhere).
+  const selectedEnvironmentId: string | null =
+    selectedThread === null
+      ? null
+      : selectedThread.projectId === null
+        ? (selectedThread.environmentId ?? null)
+        : (projects.find((project) => project.id === selectedThread.projectId)?.environmentId ?? null)
 
   const openWorkspaces = (target: WorkspacesTarget): void => {
     setWorkspacesTarget(target)
@@ -246,8 +267,8 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   const showRight = (open: boolean): void => setChrome((current) => ({ ...current, rightOpen: open }))
 
   /** Open a tab in the first group: a tab asked for from outside the panels has no bar of its own to land in. */
-  const addTab = (kind: PanelKind, workspaceId: string | null = null): void => {
-    const tab = makeTab(kind, workspaceId)
+  const addTab = (kind: PanelKind, environmentId: string | null = null): void => {
+    const tab = makeTab(kind, environmentId)
     setLayout((current) => {
       const groupId = firstGroupId(current)
 
@@ -265,9 +286,9 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   // The two verbs a reply's links and the Todos button need, in one place: what opens a panel is the shell's business.
   const intent: PanelIntent = { openPanel: (kind) => addTab(kind), openFile }
 
-  const openTerminal = (workspaceId: string): void => {
-    // Opened from a workspace's Environment tab, so it pins that workspace rather than following the open conversation.
-    addTab('terminal', workspaceId)
+  const openTerminal = (environmentId: string): void => {
+    // Opened from Settings → Environments, so it pins that environment rather than following the open conversation.
+    addTab('terminal', environmentId)
     setView('chat')
     setError(null)
     // Closing the workspace window by this route has the same refresh semantics as its Close button.
@@ -291,13 +312,33 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   /** The fix for a missing account or a model nobody offers lives in Settings → Providers, which is install-wide. */
   const setUpKeys = (): void => openSettings('providers')
 
-  /** The "+" of a workspace: straight in when it has one agent, otherwise ask which one answers. */
+  /**
+   * The "+" of a workspace. A project start goes straight on; one with no project asks where it runs first, because a
+   * conversation outside a project has no environment unless it names one.
+   */
   async function newConversation(workspaceId: string, projectId?: string) {
+    if (projectId === undefined) {
+      setRunIn({ workspaceId, environments: [], loading: true })
+      void listEnvironments().then(
+        (loaded) => setRunIn((current) => (current === null ? null : { ...current, environments: loaded, loading: false })),
+        (failure: unknown) => {
+          setRunIn(null)
+          setError(problemOf(failure, 'the environments failed to load'))
+        },
+      )
+
+      return
+    }
+    await continueConversation(workspaceId, projectId, null)
+  }
+
+  /** Straight in when the workspace has one agent, otherwise ask which one answers. */
+  async function continueConversation(workspaceId: string, projectId: string | undefined, environmentId: string | null) {
     const workspace = workspaces.find((candidate) => candidate.id === workspaceId)
     try {
       const agents = await listAgents(workspaceId)
       if (agents.length > 1 && workspace !== undefined) {
-        setPicking({ workspace, agents })
+        setPicking({ workspace, agents, projectId, environmentId })
 
         return
       }
@@ -305,13 +346,18 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       setError(problemOf(failure, 'the agents failed to load'))
       return
     }
-    await startThread(workspaceId, undefined, projectId)
+    await startThread(workspaceId, undefined, projectId, environmentId)
   }
 
-  async function startThread(workspaceId: string, agentId?: string, projectId?: string) {
+  async function startThread(
+    workspaceId: string,
+    agentId?: string,
+    projectId?: string,
+    environmentId: string | null = null,
+  ) {
     setPicking(null)
     try {
-      const created = await createThread(workspaceId, agentId, projectId)
+      const created = await createThread(workspaceId, agentId, projectId, environmentId)
       setThreads((current) => [created, ...current])
       setThreadId(created.id)
       // The + that started it may have been in a folded group; opening it is how the new conversation is reachable.
@@ -387,14 +433,17 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
         }}
       >
         {view === 'settings' ? (
-          <SettingsPage section={settingsSection} onSectionChange={openSettings} />
+          <SettingsPage
+            section={settingsSection}
+            onSectionChange={openSettings}
+            onOpenSshKeys={() => openSettings('ssh')}
+            onOpenTerminal={openTerminal}
+          />
         ) : (
           <WorkspacesPage
             initialWorkspaceId={workspacesTarget.workspaceId}
             initialTab={workspacesTarget.tab}
             onOpenCredentials={() => openSettings('providers')}
-            onOpenSshKeys={() => openSettings('ssh')}
-            onOpenTerminal={openTerminal}
             onOpenThread={(id) => {
               setThreadId(id)
               setError(null)
@@ -441,6 +490,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       onChange={setLayout}
       thread={selectedThread}
       workspace={selectedWorkspace}
+      environmentId={selectedEnvironmentId}
       onRenamed={renameInList}
       fileTarget={fileTarget}
       onHide={() => showRight(false)}
@@ -474,10 +524,23 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       <AgentPicker
         workspaceName={picking.workspace.name}
         agents={picking.agents}
-        onPick={(agentId) => void startThread(picking.workspace.id, agentId)}
+        onPick={(agentId) =>
+          void startThread(picking.workspace.id, agentId, picking.projectId, picking.environmentId)}
         onCancel={() => setPicking(null)}
       />
     )
+
+  const runInPicker = runIn === null ? null : (
+    <RunInPicker
+      environments={runIn.environments}
+      loading={runIn.loading}
+      onPick={(environmentId) => {
+        setRunIn(null)
+        void continueConversation(runIn.workspaceId, undefined, environmentId)
+      }}
+      onCancel={() => setRunIn(null)}
+    />
+  )
 
   const chat = (
     <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -487,6 +550,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       )}
       {chrome.rightOpen ? null : <SidebarToggle side="right" label="panels" onExpand={() => showRight(true)} />}
       {picker}
+      {runInPicker}
       {banner}
       <div className="min-h-0 flex-1">
         <ChatPane

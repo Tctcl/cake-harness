@@ -30,6 +30,8 @@ export const STATUSES_OF: Readonly<Record<ItemKind, readonly ItemStatus[]>> = {
 export interface Project {
   readonly id: string
   readonly workspaceId: string
+  /** The place its conversations run in, or `null` when it names none: readable, but with environment-free tools only. */
+  readonly environmentId: string | null
   readonly name: string
   readonly slug: string
   /** Environment-relative: the default directory of every conversation in the project. */
@@ -130,8 +132,16 @@ export const createProject = async (
     readonly remoteUrl?: string
     readonly defaultBranch?: string
     readonly areaHint?: string
+    /** The environment to clone into: a project has nowhere to run without one. */
+    readonly environmentId: string
   },
 ): Promise<Project> => await request<Project>(`/workspaces/${workspaceId}/projects`, json('POST', input))
+
+/** Point a project at an environment, or at none; the folder stays where the clone already is. */
+export const updateProject = async (
+  projectId: string,
+  patch: { readonly environmentId?: string | null },
+): Promise<Project> => await request<Project>(`/projects/${projectId}`, json('PATCH', patch))
 
 export const archiveProject = async (projectId: string): Promise<Project> =>
   await request<Project>(`/projects/${projectId}/archive`, json('POST', {}))

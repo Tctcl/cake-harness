@@ -95,7 +95,7 @@ const iconOf = (entry: FileEntry, expanded: boolean): ComponentType<{ className?
  * On a narrow screen the tab is two screens, the tree and then the preview with a way back: side by side is a desktop
  * shape, and the whole point of the tab there is that it covers the chat.
  */
-export function FilesPanel({ workspaceId, target }: { workspaceId: string; target?: FileTarget | null | undefined }) {
+export function FilesPanel({ environmentId, target }: { environmentId: string; target?: FileTarget | null | undefined }) {
   const narrow = useNarrowScreen()
   const [pages, setPages] = useState<Readonly<Record<string, readonly FileEntry[]>>>({})
   const [truncated, setTruncated] = useState<ReadonlySet<string>>(new Set())
@@ -126,7 +126,7 @@ export function FilesPanel({ workspaceId, target }: { workspaceId: string; targe
         // Recorded before the read so a folder that is opened twice in one tick is listed once.
         loaded.current.add(path)
         try {
-          return { path, result: { ok: true, page: await listFiles(workspaceId, path, { hidden: true }) } }
+          return { path, result: { ok: true, page: await listFiles(environmentId, path, { hidden: true }) } }
         } catch (failure) {
           loaded.current.delete(path)
 
@@ -136,7 +136,7 @@ export function FilesPanel({ workspaceId, target }: { workspaceId: string; targe
           }
         }
       })),
-    [workspaceId],
+    [environmentId],
   )
 
   /** Put a batch of listings into the tree. Only the newest answer for a folder is kept, and a failure stays visible. */
@@ -170,7 +170,7 @@ export function FilesPanel({ workspaceId, target }: { workspaceId: string; targe
     void fetchPages([ROOT]).then((results) => {
       if (!cancelled) absorb(results)
     })
-    void gitStatus(workspaceId).then(
+    void gitStatus(environmentId).then(
       (next) => {
         if (!cancelled) setStatuses(next)
       },
@@ -182,7 +182,7 @@ export function FilesPanel({ workspaceId, target }: { workspaceId: string; targe
     return () => {
       cancelled = true
     }
-  }, [fetchPages, absorb, workspaceId])
+  }, [fetchPages, absorb, environmentId])
 
   // Every folder that is open holds a page; one that is not loaded yet is asked for once it opens.
   useEffect(() => {
@@ -203,7 +203,7 @@ export function FilesPanel({ workspaceId, target }: { workspaceId: string; targe
     let cancelled = false
     scrolledTo.current = null
 
-    void previewFile(workspaceId, selected.path, { line: selected.line }).then(
+    void previewFile(environmentId, selected.path, { line: selected.line }).then(
       (value) => {
         if (!cancelled) setPreview({ path: selected.path, outcome: { ok: true, value } })
       },
@@ -219,7 +219,7 @@ export function FilesPanel({ workspaceId, target }: { workspaceId: string; targe
     return () => {
       cancelled = true
     }
-  }, [workspaceId, selected])
+  }, [environmentId, selected])
 
   /**
    * A link in a reply names a path and maybe a line. The folders on the way are listed first and opened after that, so
@@ -296,7 +296,7 @@ export function FilesPanel({ workspaceId, target }: { workspaceId: string; targe
   /** A download is a navigation to an attachment, so the page stays where it is and the browser saves the file. */
   const saveFile = (path: string, size: number): void => {
     const link = document.createElement('a')
-    link.href = fileUrl(workspaceId, path, { download: true, large: size > DOWNLOAD_LIMIT_BYTES })
+    link.href = fileUrl(environmentId, path, { download: true, large: size > DOWNLOAD_LIMIT_BYTES })
     link.rel = 'noreferrer'
     link.click()
   }
@@ -344,7 +344,7 @@ export function FilesPanel({ workspaceId, target }: { workspaceId: string; targe
           onClick={() => {
             loaded.current.delete(ROOT)
             void fetchPages([ROOT]).then(absorb)
-            void gitStatus(workspaceId).then(setStatuses, () => setStatuses({}))
+            void gitStatus(environmentId).then(setStatuses, () => setStatuses({}))
           }}
         >
           <RefreshCwIcon />
@@ -509,7 +509,7 @@ export function FilesPanel({ workspaceId, target }: { workspaceId: string; targe
     if (chosen.kind === 'image') {
       return (
         <img
-          src={fileUrl(workspaceId, chosen.path)}
+          src={fileUrl(environmentId, chosen.path)}
           alt={chosen.path}
           className="max-h-full max-w-full self-start object-contain"
         />
@@ -518,7 +518,7 @@ export function FilesPanel({ workspaceId, target }: { workspaceId: string; targe
 
     if (chosen.kind === 'pdf') {
       return (
-        <iframe title={chosen.path} src={fileUrl(workspaceId, chosen.path)} className="min-h-0 w-full flex-1" />
+        <iframe title={chosen.path} src={fileUrl(environmentId, chosen.path)} className="min-h-0 w-full flex-1" />
       )
     }
 
@@ -550,7 +550,7 @@ export function FilesPanel({ workspaceId, target }: { workspaceId: string; targe
       ) : (
         <a
           className="inline-flex items-center gap-1 text-xs underline"
-          href={fileUrl(workspaceId, selected.path, { download: true, large: largeConfirmed })}
+          href={fileUrl(environmentId, selected.path, { download: true, large: largeConfirmed })}
         >
           <DownloadIcon className="size-3" />
           Download

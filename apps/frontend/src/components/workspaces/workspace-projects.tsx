@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 
 import type { WorkspaceSummary } from '../../lib/chat-api.ts'
+import type { EnvironmentListing } from '../../lib/environment-api.ts'
+import { listEnvironments } from '../../lib/environment-api.ts'
 import type { Project, ProjectMode, ProjectOverview } from '../../lib/project-api.ts'
 import {
   PROJECT_MODES,
@@ -9,6 +11,7 @@ import {
   createProjectArea,
   listProjects,
   readProjectOverview,
+  updateProject,
 } from '../../lib/project-api.ts'
 import { ProjectOverviewPane } from '../projects/project-overview.tsx'
 import { Badge } from '../ui/badge.tsx'
@@ -27,8 +30,8 @@ const MODE_LABELS: Readonly<Record<ProjectMode, string>> = {
 /**
  * The projects of one workspace: one row per repository, the form that adds another, and the selected project's page.
  *
- * A project is one git repository inside this workspace's container, so this tab is the only place a folder is created —
- * which is also why General, whose container serves no file tools, refuses here with the reason rather than a blank list.
+ * A project is one git repository, cloned into an environment's folder: this tab is the only place a folder is created,
+ * so it is also where the project names the environment it runs in. A project with none is readable and runs nowhere.
  */
 export function WorkspaceProjects({
   workspace,
@@ -44,6 +47,9 @@ export function WorkspaceProjects({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [nonce, setNonce] = useState(0)
+
+  const [environments, setEnvironments] = useState<EnvironmentListing[]>([])
+  const [environmentId, setEnvironmentId] = useState('')
 
   const [name, setName] = useState('')
   const [mode, setMode] = useState<ProjectMode>('clone')
@@ -70,6 +76,25 @@ export function WorkspaceProjects({
       cancelled = true
     }
   }, [workspace.id, nonce])
+
+  // Where a project can run: environments belong to the install, not to this workspace, so they are read on their own.
+  useEffect(() => {
+    let cancelled = false
+    void listEnvironments().then(
+      (loaded) => {
+        if (cancelled) return
+        setEnvironments(loaded)
+        setEnvironmentId((current) => (current !== '' ? current : (loaded[0]?.id ?? '')))
+      },
+      () => {
+        // The list is an offer, not a requirement: a failure leaves the created project without one, which is a state.
+      },
+    )
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const reload = (): void => setNonce((value) => value + 1)
 
@@ -128,6 +153,7 @@ export function WorkspaceProjects({
               await createProject(workspace.id, {
                 name,
                 mode,
+                environmentId,
                 ...(mode === 'clone' ? { remoteUrl } : {}),
                 ...(areaHint.trim() === '' ? {} : { areaHint: areaHint.trim() }),
               })
@@ -180,6 +206,26 @@ export function WorkspaceProjects({
             </div>
           ) : null}
           <div className="flex flex-col gap-1">
+            <Label htmlFor="project-environment">Environment</Label>
+            <select
+              id="project-environment"
+              className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm"
+              value={environmentId}
+              required
+              onChange={(event) => setEnvironmentId(event.target.value)}
+            >
+              {environments.length === 0 ? <option value="">No environments yet</option> : null}
+              {environments.map((environment) => (
+                <option key={environment.id} value={environment.id}>
+                  {environment.name} · {environment.folder}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-muted-foreground">
+              The container the folder is created in. Add or start one in Settings → Environments.
+            </p>
+          </div>
+          <div className="flex flex-col gap-1">
             <Label htmlFor="project-area">First area (optional)</Label>
             <Input
               id="project-area"
@@ -189,7 +235,7 @@ export function WorkspaceProjects({
             />
           </div>
           <div>
-            <Button type="submit" size="sm" disabled={busy}>
+            <Button type="submit" size="sm" disabled={busy || environmentId === ''}>
               {busy ? 'Creating…' : 'Create project'}
             </Button>
           </div>
@@ -241,6 +287,31 @@ export function WorkspaceProjects({
       {selected === null ? null : (
         <div className="flex flex-col gap-3 rounded-md border p-3">
           <ProjectOverviewPane overview={selected} onOpenThread={onOpenThread} onChanged={refresh} />
+
+          <div className="flex flex-col gap-2 border-t pt-3">
+            <h3 className="text-sm font-medium">Environment</h3>
+            <select
+              aria-label={`Environment of ${selected.project.name}`}
+              className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm"
+              value={projects.find((candidate) => candidate.id === selected.project.id)?.environmentId ?? ''}
+              onChange={(event) => {
+                const next = event.target.value
+                void run(async () => {
+                  await updateProject(selected.project.id, { environmentId: next === '' ? null : next })
+                })
+              }}
+            >
+              <option value="">None — runs nowhere</option>
+              {environments.map((environment) => (
+                <option key={environment.id} value={environment.id}>
+                  {environment.name} · {environment.folder}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-muted-foreground">
+              A project with no environment keeps its page and its items; its conversations run with no container.
+            </p>
+          </div>
 
           <div className="flex flex-col gap-2 border-t pt-3">
             <h3 className="text-sm font-medium">Areas</h3>

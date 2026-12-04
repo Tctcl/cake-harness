@@ -4,6 +4,7 @@ import { AgentsPromptsSection } from './agents-prompts-section.tsx'
 import { AppearanceSection } from './appearance-section.tsx'
 import { ApplicationSection } from './application-section.tsx'
 import { CredentialsPage } from './credentials-page.tsx'
+import { EnvironmentsSection } from './environments-section.tsx'
 import { McpPage } from './mcp-page.tsx'
 import { ProvidersPage } from './providers-page.tsx'
 import { SharedLinksPage } from './shared-links-page.tsx'
@@ -11,7 +12,15 @@ import { SshSection } from './ssh-section.tsx'
 import type { Section, SectionId } from './sections.ts'
 import { SECTIONS, sectionOf } from './sections.ts'
 
-function SectionBody({ section }: { section: Section }) {
+function SectionBody({
+  section,
+  onOpenSshKeys,
+  onOpenTerminal,
+}: {
+  section: Section
+  onOpenSshKeys: () => void
+  onOpenTerminal: (environmentId: string) => void
+}) {
   switch (section.id) {
     case 'account':
       return <AccountSection />
@@ -21,6 +30,8 @@ function SectionBody({ section }: { section: Section }) {
       return <CredentialsPage />
     case 'mcp':
       return <McpPage />
+    case 'environments':
+      return <EnvironmentsSection onOpenSshKeys={onOpenSshKeys} onOpenTerminal={onOpenTerminal} />
     case 'ssh':
       return <SshSection />
     case 'agents':
@@ -43,17 +54,23 @@ function SectionBody({ section }: { section: Section }) {
  * On a phone there is no room for the left column, so it is dropped rather than stacked: the title of the window switches
  * the section instead. The section itself is the caller's state, because both that title and the address bar live there.
  *
- * What belongs to one workspace — its agents, environment, providers and projects — stays in the workspace window. The
- * MCP servers are here rather than there because they are described once for the install, with a per-workspace enable
- * list on each server.
+ * What belongs to one workspace — its agents and projects — stays in the workspace window. Environments, MCP servers and
+ * provider accounts are here because they are described once for the install: a project only names the environment it
+ * runs in, and an agent only names the servers it may reach.
  */
 export function SettingsPage({
   section,
   onSectionChange,
+  onOpenSshKeys,
+  onOpenTerminal,
 }: {
   /** The section on show. */
   section: SectionId
   onSectionChange: (section: SectionId) => void
+  /** An environment's SSH block links here to authorize a key, because keys are install-wide. */
+  onOpenSshKeys: () => void
+  /** Close Settings and open a terminal tab pinned to that environment. */
+  onOpenTerminal: (environmentId: string) => void
 }) {
   const narrow = useNarrowScreen()
   const current = sectionOf(section)
@@ -94,7 +111,7 @@ export function SettingsPage({
             <p className="text-sm text-muted-foreground">{current.description}</p>
           </header>
 
-          <SectionBody section={current} />
+          <SectionBody section={current} onOpenSshKeys={onOpenSshKeys} onOpenTerminal={onOpenTerminal} />
         </div>
       </main>
     </div>

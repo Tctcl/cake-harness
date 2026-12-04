@@ -1,9 +1,9 @@
 /**
- * The files of a workspace's container, as read-only views: what the tree lists, what the preview shows, and the URLs
+ * The files of an environment's container, as read-only views: what the tree lists, what the preview shows, and the URLs
  * the browser fetches bytes from directly.
  *
- * Paths are relative to the workspace root (`/home/dev/workspace`), the same spelling a reply links with, so a path from
- * a link and a path from the tree are interchangeable.
+ * Paths are relative to the environment's folder (`/home/dev/workspace` by default), the same spelling a reply links
+ * with, so a path from a link and a path from the tree are interchangeable.
  */
 
 import { request } from './http.ts'
@@ -44,21 +44,21 @@ export type FilePreview =
 /** What git says about one path, as the tree shows it: changed, added, deleted, conflicted, untracked. */
 export type GitMarker = 'M' | 'A' | 'D' | 'U' | '?'
 
-const filesBase = (workspaceId: string): string => `/workspaces/${workspaceId}/files`
+const filesBase = (environmentId: string): string => `/environments/${environmentId}/files`
 
 export const listFiles = (
-  workspaceId: string,
+  environmentId: string,
   path: string,
   options: { readonly hidden?: boolean } = {},
 ): Promise<DirectoryPage> => {
   const query = new URLSearchParams({ path })
   if (options.hidden === true) query.set('hidden', 'true')
 
-  return request<DirectoryPage>(`${filesBase(workspaceId)}?${query.toString()}`)
+  return request<DirectoryPage>(`${filesBase(environmentId)}?${query.toString()}`)
 }
 
 export const previewFile = (
-  workspaceId: string,
+  environmentId: string,
   path: string,
   options: { readonly line?: number | undefined } = {},
 ): Promise<FilePreview> => {
@@ -66,14 +66,14 @@ export const previewFile = (
   // A preview starts at the line a link named, and runs to the backend's own line limit after it.
   if (options.line !== undefined) query.set('startLine', String(options.line))
 
-  return request<FilePreview>(`${filesBase(workspaceId)}/content?${query.toString()}`)
+  return request<FilePreview>(`${filesBase(environmentId)}/content?${query.toString()}`)
 }
 
-export const gitStatus = async (workspaceId: string): Promise<Readonly<Record<string, GitMarker>>> =>
-  (await request<{ statuses: Readonly<Record<string, GitMarker>> }>(`${filesBase(workspaceId)}/git-status`)).statuses
+export const gitStatus = async (environmentId: string): Promise<Readonly<Record<string, GitMarker>>> =>
+  (await request<{ statuses: Readonly<Record<string, GitMarker>> }>(`${filesBase(environmentId)}/git-status`)).statuses
 
 export const fileUrl = (
-  workspaceId: string,
+  environmentId: string,
   path: string,
   options: { readonly download?: boolean; readonly large?: boolean } = {},
 ): string => {
@@ -82,7 +82,7 @@ export const fileUrl = (
   // The route refuses a file over its cap unless the caller says so: this is that "yes".
   if (options.large === true) query.set('large', 'true')
 
-  return `${filesBase(workspaceId)}/raw?${query.toString()}`
+  return `${filesBase(environmentId)}/raw?${query.toString()}`
 }
 
 /** The cap the backend applies to a download without the explicit confirmation, kept here to name it in the prompt. */

@@ -13,9 +13,25 @@ const workspace = {
   approvalPolicy: { tools: {}, commands: [] },
 }
 
+const environment = {
+  id: 'environment-1',
+  name: 'Node',
+  kind: 'docker-container',
+  folder: '/home/dev/workspace',
+  image: 'cake-harness/dev-env:dev',
+  tooling: [],
+  containerId: 'container-one',
+  sshPort: 22_000,
+  status: 'running',
+  projects: [],
+  createdAt: '2026-02-01T09:00:00.000Z',
+  updatedAt: '2026-02-01T09:00:00.000Z',
+}
+
 const project = {
   id: 'project-1',
   workspaceId: workspace.id,
+  environmentId: environment.id,
   name: 'chord-postgres',
   slug: 'chord-postgres',
   folder: 'chord-postgres',
@@ -85,6 +101,7 @@ describe('WorkspaceProjects', () => {
       const body = init?.body === undefined ? undefined : JSON.parse(String(init.body)) as unknown
       calls.push({ url, method, ...(body === undefined ? {} : { body }) })
 
+      if (url === '/environments') return Promise.resolve({ ok: true, json: () => Promise.resolve({ environments: [environment] }) })
       if (url === `/workspaces/${workspace.id}/projects`) return Promise.resolve({ ok: true, json: () => Promise.resolve({ projects: [project] }) })
       if (url === `/projects/${project.id}/overview`) return Promise.resolve({ ok: true, json: () => Promise.resolve(overview(items)) })
       if (url === `/projects/${project.id}/items` && method === 'POST') {
@@ -120,6 +137,7 @@ describe('WorkspaceProjects', () => {
       const body = init?.body === undefined ? undefined : JSON.parse(String(init.body)) as unknown
       calls.push({ url, method, ...(body === undefined ? {} : { body }) })
 
+      if (url === '/environments') return Promise.resolve({ ok: true, json: () => Promise.resolve({ environments: [environment] }) })
       if (url === `/workspaces/${workspace.id}/projects` && method === 'POST') {
         return Promise.resolve({ ok: true, status: 201, json: () => Promise.resolve(project) })
       }
@@ -144,6 +162,7 @@ describe('WorkspaceProjects', () => {
       expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
         name: 'chord-postgres',
         mode: 'clone',
+        environmentId: environment.id,
         remoteUrl: 'https://github.com/Tctcl/chord-postgres.git',
         areaHint: 'apps/backend',
       })
@@ -151,12 +170,51 @@ describe('WorkspaceProjects', () => {
   })
 
   it('says what a project is when the workspace has none', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ projects: [] }) })))
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) =>
+      Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(urlOf(input) === '/environments' ? { environments: [environment] } : { projects: [] }),
+      })))
 
     render(<WorkspaceProjects workspace={workspace} onOpenThread={() => {}} />)
 
     const empty = await screen.findByText('No projects in this workspace.')
     expect(empty).toBeInTheDocument()
     expect(within(document.body).getByText(/A project is one git repository/)).toBeInTheDocument()
+  })
+
+  it('points a project at another environment, and at none', async () => {
+    const calls: { url: string; method: string; body?: unknown }[] = []
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = urlOf(input)
+      const method = init?.method ?? 'GET'
+      const body = init?.body === undefined ? undefined : JSON.parse(String(init.body)) as unknown
+      calls.push({ url, method, ...(body === undefined ? {} : { body }) })
+
+      if (url === '/environments') return Promise.resolve({ ok: true, json: () => Promise.resolve({ environments: [environment] }) })
+      if (url === `/workspaces/${workspace.id}/projects`) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ projects: [project] }) })
+      }
+      if (url === `/projects/${project.id}/overview`) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(overview()) })
+      }
+      if (url === `/projects/${project.id}` && method === 'PATCH') {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ...project, environmentId: null }) })
+      }
+
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
+    }))
+
+    render(<WorkspaceProjects workspace={workspace} onOpenThread={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'chord-postgres' }))
+    await screen.findByText('Fix the KV cache path')
+
+    const select = await screen.findByLabelText(`Environment of ${project.name}`)
+    await waitFor(() => expect(select).toHaveValue(environment.id))
+    fireEvent.change(select, { target: { value: '' } })
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ environmentId: null })
+    })
   })
 })

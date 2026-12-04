@@ -42,30 +42,26 @@ const json = (method: string, body: unknown): RequestInit => ({
 })
 
 /** A terminal is a use of an environment, so every path is rooted in the workspace and the environment that owns it. */
-const root = (workspaceId: string, environmentId: string): string =>
-  `/workspaces/${encodeURIComponent(workspaceId)}/environments/${encodeURIComponent(environmentId)}/terminals`
+const root = (environmentId: string): string => `/environments/${encodeURIComponent(environmentId)}/terminals`
 
 export const listTerminals = async (
-  workspaceId: string,
   environmentId: string,
 ): Promise<TerminalPayload[]> =>
-  (await request<{ terminals: TerminalPayload[] }>(root(workspaceId, environmentId))).terminals
+  (await request<{ terminals: TerminalPayload[] }>(root(environmentId))).terminals
 
 /** Opens a session in the container. An omitted size is the backend's default, which is better than a guess from here. */
 export const createTerminal = async (
-  workspaceId: string,
   environmentId: string,
   options: { readonly label?: string; readonly size?: TerminalSize } = {},
 ): Promise<TerminalPayload> =>
-  await request<TerminalPayload>(root(workspaceId, environmentId), json('POST', options))
+  await request<TerminalPayload>(root(environmentId), json('POST', options))
 
 /** Kills the program; the answer only arrives once nothing of it is left running. */
 export const deleteTerminal = async (
-  workspaceId: string,
   environmentId: string,
   terminalId: string,
 ): Promise<void> =>
-  await request<void>(`${root(workspaceId, environmentId)}/${encodeURIComponent(terminalId)}`, {
+  await request<void>(`${root(environmentId)}/${encodeURIComponent(terminalId)}`, {
     method: 'DELETE',
   })
 
@@ -157,12 +153,11 @@ const parseServerFrame = (text: string): ServerFrame | undefined => {
  * binary frame, which this hands over like any other output.
  */
 export const attachTerminal = (
-  workspaceId: string,
   environmentId: string,
   terminalId: string,
   handlers: TerminalHandlers,
 ): TerminalAttachment => {
-  const path = `${root(workspaceId, environmentId)}/${encodeURIComponent(terminalId)}/attach`
+  const path = `${root(environmentId)}/${encodeURIComponent(terminalId)}/attach`
   const socket = new WebSocket(socketUrl(path))
   socket.binaryType = 'arraybuffer'
 
