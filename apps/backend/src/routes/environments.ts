@@ -5,11 +5,12 @@ import type { FastifyPluginAsync } from 'fastify'
 import type { Agent } from '../agent.js'
 import type { EnvironmentApi } from '../environments/api.js'
 import { containerStatuses } from '../environments/container-runtime.js'
+import type { EnvironmentListing } from '../environments/api.js'
 import type { DevEnvironment, EnvironmentPatch } from '../environments/environment-repository.js'
+import { ENVIRONMENT_KINDS } from '../environments/environment-repository.js'
 import { workspaceSshAlias } from '../environments/ssh-access.js'
 import { AppError } from '../errors.js'
 import type { TerminalSessions } from '../terminal/sessions.js'
-import type { Workspace } from '../workspaces/workspace-repository.js'
 
 const uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
@@ -30,33 +31,6 @@ const environmentIdParams = {
   additionalProperties: false,
 } as const
 
-const workspaceIdParams = {
-  type: 'object',
-  properties: { workspaceId: { type: 'string', pattern: uuid } },
-  required: ['workspaceId'],
-  additionalProperties: false,
-} as const
-
-const workspaceEnvironmentParams = {
-  type: 'object',
-  properties: {
-    workspaceId: { type: 'string', pattern: uuid },
-    environmentId: { type: 'string', pattern: uuid },
-  },
-  required: ['workspaceId', 'environmentId'],
-  additionalProperties: false,
-} as const
-
-const workspaceAgentParams = {
-  type: 'object',
-  properties: {
-    workspaceId: { type: 'string', pattern: uuid },
-    agentId: { type: 'string', pattern: uuid },
-  },
-  required: ['workspaceId', 'agentId'],
-  additionalProperties: false,
-} as const
-
 const desiredToolSchema = {
   type: 'object',
   properties: {
@@ -71,6 +45,8 @@ const desiredToolSchema = {
 const environmentProperties = {
   id: { type: 'string' },
   name: { type: 'string' },
+  kind: { type: 'string', enum: [...ENVIRONMENT_KINDS] },
+  folder: { type: 'string' },
   image: { type: 'string' },
   tooling: { type: 'array', items: desiredToolSchema },
   containerId: { type: ['string', 'null'] },
@@ -79,23 +55,53 @@ const environmentProperties = {
   updatedAt: { type: 'string' },
 } as const
 
+const environmentRequired = [
+  'id',
+  'name',
+  'kind',
+  'folder',
+  'image',
+  'tooling',
+  'containerId',
+  'sshPort',
+  'createdAt',
+  'updatedAt',
+] as const
+
 const environmentSchema = {
   type: 'object',
   properties: environmentProperties,
-  required: ['id', 'name', 'image', 'tooling', 'containerId', 'sshPort', 'createdAt', 'updatedAt'],
+  required: environmentRequired,
+} as const
+
+// One project that names the environment: the list says which, and a delete is refused while the list is not empty.
+const environmentProjectSchema = {
+  type: 'object',
+  properties: { id: { type: 'string' }, name: { type: 'string' } },
+  required: ['id', 'name'],
+} as const
+
+const environmentListingSchema = {
+  type: 'object',
+  properties: { ...environmentProperties, projects: { type: 'array', items: environmentProjectSchema } },
+  required: [...environmentRequired, 'projects'],
 } as const
 
 const environmentListSchema = {
   type: 'object',
-  properties: { environments: { type: 'array', items: environmentSchema } },
+  properties: { environments: { type: 'array', items: environmentListingSchema } },
   required: ['environments'],
 } as const
 
 // The detail read answers what Docker says now, which the row alone cannot: `containerId` records a name, not a state.
 const environmentDetailSchema = {
   type: 'object',
-  properties: { ...environmentProperties, status: { type: 'string', enum: [...containerStatuses] } },
-  required: ['id', 'name', 'image', 'tooling', 'containerId', 'sshPort', 'createdAt', 'updatedAt', 'status'],
+  properties: {
+    ...environmentProperties,
+    status: { type: 'string', enum: [...containerStatuses] },
+    projects: { type: 'array', items: environmentProjectSchema },
+  },
+  required: [...environmentRequired, 'status', 'projects'],
 } as const
 
 // Bytes and a percentage, so a client formats them and the wire stays free of units.
@@ -147,23 +153,13 @@ const listeningPortListSchema = {
   required: ['ports'],
 } as const
 
-// The link tables answer ids, so the wrapper says which table it came from rather than posing as the rows.
-const workspaceIdsSchema = {
-  type: 'object',
-  properties: { workspaceIds: { type: 'array', items: { type: 'string' } } },
-  required: ['workspaceIds'],
-} as const
-
-// An agent works in at most one environment: `null` is the state, not a missing answer.
-const agentEnvironmentSchema = {
-  type: 'object',
-  properties: { environment: { ...environmentSchema, type: ['object', 'null'] } },
-  required: ['environment'],
-} as const
-
 const createEnvironmentBody = {
   type: 'object',
-  properties: { name: { type: 'string', minLength: 1 } },
+  properties: {
+    name: { type: 'string', minLength: 1 },
+    // The working root on the container; omitted means where the workspace image puts the person's work.
+    folder: { type: 'string', minLength: 1 },
+  },
   required: ['name'],
   additionalProperties: false,
 } as const
@@ -174,42 +170,15 @@ const updateEnvironmentBody = {
   type: 'object',
   properties: {
     name: { type: 'string', minLength: 1 },
+    folder: { type: 'string', minLength: 1 },
     image: { type: 'string', minLength: 1 },
     tooling: { type: 'array', items: desiredToolSchema, maxItems: 100 },
   },
   additionalProperties: false,
 } as const
 
-const attachBody = {
-  type: 'object',
-  properties: { environmentId: { type: 'string', pattern: uuid } },
-  required: ['environmentId'],
-  additionalProperties: false,
-} as const
-
-const connectBody = {
-  type: 'object',
-  properties: { environmentId: { type: 'string', pattern: uuid } },
-  required: ['environmentId'],
-  additionalProperties: false,
-} as const
-
 interface EnvironmentIdParams {
   environmentId: string
-}
-
-interface WorkspaceIdParams {
-  workspaceId: string
-}
-
-interface WorkspaceEnvironmentParams {
-  workspaceId: string
-  environmentId: string
-}
-
-interface WorkspaceAgentParams {
-  workspaceId: string
-  agentId: string
 }
 
 /**
@@ -278,23 +247,11 @@ const missing = (): AppError =>
 const notRunning = (): AppError =>
   new AppError('the environment is not running', { statusCode: 409, code: 'ENVIRONMENT_STOPPED' })
 
-const alreadyAttached = (): AppError =>
-  new AppError('the workspace already runs in an environment', {
-    statusCode: 409,
-    code: 'ENVIRONMENT_ALREADY_ATTACHED',
-  })
-
-const environmentRequired = (): AppError =>
-  new AppError('a workspace runs in exactly one environment; detach nothing', {
-    statusCode: 409,
-    code: 'ENVIRONMENT_REQUIRED',
-  })
-
-const environmentInUse = (): AppError =>
-  new AppError('a workspace runs in this environment; delete the workspace instead', {
-    statusCode: 409,
-    code: 'ENVIRONMENT_IN_USE',
-  })
+const environmentInUse = (names: readonly string[]): AppError =>
+  new AppError(
+    `a project runs in this environment (${names.join(', ')}); point it elsewhere or delete it first`,
+    { statusCode: 409, code: 'ENVIRONMENT_IN_USE' },
+  )
 
 const toEnvironment = (environment: DevEnvironment) => ({
   ...environment,
@@ -306,30 +263,14 @@ const toEnvironment = (environment: DevEnvironment) => ({
 export const environmentRoutes: FastifyPluginAsync<{ agent: Agent; terminals: TerminalSessions }> = async (server, options) => {
   const environments: EnvironmentApi = options.agent.environments
 
+  const withProjects = async (environment: DevEnvironment): Promise<EnvironmentListing> => ({
+    ...environment,
+    projects: await environments.projectsOf(environment.id),
+  })
+
   const requireBootstrapToken = (environmentId: string, authorization: string | undefined): void => {
     if (!environments.acceptsBootstrapToken(environmentId, bearerToken(authorization))) {
       throw new AppError('this environment token is not valid', { statusCode: 401, code: 'ENVIRONMENT_TOKEN_INVALID' })
-    }
-  }
-
-  // The workspace is the scope the client is looking through, so an unknown one is a 404 before the link table is
-  // consulted — otherwise an empty list would hide a typo in the id.
-  const requireWorkspace = async (workspaceId: string): Promise<Workspace> => {
-    const workspace = await options.agent.workspace(workspaceId)
-    if (workspace === undefined) {
-      throw notFound('the workspace does not exist', 'WORKSPACE_NOT_FOUND')
-    }
-
-    return workspace
-  }
-
-  // Checked here rather than left to the foreign key: an unknown agent is a 404, not a constraint violation that
-  // surfaces as a 500.
-  const requireAgent = async (workspaceId: string, agentId: string): Promise<void> => {
-    await requireWorkspace(workspaceId)
-    const agents = await options.agent.agents(workspaceId)
-    if (!agents.some((candidate) => candidate.id === agentId)) {
-      throw notFound('the agent does not exist', 'AGENT_NOT_FOUND')
     }
   }
 
@@ -339,11 +280,11 @@ export const environmentRoutes: FastifyPluginAsync<{ agent: Agent; terminals: Te
     async () => ({ environments: (await environments.list()).map(toEnvironment) }),
   )
 
-  server.post<{ Body: { name: string } }>(
+  server.post<{ Body: { name: string; folder?: string } }>(
     '/environments',
     { schema: { body: createEnvironmentBody, response: { 201: environmentSchema } } },
     async (request, reply) =>
-      reply.code(201).send(toEnvironment(await environments.create(request.body.name))),
+      reply.code(201).send(toEnvironment(await environments.create(request.body.name, request.body.folder))),
   )
 
   server.get<{ Params: EnvironmentIdParams }>(
@@ -356,7 +297,7 @@ export const environmentRoutes: FastifyPluginAsync<{ agent: Agent; terminals: Te
       const status = await environments.status(request.params.environmentId)
 
       // The row was just found, so a missing status can only mean Docker lost the container under it.
-      return { ...toEnvironment(environment), status: status ?? 'missing' }
+      return { ...(await withProjects(environment)), status: status ?? 'missing' }
     },
   )
 
@@ -445,9 +386,8 @@ export const environmentRoutes: FastifyPluginAsync<{ agent: Agent; terminals: Te
       if (ports === undefined) throw missing()
       if (ports === null) throw notRunning()
 
-      const [workspaceId] = await environments.workspacesOf(environment.id)
-      const workspace = workspaceId === undefined ? undefined : await options.agent.workspace(workspaceId)
-      const alias = workspaceSshAlias(workspace?.name ?? environment.name)
+      // The SSH alias follows the name the user gave the place; there is no workspace to ask any more.
+      const alias = workspaceSshAlias(environment.name)
 
       return { ports: ports.map((port) => ({ port, command: `ssh -N -L ${port}:localhost:${port} ${alias}` })) }
     },
@@ -474,12 +414,11 @@ export const environmentRoutes: FastifyPluginAsync<{ agent: Agent; terminals: Te
     '/environments/:environmentId',
     { schema: { params: environmentIdParams } },
     async (request, reply) => {
-      // The row is what makes a workspace runnable, so an environment a workspace runs in is not the client's to
-      // delete: the workspace keeps its container until the workspace itself goes.
-      for (const workspaceId of await environments.workspacesOf(request.params.environmentId)) {
-        const workspace = await options.agent.workspace(workspaceId)
-        if (workspace !== undefined) throw environmentInUse()
-      }
+      // A project that names this environment has nowhere else to run, and a set-NULL would strand its folder
+      // silently, so the delete is refused with the projects to move first. The foreign key says the same one layer
+      // down, where a bug here cannot get past it.
+      const projects = await environments.projectsOf(request.params.environmentId)
+      if (projects.length > 0) throw environmentInUse(projects.map((project) => project.name))
 
       // The container is removed before the row, so a failure here leaves a state the next attempt can see.
       const removed = await environments.remove(request.params.environmentId)
@@ -556,97 +495,6 @@ export const environmentRoutes: FastifyPluginAsync<{ agent: Agent; terminals: Te
       }
 
       return { reportedAt: reported.reportedAt.toISOString(), state: reported.state }
-    },
-  )
-
-  server.get<{ Params: EnvironmentIdParams }>(
-    '/environments/:environmentId/workspaces',
-    { schema: { params: environmentIdParams, response: { 200: workspaceIdsSchema } } },
-    async (request) => ({
-      workspaceIds: await environments.workspacesOf(request.params.environmentId),
-    }),
-  )
-
-  server.get<{ Params: WorkspaceIdParams }>(
-    '/workspaces/:workspaceId/environments',
-    { schema: { params: workspaceIdParams, response: { 200: environmentListSchema } } },
-    async (request) => {
-      await requireWorkspace(request.params.workspaceId)
-
-      return {
-        environments: (await environments.ofWorkspace(request.params.workspaceId)).map(toEnvironment),
-      }
-    },
-  )
-
-  server.post<{ Params: WorkspaceIdParams; Body: { environmentId: string } }>(
-    '/workspaces/:workspaceId/environments',
-    { schema: { params: workspaceIdParams, body: attachBody } },
-    async (request, reply) => {
-      await requireWorkspace(request.params.workspaceId)
-      if ((await environments.find(request.body.environmentId)) === undefined) throw missing()
-
-      // Attaching what is already attached is the state the caller asked for, so it is not an error. A second,
-      // different environment is: the workspace has one and no picker to choose between them.
-      const [current] = await environments.ofWorkspace(request.params.workspaceId)
-      if (current !== undefined && current.id !== request.body.environmentId) throw alreadyAttached()
-
-      await environments.attach(request.params.workspaceId, request.body.environmentId)
-
-      return reply.code(204).send()
-    },
-  )
-
-  server.delete<{ Params: WorkspaceEnvironmentParams }>(
-    '/workspaces/:workspaceId/environments/:environmentId',
-    { schema: { params: workspaceEnvironmentParams } },
-    async (request) => {
-      // Every workspace owns exactly one environment, General included, so the link is not the client's to drop.
-      await requireWorkspace(request.params.workspaceId)
-      throw environmentRequired()
-    },
-  )
-
-  server.get<{ Params: WorkspaceAgentParams }>(
-    '/workspaces/:workspaceId/agents/:agentId/environment',
-    { schema: { params: workspaceAgentParams, response: { 200: agentEnvironmentSchema } } },
-    async (request) => {
-      await requireAgent(request.params.workspaceId, request.params.agentId)
-      const environment = await environments.ofAgent(request.params.agentId)
-
-      return { environment: environment === undefined ? null : toEnvironment(environment) }
-    },
-  )
-
-  server.put<{ Params: WorkspaceAgentParams; Body: { environmentId: string } }>(
-    '/workspaces/:workspaceId/agents/:agentId/environment',
-    {
-      schema: {
-        params: workspaceAgentParams,
-        body: connectBody,
-        response: { 200: agentEnvironmentSchema },
-      },
-    },
-    async (request) => {
-      await requireAgent(request.params.workspaceId, request.params.agentId)
-      const environment = await environments.find(request.body.environmentId)
-      if (environment === undefined) throw missing()
-
-      await environments.connectAgent(request.params.agentId, request.body.environmentId)
-
-      return { environment: toEnvironment(environment) }
-    },
-  )
-
-  server.delete<{ Params: WorkspaceAgentParams }>(
-    '/workspaces/:workspaceId/agents/:agentId/environment',
-    { schema: { params: workspaceAgentParams } },
-    async (request, reply) => {
-      await requireAgent(request.params.workspaceId, request.params.agentId)
-      const disconnected = await environments.disconnectAgent(request.params.agentId)
-      if (!disconnected) throw notFound('the agent has no environment', 'ENVIRONMENT_NOT_ATTACHED')
-
-      return reply.code(204).send()
     },
   )
 }

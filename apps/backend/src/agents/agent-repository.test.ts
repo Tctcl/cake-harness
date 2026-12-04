@@ -16,7 +16,6 @@ import { AgentRepository } from './agent-repository.js'
  * each case gets its own table prefix. Without the variable the file reports nothing instead of failing.
  */
 /** The image a workspace records until its container is first started. */
-const IMAGE = 'cake-harness/dev-env:dev'
 
 const url = process.env['DATABASE_URL']
 
@@ -59,7 +58,7 @@ if (url === undefined) {
   }
 
   const otherWorkspace = (workspaces: WorkspaceRepository, ownerId: string): Promise<Workspace> =>
-    workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+    workspaces.create(ownerId, { name: 'Platform' })
 
   describe('AgentRepository', () => {
     it('lists the seeded default agent with everything enabled and no duplicated base prompt', async () => {

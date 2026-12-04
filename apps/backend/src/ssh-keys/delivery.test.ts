@@ -10,6 +10,8 @@ const PUBLIC_KEYS = ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHJPOdiu8Ol2WKBKTzIV+J
 const environment = (id: string, containerId: string | null): DevEnvironment => ({
   id,
   name: id,
+  kind: 'docker-container',
+  folder: '/home/dev/workspace',
   image: 'cake-harness/dev-env:dev',
   tooling: [],
   containerId,

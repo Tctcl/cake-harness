@@ -11,7 +11,6 @@ import { ToolRepository } from './tool-repository.js'
 
 /** Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets a prefix. */
 /** The image a workspace records until its container is first started. */
-const IMAGE = 'cake-harness/dev-env:dev'
 
 const url = process.env['DATABASE_URL']
 
@@ -76,7 +75,7 @@ if (url === undefined) {
 
     it('grants a skill to one agent without touching its sibling', async () => {
       await withWorld(async ({ links, workspaces, agents, skills, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         const first = await agents.create(workspace.id, { name: 'first' })
         const second = await agents.create(workspace.id, { name: 'second' })
         const skill = await skills.create(ownerId, { name: 'house-style', body: 'Write plainly.' })
@@ -93,7 +92,7 @@ if (url === undefined) {
 
     it('refuses a grant of a row that does not exist', async () => {
       await withWorld(async ({ links, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
 
         await expect(
           links.replaceWorkspace(workspace.id, {

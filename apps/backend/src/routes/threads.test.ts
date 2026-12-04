@@ -206,7 +206,6 @@ if (url === undefined) {
     const workspace = await workspaces.create(
       LOCAL_USER_ID,
       { name: 'Restricted', description: '', allowAll: false },
-      'test-image',
     )
     const profile = await agents.default(workspace.id)
     if (profile === undefined) throw new Error('the workspace was created without its default agent')
@@ -214,7 +213,6 @@ if (url === undefined) {
     const elsewhere = await workspaces.create(
       LOCAL_USER_ID,
       { name: 'Elsewhere', description: '', allowAll: false },
-      'test-image',
     )
     const stranger = await agents.default(elsewhere.id)
     if (stranger === undefined) throw new Error('the second workspace was created without its default agent')

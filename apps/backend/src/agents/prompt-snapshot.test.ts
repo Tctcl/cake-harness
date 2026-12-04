@@ -77,7 +77,7 @@ if (url === undefined) {
 
     it('freezes the append per agent, so switching back resumes the text that agent started with', async () => {
       await withSnapshots(async ({ snapshots, agents, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Snapshot' }, 'test-image')
+        const workspace = await workspaces.create(ownerId, { name: 'Snapshot' })
         const build = await agents.default(workspace.id)
         if (build === undefined) throw new Error('the workspace was created without its default agent')
         const reviewer = await agents.create(workspace.id, { name: 'Reviewer', systemPromptAppend: 'Review.' })

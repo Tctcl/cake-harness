@@ -9,7 +9,6 @@ import { TerminalSessions } from '../terminal/sessions.js'
 import type { TerminalSize } from '../terminal/contract.js'
 import { terminalRoutes } from './terminals.js'
 
-const WORKSPACE_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
 const ENVIRONMENT_ID = '5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80'
 const OTHER_ENVIRONMENT_ID = '6e5f4071-8c9d-4e2f-8a3b-4c5d6e7f8091'
 const TERMINAL_ID = '7f605182-9d0e-4f30-9b4c-5d6e7f809102'
@@ -40,6 +39,8 @@ const ptys: PtyFactory = { open: async () => new FakePty() }
 const environmentOf = (overrides: Partial<DevEnvironment> = {}): DevEnvironment => ({
   id: ENVIRONMENT_ID,
   name: 'Node',
+  kind: 'docker-container',
+  folder: '/home/dev/workspace',
   image: 'ghcr.io/tctcl/cake-harness/workspace:1.0.0',
   tooling: [],
   containerId: 'container-one',
@@ -59,13 +60,7 @@ const environmentsOf = (overrides: Partial<EnvironmentApi> = {}): EnvironmentApi
   remove: async () => false,
   start: async () => undefined,
   stop: async () => undefined,
-  ofWorkspace: async () => [],
-  workspacesOf: async () => [],
-  ofAgent: async () => undefined,
-  attach: async () => false,
-  detach: async () => false,
-  connectAgent: async () => {},
-  disconnectAgent: async () => false,
+  projectsOf: async () => [],
   manifest: async () => undefined,
   recordState: async () => false,
   state: async () => undefined,
@@ -103,7 +98,7 @@ const harnessOf = async (environment: DevEnvironment | null = environmentOf(), m
   return {
     server,
     terminals,
-    url: (suffix = '') => `/workspaces/${WORKSPACE_ID}/environments/${ENVIRONMENT_ID}/terminals${suffix}`,
+    url: (suffix = '') => `/environments/${ENVIRONMENT_ID}/terminals${suffix}`,
     close: async () => {
       await terminals.shutdown()
       await server.close()
@@ -219,7 +214,7 @@ describe('terminal routes', () => {
       const { id } = harness.terminals.list(ENVIRONMENT_ID)[0] ?? { id: '' }
       const elsewhere = await harness.server.inject({
         method: 'DELETE',
-        url: `/workspaces/${WORKSPACE_ID}/environments/${OTHER_ENVIRONMENT_ID}/terminals/${id}`,
+        url: `/environments/${OTHER_ENVIRONMENT_ID}/terminals/${id}`,
       })
 
       expect(elsewhere.statusCode).toBe(404)

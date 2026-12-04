@@ -28,6 +28,7 @@ const thread: ChatThread = {
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
   projectId: null,
   areaId: null,
+  environmentId: null,
   archivedAt: null,
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
   updatedAt: new Date('2026-01-01T00:00:00.000Z'),

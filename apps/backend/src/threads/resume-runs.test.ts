@@ -66,6 +66,7 @@ const thread = (conversationId: number): ChatThread => ({
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
   projectId: null,
   areaId: null,
+  environmentId: null,
   archivedAt: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),

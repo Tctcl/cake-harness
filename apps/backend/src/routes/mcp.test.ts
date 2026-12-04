@@ -56,7 +56,6 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
   const run = Math.random().toString(36).slice(2, 8)
   let caseIndex = 0
   const pools: ReturnType<typeof createPool>[] = []
-  const IMAGE = 'cake-harness/dev-env:dev'
 
   afterAll(async () => {
     await Promise.all(pools.map((pool) => pool.end()))
@@ -98,7 +97,7 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
       capabilities: { skills: {} },
     } as unknown as Agent
     const server = buildServer(config, { agent })
-    const workspace = await workspaces.create(LOCAL_USER_ID, { name: 'Platform' }, IMAGE)
+    const workspace = await workspaces.create(LOCAL_USER_ID, { name: 'Platform' })
     const reviewer = await agents.create(workspace.id, { name: 'Reviewer' })
 
     return { server: signedIn(server, await install(server, auth)), workspace, reviewer }

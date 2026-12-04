@@ -45,6 +45,9 @@ export type PostgresSchema = {
     readonly projects: string
     readonly projectAreas: string
     readonly projectItems: string
+    /** The place a conversation runs in: a container Cake owns, with a working folder on it. */
+    readonly environments: string
+    /** The pre-K1 name of `environments`; migrations 9 and 13 still create it, so the name stays. */
     readonly devEnvironments: string
     readonly workspaceEnvironments: string
     readonly agentEnvironments: string
@@ -113,8 +116,12 @@ export type PostgresSchema = {
     readonly delegationsByStatus: string
     readonly projectsByWorkspace: string
     readonly projectsBySlug: string
+    /** The delete check reads "is any project in this environment", which is one row per project that names it. */
+    readonly projectsByEnvironment: string
     readonly projectAreasBySlug: string
     readonly projectItemsByProject: string
+    readonly environmentsByOwner: string
+    /** The pre-K1 name of `environmentsByOwner`; migration 9 still creates it. */
     readonly devEnvironmentsByOwner: string
     readonly agentEnvironmentsOnePerAgent: string
     readonly workspaceEnvironmentsOnePerWorkspace: string
@@ -161,6 +168,7 @@ const PLATFORM_TABLE_NAMES = {
   projects: 'projects',
   projectAreas: 'project_areas',
   projectItems: 'project_items',
+  environments: 'environments',
   devEnvironments: 'dev_environments',
   workspaceEnvironments: 'workspace_environments',
   agentEnvironments: 'agent_environments',
@@ -222,9 +230,11 @@ const PLATFORM_INDEX_NAMES = {
   projectsByWorkspace: 'projects_by_workspace',
   // The slug is the folder, so two projects of one workspace may not share one: the container would not know which.
   projectsBySlug: 'projects_by_workspace_slug',
+  projectsByEnvironment: 'projects_by_environment',
   projectAreasBySlug: 'project_areas_by_project_slug',
   // The overview reads "everything in this area" and "everything of this kind" from the one index.
   projectItemsByProject: 'project_items_by_project_area_kind',
+  environmentsByOwner: 'environments_by_owner',
   devEnvironmentsByOwner: 'dev_environments_by_owner',
   // One environment per agent, for now: the index is the constraint, so lifting it later drops the index and
   // nothing else. The model beneath it is already many-to-many, which is what the composite primary key says.
@@ -1735,6 +1745,53 @@ const providerAccountsMigration = (schema: PostgresSchema): readonly string[] =>
   ]
 }
 
+/**
+ * Environments stand on their own: a named place with a container and a working folder, created in Settings and named by
+ * a project or a conversation.
+ *
+ * `dev_environments` already was one row per container; it is renamed rather than rebuilt, so an install keeps the images,
+ * tooling and SSH ports it had. What goes are the two links that made an environment a property of a workspace or an
+ * agent: a workspace is a scope for conversations, and an agent is a profile, not a place. The `kind` column is the
+ * discriminator #124 adds registered hosts to; only the kind Cake provisions exists today, so the check names it.
+ *
+ * `projects.environment_id` refuses a delete (the route answers 409 first) because a project whose place disappeared
+ * would silently point at a folder nobody can reach; a conversation's own environment is a choice per chat, so it is set
+ * to NULL instead. Existing rows are converted: every project names its workspace's environment, and every thread outside
+ * General names the one it already ran in. General's threads keep NULL, which is today's behaviour for them.
+ */
+const environmentsMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables, indexes } = schema
+
+  return [
+    `ALTER TABLE ${tables.devEnvironments} RENAME TO ${tables.environments.replaceAll('"', '')}`,
+    `ALTER INDEX ${indexes.devEnvironmentsByOwner} RENAME TO ${indexes.environmentsByOwner.replaceAll('"', '')}`,
+    `ALTER TABLE ${tables.environments}
+      ADD COLUMN kind text NOT NULL DEFAULT 'docker-container'
+        CHECK (kind IN ('docker-container')),
+      ADD COLUMN folder text NOT NULL DEFAULT '/home/dev/workspace'`,
+    // The working root is what a conversation's cwd is resolved against, so an empty one would mean "the host's /".
+    `ALTER TABLE ${tables.environments} ADD CONSTRAINT ${schema.prefix}environments_folder_absolute
+      CHECK (folder ~ '^/')`,
+
+    `ALTER TABLE ${tables.projects} ADD COLUMN environment_id uuid REFERENCES ${tables.environments} (id)
+      ON DELETE RESTRICT`,
+    `UPDATE ${tables.projects} AS p SET environment_id = link.environment_id
+      FROM ${tables.workspaceEnvironments} link
+      WHERE link.workspace_id = p.workspace_id`,
+    `CREATE INDEX ${indexes.projectsByEnvironment} ON ${tables.projects} (environment_id)`,
+
+    `ALTER TABLE ${tables.chatThreads} ADD COLUMN environment_id uuid REFERENCES ${tables.environments} (id)
+      ON DELETE SET NULL`,
+    `UPDATE ${tables.chatThreads} AS t SET environment_id = link.environment_id
+      FROM ${tables.workspaceEnvironments} link
+      JOIN ${tables.workspaces} w ON w.id = link.workspace_id
+      WHERE link.workspace_id = t.workspace_id AND NOT w.is_default`,
+
+    `DROP TABLE ${tables.workspaceEnvironments}`,
+    `DROP TABLE ${tables.agentEnvironments}`,
+  ]
+}
+
 /** Ordered schema history: a released version is never edited, a change appends one. */
 export const MIGRATIONS: readonly { version: number; statements: (schema: PostgresSchema) => readonly string[] }[] = [
   // Versions 1, 3 and 8 created and repaired the durable log's tables, which no longer exist. They are gone from the list
@@ -1785,6 +1842,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   // other's version as already applied.
   { version: 41, statements: mcpServerCatalogMigration },
   { version: 42, statements: providerAccountsMigration },
+  { version: 43, statements: environmentsMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

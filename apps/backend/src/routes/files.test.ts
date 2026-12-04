@@ -10,12 +10,11 @@ import { FileError } from '@earendil-works/pi-durable/env'
 import type { BinaryReader, DirReader, FileInfo, Result } from '@earendil-works/pi-durable/env'
 
 import type { FileEnvironment } from '../files/browse.js'
-import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 import { registerErrorHandling } from '../error-handler.js'
-import type { Workspace } from '../workspaces/workspace-repository.js'
+import type { DevEnvironment } from '../environments/environment-repository.js'
 import { contentDisposition, fileRoutes } from './files.js'
 
-const WORKSPACE_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
+const ENVIRONMENT_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
 const ROOT = '/home/dev/workspace'
 const MiB = 1024 * 1024
 
@@ -155,15 +154,15 @@ const treeOf = (nodes: Readonly<Record<string, FakeNode>>): FakeTree => {
   return { environment, closed, executed }
 }
 
-const workspaceOf = (overrides: Partial<Workspace> = {}): Workspace => ({
-  id: WORKSPACE_ID,
+const environmentOf = (overrides: Partial<DevEnvironment> = {}): DevEnvironment => ({
+  id: ENVIRONMENT_ID,
   name: 'Build',
-  description: '',
-  isDefault: false,
-  allowAll: true,
-  archivedAt: null,
-  position: 0,
-  approvalPolicy: EMPTY_APPROVAL_POLICY,
+  kind: 'docker-container',
+  folder: ROOT,
+  image: 'cake-harness/dev-env:dev',
+  tooling: [],
+  containerId: 'container-one',
+  sshPort: 22_000,
   createdAt: new Date(0),
   updatedAt: new Date(0),
   ...overrides,
@@ -185,15 +184,14 @@ interface Harness {
 
 const harnessOf = async (
   tree: FakeTree,
-  options: { readonly workspace?: Workspace | undefined; readonly env?: boolean } = {},
+  options: { readonly known?: boolean; readonly env?: boolean } = {},
 ): Promise<Harness> => {
-  const workspace = 'workspace' in options ? options.workspace : workspaceOf()
   const server = fastify()
   registerErrorHandling(server, { exposeDetails: true, sendIndex: undefined })
   await server.register(fileRoutes, {
     agent: {
-      workspaces: async () => (workspace === undefined ? [] : [workspace]),
-      openWorkspaceEnv: async () => (options.env === false ? undefined : tree.environment),
+      environments: { find: async () => (options.known === false ? undefined : environmentOf()) },
+      openEnvironment: async () => (options.env === false ? undefined : tree.environment),
     },
   })
   await server.ready()
@@ -201,7 +199,7 @@ const harnessOf = async (
   return {
     server,
     async get(query) {
-      const response = await server.inject({ method: 'GET', url: `/workspaces/${WORKSPACE_ID}/files${query}` })
+      const response = await server.inject({ method: 'GET', url: `/environments/${ENVIRONMENT_ID}/files${query}` })
       const body = response.body
 
       return {
@@ -430,7 +428,7 @@ describe('file routes', () => {
     }
   })
 
-  it('answers 409 for a workspace with no container, which is General', async () => {
+  it('answers 409 for an environment with no container to read', async () => {
     const harness = await harnessOf(treeOf({}), { env: false })
     try {
       const answer = await harness.get('?path=.')
@@ -442,13 +440,13 @@ describe('file routes', () => {
     }
   })
 
-  it('answers 404 for a workspace the owner cannot see', async () => {
-    const harness = await harnessOf(treeOf({}), { workspace: undefined })
+  it('answers 404 for an environment that does not exist', async () => {
+    const harness = await harnessOf(treeOf({}), { known: false })
     try {
       const answer = await harness.get('?path=.')
 
       expect(answer.statusCode).toBe(404)
-      expect(answer.json).toMatchObject({ error: { code: 'WORKSPACE_NOT_FOUND' } })
+      expect(answer.json).toMatchObject({ error: { code: 'ENVIRONMENT_NOT_FOUND' } })
     } finally {
       await harness.close()
     }

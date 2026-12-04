@@ -11,7 +11,6 @@ import { CapabilityLinks } from './capability-links.js'
 import { SkillRepository } from './text-repository.js'
 import { ToolRepository } from './tool-repository.js'
 
-const IMAGE = 'cake-harness/dev-env:dev'
 const url = process.env['DATABASE_URL']
 
 if (url === undefined) {
@@ -88,7 +87,7 @@ if (url === undefined) {
 
     it('does not apply a workspace ceiling to agent tool grants', async () => {
       await withApi(async ({ api, workspaces, agents, ownerId, toolId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         const agent = await agents.create(workspace.id, { name: 'Reviewer' })
         const bash = await toolId('bash')
         const read = await toolId('read')
@@ -106,7 +105,7 @@ if (url === undefined) {
 
     it('lets a workspace that allows everything grant without a list', async () => {
       await withApi(async ({ api, tools, workspaces, agents, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'General', allowAll: true }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'General', allowAll: true })
         const agent = await agents.create(workspace.id, { name: 'Anything' })
         const all = await tools.list(ownerId)
 

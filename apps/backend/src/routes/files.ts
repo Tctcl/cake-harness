@@ -13,13 +13,13 @@ import { AppError } from '../errors.js'
 
 const uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
-/** A path in a workspace, never a host path: absolute paths are handed to the containment check, not joined onto a root. */
+/** A path in an environment, never a host path: absolute paths are handed to the containment check, not joined on. */
 const pathProperty = { type: 'string', maxLength: 4096 } as const
 
-const workspaceIdParams = {
+const environmentIdParams = {
   type: 'object',
-  properties: { workspaceId: { type: 'string', pattern: uuid } },
-  required: ['workspaceId'],
+  properties: { environmentId: { type: 'string', pattern: uuid } },
+  required: ['environmentId'],
   additionalProperties: false,
 } as const
 
@@ -80,8 +80,8 @@ const gitStatusSchema = {
   required: ['statuses'],
 } as const
 
-interface WorkspaceParams {
-  workspaceId: string
+interface EnvironmentParams {
+  environmentId: string
 }
 
 interface ListQuery {
@@ -106,8 +106,8 @@ const REQUEST_TIMEOUT_MS = 30_000
 
 /** What the file browser needs from the agent, and nothing else: this is what a route test has to provide. */
 export interface FileRoutesAgent {
-  readonly workspaces: Agent['workspaces']
-  readonly openWorkspaceEnv: (workspaceId: string, context: Context) => Promise<FileEnvironment | undefined>
+  readonly environments: Pick<Agent['environments'], 'find'>
+  readonly openEnvironment: (environmentId: string, context: Context) => Promise<FileEnvironment | undefined>
 }
 
 export interface FileRoutesOptions {
@@ -126,34 +126,25 @@ export const contentDisposition = (name: string, inline: boolean): string => {
 const timedContext = (): Context => withAbortSignal(AbortSignal.timeout(REQUEST_TIMEOUT_MS), BACKGROUND_CONTEXT)
 
 /**
- * A workspace's files, read-only.
+ * An environment's files, read-only.
  *
- * A signed-in user who can see a workspace can read its files: that is what owning the workspace already means, and it
- * is the same rule its terminal follows. Containment is never decided here — every path goes through
+ * The browser reads a container, and a container belongs to an environment: there is no workspace between the two any
+ * more, so the routes name the environment. Containment is never decided here — every path goes through
  * `resolveFile`/`resolveWorkspacePath`, which compares canonical paths rather than joined strings.
  *
- * Workspaces come from the agent rather than a repository, so the routes hold no storage and answer for the same
- * owner-scoped list the workspace manager shows. General has no container to read (`409 FILE_NO_ENVIRONMENT`).
+ * A conversation with nowhere to run has nothing to browse, and the panel says so before it asks (`409`).
  */
 export const fileRoutes: FastifyPluginAsync<FileRoutesOptions> = async (server, options) => {
   const { agent } = options
 
-  /** The workspace the id names, or a 404: an id the owner cannot see is indistinguishable from one that does not exist. */
-  const requireWorkspace = async (workspaceId: string) => {
-    const workspace = (await agent.workspaces()).find((candidate) => candidate.id === workspaceId)
-    if (workspace === undefined) {
-      throw new AppError('the workspace does not exist', { statusCode: 404, code: 'WORKSPACE_NOT_FOUND' })
+  /** The container to read, opened per request: an environment that is gone is a 404, not an empty folder. */
+  const requireEnvironment = async (environmentId: string, context: Context) => {
+    if ((await agent.environments.find(environmentId)) === undefined) {
+      throw new AppError('the environment does not exist', { statusCode: 404, code: 'ENVIRONMENT_NOT_FOUND' })
     }
-
-    return workspace
-  }
-
-  /** The container to read, opened per request: a workspace without one is a conflict, not a missing file. */
-  const requireEnvironment = async (workspaceId: string, context: Context) => {
-    const workspace = await requireWorkspace(workspaceId)
-    const env = await agent.openWorkspaceEnv(workspace.id, context)
+    const env = await agent.openEnvironment(environmentId, context)
     if (env === undefined) {
-      throw new AppError('this workspace has no container to browse', {
+      throw new AppError('this environment has no container to browse', {
         statusCode: 409,
         code: 'FILE_NO_ENVIRONMENT',
       })
@@ -162,12 +153,12 @@ export const fileRoutes: FastifyPluginAsync<FileRoutesOptions> = async (server, 
     return env
   }
 
-  server.get<{ Params: WorkspaceParams; Querystring: ListQuery }>(
-    '/workspaces/:workspaceId/files',
-    { schema: { params: workspaceIdParams, querystring: listQuery, response: { 200: directorySchema } } },
+  server.get<{ Params: EnvironmentParams; Querystring: ListQuery }>(
+    '/environments/:environmentId/files',
+    { schema: { params: environmentIdParams, querystring: listQuery, response: { 200: directorySchema } } },
     async (request) => {
       const context = timedContext()
-      const env = await requireEnvironment(request.params.workspaceId, context)
+      const env = await requireEnvironment(request.params.environmentId, context)
 
       return listDirectory(env, request.query.path ?? '.', { hidden: request.query.hidden === 'true' }, context)
     },
@@ -175,12 +166,12 @@ export const fileRoutes: FastifyPluginAsync<FileRoutesOptions> = async (server, 
 
   // No response schema on purpose: the payload is a union discriminated on `kind`, and a serializer that knows only one
   // branch would drop the fields of the others. The TypeScript union is the contract; the frontend narrows on `kind`.
-  server.get<{ Params: WorkspaceParams; Querystring: ContentQuery }>(
-    '/workspaces/:workspaceId/files/content',
-    { schema: { params: workspaceIdParams, querystring: contentQuery } },
+  server.get<{ Params: EnvironmentParams; Querystring: ContentQuery }>(
+    '/environments/:environmentId/files/content',
+    { schema: { params: environmentIdParams, querystring: contentQuery } },
     async (request) => {
       const context = timedContext()
-      const env = await requireEnvironment(request.params.workspaceId, context)
+      const env = await requireEnvironment(request.params.environmentId, context)
 
       return previewFile(
         env,
@@ -194,14 +185,14 @@ export const fileRoutes: FastifyPluginAsync<FileRoutesOptions> = async (server, 
     },
   )
 
-  server.get<{ Params: WorkspaceParams; Querystring: RawQuery }>(
-    '/workspaces/:workspaceId/files/raw',
-    { schema: { params: workspaceIdParams, querystring: rawQuery } },
+  server.get<{ Params: EnvironmentParams; Querystring: RawQuery }>(
+    '/environments/:environmentId/files/raw',
+    { schema: { params: environmentIdParams, querystring: rawQuery } },
     async (request, reply) => {
       // The stream outlives the handler, so its cancellation is its own: a client that disconnects mid-file stops the
       // reads (the generator checks the signal) and the `finally` below closes the reader.
       const { context, cancel } = withCancel(BACKGROUND_CONTEXT)
-      const env = await requireEnvironment(request.params.workspaceId, context)
+      const env = await requireEnvironment(request.params.environmentId, context)
       const download = await openDownload(env, request.query.path, { large: request.query.large === 'true' }, context)
       const name = download.path.split('/').at(-1) ?? download.path
       const inline = download.inline && request.query.download !== 'true'
@@ -232,12 +223,12 @@ export const fileRoutes: FastifyPluginAsync<FileRoutesOptions> = async (server, 
     },
   )
 
-  server.get<{ Params: WorkspaceParams }>(
-    '/workspaces/:workspaceId/files/git-status',
-    { schema: { params: workspaceIdParams, response: { 200: gitStatusSchema } } },
+  server.get<{ Params: EnvironmentParams }>(
+    '/environments/:environmentId/files/git-status',
+    { schema: { params: environmentIdParams, response: { 200: gitStatusSchema } } },
     async (request) => {
       const context = timedContext()
-      const env = await requireEnvironment(request.params.workspaceId, context)
+      const env = await requireEnvironment(request.params.environmentId, context)
 
       return { statuses: await gitStatusOf(env, context) }
     },

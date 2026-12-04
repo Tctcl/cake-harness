@@ -53,7 +53,7 @@ export const reserveSshPort = async (
   const used = new Set(
     (await rowsOf<{ readonly ssh_port: number }>(
       client,
-      `SELECT ssh_port FROM ${schema.tables.devEnvironments} WHERE ssh_port IS NOT NULL`,
+      `SELECT ssh_port FROM ${schema.tables.environments} WHERE ssh_port IS NOT NULL`,
     )).map((row) => row.ssh_port),
   )
   const port = lowestFreeSshPort(used, range)

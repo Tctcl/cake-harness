@@ -104,7 +104,9 @@ import { createMcpOauthService } from './mcp/oauth-service.js'
 import { McpServerRepository } from './mcp/server-repository.js'
 import { createMcpSessions } from './mcp/sessions.js'
 import { connectionOf } from './mcp/daemon.js'
-import { conversationLocation, createProjectApi, projectBinding } from './projects/api.js'
+import { createProjectApi, projectBinding } from './projects/api.js'
+import type { ThreadPlace } from './environments/thread-environment.js'
+import { environmentBinding, threadPlaceOf } from './environments/thread-environment.js'
 import type { ProjectApi } from './projects/api.js'
 import { ProjectItemRepository } from './projects/item-repository.js'
 import { ProjectRepository } from './projects/project-repository.js'
@@ -411,7 +413,7 @@ export interface MessagePage {
 /** Detaches a live stream observer. Safe to call once; resolves after the watch has stopped. */
 export type StopWatch = () => Promise<void>
 
-/** What a new thread needs to be filed under. Both ids are optional: the default workspace and its default agent stand
+/** What a new thread needs to be filed under. Every id is optional: the default workspace and its default agent stand
  * in when a caller names neither. */
 export interface CreateThreadInput {
   readonly title: string | null
@@ -420,6 +422,8 @@ export interface CreateThreadInput {
   /** The project this conversation is about, and the area of it it works in. */
   readonly projectId?: string | undefined
   readonly areaId?: string | undefined
+  /** The environment a project-less conversation runs in; a conversation in a project reads the project's instead. */
+  readonly environmentId?: string | undefined
 }
 
 /** A listing is the live rows unless the caller asks for the archived ones. */
@@ -499,7 +503,7 @@ export interface Agent {
    * A workspace's container opened for reading its files, or `undefined` when it has none: General's container runs
    * skills and MCP servers and has no file browser, the same reason its terminal tab is empty.
    */
-  openWorkspaceEnv(workspaceId: string, context: Context): Promise<ExecutionEnv | undefined>
+  openEnvironment(environmentId: string, context: Context): Promise<ExecutionEnv | undefined>
   /** The keys this user owns: provider accounts and MCP credentials, listed without their secrets. */
   credentials: CredentialApi
   /** Public keys authorized in every workspace container; generated private material is returned only at creation. */
@@ -1248,7 +1252,10 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
   // Cake's tables take their own pool; the repositories share it below.
   const threads = new ThreadRepository(database.pool, database.schema)
-  const workspaces = new WorkspaceRepository(database.pool, database.schema, config.sshPortRange)
+  const workspaces = new WorkspaceRepository(database.pool, database.schema)
+  const environmentRepository = new EnvironmentRepository(database.pool, database.schema, config.sshPortRange)
+  // Rows created before SSH ports existed get one here: a later boot finds no nulls and writes nothing.
+  await environmentRepository.ensureSshPorts()
   const agents = new AgentRepository(database.pool, database.schema)
   const subagents = new SubagentRepository(database.pool, database.schema, agents)
   const delegations = new DelegationRepository(database.pool, database.schema)
@@ -1411,6 +1418,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     items: new ProjectItemRepository(database.pool, database.schema),
     threads,
     threadsOfProject: (projectId) => threads.listForProject(projectId),
+    environments: environmentRepository,
     agentName: async (id) => (await agents.find(id))?.name,
     activityOf: async (conversationId) => {
       const harness = await supervisor.harness()
@@ -1421,7 +1429,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     },
     todosOf: (conversationId) => todos.read(conversationId),
     delegationsOf: (threadId) => delegations.listForThread(threadId),
-    openForWorkspace: (workspaceId, context) => executionEnvironment.openWorkspace(workspaceId, context),
+    openForEnvironment: (environmentId, context) => executionEnvironment.openEnvironment(environmentId, undefined, context),
     openForConversation: (conversationId, cwd, context) =>
       executionEnvironment.open({ conversationId: idFromNumber<ConversationId>(conversationId), cwd }, context),
     githubToken: () => credentialRepository.readGithubToken(ownerId),
@@ -1468,8 +1476,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       subagents,
       delegations,
       todos,
-      // A sub agent cannot delegate, so its own selection is resolved with no callable list.
-      toolSelection: async (profile) => toolSelectionOf(profile, []),
+      // A sub agent cannot delegate, so its own selection is resolved with no callable list. A delegated conversation
+      // runs in its parent's place, which the cwd seam resolves for it rather than here.
+      toolSelection: async (profile) => toolSelectionOf(profile, [], undefined),
       runSettings: async (profile, modelId, thinkingLevel) =>
         runSettingsOf(profile, { credentialId: null, modelId, thinkingLevel }),
       promptAppend: (conversationId, agentId, live) => prompts.append(conversationId, agentId, live),
@@ -1488,11 +1497,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   await syncToolCatalog(tools, ownerId, registry.snapshot())
   // Every workspace except the default one runs in a container. The image is configuration, so the row is written here
   // rather than by a migration; on an install that already satisfies the rule this writes nothing.
-  await workspaces.ensureEnvironments(ownerId, config.workspaceImage)
   await workspaces.ensureDefaultAgents(ownerId)
 
-  const environmentRepository = new EnvironmentRepository(database.pool, database.schema, config.sshPortRange)
-  await environmentRepository.ensureSshPorts()
   const containers = new DockerContainers(config.docker)
   const sshKeyRepository = new SshKeyRepository(database.pool, database.schema)
   const sshKeys = createSshKeyApi({
@@ -1529,14 +1535,15 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   // Connection has no env option for its child: dockerode reads DOCKER_HOST in the bridge, so publish the validated
   // connection once before any bridge is spawned rather than making the bridge parse backend configuration itself.
   process.env['DOCKER_HOST'] = dockerConnectionString(config.docker)
+  // Where a conversation runs: its project's environment and folder, or the environment it named for itself.
+  const placeOf = (thread: Pick<ChatThread, 'projectId' | 'areaId' | 'environmentId'>) =>
+    threadPlaceOf({ projects: projectRepository, environments: environmentRepository }, thread)
   const executionEnvironment = createExecutionEnvironment({
     threads,
-    workspaces,
     delegations,
     environments,
     installer: new DockerDaemonInstaller(config.docker),
-    // The cwd seam: a conversation filed under a project starts its tools in that folder.
-    projects: { locationOf: (thread) => conversationLocation(projectRepository, thread) },
+    placeOf,
   })
   // The same provider the tools run through, so a manifest describes the container the turn will actually use.
   const manifests = createCapabilityManifests({ open: (target, context) => executionEnvironment.open(target, context) })
@@ -1643,21 +1650,17 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const toolSelectionOf = async (
     profile: AgentProfile,
     callable: readonly CallableSubagent[],
+    /** Where the conversation runs: a conversation with no place gets the environment-free tools and nothing else. */
+    place: ThreadPlace | undefined,
   ): Promise<ToolSelection> => {
-    const workspace = await workspaces.find(profile.workspaceId)
-    if (workspace === undefined) {
-      throw new AppError('the workspace does not exist', { statusCode: 404, code: 'WORKSPACE_NOT_FOUND' })
-    }
-    const [agentGrants, catalog, attached] = await Promise.all([
+    const [agentGrants, catalog] = await Promise.all([
       links.readAgent(profile.id),
       tools.list(ownerId),
-      environments.ofWorkspace(workspace.id),
     ])
 
     return selectTools({
-      workspace: { isDefault: workspace.isDefault },
       agent: { allowAll: profile.allowAll, toolGrants: agentGrants.tools },
-      hasEnvironment: attached.length > 0,
+      hasEnvironment: place !== undefined,
       // Offered only when a call could search: a backend with no key, or a SearXNG URL that cannot be used, is not one.
       webSearch: (await webSearchBackend()) !== undefined,
       catalog: new Map(catalog.map((tool) => [tool.id, tool.name])),
@@ -1701,13 +1704,21 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     conversationId?: number,
     /** The thread whose delegations point at items of this conversation's list; absent before one exists. */
     threadId?: string,
+    /**
+     * Where the conversation will run, when it has no thread yet: a new conversation is offered its tools before the
+     * row that would answer `placeOf` exists.
+     */
+    pendingPlace?: ThreadPlace | undefined,
   ): Promise<{ selection: ToolSelection; reminder: string | undefined; basis: string; snapshotBase?: string }> => {
     const callable = profile.kind === 'agent' ? await subagents.callableBy(profile.id) : []
     const previous = conversationId === undefined
       ? undefined
       : await previousTurnOf(conversationId).catch(() => undefined)
+    const place = pendingPlace ?? (threadId === undefined
+      ? undefined
+      : await threads.find(threadId).then(async (thread) => thread === undefined ? undefined : placeOf(thread)))
     const [selection, grantedSkills, environment, state, report, todoItems, repoCheckFacts, mcpExtensions, repositoryInstructions] = await Promise.all([
-      toolSelectionOf(profile, callable),
+      toolSelectionOf(profile, callable, place),
       grantedSkillsOf(profile.id),
       // A manifest that cannot be read is not the user's problem: the turn goes ahead without the environment section.
       conversationId === undefined
@@ -1872,7 +1883,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     capabilities,
     projects,
     environments,
-    openWorkspaceEnv: (workspaceId, context) => executionEnvironment.openWorkspace(workspaceId, context),
+    openEnvironment: (environmentId, context) => executionEnvironment.openEnvironment(environmentId, undefined, context),
     credentials: userCredentials,
     sshKeys,
     providers,
@@ -1897,8 +1908,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     },
 
     createWorkspace(input) {
-      // The environment is created with the workspace, from the Cake image: the two are one state transition.
-      return workspaces.create(ownerId, input, config.workspaceImage)
+      // A workspace is a scope for conversations now; a place to run them is an environment, created on its own.
+      return workspaces.create(ownerId, input)
     },
 
     reorderWorkspaces(ids) {
@@ -2064,9 +2075,22 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
           input,
         )
         // What the conversation is about: a project of this workspace, and an area of that project when one is named.
-        const binding = await projectBinding(projectRepository, target, input)
+        const bound = await projectBinding(projectRepository, target, input)
+        // A project-less conversation may name the environment it runs in; a project decides for its own.
+        const environmentId = await environmentBinding(
+          environmentRepository,
+          input.environmentId,
+          bound.projectId ?? null,
+        )
+        const binding: ThreadTarget = { ...bound, environmentId }
+        // The place is resolved before the row exists, so the conversation is created with the tools it will actually
+        // have on its first turn.
+        const place = await placeOf({ projectId: binding.projectId ?? null, areaId: binding.areaId ?? null, environmentId })
         // Resolved before anything is created: a conversation that could never run is refused with what to fix.
-        const [settings, offer] = await Promise.all([runSettingsOf(profile), turnOfferOf(profile)])
+        const [settings, offer] = await Promise.all([
+          runSettingsOf(profile),
+          turnOfferOf(profile, undefined, undefined, place),
+        ])
         const harness = await supervisor.harness()
         // Ownerless: a thread is a top-level transcript, not work a parent task owns. Forks get a task owner instead.
         // The agent's append is not configured here: the first message freezes it, so an edit made before the person

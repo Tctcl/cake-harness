@@ -38,7 +38,7 @@ if (url === undefined) {
     databases.push(database)
     const ownerId = await ensureLocalUser(database.pool, database.schema)
     const workspaces = new WorkspaceRepository(database.pool, database.schema)
-    const workspace = await workspaces.create(ownerId, { name: 'Platform', description: '', allowAll: true }, 'image')
+    const workspace = await workspaces.create(ownerId, { name: 'Platform', description: '', allowAll: true })
     await use(
       new ProjectRepository(database.pool, database.schema),
       new ProjectItemRepository(database.pool, database.schema),

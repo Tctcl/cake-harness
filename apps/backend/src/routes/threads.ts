@@ -161,6 +161,7 @@ const threadProperties = {
   agentId: { type: 'string' },
   projectId: { type: ['string', 'null'] },
   areaId: { type: ['string', 'null'] },
+  environmentId: { type: ['string', 'null'] },
   overrides: overridesSchema,
   archivedAt: { type: ['string', 'null'] },
   createdAt: { type: 'string' },
@@ -175,6 +176,7 @@ const threadRequired = [
   'agentId',
   'projectId',
   'areaId',
+  'environmentId',
   'overrides',
   'archivedAt',
   'createdAt',
@@ -214,6 +216,7 @@ const createThreadBody = {
     agentId: { type: 'string', pattern: uuid },
     projectId: { type: 'string', pattern: uuid },
     areaId: { type: 'string', pattern: uuid },
+    environmentId: { type: 'string', pattern: uuid },
   },
   additionalProperties: false,
 } as const
@@ -642,6 +645,7 @@ interface CreateThreadBody {
   agentId?: string
   projectId?: string
   areaId?: string
+  environmentId?: string
 }
 
 interface MessageListQuery {
@@ -712,6 +716,7 @@ const toThread = (thread: ChatThread) => ({
   agentId: thread.agentId,
   projectId: thread.projectId,
   areaId: thread.areaId,
+  environmentId: thread.environmentId,
   overrides: thread.overrides,
   archivedAt: thread.archivedAt === null ? null : thread.archivedAt.toISOString(),
   createdAt: thread.createdAt.toISOString(),
@@ -890,6 +895,7 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
         agentId: request.body.agentId,
         ...(request.body.projectId === undefined ? {} : { projectId: request.body.projectId }),
         ...(request.body.areaId === undefined ? {} : { areaId: request.body.areaId }),
+        ...(request.body.environmentId === undefined ? {} : { environmentId: request.body.environmentId }),
       })
       threadListChanged()
 

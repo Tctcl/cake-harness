@@ -12,7 +12,6 @@ import { createUsageApi } from './api.js'
 import { UsageRepository } from './usage-repository.js'
 
 /** Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets a prefix. */
-const IMAGE = 'cake-harness/dev-env:dev'
 const url = process.env['DATABASE_URL']
 
 if (url === undefined) {
@@ -42,7 +41,7 @@ if (url === undefined) {
       const ownerId = await ensureLocalUser(database.pool, schema)
       const workspaces = new WorkspaceRepository(database.pool, schema)
       const threads = new ThreadRepository(database.pool, schema)
-      const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+      const workspace = await workspaces.create(ownerId, { name: 'Platform' })
       const agents = await database.pool.query<{ id: string }>(
         `SELECT id FROM ${schema.tables.agents} WHERE workspace_id = $1`,
         [workspace.id],

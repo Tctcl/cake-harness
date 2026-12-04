@@ -24,7 +24,6 @@ export const RESULT_LIMITS_EXTENSION = 'result-limits'
 export const SNAPSHOTS_EXTENSION = 'snapshots'
 
 export interface ToolSelectionInput {
-  readonly workspace: { readonly isDefault: boolean }
   readonly agent: {
     readonly allowAll: boolean
     readonly toolGrants: readonly string[]
@@ -61,17 +60,16 @@ const grantedNames = (ids: readonly string[], catalog: ReadonlyMap<string, strin
 }
 
 /**
- * Resolve durable's object-valued AgentChange from the registry and the agent's grants. The workspace no longer limits
- * tools; it only determines whether environment-backed extensions can run. Environment-free extensions remain
- * available in General and when an environment is absent.
+ * Resolve durable's object-valued AgentChange from the registry and the agent's grants. Neither an agent nor a
+ * workspace limits tools; what decides is whether the conversation has a place to run (see `thread-environment.ts`).
+ * Environment-free extensions remain available when it does not.
  */
 export const selectTools = (input: ToolSelectionInput): ToolSelection => {
   const cakeName = input.subagent === true ? SUBAGENT_CAKE_EXTENSION : CAKE_EXTENSION
   const cake = input.registry.extension(cakeName)
   if (cake === undefined) throw new Error(`the ${cakeName} system prompt extension is not installed`)
 
-  // General's container runs skills and MCP servers, never the agent's own shell or file tools.
-  const hasEnvironment = !input.workspace.isDefault && input.hasEnvironment
+  const hasEnvironment = input.hasEnvironment
   // A server's tools are selected by the grant of the server, never by a tool grant: the catalog is a startup snapshot of
   // the registry, so it must not grow a row per server, and an `allowAll` agent must not inherit another's servers.
   const available = input.registry.tools().filter(

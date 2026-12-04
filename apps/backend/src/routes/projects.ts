@@ -59,6 +59,7 @@ const itemQuery = {
 const projectProperties = {
   id: { type: 'string' },
   workspaceId: { type: 'string' },
+  environmentId: { type: ['string', 'null'] },
   name: { type: 'string' },
   slug: { type: 'string' },
   folder: { type: 'string' },
@@ -72,6 +73,7 @@ const projectProperties = {
 const projectRequired = [
   'id',
   'workspaceId',
+  'environmentId',
   'name',
   'slug',
   'folder',
@@ -254,8 +256,10 @@ const createProjectBody = {
     defaultBranch: { type: 'string', maxLength: 200 },
     mode: { type: 'string', enum: [...PROVISION_MODES] },
     areaHint: { type: 'string', maxLength: 300 },
+    // A project is created inside a place: there is nowhere to clone into without one.
+    environmentId: { type: 'string', pattern: uuid },
   },
-  required: ['name', 'mode'],
+  required: ['name', 'mode', 'environmentId'],
   additionalProperties: false,
 } as const
 
@@ -265,6 +269,7 @@ const updateProjectBody = {
     name: { type: 'string', minLength: 1, maxLength: PROJECT_NAME_LIMIT },
     remoteUrl: { type: 'string', maxLength: ITEM_URL_LIMIT },
     defaultBranch: { type: 'string', maxLength: 200 },
+    environmentId: { anyOf: [{ type: 'string', pattern: uuid }, { type: 'null' }] },
   },
   additionalProperties: false,
 } as const
@@ -334,11 +339,15 @@ interface CreateProjectBody {
   readonly defaultBranch?: string
   readonly mode: (typeof PROVISION_MODES)[number]
   readonly areaHint?: string
+  /** The environment the project is created in: a project has nowhere to clone into without one. */
+  readonly environmentId: string
 }
 interface UpdateProjectBody {
   readonly name?: string
   readonly remoteUrl?: string
   readonly defaultBranch?: string
+  /** The place its conversations run in, or `null` for none: the project stays readable but runs nowhere. */
+  readonly environmentId?: string | null
 }
 interface CreateAreaBody {
   readonly name: string
@@ -363,6 +372,7 @@ const notFound = (message: string, code: string): AppError =>
 const toProject = (project: Project) => ({
   id: project.id,
   workspaceId: project.workspaceId,
+  environmentId: project.environmentId,
   name: project.name,
   slug: project.slug,
   folder: project.folder,

@@ -17,9 +17,6 @@ import { WorkspaceRepository } from './workspace-repository.js'
  * Runs against a real server like the thread suite: `DATABASE_URL` must point at a disposable database, and each case
  * gets its own table prefix. Without the variable the file reports nothing instead of failing.
  */
-/** The image a workspace records until its container is first started; the value `WORKSPACE_IMAGE` defaults to. */
-const IMAGE = 'cake-harness/dev-env:dev'
-
 const url = process.env['DATABASE_URL']
 
 if (url === undefined) {
@@ -79,7 +76,7 @@ if (url === undefined) {
           name: 'Platform',
           description: 'Needs to reach everything',
           allowAll: false,
-        }, IMAGE)
+        })
 
         expect(workspace).toMatchObject({
           name: 'Platform',
@@ -91,52 +88,19 @@ if (url === undefined) {
       })
     })
 
-    it('creates the one environment the workspace runs in', async () => {
+    it('creates no environment: a place to run is its own row now', async () => {
       await withWorkspaces(async (workspaces, _threads, ownerId, environments) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
-        const attached = await environments.ofWorkspace(workspace.id)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
 
-        expect(attached).toHaveLength(1)
-        expect(attached[0]).toMatchObject({ name: 'Platform', image: IMAGE, containerId: null })
-      })
-    })
-
-    it('gives General an environment at startup, once', async () => {
-      await withWorkspaces(async (workspaces, _threads, ownerId, environments) => {
-        await expect(environments.ofWorkspace(DEFAULT_WORKSPACE_ID)).resolves.toEqual([])
-        await expect(workspaces.ensureEnvironments(ownerId, IMAGE)).resolves.toBe(1)
-
-        const attached = await environments.ofWorkspace(DEFAULT_WORKSPACE_ID)
-        expect(attached).toHaveLength(1)
-        expect(attached[0]).toMatchObject({ name: DEFAULT_WORKSPACE_NAME, image: IMAGE, containerId: null })
-        await expect(workspaces.ensureEnvironments(ownerId, IMAGE)).resolves.toBe(0)
-      })
-    })
-
-    it('gives a workspace that lost its environment one again, once', async () => {
-      await withWorkspaces(async (workspaces, _threads, ownerId, environments) => {
-        await workspaces.ensureEnvironments(ownerId, IMAGE)
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
-        const [environment] = await environments.ofWorkspace(workspace.id)
-        if (environment === undefined) throw new Error('the workspace was created without an environment')
-
-        // Deleting the row takes the link with it, which is the state an install predating the rule is in.
-        await environments.remove(environment.id)
-        await expect(environments.ofWorkspace(workspace.id)).resolves.toEqual([])
-
-        await expect(workspaces.ensureEnvironments(ownerId, 'cake-harness/dev-env:next')).resolves.toBe(1)
-        const [healed] = await environments.ofWorkspace(workspace.id)
-        expect(healed).toMatchObject({ name: 'Platform', image: 'cake-harness/dev-env:next' })
-
-        // Nothing is missing the second time, which is what makes it safe to run on every boot.
-        await expect(workspaces.ensureEnvironments(ownerId, 'cake-harness/dev-env:next')).resolves.toBe(0)
+        expect(workspace).toMatchObject({ name: 'Platform' })
+        await expect(environments.list(ownerId)).resolves.toEqual([])
       })
     })
 
     it('puts a new workspace on top of the list', async () => {
       await withWorkspaces(async (workspaces, _threads, ownerId) => {
-        const first = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
-        const second = await workspaces.create(ownerId, { name: 'Research' }, IMAGE)
+        const first = await workspaces.create(ownerId, { name: 'Platform' })
+        const second = await workspaces.create(ownerId, { name: 'Research' })
 
         // Newest first, and the default workspace — the one that was already there — last: the list is arranged, not
         // derived from a timestamp, so creating a workspace has to move the others down itself.
@@ -154,8 +118,8 @@ if (url === undefined) {
 
     it('keeps the order the user drags into place', async () => {
       await withWorkspaces(async (workspaces, _threads, ownerId) => {
-        const platform = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
-        const research = await workspaces.create(ownerId, { name: 'Research' }, IMAGE)
+        const platform = await workspaces.create(ownerId, { name: 'Platform' })
+        const research = await workspaces.create(ownerId, { name: 'Research' })
 
         const reordered = await workspaces.reorder(ownerId, [
           DEFAULT_WORKSPACE_ID,
@@ -176,7 +140,7 @@ if (url === undefined) {
 
     it('refuses an order that does not name every workspace exactly once', async () => {
       await withWorkspaces(async (workspaces, _threads, ownerId) => {
-        const platform = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const platform = await workspaces.create(ownerId, { name: 'Platform' })
 
         await expect(workspaces.reorder(ownerId, [platform.id])).rejects.toMatchObject({
           code: 'WORKSPACE_ORDER_INVALID',
@@ -209,11 +173,7 @@ if (url === undefined) {
 
     it('edits a workspace', async () => {
       await withWorkspaces(async (workspaces) => {
-        const workspace = await workspaces.create(
-          '00000000-0000-4000-8000-000000000001',
-          { name: 'Platform' },
-          IMAGE,
-        )
+        const workspace = await workspaces.create('00000000-0000-4000-8000-000000000001', { name: 'Platform' })
 
         const renamed = await workspaces.update(workspace.id, { name: 'Platform v2' })
 
@@ -229,7 +189,7 @@ if (url === undefined) {
 
     it('archives a workspace with its agents and threads', async () => {
       await withWorkspaces(async (workspaces, threads, ownerId) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         const thread = await threads.create(ownerId, 1, {
           workspaceId: workspace.id,
           agentId: DEFAULT_AGENT_ID,
@@ -254,7 +214,7 @@ if (url === undefined) {
 
     it('refuses to remove a live workspace', async () => {
       await withWorkspaces(async (workspaces, _threads, ownerId) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
 
         await expect(workspaces.remove(workspace.id)).rejects.toMatchObject({
           code: 'WORKSPACE_NOT_ARCHIVED',
@@ -265,7 +225,7 @@ if (url === undefined) {
 
     it('refuses to remove an archived workspace holding a thread restored on its own', async () => {
       await withWorkspaces(async (workspaces, threads, ownerId) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         const thread = await threads.create(ownerId, 1, {
           workspaceId: workspace.id,
           agentId: DEFAULT_AGENT_ID,
@@ -283,7 +243,7 @@ if (url === undefined) {
 
     it('deletes an archived workspace and answers undefined afterwards', async () => {
       await withWorkspaces(async (workspaces, _threads, ownerId) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         await workspaces.archive(workspace.id)
 
         await expect(workspaces.remove(workspace.id)).resolves.toBe(true)

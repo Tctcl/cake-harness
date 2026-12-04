@@ -12,8 +12,6 @@ import {
 import type { CachedEnvironment, ExecutionEnvironmentOptions } from './execution-env.js'
 import type { DevEnvironment } from './environment-repository.js'
 import type { ChatThread } from '../threads/thread-repository.js'
-import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
-import type { Workspace } from '../workspaces/workspace-repository.js'
 import type { DelegationRecord } from '../delegations/delegation-repository.js'
 
 const thread: ChatThread = {
@@ -25,6 +23,7 @@ const thread: ChatThread = {
   agentId: 'agent-1',
   projectId: null,
   areaId: null,
+  environmentId: 'environment-1',
   durableConversationId: 42,
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
   archivedAt: null,
@@ -32,48 +31,13 @@ const thread: ChatThread = {
   updatedAt: new Date(0),
 }
 
-const workspace = (isDefault: boolean): Workspace => ({
-  id: 'workspace-1',
-  name: 'Workspace',
-  description: '',
-  isDefault,
-  allowAll: true,
-  archivedAt: null,
-  position: 0,
-  approvalPolicy: EMPTY_APPROVAL_POLICY,
-  createdAt: new Date(0),
-  updatedAt: new Date(0),
-})
-
 const target = { conversationId: 42 } as EnvTarget
 
-const options = (
-  current: Workspace,
-  attached: readonly DevEnvironment[],
-  delegation?: DelegationRecord,
-) => {
-  const start = vi.fn()
-  const ensure = vi.fn()
-  const value: ExecutionEnvironmentOptions = {
-    threads: {
-      findByConversation: async (id) => id === 42 ? thread : undefined,
-      find: async (id) => id === thread.id ? thread : undefined,
-    },
-    workspaces: { find: async () => current },
-    delegations: { findByChildConversation: async (id) => id === delegation?.childConversationId ? delegation : undefined },
-    environments: {
-      ofWorkspace: async () => [...attached],
-      start,
-    },
-    installer: { ensure },
-  }
-
-  return { value, start, ensure }
-}
-
-const attachedEnvironment: DevEnvironment = {
+const environment: DevEnvironment = {
   id: 'environment-1',
-  name: 'General',
+  name: 'Node',
+  kind: 'docker-container',
+  folder: '/home/dev/workspace',
   image: 'cake-harness/dev-env:dev',
   tooling: [],
   containerId: null,
@@ -82,6 +46,34 @@ const attachedEnvironment: DevEnvironment = {
   updatedAt: new Date(0),
 }
 
+/** The options every case starts from: one thread, one environment, and a resolver that names it. */
+const options = (overrides: Partial<ExecutionEnvironmentOptions> = {}) => {
+  const start = vi.fn()
+  const ensure = vi.fn()
+  const value: ExecutionEnvironmentOptions = {
+    threads: {
+      findByConversation: async (id) => id === 42 ? thread : undefined,
+      find: async (id) => id === thread.id ? thread : undefined,
+    },
+    delegations: { findByChildConversation: async () => undefined },
+    environments: {
+      find: async (id) => id === environment.id ? environment : undefined,
+      start,
+    },
+    installer: { ensure },
+    placeOf: async () => ({
+      environmentId: environment.id,
+      folder: environment.folder,
+      root: environment.folder,
+      path: environment.folder,
+      project: undefined,
+      areaPath: null,
+    }),
+    ...overrides,
+  }
+
+  return { value, start, ensure }
+}
 describe('ObservedConnection', () => {
   afterEach(() => {
     vi.useRealTimers()
@@ -152,8 +144,8 @@ describe('forgetConnection', () => {
 })
 
 describe('createExecutionEnvironment', () => {
-  it('returns undefined for General even with an environment, without starting its container', async () => {
-    const { value, start, ensure } = options(workspace(true), [attachedEnvironment])
+  it('returns undefined for a conversation with nowhere to run, without starting anything', async () => {
+    const { value, start, ensure } = options({ placeOf: async () => undefined })
     const provider = createExecutionEnvironment(value)
 
     await expect(provider.open(target, BACKGROUND_CONTEXT)).resolves.toBeUndefined()
@@ -162,25 +154,28 @@ describe('createExecutionEnvironment', () => {
     await provider.close()
   })
 
-  it('returns undefined for a workspace without an environment', async () => {
-    const { value, start, ensure } = options(workspace(false), [])
+  it('treats a resolver that throws as nowhere, rather than failing the tool call', async () => {
+    const { value, start } = options({
+      placeOf: async () => {
+        throw new Error('the project is gone')
+      },
+    })
     const provider = createExecutionEnvironment(value)
 
     await expect(provider.open(target, BACKGROUND_CONTEXT)).resolves.toBeUndefined()
     expect(start).not.toHaveBeenCalled()
-    expect(ensure).not.toHaveBeenCalled()
     await provider.close()
   })
 
   it('returns undefined when the durable conversation is not filed as a thread', async () => {
-    const { value } = options(workspace(false), [])
+    const { value } = options()
     const provider = createExecutionEnvironment(value)
 
     await expect(provider.open({ conversationId: 999 } as EnvTarget, BACKGROUND_CONTEXT)).resolves.toBeUndefined()
     await provider.close()
   })
 
-  it('resolves a child delegation to its parent workspace without treating it as a chat thread', async () => {
+  it('resolves a child delegation to its parent conversation', async () => {
     const delegation: DelegationRecord = {
       id: 'delegation-1',
       parentThreadId: thread.id,
@@ -198,24 +193,47 @@ describe('createExecutionEnvironment', () => {
       startedAt: new Date(0),
       finishedAt: null,
     }
-    const { value, start } = options(workspace(false), [], delegation)
+    const places: string[] = []
+    const { value } = options({
+      delegations: {
+        findByChildConversation: async (id) => id === delegation.childConversationId ? delegation : undefined,
+      },
+      // The parent's thread is what is asked, so a worktree path from the delegation is the only cwd that arrives.
+      placeOf: async (asked) => {
+        places.push(asked.projectId ?? 'none')
+
+        return {
+          environmentId: environment.id,
+          folder: environment.folder,
+          root: environment.folder,
+          path: environment.folder,
+          project: undefined,
+          areaPath: null,
+        }
+      },
+    })
     const provider = createExecutionEnvironment(value)
 
-    await expect(provider.open({ conversationId: 99, cwd: delegation.worktreePath ?? undefined } as EnvTarget, BACKGROUND_CONTEXT))
-      .resolves.toBeUndefined()
-    expect(start).not.toHaveBeenCalled()
+    // No daemon is reachable from a unit test, so the connect failure is the proof the parent was resolved at all.
+    await expect(provider.open(
+      { conversationId: 99, cwd: delegation.worktreePath ?? undefined } as EnvTarget,
+      BACKGROUND_CONTEXT,
+    )).rejects.toThrow()
+    expect(places).toEqual(['none'])
     await provider.close()
   })
 
-  it('opens by workspace for the file browser, and refuses General and an unknown id the same way', async () => {
-    const general = createExecutionEnvironment(options(workspace(true), [attachedEnvironment]).value)
-    await expect(general.openWorkspace('workspace-1', BACKGROUND_CONTEXT)).resolves.toBeUndefined()
-    await general.close()
+  it('opens an environment by id for the file browser, and refuses an unknown one without starting it', async () => {
+    const known = options()
+    const provider = createExecutionEnvironment(known.value)
+    await expect(provider.openEnvironment('environment-1', undefined, BACKGROUND_CONTEXT)).rejects.toThrow()
+    expect(known.start).toHaveBeenCalled()
 
-    const unknown = options(workspace(false), [attachedEnvironment])
-    const provider = createExecutionEnvironment({ ...unknown.value, workspaces: { find: async () => undefined } })
-    await expect(provider.openWorkspace('nope', BACKGROUND_CONTEXT)).resolves.toBeUndefined()
+    const unknown = options()
+    const other = createExecutionEnvironment(unknown.value)
+    await expect(other.openEnvironment('nope', undefined, BACKGROUND_CONTEXT)).resolves.toBeUndefined()
     expect(unknown.start).not.toHaveBeenCalled()
     await provider.close()
+    await other.close()
   })
 })

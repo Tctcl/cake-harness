@@ -11,7 +11,9 @@ import { AccountRepository, accountCredentials, registerAccountProvider } from '
 import { oauthRefresh } from '../../providers/oauth.js'
 import { ensureLocalUser } from '../../threads/local-user.js'
 import {
+  DEFAULT_AGENT_ID,
   DEFAULT_WORKSPACE_DESCRIPTION,
+  DEFAULT_WORKSPACE_ID,
   LEGACY_DEFAULT_WORKSPACE_DESCRIPTION,
 } from '../../workspaces/defaults.js'
 
@@ -31,11 +33,11 @@ if (url === undefined) {
       const schema = createSchema(prefix)
       created.push(...Object.values(schema.tables))
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBe(42)
+        expect(CURRENT_SCHEMA_VERSION).toBe(43)
         const versions = await database.pool.query<{ version: number }>(
           `SELECT version FROM ${schema.tables.migrations} ORDER BY version`,
         )
-        expect(versions.rows.at(-1)?.version).toBe(42)
+        expect(versions.rows.at(-1)?.version).toBe(43)
 
         // Cake is single-user: the role tables arrive with migration 11 and are dropped again by 40.
         const retired = [schema.tables.roles, schema.tables.rolePermissions, schema.tables.userPermissionOverrides]
@@ -101,6 +103,93 @@ if (url === undefined) {
         expect(projectColumn.rows.map((row) => row.column_name)).toEqual(['area_id', 'project_id'])
       } finally {
         await database.close()
+      }
+    })
+
+    it('turns the workspace’s environment into a place its projects and conversations name', async () => {
+      const prefix = `migration_${Math.random().toString(36).slice(2, 8)}_`
+      const schema = createSchema(prefix)
+      created.push(...Object.values(schema.tables))
+      const pool = createPool(url)
+      const ownerId = '00000000-0000-4000-8000-000000000001'
+      const generalEnvironment = '11111111-1111-4111-8111-111111111111'
+      const projectEnvironment = '22222222-2222-4222-8222-222222222222'
+      try {
+        // Everything main applied, ledger rows included, so the migration under test is the only one pending.
+        await pool.query(`CREATE TABLE ${schema.tables.migrations} (
+          version integer PRIMARY KEY,
+          applied_at timestamptz NOT NULL DEFAULT now()
+        )`)
+        for (const entry of MIGRATIONS.filter((migration) => migration.version < 43)) {
+          for (const statement of entry.statements(schema)) await pool.query(statement)
+          await pool.query(`INSERT INTO ${schema.tables.migrations} (version) VALUES ($1)`, [entry.version])
+        }
+
+        // The shape migration 42 leaves: two environments, each attached to one workspace, General among them.
+        await pool.query(
+          `INSERT INTO ${schema.tables.users} (id, display_name) VALUES ($1, 'Luke') ON CONFLICT DO NOTHING`,
+          [ownerId],
+        )
+        await pool.query(
+          `INSERT INTO ${schema.tables.devEnvironments} (id, owner_id, name, image)
+            VALUES ($1, $2, 'General', 'image'), ($3, $2, 'Platform', 'image')`,
+          [generalEnvironment, ownerId, projectEnvironment],
+        )
+        await pool.query(
+          `INSERT INTO ${schema.tables.workspaces} (id, owner_id, name)
+            VALUES ($1, $2, 'Platform')`,
+          ['33333333-3333-4333-8333-333333333333', ownerId],
+        )
+        await pool.query(
+          `INSERT INTO ${schema.tables.workspaceEnvironments} (workspace_id, environment_id)
+            VALUES ($1, $2), ($3, $4)`,
+          [DEFAULT_WORKSPACE_ID, generalEnvironment, '33333333-3333-4333-8333-333333333333', projectEnvironment],
+        )
+        await pool.query(
+          `INSERT INTO ${schema.tables.projects} (id, owner_id, workspace_id, name, slug, folder)
+            VALUES ('44444444-4444-4444-8444-444444444444', $1, $2, 'Chord', 'chord', 'chord')`,
+          [ownerId, '33333333-3333-4333-8333-333333333333'],
+        )
+        await pool.query(
+          `INSERT INTO ${schema.tables.chatThreads}
+            (id, owner_id, workspace_id, agent_id, durable_conversation_id)
+            VALUES ('55555555-5555-4555-8555-555555555555', $1, $2, $3, 1),
+              ('66666666-6666-4666-8666-666666666666', $1, $4, $3, 2)`,
+          [ownerId, DEFAULT_WORKSPACE_ID, DEFAULT_AGENT_ID, '33333333-3333-4333-8333-333333333333'],
+        )
+
+        await migrate(pool, schema)
+
+        // The environment row is the place now, with the kind and the working root a conversation resolves against.
+        const environments = await pool.query<{ name: string; kind: string; folder: string }>(
+          `SELECT name, kind, folder FROM ${schema.tables.environments} ORDER BY name`,
+        )
+        expect(environments.rows).toEqual([
+          { name: 'General', kind: 'docker-container', folder: '/home/dev/workspace' },
+          { name: 'Platform', kind: 'docker-container', folder: '/home/dev/workspace' },
+        ])
+
+        const project = await pool.query<{ environment_id: string | null }>(
+          `SELECT environment_id FROM ${schema.tables.projects}`,
+        )
+        expect(project.rows).toEqual([{ environment_id: projectEnvironment }])
+
+        // Every thread of a non-default workspace keeps running where it did; General's stay nowhere, as they are today.
+        const threads = await pool.query<{ id: string; environment_id: string | null }>(
+          `SELECT id, environment_id FROM ${schema.tables.chatThreads} ORDER BY durable_conversation_id`,
+        )
+        expect(threads.rows).toEqual([
+          { id: '55555555-5555-4555-8555-555555555555', environment_id: null },
+          { id: '66666666-6666-4666-8666-666666666666', environment_id: projectEnvironment },
+        ])
+
+        // The two link tables are gone: an agent is a profile, and a workspace no longer owns a container.
+        for (const table of [schema.tables.workspaceEnvironments, schema.tables.agentEnvironments]) {
+          const gone = await pool.query<{ table_name: string | null }>('SELECT to_regclass($1) AS table_name', [table])
+          expect(gone.rows[0]?.table_name).toBeNull()
+        }
+      } finally {
+        await pool.end()
       }
     })
 
