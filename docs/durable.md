@@ -27,6 +27,7 @@ next request carries, and walks each delegation's child conversation for the sub
 
 Upgrades: the pi-durable release line moves by hand, and each move records the
 contract changes and where Cake met them — currently
+[`docs/port-pi-durable-1.7.0-to-1.8.0.md`](./port-pi-durable-1.7.0-to-1.8.0.md), and before it
 [`docs/port-pi-durable-1.6.0-to-1.7.0.md`](./port-pi-durable-1.6.0-to-1.7.0.md).
 
 ## The stream is a view, not a gate
@@ -399,10 +400,10 @@ Sources (read 2026-11-22):
 - `@earendil-works/pi-mcp` README — <https://github.com/earendil-works/pi/blob/main/packages/mcp/README.md>
 - `@earendil-works/pi-coding-agent` README — <https://github.com/earendil-works/pi/blob/main/packages/coding-agent/README.md>
 
-All four are MIT. Published `1.6.0` (2026-11-20), the same version as the local pi
-install. Durable's README carries the banner *"Experimental. The API changes without
-notice between releases."* — pin exact versions, expect churn, never edit a
-`node_modules` copy to make it work.
+All four are MIT. Published `1.8.0` (2026-12-03), the release line Cake pins. Durable's
+README carries the banner *"Experimental. The API changes without notice between
+releases."* — pin exact versions, expect churn, never edit a `node_modules` copy to
+make it work.
 
 ## The decision
 
@@ -421,7 +422,7 @@ Rejected alternative: running pi (RPC mode or SDK) inside the agent app and havi
 the backend orchestrate. That produces two agent loops, no atomicity between
 backend state and agent state, and a control protocol we would have to invent.
 
-The owner approved `@earendil-works/pi-env@1.6.0` as an exact backend dependency
+The owner approved `@earendil-works/pi-env@1.8.0` as an exact backend dependency
 for this design. It supplies `RemoteExecutionEnv`, `Connection` and the packaged
 Linux daemon binaries; Cake does not reimplement durable's filesystem and
 shell semantics over individual Docker execs. The daemon is delivered at run time,
@@ -478,7 +479,7 @@ capability is calling tools already offered to that conversation as
 the corresponding tool, so code mode can read or execute shell only when the
 agent is separately granted tools that allow it. It cannot call tools filtered
 out for General, and Cake disables code mode's optional model-call tools.
-`@earendil-works/pi-codemode@1.6.0` is a direct, exact backend dependency because
+`@earendil-works/pi-codemode@1.8.0` is a direct, exact backend dependency because
 the backend constructs `CodemodeSandbox` directly; pi-durable also depends on it
 transitively, but that does not make it an explicit dependency of Cake's code.
 
@@ -496,7 +497,7 @@ The product image has no Docker CLI. `Connection` instead spawns the compiled
 and starts this exec as `dev`, with stdin/stdout/stderr attached and `Tty: false`:
 
 ```text
-/home/dev/.local/share/cake/pi-env-1.6.0 serve --token <32 hex characters>
+/home/dev/.local/share/cake/pi-env-1.8.0 serve --token <32 hex characters>
 ```
 
 `Connection` generates the random token and appends those three serve arguments
