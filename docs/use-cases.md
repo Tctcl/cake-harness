@@ -11,14 +11,14 @@ workspace is a different thing: no shell or file tools, so none of these flows w
 ## The seed every case starts from
 
 1. Install Cake ([install](./deployment.md) or the tctcl.de pages), sign in as the owner.
-2. **Settings → Credentials**: add an OpenCode Go key. It is checked against the provider
-   before it is stored.
+2. **Settings → Providers** → **Accounts**: add an OpenCode Go key. It is checked against
+   the provider before it is stored.
 3. Sidebar: **New workspace…**, name it `demo`. Cake creates the workspace, its container
    record, and two agents: **Build** (every tool) and **Plan** (read-only).
-4. `demo` → **Providers**: link the key under **Keys**, and allow the models this workspace
-   may spend under **Models**.
-5. `demo` → **Agents** → **Build**: choose a model and thinking level, then save.
-6. `demo` → **Environment**: start the container if it is not running, and wait for
+4. `demo` → **Agents** → **Build**: choose a model and thinking level, then save. Which
+   account pays for that model is the model's route (Settings → Providers → **Models**), not
+   a choice of this workspace.
+5. `demo` → **Environment**: start the container if it is not running, and wait for
    `running`.
 
 The workspace container starts in `/home/dev/workspace`, with pnpm, ripgrep, `gh`, jq, `unzip`
