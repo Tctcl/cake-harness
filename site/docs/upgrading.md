@@ -2,7 +2,7 @@
 title: Upgrading
 description: Upgrade or roll back Cake with its installer, and understand what state is preserved.
 sidebar:
-  order: 14
+  order: 15
   label: Upgrading
 ---
 

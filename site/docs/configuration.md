@@ -2,7 +2,7 @@
 title: Configuration
 description: Reference Cake's installation file and every backend environment variable.
 sidebar:
-  order: 12
+  order: 13
   label: Configuration
 ---
 

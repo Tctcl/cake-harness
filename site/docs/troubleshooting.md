@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Diagnose Cake startup, certificates, providers, tools, terminals, secrets, and upgrades.
 sidebar:
-  order: 15
+  order: 16
   label: Troubleshooting
 ---
 
