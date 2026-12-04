@@ -47,9 +47,8 @@ prompt and tool grants.
 - Long shell commands can become a background job. `bash` answers with a job id at once, the
   command keeps running, and its output arrives in the chat when it finishes.
 - Provider keys are checked against the provider, encrypted before they are stored, and never
-  read back. Deployment secrets live in CipherGate. Sign-in is a password with an optional
-  TOTP second factor. An install starts in single-user mode; turning
-  that off adds accounts with roles and permissions.
+  read back. Deployment secrets live in CipherGate. Cake is single-user: one owner account, a
+  password, and an optional TOTP second factor, with no roles to configure.
 - Skills and MCP servers reach runs. A granted skill's name and one line ride in the turn's
   reminder and its instructions load on demand through the `skill` tool; a granted MCP server's
   tools appear as `mcp__<server>__<tool>`, called from the backend for an endpoint and run inside

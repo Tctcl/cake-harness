@@ -10,7 +10,7 @@ After installation, open the HTTPS URL for your domain. Keep the generated owner
 
 ## 1. Sign in
 
-Use the owner username and password created by the installer. Cake is single-user: the installer enables password sign-in for this owner, and additional accounts are not available yet.
+Use the owner username and password created by the installer. Cake is single-user: this owner is the only account an install has, and there are no roles to configure.
 
 For another factor, open **Settings → Account**, enrol an authenticator with the displayed TOTP URI, and confirm a code. Two-factor authentication is active only after that confirmation.
 

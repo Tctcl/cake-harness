@@ -17,7 +17,7 @@ Cake is under active development. Its APIs and screens are expected to change. F
 ## What works today
 
 - **One-script installation and upgrades.** Docker Compose runs Cake, Postgres, Traefik, a secrets store, and narrowly scoped Docker socket proxies. Production installs pin a release; staging follows `main`.
-- **Sign-in and account protection.** Password sign-in, a per-address sign-in throttle, cookie sessions, and optional TOTP two-factor authentication. An install has one owner account; multi-user is planned.
+- **Sign-in and account protection.** Password sign-in, a per-address sign-in throttle, cookie sessions, and optional TOTP two-factor authentication. Cake is single-user: one owner account, no roles to configure.
 - **Workspaces and containers.** Each container-backed workspace isolates its files and tools. The browser terminal opens a PTY in that container. Workspace containers do not need published ports.
 - **Agent profiles.** Set a model, provider key, thinking level, system prompt, instructions, and tool grants for each agent in a workspace.
 - **Per-conversation controls.** Quickly switch model, thinking level, or provider key without editing the agent profile.
@@ -32,7 +32,7 @@ The **General** workspace is deliberately different: its container serves skills
 
 ## What is not wired up yet
 
-- Multi-user and an admin page are planned. Cake is single-user by default.
+- One owner account per install. There is no multi-user mode and no admin page.
 
 ## Read next
 

@@ -57,8 +57,7 @@ there is no container to run its checks in.
 ## Co-author on commits
 
 An install can name itself as co-author of every commit its agents make, the way a coding assistant adds its trailer.
-The setting is instance-wide, off until an admin turns it on in **Settings → Application settings**, and it needs
-`settings.manage`:
+The setting is instance-wide, and off until it is turned on in **Settings → Application settings**:
 
 - **Add Cake as co-author** (off by default) puts one line at the end of each commit the agent's shell makes:
   `Co-Authored-By: Cake <364573380+Cake-harness@users.noreply.github.com>`. The address is the GitHub `noreply` address

@@ -41,10 +41,7 @@ boundary — a client names an environment and a session.
 | `DELETE …/terminals/:terminalId` | — | `204` once the process is gone |
 | `GET …/terminals/:terminalId/attach` | — | a websocket, `101` |
 
-Every route requires `environments.create`. Opening a shell in a container is at
-least as privileged as creating one, so it reuses that permission rather than
-adding a role grant nobody has yet. Auth is the existing path: `registerActor`
-resolves the cookie for these routes like every other, and the attach socket is
+Every route requires a session, like the rest of the app. The attach socket is
 the same origin as the page, so the browser sends the same cookie on the upgrade.
 There is no token in the URL and no second authorization path.
 

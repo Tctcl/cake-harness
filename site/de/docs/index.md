@@ -17,7 +17,7 @@ Cake wird aktiv entwickelt. APIs und Oberflächen können sich ändern. Wenn du 
 ## Was heute funktioniert
 
 - **Installation und Upgrade mit einem Skript.** Docker Compose betreibt Cake, Postgres, Traefik, einen Secrets-Store und eng begrenzte Docker-Socket-Proxies. Production-Installationen pinnen ein Release, Staging folgt `main`.
-- **Anmeldung und Kontoschutz.** Anmeldung per Passwort, eine Anmelde-Drosselung pro Adresse, Cookie-Sessions und optionale Zwei-Faktor-Authentifizierung per TOTP. Eine Installation hat ein Owner-Konto, mehrere Benutzer sind geplant.
+- **Anmeldung und Kontoschutz.** Anmeldung per Passwort, eine Anmelde-Drosselung pro Adresse, Cookie-Sessions und optionale Zwei-Faktor-Authentifizierung per TOTP. Cake ist auf einen Benutzer ausgelegt: ein Owner-Konto, keine Rollen zum Einrichten.
 - **Workspaces und Container.** Jeder Workspace mit Container isoliert seine Dateien und Tools. Das Browser-Terminal öffnet ein PTY in diesem Container. Workspace-Container brauchen keine veröffentlichten Ports.
 - **Agent-Profile.** Für jeden Agent in einem Workspace legst du Modell, Provider-Key, Thinking-Level, System-Prompt, Instructions und Tool-Grants fest.
 - **Steuerung pro Unterhaltung.** Wechsle Modell, Thinking-Level oder Provider-Key schnell, ohne das Agent-Profil zu bearbeiten.
@@ -33,7 +33,7 @@ Der Workspace **General** ist bewusst anders: Sein Container dient Skills, MCP-S
 ## Was noch nicht angebunden ist
 
 - MCP-Server und Skills erreichen noch keine Runs. Das ist geplant.
-- Mehrere Benutzer und eine Admin-Seite sind geplant. Standardmäßig ist Cake auf einen Benutzer ausgelegt.
+- Ein Owner-Konto pro Installation. Eine Mehrbenutzer-Betriebsart und eine Admin-Seite gibt es nicht.
 
 ## Wie es weitergeht
 

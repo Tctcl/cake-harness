@@ -6,7 +6,7 @@ sidebar:
   label: Konten und Sicherheit
 ---
 
-Cake installiert sich als System mit genau einem Owner. Der Installer legt das Owner-Konto an, aktiviert die Anmeldung per Passwort und schreibt die generierten Zugangsdaten in die First-Run-Datei, die nur root lesen kann. Mehrere Benutzer und eine Admin-Seite sind geplant, heute gibt es sie nicht.
+Cake installiert sich als System mit genau einem Owner. Der Installer legt das Owner-Konto an, aktiviert die Anmeldung per Passwort und schreibt die generierten Zugangsdaten in die First-Run-Datei, die nur root lesen kann. Eine Mehrbenutzer-Betriebsart, Rollen und eine Admin-Seite gibt es nicht: Der Owner ist das einzige Konto, und jede Route braucht seine Session.
 
 ## Passwörter und Sessions
 
