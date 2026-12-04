@@ -32,6 +32,25 @@ const isInside = (root: string, candidate: string): boolean =>
   candidate === root || candidate.startsWith(root === '/' ? '/' : `${root}/`)
 
 /**
+ * A folder relative to any working root, as the absolute path the place sees, with an area's path appended when one is
+ * named. `undefined` when the result would leave the root: a folder is a conversation's default directory, so a path
+ * escaping it would make every tool relative to something the user never named.
+ *
+ * An empty folder is the root itself, which is what a project that *is* the environment's folder resolves to.
+ */
+export const pathWithin = (root: string, folder: string, areaPath?: string | undefined): string | undefined => {
+  const base = posix.resolve(root)
+  const relative = folder.trim()
+  if (posix.isAbsolute(relative)) return undefined
+  const resolved = posix.resolve(base, relative)
+  if (!isInside(base, resolved)) return undefined
+  if (areaPath === undefined || areaPath.trim() === '') return resolved
+  const deeper = posix.resolve(resolved, areaPath)
+
+  return isInside(resolved, deeper) ? deeper : undefined
+}
+
+/**
  * An environment-relative folder as the absolute path the container sees. `undefined` when it would leave the workspace:
  * a folder is the conversation's default directory, so a path escaping the workspace would make every tool relative to
  * something the user never named.

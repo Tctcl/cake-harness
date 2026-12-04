@@ -72,14 +72,12 @@ const catalog = new Map([
 ])
 
 const input = (overrides: {
-  workspace?: Partial<ToolSelectionInput['workspace']>
   agent?: Partial<ToolSelectionInput['agent']>
   hasEnvironment?: boolean
   subagent?: boolean
   canDelegate?: boolean
   webSearch?: boolean
 } = {}): ToolSelectionInput => ({
-  workspace: { isDefault: false, ...overrides.workspace },
   agent: { allowAll: true, toolGrants: [], ...overrides.agent },
   hasEnvironment: overrides.hasEnvironment ?? true,
   catalog,
@@ -178,8 +176,8 @@ describe('selectTools', () => {
     }
   })
 
-  it('keeps code mode in General but drops environment tools even though its container exists', () => {
-    const selection = selectTools(input({ workspace: { isDefault: true } }))
+  it('keeps code mode in a conversation that runs nowhere but drops environment tools', () => {
+    const selection = selectTools(input({ hasEnvironment: false }))
 
     expect(names(selection)).toEqual([
       'web_fetch',
@@ -194,7 +192,7 @@ describe('selectTools', () => {
       'project_record',
       'ask_user',
     ])
-    // The project tools need no container, so General keeps them: the tracking is rows, not files.
+    // The project tools need no container, so a conversation without a place keeps them: tracking is rows, not files.
     expect(selection.extensions.map(({ name }) => name)).toEqual([
       'cake',
       'result-limits',
@@ -207,8 +205,7 @@ describe('selectTools', () => {
     ])
   })
 
-  it('drops render in General, where it has no container to convert in', () => {
-    expect(names(selectTools(input({ workspace: { isDefault: true } })))).not.toContain('render')
+  it('drops render where there is no container to convert in', () => {
     expect(names(selectTools(input({ hasEnvironment: false })))).not.toContain('render')
     expect(names(selectTools(input()))).toContain('render')
   })
@@ -225,17 +222,15 @@ describe('selectTools', () => {
     ])
   })
 
-  it('does not snapshot General, which has no workspace tree to store', () => {
-    const general = selectTools(input({ workspace: { isDefault: true } }))
+  it('does not snapshot a conversation that runs nowhere', () => {
+    // A conversation whose project names no environment is the case: nothing to snapshot until it names one.
+    const nowhere = selectTools(input({ hasEnvironment: false }))
 
-    expect(general.extensions.map(({ name }) => name)).not.toContain('snapshots')
-    expect(names(general)).not.toContain('snapshots')
-    // A workspace whose environment is gone is the same case: nothing to snapshot until it is attached again.
-    expect(selectTools(input({ hasEnvironment: false })).extensions.map(({ name }) => name))
-      .not.toContain('snapshots')
+    expect(nowhere.extensions.map(({ name }) => name)).not.toContain('snapshots')
+    expect(names(nowhere)).not.toContain('snapshots')
   })
 
-  it('drops environment-backed tools when a non-default workspace has no environment', () => {
+  it('drops environment-backed tools when the conversation runs nowhere', () => {
     expect(names(selectTools(input({ hasEnvironment: false })))).toEqual([
       'web_fetch',
       'codemode',
@@ -277,7 +272,7 @@ describe('selectTools', () => {
 
   it('filters unavailable environment tools out of explicit grants', () => {
     const selection = selectTools(input({
-      workspace: { isDefault: true },
+      hasEnvironment: false,
       agent: { allowAll: false, toolGrants: ['read-id', 'web-id', 'ask-user-id'] },
     }))
 
@@ -307,11 +302,11 @@ describe('selectTools', () => {
     expect(names(selectTools(input()))).not.toContain('web_search')
     expect(names(selectTools(input({ webSearch: false })))).not.toContain('web_search')
     expect(names(selectTools(input({ webSearch: true })))).toContain('web_search')
-    // Offered by name, so a grant that names it is the same grant as any other; and General can use it, having no shell.
+    // Offered by name, so a grant that names it is the same grant as any other; nowhere has no shell, so it can use it.
     expect(names(selectTools(input({ webSearch: true, agent: { allowAll: false, toolGrants: ['web-search-id'] } }))))
       .toEqual(['web_search'])
-    expect(names(selectTools(input({ webSearch: true, workspace: { isDefault: true } })))).toContain('web_search')
-    expect(names(selectTools(input({ webSearch: false, workspace: { isDefault: true } })))).not.toContain('web_search')
+    expect(names(selectTools(input({ webSearch: true, hasEnvironment: false })))).toContain('web_search')
+    expect(names(selectTools(input({ webSearch: false, hasEnvironment: false })))).not.toContain('web_search')
   })
 
   it('uses the subagent prompt and strips ask_user and delegate even when granted', () => {

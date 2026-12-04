@@ -10,12 +10,9 @@ import type { EnvironmentApi } from './api.js'
 import type { DaemonInstaller } from './daemon-installer.js'
 import { watchLiveness } from './liveness.js'
 import type { Liveness } from './liveness.js'
-import type { ProjectApi } from '../projects/api.js'
+import type { ThreadPlace, ThreadPlaceThread } from './thread-environment.js'
 import type { ThreadRepository } from '../threads/thread-repository.js'
-import type { WorkspaceRepository } from '../workspaces/workspace-repository.js'
 import type { DelegationRepository } from '../delegations/delegation-repository.js'
-
-const WORKSPACE_CWD = '/home/dev/workspace'
 
 /** The failure a tool sees when the daemon stopped answering probes: the request's outcome is unknown, not refused. */
 export class WorkspaceUnresponsiveError extends Error {
@@ -30,7 +27,7 @@ export interface CachedEnvironment {
 }
 
 /**
- * The cheapest round trip the protocol offers, on a path every workspace image has: any answer at all means the daemon
+ * The cheapest round trip the protocol offers, on a path every environment image has: any answer at all means the daemon
  * is still there, and the frame queue is not blocked behind the request that is being watched.
  */
 const daemonProbe = (connection: Connection) => (): Promise<unknown> => connection.request('lstat', { path: '/' })
@@ -99,15 +96,14 @@ export const forgetConnection = (
 
 export interface ExecutionEnvironmentOptions {
   readonly threads: Pick<ThreadRepository, 'findByConversation' | 'find'>
-  readonly workspaces: Pick<WorkspaceRepository, 'find'>
   readonly delegations: Pick<DelegationRepository, 'findByChildConversation'>
-  readonly environments: Pick<EnvironmentApi, 'ofWorkspace' | 'start'>
+  readonly environments: Pick<EnvironmentApi, 'find' | 'start'>
   readonly installer: DaemonInstaller
   /**
-   * The project a conversation is filed under, if any: its folder is the directory every env-backed tool starts in. Only
-   * the path is named here, so this module keeps knowing nothing about projects beyond where one puts the work.
+   * Where a conversation runs. Injected rather than read here, so this module knows nothing about projects or folders:
+   * it opens the environment the resolver named, at the directory the resolver named.
    */
-  readonly projects?: Pick<ProjectApi, 'locationOf'> | undefined
+  readonly placeOf: (thread: ThreadPlaceThread) => Promise<ThreadPlace | undefined>
 }
 
 /** What resolving an environment needs: the conversation, and the directory its tools start in. */
@@ -116,11 +112,10 @@ export type EnvironmentTarget = Pick<EnvTarget, 'conversationId' | 'cwd'>
 export interface ExecutionEnvironmentProvider {
   open(target: EnvironmentTarget, context: Context): Promise<ExecutionEnv | undefined>
   /**
-   * The same environment, reached by workspace instead of conversation: the file browser has no conversation to start
-   * from, and provisioning a project runs before its first thread. A workspace with no container (General) has nothing
-   * to read.
+   * The same environment, reached by id instead of conversation: the file browser has no conversation to start from,
+   * and provisioning a project runs before its first thread. A stopped or unknown environment starts like any other.
    */
-  openWorkspace(workspaceId: string, context: Context): Promise<ExecutionEnv | undefined>
+  openEnvironment(environmentId: string, cwd: string | undefined, context: Context): Promise<ExecutionEnv | undefined>
   close(): Promise<void>
 }
 
@@ -131,7 +126,7 @@ const bridgePath = (): string => {
   return fileURLToPath(new URL(`./daemon-bridge.${extension}`, import.meta.url))
 }
 
-/** One lazily-started daemon connection per environment, shared by every conversation and tool call in that workspace. */
+/** One lazily-started daemon connection per environment, shared by every conversation and tool call in it. */
 export const createExecutionEnvironment = (
   options: ExecutionEnvironmentOptions,
 ): ExecutionEnvironmentProvider => {
@@ -183,23 +178,17 @@ export const createExecutionEnvironment = (
     return created
   }
 
-  /** The environment one workspace's container serves, with `cwd` as the directory its tools start in. */
-  const openWorkspaceIn = async (
-    workspaceId: string,
+  /** The environment's container, with `cwd` as the directory its tools start in. */
+  const openIn = async (
+    environmentId: string,
     cwd: string,
     context: Context,
   ): Promise<ExecutionEnv | undefined> => {
-    const workspace = await options.workspaces.find(workspaceId)
-    if (workspace === undefined) return undefined
-    // General's container runs skills and MCP servers, never the agent's own shell or file tools.
-    if (workspace.isDefault) return undefined
-    const environment = (await options.environments.ofWorkspace(workspace.id))[0]
-    if (environment === undefined) return undefined
-
-    const { connection } = await forEnvironment(environment.id, context)
+    if ((await options.environments.find(environmentId)) === undefined) return undefined
+    const { connection } = await forEnvironment(environmentId, context)
 
     // cwd is per conversation, not per container: a shared mutable env would race parallel worktree delegations.
-    return new RemoteExecutionEnv({ connection, id: `pi-env:${environment.id}`, cwd })
+    return new RemoteExecutionEnv({ connection, id: `pi-env:${environmentId}`, cwd })
   }
 
   return {
@@ -214,18 +203,19 @@ export const createExecutionEnvironment = (
         : await options.threads.find(delegation.parentThreadId))
       if (thread === undefined) return undefined
 
-      // The project the conversation is filed under is its default directory; a project-less one keeps the workspace.
-      const location = target.cwd === undefined && options.projects !== undefined
-        ? await options.projects.locationOf(thread).catch(() => undefined)
-        : undefined
+      // No place means nowhere: only environment-free tools run, and nothing is started here.
+      const place = await options.placeOf(thread).catch(() => undefined)
+      if (place === undefined) return undefined
 
-      return openWorkspaceIn(thread.workspaceId, target.cwd ?? location?.path ?? WORKSPACE_CWD, context)
+      return openIn(place.environmentId, target.cwd ?? place.path, context)
     },
 
-    async openWorkspace(workspaceId, context) {
+    async openEnvironment(environmentId, cwd, context) {
       if (closed) return undefined
+      const environment = await options.environments.find(environmentId)
+      if (environment === undefined) return undefined
 
-      return openWorkspaceIn(workspaceId, WORKSPACE_CWD, context)
+      return openIn(environmentId, cwd ?? environment.folder, context)
     },
 
     async close() {

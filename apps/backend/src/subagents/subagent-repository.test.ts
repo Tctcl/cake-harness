@@ -8,7 +8,6 @@ import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
 import { SubagentRepository } from './subagent-repository.js'
 
 const url = process.env['DATABASE_URL']
-const IMAGE = 'cake-harness/dev-env:dev'
 
 if (url === undefined) {
   describe.skip('SubagentRepository (DATABASE_URL is not set)', () => {
@@ -48,7 +47,7 @@ if (url === undefined) {
   describe('SubagentRepository', () => {
     it('creates, lists and edits a profile with model choices and callable parents', async () => {
       await withSubagents(async ({ subagents, agents, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         const parent = await agents.default(workspace.id)
         if (parent === undefined) throw new Error('the seeded parent is missing')
         const created = await subagents.create(workspace.id, {
@@ -94,8 +93,8 @@ if (url === undefined) {
 
     it('enforces same-workspace live ordinary callers and hides archived subagents', async () => {
       await withSubagents(async ({ subagents, agents, workspaces, ownerId }) => {
-        const first = await workspaces.create(ownerId, { name: 'First' }, IMAGE)
-        const second = await workspaces.create(ownerId, { name: 'Second' }, IMAGE)
+        const first = await workspaces.create(ownerId, { name: 'First' })
+        const second = await workspaces.create(ownerId, { name: 'Second' })
         const parent = await agents.default(first.id)
         const otherParent = await agents.default(second.id)
         if (parent === undefined || otherParent === undefined) throw new Error('seeded parents are missing')
@@ -133,7 +132,7 @@ if (url === undefined) {
 
     it('enforces the default-model membership invariant in Postgres', async () => {
       await withSubagents(async ({ subagents, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
 
         await expect(subagents.create(workspace.id, {
           name: 'Broken',

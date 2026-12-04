@@ -13,7 +13,6 @@ import { McpOauthFlowRepository } from './oauth-flow-repository.js'
 import { McpServerRepository } from './server-repository.js'
 
 /** The image a workspace records until its container is first started. */
-const IMAGE = 'cake-harness/dev-env:dev'
 
 const url = process.env['DATABASE_URL']
 
@@ -152,7 +151,7 @@ if (url === undefined) {
 
     it('runs a server as the agent’s auth, then the workspace default, then the only one it has', async () => {
       await withCatalog(async ({ mcp, workspaces, agents, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         const agent = await agents.create(workspace.id, { name: 'Reviewer' })
         const server = await mcp.servers.create({ name: 'github', transport: 'http', url: 'https://example.com/mcp' })
         const personal = await mcp.auths.create(server.id, { label: 'personal', kind: 'bearer', secret: 'p' })
@@ -173,7 +172,7 @@ if (url === undefined) {
 
     it('has nothing to run for a server the workspace did not enable, or one that is archived', async () => {
       await withCatalog(async ({ mcp, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         const server = await mcp.servers.create({ name: 'files', transport: 'stdio', command: 'npx' })
 
         await expect(mcp.resolve(workspace.id, server.id, null)).resolves.toBeUndefined()
@@ -186,7 +185,7 @@ if (url === undefined) {
 
     it('refuses an agent grant for a server its workspace does not enable', async () => {
       await withCatalog(async ({ mcp, workspaces, agents, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         const agent = await agents.create(workspace.id, { name: 'Reviewer' })
         const server = await mcp.servers.create({ name: 'files', transport: 'stdio', command: 'npx' })
 
@@ -196,7 +195,7 @@ if (url === undefined) {
 
     it('says who uses a server, and refuses to delete one that somebody does', async () => {
       await withCatalog(async ({ mcp, workspaces, agents, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         const agent = await agents.create(workspace.id, { name: 'Reviewer' })
         const server = await mcp.servers.create({ name: 'files', transport: 'stdio', command: 'npx' })
         const auth = await mcp.auths.create(server.id, { label: 'personal', kind: 'bearer', secret: 'p' })

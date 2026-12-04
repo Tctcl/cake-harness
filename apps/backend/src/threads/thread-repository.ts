@@ -24,6 +24,11 @@ export interface ChatThread {
   /** The project this conversation is about, and the area of it it works in; both null for a project-less one. */
   readonly projectId: string | null
   readonly areaId: string | null
+  /**
+   * The environment a project-less conversation runs in. A conversation in a project reads the project's environment
+   * instead, so this stays null there: the project decides where its own conversations run.
+   */
+  readonly environmentId: string | null
   readonly durableConversationId: number
   readonly overrides: RunSettingsOverrides
   readonly archivedAt: Date | null
@@ -46,6 +51,7 @@ interface ThreadRow {
   readonly agent_id: string
   readonly project_id: string | null
   readonly area_id: string | null
+  readonly environment_id: string | null
   readonly durable_conversation_id: string
   readonly credential_id: string | null
   readonly model_id: string | null
@@ -66,6 +72,7 @@ const toThread = (row: ThreadRow): ChatThread => ({
   agentId: row.agent_id,
   projectId: row.project_id,
   areaId: row.area_id,
+  environmentId: row.environment_id,
   durableConversationId: Number(row.durable_conversation_id),
   overrides: {
     credentialId: row.credential_id,
@@ -78,7 +85,7 @@ const toThread = (row: ThreadRow): ChatThread => ({
 })
 
 const COLUMNS = `id, title, title_source, auto_title_entry_id, workspace_id, agent_id, project_id, area_id,
-  durable_conversation_id, credential_id, model_id, thinking_level, archived_at, created_at, updated_at`
+  environment_id, durable_conversation_id, credential_id, model_id, thinking_level, archived_at, created_at, updated_at`
 
 const notArchived = (): AppError =>
   new AppError('archive the thread before deleting it', {
@@ -86,12 +93,13 @@ const notArchived = (): AppError =>
     code: 'THREAD_NOT_ARCHIVED',
   })
 
-/** The workspace, agent and project a new thread belongs to; the rows a named id points at must already exist. */
+/** The workspace, agent, project and environment a new thread belongs to; the rows must already exist. */
 export interface ThreadTarget {
   readonly workspaceId: string
   readonly agentId: string
   readonly projectId?: string | null | undefined
   readonly areaId?: string | null | undefined
+  readonly environmentId?: string | null | undefined
 }
 
 /** Reads and writes `chat_threads` over the pool Cake's tables share. */
@@ -168,8 +176,9 @@ export class ThreadRepository {
     title: string | null = null,
   ): Promise<ChatThread> {
     const text = `INSERT INTO ${this.#schema.tables.chatThreads}
-      (id, owner_id, workspace_id, agent_id, project_id, area_id, title, title_source, durable_conversation_id)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${COLUMNS}`
+      (id, owner_id, workspace_id, agent_id, project_id, area_id, environment_id, title, title_source,
+        durable_conversation_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING ${COLUMNS}`
     const rows = await this.#select(text, [
       randomUUID(),
       ownerId,
@@ -177,6 +186,7 @@ export class ThreadRepository {
       target.agentId,
       target.projectId ?? null,
       target.areaId ?? null,
+      target.environmentId ?? null,
       title,
       title === null ? 'auto' : 'user',
       durableConversationId,

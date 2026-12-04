@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 
 import { createPool } from '../storage/postgres/db.js'
 import type { Pool } from 'pg'
+import type { PostgresSchema } from '../storage/postgres/schema.js'
 import { createSchema, migrate } from '../storage/postgres/schema.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { EnvironmentRepository } from './environment-repository.js'
@@ -21,7 +22,7 @@ if (url === undefined) {
   const created: string[] = []
 
   const withRepository = async (
-    use: (repository: EnvironmentRepository, ownerId: string, pool: Pool) => Promise<void>,
+    use: (repository: EnvironmentRepository, ownerId: string, pool: Pool, schema: PostgresSchema) => Promise<void>,
   ): Promise<void> => {
     const prefix = `env${run}_${caseIndex++}_`
     const schema = createSchema(prefix)
@@ -30,7 +31,7 @@ if (url === undefined) {
     await migrate(pool, schema)
     const ownerId = await ensureLocalUser(pool, schema)
     try {
-      await use(new EnvironmentRepository(pool, schema, RANGE), ownerId, pool)
+      await use(new EnvironmentRepository(pool, schema, RANGE), ownerId, pool, schema)
     } finally {
       await pool.end()
     }
@@ -80,9 +81,9 @@ if (url === undefined) {
       await withRepository(async (repository, ownerId, pool) => {
         const schema = createSchema(`env${run}_${caseIndex - 1}_`)
         await pool.query(
-          `INSERT INTO ${schema.tables.devEnvironments} (id, owner_id, name, image) VALUES
-            ('00000000-0000-4000-8000-000000000010', $1, 'Old one', $2),
-            ('00000000-0000-4000-8000-000000000011', $1, 'Old two', $2)`,
+          `INSERT INTO ${schema.tables.environments} (id, owner_id, name, folder, image) VALUES
+            ('00000000-0000-4000-8000-000000000010', $1, 'Old one', '/home/dev/workspace', $2),
+            ('00000000-0000-4000-8000-000000000011', $1, 'Old two', '/home/dev/workspace', $2)`,
           [ownerId, IMAGE],
         )
 
@@ -90,6 +91,44 @@ if (url === undefined) {
         await expect(repository.ensureSshPorts()).resolves.toBe(0)
         const ports = (await repository.list(ownerId)).map((environment) => environment.sshPort).sort()
         expect(ports).toEqual([22_000, 22_001])
+      })
+    })
+  })
+
+  describe('EnvironmentRepository projects', () => {
+    it('records the folder and kind a new environment is created with', async () => {
+      await withRepository(async (repository, ownerId) => {
+        const created = await repository.create(ownerId, { name: 'Node', image: IMAGE, folder: '/srv/work' })
+
+        expect(created).toMatchObject({ kind: 'docker-container', folder: '/srv/work' })
+        await expect(repository.find(created.id)).resolves.toMatchObject({ folder: '/srv/work' })
+      })
+    })
+
+    it('lists the projects that name an environment, and lets the database refuse their environment’s delete', async () => {
+      await withRepository(async (repository, ownerId, pool, schema) => {
+        const environment = await repository.create(ownerId, { name: 'Node', image: IMAGE })
+        await pool.query(
+          `INSERT INTO ${schema.tables.workspaces} (id, owner_id, name) VALUES ($1, $2, 'Platform')`,
+          ['44444444-4444-4444-8444-444444444444', ownerId],
+        )
+        const workspaceId = '44444444-4444-4444-8444-444444444444'
+        const insert = `INSERT INTO ${schema.tables.projects}
+          (id, owner_id, workspace_id, environment_id, name, slug, folder)
+          VALUES ($1, $2, $3, $4, $5, $5, $5)`
+        await pool.query(insert, ['66666666-6666-4666-8666-666666666666', ownerId, workspaceId, environment.id, 'one'])
+        await pool.query(insert, ['77777777-7777-4777-8777-777777777777', ownerId, workspaceId, environment.id, 'two'])
+        const unrelated = await repository.create(ownerId, { name: 'Other', image: IMAGE })
+
+        await expect(repository.projectsOf(environment.id)).resolves.toEqual([
+          { id: '66666666-6666-4666-8666-666666666666', name: 'one' },
+          { id: '77777777-7777-4777-8777-777777777777', name: 'two' },
+        ])
+        await expect(repository.projectsOf(unrelated.id)).resolves.toEqual([])
+        // The route answers 409 first; the foreign key is the guard a bug in it cannot get past. Postgres 18 reports
+        // ON DELETE RESTRICT as restrict_violation (23001); older majors said foreign_key_violation (23503).
+        await expect(repository.remove(environment.id)).rejects.toMatchObject({ code: expect.stringMatching(/^23(001|503)$/) })
+        await expect(repository.remove(unrelated.id)).resolves.toBe(true)
       })
     })
   })

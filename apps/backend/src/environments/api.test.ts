@@ -34,6 +34,8 @@ const METRICS = {
 const environmentOf = (overrides: Partial<DevEnvironment> = {}): DevEnvironment => ({
   id: ENVIRONMENT_ID,
   name: 'Node',
+  kind: 'docker-container',
+  folder: '/home/dev/workspace',
   image: IMAGE,
   tooling: [],
   containerId: null,

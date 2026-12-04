@@ -20,6 +20,8 @@ export const AREA_NAME_LIMIT = 60
 export interface Project {
   readonly id: string
   readonly workspaceId: string
+  /** The place its conversations run in, or `null` when it names none: readable, but with environment-free tools only. */
+  readonly environmentId: string | null
   readonly name: string
   readonly slug: string
   readonly folder: string
@@ -44,6 +46,8 @@ export interface ProjectArea {
 
 export interface ProjectInput {
   readonly name: string
+  /** The environment to create and address the project in. A project without one cannot be provisioned. */
+  readonly environmentId?: string | null | undefined
   /** The folder name; derived from the name when it is absent. Unique per workspace. */
   readonly slug?: string | undefined
   readonly remoteUrl?: string | undefined
@@ -62,6 +66,7 @@ export interface AreaInput {
 interface ProjectRow {
   readonly id: string
   readonly workspace_id: string
+  readonly environment_id: string | null
   readonly name: string
   readonly slug: string
   readonly folder: string
@@ -85,6 +90,7 @@ interface AreaRow {
 const toProject = (row: ProjectRow): Project => ({
   id: row.id,
   workspaceId: row.workspace_id,
+  environmentId: row.environment_id,
   name: row.name,
   slug: row.slug,
   folder: row.folder,
@@ -105,8 +111,8 @@ const toArea = (row: AreaRow): ProjectArea => ({
   createdAt: row.created_at,
 })
 
-const PROJECT_COLUMNS = `id, workspace_id, name, slug, folder, remote_url, default_branch, credential_id,
-  archived_at, created_at, updated_at`
+const PROJECT_COLUMNS = `id, workspace_id, environment_id, name, slug, folder, remote_url, default_branch,
+  credential_id, archived_at, created_at, updated_at`
 const AREA_COLUMNS = 'id, project_id, name, slug, path, created_at'
 
 const notFound = (): AppError =>
@@ -171,13 +177,14 @@ export class ProjectRepository {
   async create(workspaceId: string, ownerId: string, input: ProjectInput): Promise<Project> {
     const slug = slugify(input.slug ?? input.name)
     const text = `INSERT INTO ${this.#schema.tables.projects}
-      (id, owner_id, workspace_id, name, slug, folder, remote_url, default_branch, credential_id)
-      VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8) RETURNING ${PROJECT_COLUMNS}`
+      (id, owner_id, workspace_id, environment_id, name, slug, folder, remote_url, default_branch, credential_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9) RETURNING ${PROJECT_COLUMNS}`
     try {
       const rows = await this.#select<ProjectRow>(text, [
         randomUUID(),
         ownerId,
         workspaceId,
+        input.environmentId ?? null,
         input.name,
         slug,
         input.remoteUrl ?? null,
@@ -205,6 +212,7 @@ export class ProjectRepository {
     }
 
     if (patch.name !== undefined) assign('name', patch.name)
+    if (patch.environmentId !== undefined) assign('environment_id', patch.environmentId)
     if (patch.remoteUrl !== undefined) assign('remote_url', patch.remoteUrl)
     if (patch.defaultBranch !== undefined) assign('default_branch', patch.defaultBranch)
     if (patch.credentialId !== undefined) assign('credential_id', patch.credentialId)

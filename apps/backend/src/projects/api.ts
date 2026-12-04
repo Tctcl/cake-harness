@@ -1,14 +1,18 @@
 import type { Context } from '@earendil-works/chord/context'
 import type { ExecutionEnv } from '@earendil-works/pi-durable/env'
 
+import type { EnvironmentRepository } from '../environments/environment-repository.js'
+
 import type { ProjectToolTarget, ProjectToolsPort } from '../capabilities/project-tools.js'
 import type { DelegationRecord } from '../delegations/delegation-repository.js'
 import { AppError } from '../errors.js'
 import type { LiveActivity } from '../live-activity.js'
 import type { TodoItem } from '../threads/conversation-todos.js'
 import type { ChatThread, ThreadRepository, ThreadTarget } from '../threads/thread-repository.js'
-import { conversationPath, projectPath, slugify, WORKSPACE_ROOT } from './folder.js'
+import { pathWithin, slugify } from './folder.js'
 import { instructionDirectories, readInstructions } from './instructions.js'
+import type { ThreadPlaceSources } from '../environments/thread-environment.js'
+import { threadPlaceOf } from '../environments/thread-environment.js'
 import type { ItemFilter, ItemInput, ItemPatch, ProjectItem, ProjectItemRepository } from './item-repository.js'
 import { ITEM_LIST_LIMIT } from './item-repository.js'
 import { buildOverview, type ProjectOverview } from './overview.js'
@@ -59,16 +63,18 @@ export interface ProjectApiOptions {
   readonly todosOf: (conversationId: number) => Promise<readonly TodoItem[]>
   readonly delegationsOf: (threadId: string) => Promise<readonly DelegationRecord[]>
   /**
-   * A shell in a workspace container, without a conversation: provisioning happens before the first thread exists. A
-   * workspace with no container (General) answers `undefined`, which every mode refuses.
+   * A shell in an environment, without a conversation: provisioning happens before the first thread exists. An
+   * environment that is unknown answers `undefined`, which every mode refuses.
    */
-  readonly openForWorkspace: (workspaceId: string, context: Context) => Promise<ExecutionEnv | undefined>
+  readonly openForEnvironment: (environmentId: string, context: Context) => Promise<ExecutionEnv | undefined>
   /** The environment a conversation's tools would use, for reading its repository's instruction files. */
   readonly openForConversation: (
     conversationId: number,
     cwd: string,
     context: Context,
   ) => Promise<ExecutionEnv | undefined>
+  /** The environments a project may name, and the place a conversation's environment is read from. */
+  readonly environments: Pick<EnvironmentRepository, 'find'>
   readonly githubToken: () => Promise<string | undefined>
   readonly context: Context
 }
@@ -90,7 +96,7 @@ export interface ProjectApi {
   updateItem(projectId: string, itemId: string, patch: ItemPatch): Promise<ProjectItem | undefined>
   removeItem(projectId: string, itemId: string): Promise<boolean>
   overview(projectId: string): Promise<ProjectOverview | undefined>
-  /** Where one conversation works, or `undefined` when it is in no project. The cwd seam's one read. */
+  /** Where one conversation works in its project, or `undefined` when it is in no project. */
   locationOf(thread: Pick<ChatThread, 'projectId' | 'areaId'>): Promise<ConversationLocation | undefined>
   /** The reminder section carrying the repository's own instruction files, for one conversation. */
   instructionsFor(conversationId: number, threadId: string | undefined): Promise<string | undefined>
@@ -120,39 +126,29 @@ const itemMissing = (id: string): AppError =>
   })
 
 const noEnvironment = (): AppError =>
-  new AppError('this workspace has no container to hold a repository', {
+  new AppError('a new project needs an environment to hold its repository', {
     statusCode: 409,
     code: 'PROJECT_NEEDS_ENVIRONMENT',
   })
 
 const folderEscapes = (): AppError =>
-  new AppError('the project folder would sit outside the workspace', {
+  new AppError('the project folder would sit outside the environment', {
     statusCode: 400,
     code: 'PROJECT_FOLDER_INVALID',
   })
 
 /**
- * Where a conversation works, read from the two rows that decide it. Exported because the cwd seam resolves it too, from
- * the repositories rather than through the whole API: opening an environment must not depend on the API that opens it.
- *
- * A project whose folder escaped the workspace resolves to nothing rather than to `/`, which would put every tool
- * somewhere the user never named.
+ * The project half of where a conversation works: the same resolver the cwd seam uses, narrowed to conversations that
+ * are about a project. Exported so the reminder reads a project's root without opening its environment.
  */
 export const conversationLocation = async (
-  projects: Pick<ProjectRepository, 'find' | 'areaOf'>,
-  thread: Pick<ChatThread, 'projectId' | 'areaId'>,
+  sources: ThreadPlaceSources,
+  thread: Pick<ChatThread, 'projectId' | 'areaId' | 'environmentId'>,
 ): Promise<ConversationLocation | undefined> => {
-  if (thread.projectId === null) return undefined
-  const project = await projects.find(thread.projectId)
-  if (project === undefined) return undefined
-  const root = projectPath(project.folder)
-  if (root === undefined) return undefined
-  const area = await projects.areaOf(thread.areaId)
-  const areaPath = area === undefined || area.path === '' ? null : area.path
-  const path = conversationPath(project.folder, areaPath ?? undefined)
-  if (path === undefined) return undefined
+  const place = await threadPlaceOf(sources, thread)
+  if (place?.project === undefined) return undefined
 
-  return { project, root, path, areaPath }
+  return { project: place.project, root: place.root, path: place.path, areaPath: place.areaPath }
 }
 
 /**
@@ -205,8 +201,10 @@ export const createProjectApi = (options: ProjectApiOptions): ProjectApi => {
   /**
    * Where a conversation works: its project's folder, then its area's path.
    */
-  const locationOf = (thread: Pick<ChatThread, 'projectId' | 'areaId'>): Promise<ConversationLocation | undefined> =>
-    conversationLocation(projects, thread)
+  const locationOf = (
+    thread: Pick<ChatThread, 'projectId' | 'areaId' | 'environmentId'>,
+  ): Promise<ConversationLocation | undefined> =>
+    conversationLocation({ projects, environments: options.environments }, thread)
 
   const toolTargetOf = async (conversationId: number): Promise<ProjectToolTarget | undefined> => {
     const thread = await options.threads.findByConversation(conversationId)
@@ -278,20 +276,23 @@ export const createProjectApi = (options: ProjectApiOptions): ProjectApi => {
      * which is not there. The folder is the slug, computed once and handed to both the provisioner and the insert.
      */
     async create(workspaceId, input) {
+      // A project lives in a place, so it names one before anything is created: no environment is nothing to clone into.
+      const requested = input.environmentId ?? undefined
+      const environment = requested === undefined ? undefined : await options.environments.find(requested)
+      if (environment === undefined) throw noEnvironment()
       const folder = slugify(input.slug ?? input.name)
-      const location = projectPath(folder)
+      const location = pathWithin(environment.folder, folder)
       if (location === undefined) throw folderEscapes()
       const plan = provisionPlan(input.mode, {
         folder: location,
         remoteUrl: input.remoteUrl,
         defaultBranch: input.defaultBranch ?? 'main',
       })
-      // The folder only exists inside the container, so a workspace without one (General) refuses before anything is run.
-      const env = await options.openForWorkspace(workspaceId, options.context)
+      const env = await options.openForEnvironment(environment.id, options.context)
       if (env === undefined) throw noEnvironment()
       assertWritable(input.mode, await folderState(env, location, options.context))
       await runProvision(env, plan, plan.needsToken ? await options.githubToken() : undefined, options.context)
-      const project = await projects.create(workspaceId, ownerId, input)
+      const project = await projects.create(workspaceId, ownerId, { ...input, environmentId: environment.id })
       const hint = hintPath(input.areaHint)
       if (hint !== undefined) {
         await projects.createArea(project.id, { name: lastSegment(hint), slug: lastSegment(hint), path: hint })
@@ -409,18 +410,21 @@ export const createProjectApi = (options: ProjectApiOptions): ProjectApi => {
 
     /**
      * The instruction files of the repository this conversation works in: the project root first, then the area's path
-     * when it names one, so the nearer file applies on top. A conversation with no project reads the workspace root,
+     * when it names one, so the nearer file applies on top. A conversation with no project reads the environment's root,
      * which is where a folder a person cloned by hand sits.
      */
     async instructionsFor(conversationId, threadId) {
       const thread = threadId === undefined ? undefined : await options.threads.find(threadId)
-      const location = thread === undefined ? undefined : await locationOf(thread)
-      const root = location?.root ?? WORKSPACE_ROOT
-      const env = await options.openForConversation(conversationId, location?.path ?? root, options.context)
+      const place = thread === undefined
+        ? undefined
+        : await threadPlaceOf({ projects, environments: options.environments }, thread)
+      // A conversation with no place reads nothing: there is no folder it could call its own.
+      if (place === undefined) return undefined
+      const env = await options.openForConversation(conversationId, place.path, options.context)
       if (env === undefined) return undefined
       const read = await readInstructions(
         env,
-        instructionDirectories(root, location?.areaPath ?? undefined),
+        instructionDirectories(place.root, place.areaPath ?? undefined),
         options.context,
       )
 

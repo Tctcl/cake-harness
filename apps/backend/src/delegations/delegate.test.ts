@@ -191,6 +191,7 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
     agentId: PARENT_AGENT_ID,
     projectId: null,
     areaId: null,
+    environmentId: null,
     durableConversationId: parentConversationId,
     overrides: { credentialId: null, modelId: null, thinkingLevel: null },
     archivedAt: null,

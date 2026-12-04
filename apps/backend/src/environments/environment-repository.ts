@@ -8,9 +8,17 @@ import type { PostgresSchema } from '../storage/postgres/schema.js'
 import type { SshPortRange } from './ssh-ports.js'
 import { DEFAULT_SSH_PORT_RANGE, reserveSshPort } from './ssh-ports.js'
 
+/** The kinds of place a conversation can run in. Only the container Cake provisions exists yet (#124 adds hosts). */
+export const ENVIRONMENT_KINDS = ['docker-container'] as const
+export type EnvironmentKind = (typeof ENVIRONMENT_KINDS)[number]
+
+/** The folder every environment starts with: where the workspace image puts the person's work. */
+export const DEFAULT_ENVIRONMENT_FOLDER = '/home/dev/workspace'
+
 /**
- * One development environment: the container an agent works in, named and addressed on its own rather than as a
- * property of a workspace. `containerId` is what Docker called it when it was started, and stays `null` until then.
+ * One environment: the place a conversation runs in, named and addressed on its own rather than as a property of a
+ * workspace. `containerId` is what Docker called it when it was started, and stays `null` until then; `folder` is the
+ * working root a project's folder and a conversation's cwd are resolved against.
  */
 export type ToolKind = 'apt' | 'npm'
 
@@ -24,6 +32,9 @@ export interface DesiredTool {
 export interface DevEnvironment {
   readonly id: string
   readonly name: string
+  readonly kind: EnvironmentKind
+  /** The working root on that place; a conversation's cwd is resolved inside it. */
+  readonly folder: string
   readonly image: string
   readonly tooling: readonly DesiredTool[]
   readonly containerId: string | null
@@ -37,13 +48,22 @@ export interface EnvironmentInput {
   readonly name: string
   /** The image Cake publishes for this environment; Cake's own, never an arbitrary registry tag. */
   readonly image: string
+  readonly folder?: string | undefined
 }
 
 export type EnvironmentPatch = Partial<EnvironmentInput & { readonly tooling: readonly DesiredTool[] }>
 
+/** One project that names this environment: the list shows them, and a delete is refused while one does. */
+export interface EnvironmentProject {
+  readonly id: string
+  readonly name: string
+}
+
 interface EnvironmentRow {
   readonly id: string
   readonly name: string
+  readonly kind: EnvironmentKind
+  readonly folder: string
   readonly image: string
   readonly tooling: DesiredTool[]
   readonly container_id: string | null
@@ -55,6 +75,8 @@ interface EnvironmentRow {
 const toEnvironment = (row: EnvironmentRow): DevEnvironment => ({
   id: row.id,
   name: row.name,
+  kind: row.kind,
+  folder: row.folder,
   image: row.image,
   tooling: row.tooling,
   containerId: row.container_id,
@@ -63,7 +85,7 @@ const toEnvironment = (row: EnvironmentRow): DevEnvironment => ({
   updatedAt: row.updated_at,
 })
 
-const COLUMNS = `id, name, image, tooling, container_id, ssh_port, created_at, updated_at`
+const COLUMNS = `id, name, kind, folder, image, tooling, container_id, ssh_port, created_at, updated_at`
 
 /** One stored report: the document as the container sent it, and the instant the container said it was produced. */
 export interface ReportedState {
@@ -77,22 +99,16 @@ interface ReportedStateRow {
 }
 
 /**
- * Reads and writes `dev_environments` and the two link tables. The links carry no payload: a workspace offers an
- * environment to its agents, and an agent works in exactly one of the offered ones for now.
+ * Reads and writes `environments`. Nothing links to it: a project names one and a conversation may, and both are columns
+ * rather than link tables, because a place is a choice of the thing that runs there.
  */
 export class EnvironmentRepository {
   readonly #pool: Pool
   readonly #schema: PostgresSchema
   readonly #sshPortRange: SshPortRange
   readonly #sql: {
-    readonly byWorkspace: string
-    readonly workspacesOf: string
-    readonly attach: string
-    readonly detach: string
-    readonly byAgent: string
-    readonly disconnect: string
     readonly remove: string
-    readonly connect: string
+    readonly projectsOf: string
   }
 
   constructor(pool: Pool, schema: PostgresSchema, sshPortRange: SshPortRange = DEFAULT_SSH_PORT_RANGE) {
@@ -102,42 +118,36 @@ export class EnvironmentRepository {
 
     const { tables } = schema
     this.#sql = {
-      byWorkspace: `SELECT e.id, e.name, e.image, e.tooling, e.container_id, e.ssh_port, e.created_at, e.updated_at
-        FROM ${tables.devEnvironments} e
-        JOIN ${tables.workspaceEnvironments} w ON w.environment_id = e.id
-        WHERE w.workspace_id = $1 ORDER BY e.updated_at DESC`,
-      workspacesOf: `SELECT workspace_id FROM ${tables.workspaceEnvironments} WHERE environment_id = $1`,
-      attach: `INSERT INTO ${tables.workspaceEnvironments} (workspace_id, environment_id) VALUES ($1, $2)
-        ON CONFLICT DO NOTHING`,
-      detach: `DELETE FROM ${tables.workspaceEnvironments} WHERE workspace_id = $1 AND environment_id = $2`,
-      byAgent: `SELECT e.id, e.name, e.image, e.tooling, e.container_id, e.ssh_port, e.created_at, e.updated_at
-        FROM ${tables.devEnvironments} e
-        JOIN ${tables.agentEnvironments} a ON a.environment_id = e.id
-        WHERE a.agent_id = $1`,
-      disconnect: `DELETE FROM ${tables.agentEnvironments} WHERE agent_id = $1`,
-      remove: `DELETE FROM ${tables.devEnvironments} WHERE id = $1`,
-      connect: `INSERT INTO ${tables.agentEnvironments} (agent_id, environment_id) VALUES ($1, $2)`,
+      remove: `DELETE FROM ${tables.environments} WHERE id = $1`,
+      projectsOf: `SELECT id, name FROM ${tables.projects} WHERE environment_id = $1 ORDER BY name`,
     }
   }
 
   /** Environments of `ownerId`, most recently changed first. */
   async list(ownerId: string): Promise<DevEnvironment[]> {
-    const text = `SELECT ${COLUMNS} FROM ${this.#schema.tables.devEnvironments}
+    const text = `SELECT ${COLUMNS} FROM ${this.#schema.tables.environments}
       WHERE owner_id = $1 ORDER BY updated_at DESC`
 
     return (await this.#select(text, [ownerId])).map(toEnvironment)
   }
 
   async find(id: string): Promise<DevEnvironment | undefined> {
-    return this.#one(`SELECT ${COLUMNS} FROM ${this.#schema.tables.devEnvironments} WHERE id = $1`, [id])
+    return this.#one(`SELECT ${COLUMNS} FROM ${this.#schema.tables.environments} WHERE id = $1`, [id])
   }
 
   async create(ownerId: string, input: EnvironmentInput): Promise<DevEnvironment> {
     return withTransaction(this.#pool, async (client) => {
       const sshPort = await reserveSshPort(client, this.#schema, this.#sshPortRange)
-      const text = `INSERT INTO ${this.#schema.tables.devEnvironments} (id, owner_id, name, image, ssh_port)
-        VALUES ($1, $2, $3, $4, $5) RETURNING ${COLUMNS}`
-      const rows = await rowsOf<EnvironmentRow>(client, text, [randomUUID(), ownerId, input.name, input.image, sshPort])
+      const text = `INSERT INTO ${this.#schema.tables.environments} (id, owner_id, name, folder, image, ssh_port)
+        VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${COLUMNS}`
+      const rows = await rowsOf<EnvironmentRow>(client, text, [
+        randomUUID(),
+        ownerId,
+        input.name,
+        input.folder ?? DEFAULT_ENVIRONMENT_FOLDER,
+        input.image,
+        sshPort,
+      ])
       const row = rows[0]
       if (row === undefined) throw new Error('The environment insert returned no row')
 
@@ -150,12 +160,12 @@ export class EnvironmentRepository {
     return withTransaction(this.#pool, async (client) => {
       const missing = await rowsOf<{ readonly id: string }>(
         client,
-        `SELECT id FROM ${this.#schema.tables.devEnvironments} WHERE ssh_port IS NULL ORDER BY created_at, id`,
+        `SELECT id FROM ${this.#schema.tables.environments} WHERE ssh_port IS NULL ORDER BY created_at, id`,
       )
       for (const row of missing) {
         const sshPort = await reserveSshPort(client, this.#schema, this.#sshPortRange)
         await client.query(
-          `UPDATE ${this.#schema.tables.devEnvironments} SET ssh_port = $1 WHERE id = $2`,
+          `UPDATE ${this.#schema.tables.environments} SET ssh_port = $1 WHERE id = $2`,
           [sshPort, row.id],
         )
       }
@@ -174,12 +184,13 @@ export class EnvironmentRepository {
     }
 
     if (patch.name !== undefined) assign('name', patch.name)
+    if (patch.folder !== undefined) assign('folder', patch.folder)
     if (patch.image !== undefined) assign('image', patch.image)
     if (patch.tooling !== undefined) assign('tooling', JSON.stringify(patch.tooling))
     if (assignments.length === 0) return this.find(id)
 
     values.push(id)
-    const text = `UPDATE ${this.#schema.tables.devEnvironments} SET ${assignments.join(', ')}, updated_at = now()
+    const text = `UPDATE ${this.#schema.tables.environments} SET ${assignments.join(', ')}, updated_at = now()
       WHERE id = $${values.length} RETURNING ${COLUMNS}`
 
     return this.#one(text, values)
@@ -187,7 +198,7 @@ export class EnvironmentRepository {
 
   /** Record which container this environment runs as, or clear it once the container is gone. */
   async setContainer(id: string, containerId: string | null): Promise<DevEnvironment | undefined> {
-    const text = `UPDATE ${this.#schema.tables.devEnvironments}
+    const text = `UPDATE ${this.#schema.tables.environments}
       SET container_id = $2, updated_at = now() WHERE id = $1 RETURNING ${COLUMNS}`
 
     return this.#one(text, [id, containerId])
@@ -198,7 +209,7 @@ export class EnvironmentRepository {
    * talking, not the user changing something, and the list orders by what the user changed.
    */
   async recordState(id: string, state: unknown): Promise<boolean> {
-    const text = `UPDATE ${this.#schema.tables.devEnvironments}
+    const text = `UPDATE ${this.#schema.tables.environments}
       SET reported_state = $2, reported_at = now() WHERE id = $1`
     const result = await withClient(this.#pool, (client) =>
       client.query(text, [id, JSON.stringify(state)]),
@@ -209,7 +220,7 @@ export class EnvironmentRepository {
 
   /** The last report, or `undefined` when the environment is unknown or has never reported. */
   async reportedState(id: string): Promise<ReportedState | undefined> {
-    const text = `SELECT reported_state, reported_at FROM ${this.#schema.tables.devEnvironments}
+    const text = `SELECT reported_state, reported_at FROM ${this.#schema.tables.environments}
       WHERE id = $1 AND reported_state IS NOT NULL`
     const rows = await this.#select<ReportedStateRow>(text, [id])
     const row = rows[0]
@@ -218,66 +229,19 @@ export class EnvironmentRepository {
     return { state: row.reported_state, reportedAt: row.reported_at }
   }
 
-  /** The links go with the row, so a deleted environment disappears from every workspace and agent that named it. */
+  /** Answer `false` when the id is unknown; a project that names the row makes the database refuse the delete. */
   async remove(id: string): Promise<boolean> {
     const result = await withClient(this.#pool, (client) => client.query(this.#sql.remove, [id]))
 
     return (result.rowCount ?? 0) > 0
   }
 
-  /** The environments a workspace offers its agents. */
-  async ofWorkspace(workspaceId: string): Promise<DevEnvironment[]> {
-    return (await this.#select(this.#sql.byWorkspace, [workspaceId])).map(toEnvironment)
-  }
-
-  /** The workspaces offering this environment, as ids: a workspace has no payload to return here. */
-  async workspacesOf(environmentId: string): Promise<string[]> {
-    const rows = await this.#select<{ readonly workspace_id: string }>(this.#sql.workspacesOf, [environmentId])
-
-    return rows.map((row) => row.workspace_id)
-  }
-
-  /** `false` when the workspace already offers it, which is the state the caller asked for either way. */
-  async attach(workspaceId: string, environmentId: string): Promise<boolean> {
-    const result = await withClient(this.#pool, (client) =>
-      client.query(this.#sql.attach, [workspaceId, environmentId]),
-    )
-
-    return (result.rowCount ?? 0) > 0
-  }
-
-  async detach(workspaceId: string, environmentId: string): Promise<boolean> {
-    const result = await withClient(this.#pool, (client) =>
-      client.query(this.#sql.detach, [workspaceId, environmentId]),
-    )
-
-    return (result.rowCount ?? 0) > 0
-  }
-
-  /** The environment an agent works in, if it has one. */
-  async ofAgent(agentId: string): Promise<DevEnvironment | undefined> {
-    return this.#one(this.#sql.byAgent, [agentId])
-  }
-
   /**
-   * Point an agent at an environment, replacing the one it had. The table is many-to-many and a unique index on
-   * `agent_id` holds it to one today, so the replace is the delete-then-insert the index requires, in one transaction:
-   * a failed insert must not leave the agent with none.
+   * The projects that name this environment, by name. Two projects may share one: they are folders inside the same
+   * container, so they see each other's files, and a delete that left them behind would strand both.
    */
-  async connectAgent(agentId: string, environmentId: string): Promise<void> {
-    await withTransaction(this.#pool, async (client) => {
-      await client.query(this.#sql.disconnect, [agentId])
-      await client.query(this.#sql.connect, [agentId, environmentId])
-    })
-  }
-
-  /** `false` when the agent already had none. */
-  async disconnectAgent(agentId: string): Promise<boolean> {
-    const result = await withClient(this.#pool, (client) =>
-      client.query(this.#sql.disconnect, [agentId]),
-    )
-
-    return (result.rowCount ?? 0) > 0
+  async projectsOf(environmentId: string): Promise<EnvironmentProject[]> {
+    return this.#select<EnvironmentProject>(this.#sql.projectsOf, [environmentId])
   }
 
   async #one(text: string, values: readonly Value[]): Promise<DevEnvironment | undefined> {

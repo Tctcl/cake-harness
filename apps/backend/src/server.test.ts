@@ -96,6 +96,7 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   agentId: AGENT_ID,
   projectId: null,
   areaId: null,
+  environmentId: null,
   durableConversationId: 1,
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
   archivedAt: null,
@@ -111,6 +112,8 @@ const unused = async (): Promise<never> => {
 const environmentOf = (overrides: Partial<DevEnvironment> = {}): DevEnvironment => ({
   id: ENVIRONMENT_ID,
   name: 'Node',
+  kind: 'docker-container',
+  folder: '/home/dev/workspace',
   image: 'ghcr.io/tctcl/cake-harness/workspace:1.0.0',
   tooling: [],
   containerId: null,
@@ -132,13 +135,7 @@ const environmentsOf = (overrides: Partial<EnvironmentApi> = {}): EnvironmentApi
   remove: async () => false,
   start: async () => undefined,
   stop: async () => undefined,
-  ofWorkspace: async () => [],
-  workspacesOf: async () => [],
-  ofAgent: async () => undefined,
-  attach: async () => false,
-  detach: async () => false,
-  connectAgent: async () => {},
-  disconnectAgent: async () => false,
+  projectsOf: async () => [],
   manifest: async () => undefined,
   recordState: async () => false,
   state: async () => undefined,
@@ -298,7 +295,7 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     workspaces: async () => [],
     workspace: async () => undefined,
     // The file routes are the only caller; a test that reads files stubs this to answer an environment.
-    openWorkspaceEnv: async () => undefined,
+    openEnvironment: async () => undefined,
     createWorkspace: async (input) => workspaceOf({ name: input.name, isDefault: false }),
     reorderWorkspaces: async () => [],
     updateWorkspace: async () => undefined,
@@ -333,6 +330,7 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
       agentId: input.agentId ?? AGENT_ID,
       projectId: input.projectId ?? null,
       areaId: input.areaId ?? null,
+      environmentId: input.environmentId ?? null,
       durableConversationId: 1,
       overrides: { credentialId: null, modelId: null, thinkingLevel: null },
       archivedAt: null,
@@ -414,9 +412,9 @@ describe('the routes that used to need a permission', () => {
     },
     { method: 'POST', url: '/environments', payload: { name: 'An environment' } },
     { method: 'POST', url: '/updates' },
-    { method: 'GET', url: `/workspaces/${id}/environments/${id}/terminals` },
-    { method: 'POST', url: `/workspaces/${id}/environments/${id}/terminals`, payload: { label: 'shell' } },
-    { method: 'DELETE', url: `/workspaces/${id}/environments/${id}/terminals/${id}` },
+    { method: 'GET', url: `/environments/${id}/terminals` },
+    { method: 'POST', url: `/environments/${id}/terminals`, payload: { label: 'shell' } },
+    { method: 'DELETE', url: `/environments/${id}/terminals/${id}` },
   ] as const
 
   it('answers 401 to every one of them without a session', async () => {
@@ -660,6 +658,7 @@ describe('thread routes', () => {
             workspaceId: WORKSPACE_ID,
             agentId: AGENT_ID,
             projectId: null,
+            environmentId: null,
             areaId: null,
             overrides: { credentialId: null, modelId: null, thinkingLevel: null },
             archivedAt: null,
@@ -1463,7 +1462,7 @@ describe('capability grant routes', () => {
 describe('environment routes', () => {
   it('lists environments with ISO timestamps', async () => {
     const server = buildServer(config, {
-      agent: stubAgent({ environments: environmentsOf({ list: async () => [environmentOf()] }) }),
+      agent: stubAgent({ environments: environmentsOf({ list: async () => [{ ...environmentOf(), projects: [] }] }) }),
     })
 
     try {
@@ -1475,7 +1474,10 @@ describe('environment routes', () => {
           {
             id: ENVIRONMENT_ID,
             name: 'Node',
+            kind: 'docker-container',
+            folder: '/home/dev/workspace',
             image: 'ghcr.io/tctcl/cake-harness/workspace:1.0.0',
+            projects: [],
             tooling: [],
             containerId: null,
             sshPort: 22_000,
@@ -1514,6 +1516,83 @@ describe('environment routes', () => {
         payload: { tooling: [{ kind: 'curl', name: 'jq', version: 'latest' }] },
       })
       expect(invalid.statusCode).toBe(400)
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('refuses to delete an environment a project names, and names the project', async () => {
+    const server = buildServer(config, {
+      agent: stubAgent({
+        environments: environmentsOf({
+          projectsOf: async () => [{ id: 'p1', name: 'Chord Postgres' }],
+        }),
+      }),
+    })
+
+    try {
+      const response = await server.inject({ method: 'DELETE', url: `/environments/${ENVIRONMENT_ID}` })
+
+      expect(response.statusCode).toBe(409)
+      expect(response.json()).toMatchObject({ error: { code: 'ENVIRONMENT_IN_USE' } })
+      expect(response.json<{ error: { message: string } }>().error.message).toContain('Chord Postgres')
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('deletes an environment no project names', async () => {
+    let removed = ''
+    const server = buildServer(config, {
+      agent: stubAgent({
+        environments: environmentsOf({
+          remove: async (id) => {
+            removed = id
+
+            return true
+          },
+        }),
+      }),
+    })
+
+    try {
+      const response = await server.inject({ method: 'DELETE', url: `/environments/${ENVIRONMENT_ID}` })
+
+      expect(response.statusCode).toBe(204)
+      expect(removed).toBe(ENVIRONMENT_ID)
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('creates an environment with the folder it is given, and answers the projects a detail read names', async () => {
+    let seen: { readonly name: string; readonly folder: string | undefined } | undefined
+    const server = buildServer(config, {
+      agent: stubAgent({
+        environments: environmentsOf({
+          create: async (name, folder) => {
+            seen = { name, folder }
+
+            return environmentOf({ name, folder: folder ?? '/home/dev/workspace' })
+          },
+          find: async () => environmentOf(),
+          projectsOf: async () => [{ id: 'p1', name: 'Chord Postgres' }],
+        }),
+      }),
+    })
+
+    try {
+      const created = await server.inject({
+        method: 'POST',
+        url: '/environments',
+        payload: { name: 'Node', folder: '/srv/work' },
+      })
+      expect(created.statusCode).toBe(201)
+      expect(created.json()).toMatchObject({ name: 'Node', folder: '/srv/work' })
+      expect(seen).toEqual({ name: 'Node', folder: '/srv/work' })
+
+      const detail = await server.inject({ method: 'GET', url: `/environments/${ENVIRONMENT_ID}` })
+      expect(detail.json()).toMatchObject({ projects: [{ id: 'p1', name: 'Chord Postgres' }] })
     } finally {
       await server.close()
     }
@@ -1715,70 +1794,6 @@ describe('environment routes', () => {
     }
   })
 
-  it('scopes the workspace list and answers 404 for an unknown workspace', async () => {
-    const server = buildServer(config, {
-      agent: stubAgent({
-        workspace: async (id) => (id === WORKSPACE_ID ? workspaceOf() : undefined),
-      }),
-    })
-
-    try {
-      const listed = await server.inject({ method: 'GET', url: `/workspaces/${WORKSPACE_ID}/environments` })
-      expect(listed.statusCode).toBe(200)
-      expect(listed.json()).toEqual({ environments: [] })
-
-      const missing = await server.inject({
-        method: 'GET',
-        url: '/workspaces/00000000-0000-4000-8000-00000000dead/environments',
-      })
-      expect(missing.statusCode).toBe(404)
-      expect(missing.json<{ error: { code: string } }>().error.code).toBe('WORKSPACE_NOT_FOUND')
-    } finally {
-      await server.close()
-    }
-  })
-
-  it('answers null for an agent without an environment', async () => {
-    const server = buildServer(config, {
-      agent: stubAgent({
-        workspace: async (id) => (id === WORKSPACE_ID ? workspaceOf() : undefined),
-        agents: async (workspaceId) => (workspaceId === WORKSPACE_ID ? [agentOf()] : []),
-      }),
-    })
-
-    try {
-      const response = await server.inject({
-        method: 'GET',
-        url: `/workspaces/${WORKSPACE_ID}/agents/${AGENT_ID}/environment`,
-      })
-
-      expect(response.statusCode).toBe(200)
-      expect(response.json()).toEqual({ environment: null })
-    } finally {
-      await server.close()
-    }
-  })
-
-  it('answers 404 for an agent outside the workspace', async () => {
-    const server = buildServer(config, {
-      agent: stubAgent({
-        workspace: async () => workspaceOf(),
-        agents: async () => [],
-      }),
-    })
-
-    try {
-      const response = await server.inject({
-        method: 'GET',
-        url: `/workspaces/${WORKSPACE_ID}/agents/${AGENT_ID}/environment`,
-      })
-
-      expect(response.statusCode).toBe(404)
-      expect(response.json<{ error: { code: string } }>().error.code).toBe('AGENT_NOT_FOUND')
-    } finally {
-      await server.close()
-    }
-  })
   it('serves the documents a workspace bootstraps from', async () => {
     const manifest = {
       tooling: { schemaVersion: 1, tools: [{ id: 'node', version: '26.13.1' }] },

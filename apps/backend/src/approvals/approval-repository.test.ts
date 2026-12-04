@@ -25,7 +25,6 @@ if (url === undefined) {
   const created: string[] = []
   let caseIndex = 0
 
-  const IMAGE = 'cake-harness/dev-env:dev'
 
   interface Repos {
     readonly approvals: ApprovalRepository
@@ -71,7 +70,7 @@ if (url === undefined) {
   describe('ApprovalRepository', () => {
     it('stores an agent policy as a layer and reads it back unchanged', async () => {
       await withRepos(async ({ agents, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         const created = await agents.create(workspace.id, {
           name: 'Cautious',
           approvalPolicy: {
@@ -97,7 +96,7 @@ if (url === undefined) {
 
     it('rewrites one field of a policy without disturbing the rest', async () => {
       await withRepos(async ({ agents, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         const agent = await agents.create(workspace.id, {
           name: 'Cautious',
           approvalPolicy: { tools: { bash: 'ask' }, commands: [], outsideWorkspace: 'deny' },
@@ -113,7 +112,7 @@ if (url === undefined) {
 
     it('folds the defaults, the agent and the workspace into the policy of a conversation', async () => {
       await withRepos(async ({ approvals, agents, workspaces, threads, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         await workspaces.update(workspace.id, {
           approvalPolicy: {
             tools: { web_fetch: 'deny' },
@@ -145,7 +144,7 @@ if (url === undefined) {
 
     it('finds the same layers for a delegation child through its parent thread', async () => {
       await withRepos(async ({ approvals, agents, workspaces, threads, subagents, delegations, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
         await workspaces.update(workspace.id, {
           approvalPolicy: { tools: {}, commands: [], outsideWorkspace: 'deny' },
         })

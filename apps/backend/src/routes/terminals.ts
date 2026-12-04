@@ -21,11 +21,10 @@ const uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a
 const terminalParams = {
   type: 'object',
   properties: {
-    workspaceId: { type: 'string', pattern: uuid },
     environmentId: { type: 'string', pattern: uuid },
     terminalId: { type: 'string', pattern: uuid },
   },
-  required: ['workspaceId', 'environmentId', 'terminalId'],
+  required: ['environmentId', 'terminalId'],
   additionalProperties: false,
 } as const
 
@@ -80,12 +79,11 @@ const withEnvironment = (terminal: TerminalPayload, environmentId: string): Term
   ...terminal,
 })
 
-interface WorkspaceParams {
-  workspaceId: string
+interface EnvironmentParams {
   environmentId: string
 }
 
-interface TerminalParams extends WorkspaceParams {
+interface TerminalParams extends EnvironmentParams {
   terminalId: string
 }
 
@@ -102,9 +100,9 @@ export interface TerminalRoutesOptions {
 /**
  * Terminal sessions inside an environment's container.
  *
- * Mounted under `/workspaces/:workspaceId/environments/:environmentId` because a terminal is a use of an environment,
- * not a thing of its own: it dies with the environment and inherits its identity. The container id never leaves this
- * file — a client names an environment and a session, nothing else.
+ * Mounted under `/environments/:environmentId` because a terminal is a use of an environment, not a thing of its own: it
+ * dies with the environment and inherits its identity. The container id never leaves this file — a client names an
+ * environment and a session, nothing else.
  */
 export const terminalRoutes: FastifyPluginAsync<TerminalRoutesOptions> = async (server, options) => {
   const { environments, terminals } = options
@@ -127,8 +125,8 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRoutesOptions> = async (
     return view
   }
 
-  server.get<{ Params: WorkspaceParams }>(
-    '/workspaces/:workspaceId/environments/:environmentId/terminals',
+  server.get<{ Params: EnvironmentParams }>(
+    '/environments/:environmentId/terminals',
     { schema: { response: { 200: terminalListSchema } } },
     async (request) => {
       await requireEnvironment(request.params.environmentId)
@@ -139,8 +137,8 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRoutesOptions> = async (
     },
   )
 
-  server.post<{ Params: WorkspaceParams; Body: CreateTerminalRequestBody }>(
-    '/workspaces/:workspaceId/environments/:environmentId/terminals',
+  server.post<{ Params: EnvironmentParams; Body: CreateTerminalRequestBody }>(
+    '/environments/:environmentId/terminals',
     { schema: { body: createTerminalBody, response: { 201: sessionSchema } } },
     async (request, reply) => {
       const environment = await requireEnvironment(request.params.environmentId)
@@ -164,7 +162,7 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRoutesOptions> = async (
   )
 
   server.delete<{ Params: TerminalParams }>(
-    '/workspaces/:workspaceId/environments/:environmentId/terminals/:terminalId',
+    '/environments/:environmentId/terminals/:terminalId',
     { schema: { params: terminalParams } },
     async (request, reply) => {
       requireSession(request.params.terminalId, request.params.environmentId)
@@ -180,7 +178,7 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRoutesOptions> = async (
    * messages in `contract.ts`. That split is what keeps a paste of 10 KB of escape sequences intact.
    */
   server.get<{ Params: TerminalParams }>(
-    '/workspaces/:workspaceId/environments/:environmentId/terminals/:terminalId/attach',
+    '/environments/:environmentId/terminals/:terminalId/attach',
     { websocket: true, schema: { params: terminalParams } },
     (socket, request) => {
       const send = (frame: ServerFrame): void => {

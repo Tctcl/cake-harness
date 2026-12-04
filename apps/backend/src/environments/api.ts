@@ -6,6 +6,7 @@ import { sshAccessOf } from './ssh-access.js'
 import type {
   DevEnvironment,
   EnvironmentPatch,
+  EnvironmentProject,
   EnvironmentRepository,
   ReportedState,
 } from './environment-repository.js'
@@ -40,14 +41,21 @@ export interface EnvironmentApiOptions {
   readonly bootstrapToken: (environmentId: string) => string
 }
 
+/** One environment in the list, with the projects that name it: the settings list shows both. */
+export interface EnvironmentListing extends DevEnvironment {
+  readonly projects: readonly EnvironmentProject[]
+}
+
 /**
- * The environments a user owns and the links that hand them to workspaces and agents. Provisions through the
- * `ContainerRuntime` injected here, so the routes decide nothing about Docker and a test can answer for it.
+ * The environments a user owns. Provisions through the `ContainerRuntime` injected here, so the routes decide nothing
+ * about Docker and a test can answer for it.
  */
 export interface EnvironmentApi {
-  list(): Promise<DevEnvironment[]>
+  list(): Promise<EnvironmentListing[]>
   find(id: string): Promise<DevEnvironment | undefined>
-  create(name: string): Promise<DevEnvironment>
+  /** The projects that name this environment; empty when none does. */
+  projectsOf(id: string): Promise<readonly EnvironmentProject[]>
+  create(name: string, folder?: string | undefined): Promise<DevEnvironment>
   update(id: string, patch: EnvironmentPatch): Promise<DevEnvironment | undefined>
   /** Stop and remove the container first, then the row; `false` when the id is unknown. */
   remove(id: string): Promise<boolean>
@@ -65,13 +73,6 @@ export interface EnvironmentApi {
   ssh(id: string): Promise<SshAccessView | undefined>
   /** Listening development-server ports; `null` when stopped and `undefined` when unknown. */
   ports(id: string): Promise<readonly number[] | null | undefined>
-  ofWorkspace(workspaceId: string): Promise<DevEnvironment[]>
-  workspacesOf(environmentId: string): Promise<string[]>
-  ofAgent(agentId: string): Promise<DevEnvironment | undefined>
-  attach(workspaceId: string, environmentId: string): Promise<boolean>
-  detach(workspaceId: string, environmentId: string): Promise<boolean>
-  connectAgent(agentId: string, environmentId: string): Promise<void>
-  disconnectAgent(agentId: string): Promise<boolean>
   /**
    * Follow the container's log. `undefined` when the id is unknown, `null` when no container was ever created; otherwise
    * the function that stops following.
@@ -103,9 +104,17 @@ export const createEnvironmentApi = (options: EnvironmentApiOptions): Environmen
         }
 
   return {
-    list: () => environments.list(options.ownerId),
+    list: async () => {
+      const owned = await environments.list(options.ownerId)
+
+      return await Promise.all(owned.map(async (environment) => ({
+        ...environment,
+        projects: await environments.projectsOf(environment.id),
+      })))
+    },
     find: (id) => environments.find(id),
-    create: (name) => environments.create(options.ownerId, { name, image: options.image }),
+    projectsOf: (id) => environments.projectsOf(id),
+    create: (name, folder) => environments.create(options.ownerId, { name, image: options.image, folder }),
     update: (id, patch) => environments.update(id, patch),
 
     remove: async (id) => {
@@ -182,13 +191,6 @@ export const createEnvironmentApi = (options: EnvironmentApiOptions): Environmen
       return containers.listeningPorts(environment.containerId)
     },
 
-    ofWorkspace: (workspaceId) => environments.ofWorkspace(workspaceId),
-    workspacesOf: (environmentId) => environments.workspacesOf(environmentId),
-    ofAgent: (agentId) => environments.ofAgent(agentId),
-    attach: (workspaceId, environmentId) => environments.attach(workspaceId, environmentId),
-    detach: (workspaceId, environmentId) => environments.detach(workspaceId, environmentId),
-    connectAgent: (agentId, environmentId) => environments.connectAgent(agentId, environmentId),
-    disconnectAgent: (agentId) => environments.disconnectAgent(agentId),
     recordState: (id, state) => environments.recordState(id, state),
     state: (id) => environments.reportedState(id),
 

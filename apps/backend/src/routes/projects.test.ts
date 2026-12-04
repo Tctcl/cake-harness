@@ -6,6 +6,7 @@ import { AuthService } from '../auth/service.js'
 import { loadConfig } from '../config.js'
 import { createProjectApi } from '../projects/api.js'
 import { ProjectItemRepository } from '../projects/item-repository.js'
+import { EnvironmentRepository } from '../environments/environment-repository.js'
 import { ProjectRepository } from '../projects/project-repository.js'
 import { buildServer } from '../server.js'
 import { createPool } from '../storage/postgres/db.js'
@@ -80,7 +81,9 @@ if (url === undefined) {
     await migrate(pool, schema)
 
     const workspaces = new WorkspaceRepository(pool, schema)
-    const workspace = await workspaces.create(LOCAL_USER_ID, { name: 'Platform', description: '', allowAll: false }, 'image')
+    const workspace = await workspaces.create(LOCAL_USER_ID, { name: 'Platform', description: '', allowAll: false })
+    const environment = new EnvironmentRepository(pool, schema)
+    const environmentId = (await environment.create(LOCAL_USER_ID, { name: 'Node', image: 'image' })).id
     const projects = createProjectApi({
       ownerId: LOCAL_USER_ID,
       projects: new ProjectRepository(pool, schema),
@@ -91,7 +94,8 @@ if (url === undefined) {
       activityOf: async () => ({ blocks: [], tools: [], turns: 0, compacting: 0, failure: null }),
       todosOf: async () => [],
       delegationsOf: async () => [],
-      openForWorkspace: async () => (withContainer ? fakeEnvironment() : undefined),
+      environments: environment,
+      openForEnvironment: async () => (withContainer ? fakeEnvironment() : undefined),
       openForConversation: async () => fakeEnvironment(),
       githubToken: async () => undefined,
       context: BACKGROUND_CONTEXT,
@@ -102,17 +106,17 @@ if (url === undefined) {
     const agent = { auth, projects, capabilities: { tools: {}, skills: {}, servers: {} } } as unknown as Agent
     const server = buildServer(config, { agent })
 
-    return { server: signedIn(server, await install(server, auth)), workspaceId: workspace.id }
+    return { server: signedIn(server, await install(server, auth)), workspaceId: workspace.id, environmentId }
   }
 
   describe('project routes', () => {
     it('creates a project by initialising its folder, then lists and reads it', async () => {
-      const { server, workspaceId } = await serve()
+      const { server, workspaceId, environmentId } = await serve()
       try {
         const created = await server.inject({
           method: 'POST',
           url: `/workspaces/${workspaceId}/projects`,
-          payload: { name: 'Chord Postgres', mode: 'init', defaultBranch: 'main' },
+          payload: { name: 'Chord Postgres', mode: 'init', defaultBranch: 'main', environmentId },
         })
         expect(created.statusCode).toBe(201)
         expect(created.json()).toMatchObject({
@@ -135,13 +139,20 @@ if (url === undefined) {
       }
     })
 
-    it('refuses a workspace with no container, which is what General is', async () => {
-      const { server, workspaceId } = await serve(false)
+    it('refuses a project that names no environment, and one whose environment has no container', async () => {
+      const { server, workspaceId, environmentId } = await serve(false)
       try {
+        const unnamed = await server.inject({
+          method: 'POST',
+          url: `/workspaces/${workspaceId}/projects`,
+          payload: { name: 'No Place', mode: 'init' },
+        })
+        expect(unnamed.statusCode).toBe(400)
+
         const response = await server.inject({
           method: 'POST',
           url: `/workspaces/${workspaceId}/projects`,
-          payload: { name: 'No Container', mode: 'init' },
+          payload: { name: 'No Container', mode: 'init', environmentId },
         })
         expect(response.statusCode).toBe(409)
         expect(response.json()).toMatchObject({ error: { code: 'PROJECT_NEEDS_ENVIRONMENT' } })
@@ -151,12 +162,12 @@ if (url === undefined) {
     })
 
     it('adds an area, then items filtered by kind and area, and closes one', async () => {
-      const { server, workspaceId } = await serve()
+      const { server, workspaceId, environmentId } = await serve()
       try {
         const project = await server.inject({
           method: 'POST',
           url: `/workspaces/${workspaceId}/projects`,
-          payload: { name: 'mono', mode: 'empty', areaHint: 'apps/backend' },
+          payload: { name: 'mono', mode: 'empty', areaHint: 'apps/backend', environmentId },
         })
         const projectId = project.json<{ id: string }>().id
 
@@ -192,12 +203,12 @@ if (url === undefined) {
     })
 
     it('refuses a status the kind does not have, and an item of another project', async () => {
-      const { server, workspaceId } = await serve()
+      const { server, workspaceId, environmentId } = await serve()
       try {
         const project = await server.inject({
           method: 'POST',
           url: `/workspaces/${workspaceId}/projects`,
-          payload: { name: 'api', mode: 'empty' },
+          payload: { name: 'api', mode: 'empty', environmentId },
         })
         const projectId = project.json<{ id: string }>().id
 
@@ -221,12 +232,12 @@ if (url === undefined) {
     })
 
     it('answers the overview of a project with no conversation yet', async () => {
-      const { server, workspaceId } = await serve()
+      const { server, workspaceId, environmentId } = await serve()
       try {
         const project = await server.inject({
           method: 'POST',
           url: `/workspaces/${workspaceId}/projects`,
-          payload: { name: 'empty-repo', mode: 'empty' },
+          payload: { name: 'empty-repo', mode: 'empty', environmentId },
         })
         const projectId = project.json<{ id: string }>().id
         await server.inject({

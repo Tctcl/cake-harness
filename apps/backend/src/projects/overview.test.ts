@@ -26,6 +26,7 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   agentId: 'agent-1',
   projectId: 'project-1',
   areaId: null,
+  environmentId: null,
   durableConversationId: 1,
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
   archivedAt: null,

@@ -8,8 +8,6 @@ import { AppError } from '../errors.js'
 import type { Value } from '../storage/postgres/db.js'
 import { rowsOf, withClient, withTransaction } from '../storage/postgres/db.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
-import type { SshPortRange } from '../environments/ssh-ports.js'
-import { DEFAULT_SSH_PORT_RANGE, reserveSshPort } from '../environments/ssh-ports.js'
 import {
   PLAN_AGENT_DESCRIPTION,
   PLAN_AGENT_INSTRUCTIONS,
@@ -19,8 +17,8 @@ import {
 } from './defaults.js'
 
 /**
- * A workspace: the scope threads and agents live in, and the container they run in. Each workspace owns exactly one
- * environment, created with it or repaired at startup; General's container serves skills and MCP servers, not agent tools.
+ * A workspace: the scope conversations and agents live in. It no longer owns a container — a place to run is an
+ * `environments` row, named by a project or by a conversation (`environments/thread-environment.ts`).
  */
 export interface Workspace {
   readonly id: string
@@ -72,12 +70,6 @@ const toWorkspace = (row: WorkspaceRow): Workspace => ({
   updatedAt: row.updated_at,
 })
 
-interface MissingEnvironmentRow {
-  readonly id: string
-  readonly owner_id: string
-  readonly name: string
-}
-
 const COLUMNS = `id, name, description, is_default, allow_all, archived_at, position, approval_policy, created_at,
   updated_at`
 
@@ -103,7 +95,6 @@ const notArchived = (): AppError =>
 export class WorkspaceRepository {
   readonly #pool: Pool
   readonly #schema: PostgresSchema
-  readonly #sshPortRange: SshPortRange
   // Statements whose text is not a value of this call live beside the columns they name, so the call sites bind only ids.
   readonly #sql: {
     readonly archive: string
@@ -114,18 +105,15 @@ export class WorkspaceRepository {
     readonly deleteWorkspace: string
     readonly reposition: string
     readonly insertOnTop: string
-    readonly insertEnvironment: string
-    readonly attachEnvironment: string
     readonly insertDefaultAgent: string
     readonly insertPlanAgent: string
     readonly ensurePlanTools: string
     readonly grantPlanTools: string
   }
 
-  constructor(pool: Pool, schema: PostgresSchema, sshPortRange: SshPortRange = DEFAULT_SSH_PORT_RANGE) {
+  constructor(pool: Pool, schema: PostgresSchema) {
     this.#pool = pool
     this.#schema = schema
-    this.#sshPortRange = sshPortRange
 
     const { tables } = schema
     const stamp = 'archived_at = now(), updated_at = now()'
@@ -146,10 +134,6 @@ export class WorkspaceRepository {
         INSERT INTO ${tables.workspaces}
           (id, owner_id, name, description, allow_all, position)
         VALUES ($1, $2, $3, $4, $5, 0) RETURNING ${COLUMNS}`,
-      insertEnvironment: `INSERT INTO ${tables.devEnvironments} (id, owner_id, name, image, ssh_port)
-        VALUES ($1, $2, $3, $4, $5)`,
-      attachEnvironment: `INSERT INTO ${tables.workspaceEnvironments} (workspace_id, environment_id)
-        VALUES ($1, $2)`,
       // Every workspace starts with an agent, so a conversation can start there before anyone opens the Agents tab.
       insertDefaultAgent: `INSERT INTO ${tables.agents}
           (id, workspace_id, name, description, is_default, allow_all)
@@ -194,17 +178,14 @@ export class WorkspaceRepository {
   }
 
   /**
-   * Create a workspace and the one environment it runs in, in a single transaction: a workspace without a container is
-   * a broken workspace, so the row and its link become visible together or not at all. The environment takes the
-   * workspace's name — both describe the same thing — and the image the caller passes, because the image is
-   * configuration and this module holds none.
+   * Create a workspace with its two seeded agents, in a single transaction: a workspace whose agents were half written
+   * could not start a conversation. A place to run is not part of it any more — that is an environment, created in
+   * settings and named by a project or a conversation.
    */
-  async create(ownerId: string, input: WorkspaceInput, environmentImage: string): Promise<Workspace> {
+  async create(ownerId: string, input: WorkspaceInput): Promise<Workspace> {
     const id = randomUUID()
-    const environmentId = randomUUID()
 
     const rows = await withTransaction(this.#pool, async (client) => {
-      const sshPort = await reserveSshPort(client, this.#schema, this.#sshPortRange)
       const inserted = await rowsOf<WorkspaceRow>(client, this.#sql.insertOnTop, [
         id,
         ownerId,
@@ -212,8 +193,6 @@ export class WorkspaceRepository {
         input.description ?? '',
         input.allowAll ?? false,
       ])
-      await client.query(this.#sql.insertEnvironment, [environmentId, ownerId, input.name, environmentImage, sshPort])
-      await client.query(this.#sql.attachEnvironment, [id, environmentId])
       await client.query(this.#sql.insertDefaultAgent, [randomUUID(), id])
       const planId = randomUUID()
       await client.query(this.#sql.insertPlanAgent, [planId, id, PLAN_AGENT_INSTRUCTIONS])
@@ -259,38 +238,6 @@ export class WorkspaceRepository {
     if (row === undefined) throw new Error('The workspace insert returned no row')
 
     return toWorkspace(row)
-  }
-
-  /**
-   * Give every workspace that has no environment one, and answer how many were created.
-   *
-   * The image comes from configuration, which a migration cannot see, so this runs at startup instead: a migration that
-   * guessed a tag would pin the install to whatever was current the day the schema moved. Idempotent — it repairs an
-   * install that predates the rule, including General's formerly host-only workspace, and does nothing on the next boot.
-   */
-  async ensureEnvironments(ownerId: string, image: string): Promise<number> {
-    const missing = await withClient(this.#pool, (client) =>
-      rowsOf<MissingEnvironmentRow>(
-        client,
-        `SELECT w.id, w.owner_id, w.name FROM ${this.#schema.tables.workspaces} w
-          WHERE w.owner_id = $1
-            AND NOT EXISTS (SELECT 1 FROM ${this.#schema.tables.workspaceEnvironments} link WHERE link.workspace_id = w.id)
-          ORDER BY w.position`,
-        [ownerId],
-      ),
-    )
-    if (missing.length === 0) return 0
-
-    await withTransaction(this.#pool, async (client) => {
-      for (const row of missing) {
-        const environmentId = randomUUID()
-        const sshPort = await reserveSshPort(client, this.#schema, this.#sshPortRange)
-        await client.query(this.#sql.insertEnvironment, [environmentId, row.owner_id, row.name, image, sshPort])
-        await client.query(this.#sql.attachEnvironment, [row.id, environmentId])
-      }
-    })
-
-    return missing.length
   }
 
   /**
