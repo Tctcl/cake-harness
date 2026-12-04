@@ -282,6 +282,14 @@ transcript renders it as a **Switched to <agent>** divider while the model never
 reads it: no fake user message, no second copy of anything the reminder already
 says.
 
+A conversation may name a global agent as well as one of its workspace's own: the
+boundary is "same workspace or global", so Build, Plan and a global sub agent answer
+in every workspace. A global agent has no workspace of its own, so the workspace a
+run happens in comes from the thread: its container, its tool and skill ceiling,
+its MCP enable list and its budget. The tool selection is resolved from those rows
+on every turn, which is what makes one global profile behave correctly in a
+workspace that links only some of what it was granted.
+
 Everything that can change between two turns is not in the system message. The
 agent's instructions and a compact account of the turn — its tools with a
 one-line purpose each, the sub agents `delegate` may call with their default and

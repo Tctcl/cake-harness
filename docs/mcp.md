@@ -19,6 +19,12 @@ each of them. Workspace-specific behaviour lives in the link tables instead.
 | `workspace_mcp_servers` | a workspace enabled a server, and the auth a run uses when the agent named none |
 | `agent_mcp_servers` | an agent was granted a server, and the auth its runs use when it named one |
 
+An agent's grant is resolved against the workspace a run happens in: a server that
+workspace does not enable is not offered to that turn. A global agent (one with no
+workspace of its own) carries its server grants everywhere, so its editor stores
+them without a workspace check and each run intersects them with the enable list of
+the workspace the conversation is in.
+
 `mcp_server_auths` holds no cleartext: the secret and the OAuth material are
 sealed with the install's `SECRET_KEY`, the same box `user_credentials` uses, and
 a read over HTTP answers `hasSecret` rather than the value. A server is archived

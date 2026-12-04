@@ -23,7 +23,9 @@ prompt and tool grants.
   per result; `web_fetch` reads a page you already know.
 - As many agent profiles per workspace as the work needs: model, provider key, thinking
   level, system prompt append, instructions, and either every tool or an explicit grant.
-  A new workspace starts with **Build** (everything) and **Plan** (read-only).
+  **Build** (everything), **Plan** (read-only) and the **Explore** sub agent are global: seeded
+  once, visible in every workspace, with their grants resolved against the workspace a
+  conversation runs in.
 - An approval policy on top of the grants: allow, ask or deny per tool, plus shell
   patterns for the shapes that destroy work — `rm -rf`, `git push`, a download piped
   into a shell — and a rule for writes outside the workspace. "Ask" holds the call
