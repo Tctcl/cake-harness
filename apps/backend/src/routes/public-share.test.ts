@@ -25,10 +25,8 @@ const OWNER: Actor = {
   id: '00000000-0000-4000-8000-000000000001',
   displayName: 'Owner',
   username: 'owner',
-  permissions: new Set(),
   pending: null,
-  sessionId: null,
-  singleUser: false,
+  sessionId: 'session-1',
 }
 
 const conversationShare: PublicShare = {
@@ -56,7 +54,7 @@ const serverOf = (options: { readonly signedIn?: boolean; readonly rateLimit?: S
   const agent = {
     auth: {
       resolve: async () => (options.signedIn === false ? undefined : OWNER),
-      currentSettings: async () => ({ singleUser: true, requireTwoFactor: false }),
+      currentSettings: async () => ({ requireTwoFactor: false }),
     } as unknown as AuthService,
     capabilities: { skills: {} },
     providers: { logins: async () => [], models: async () => [] },

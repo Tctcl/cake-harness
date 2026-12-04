@@ -28,7 +28,6 @@ const backgroundModelSchema = {
 const settingsSchema = {
   type: 'object',
   properties: {
-    singleUser: { type: 'boolean' },
     requireTwoFactor: { type: 'boolean' },
     systemPrompt: { type: 'string' },
     defaultSystemPrompt: { type: 'string' },
@@ -42,7 +41,6 @@ const settingsSchema = {
     webSearchUrl: { type: 'string' },
   },
   required: [
-    'singleUser',
     'requireTwoFactor',
     'systemPrompt',
     'defaultSystemPrompt',
@@ -60,7 +58,6 @@ const settingsSchema = {
 const patchSchema = {
   type: 'object',
   properties: {
-    singleUser: { type: 'boolean' },
     requireTwoFactor: { type: 'boolean' },
     systemPrompt: { type: 'string' },
     subagentSystemPrompt: { type: 'string' },
@@ -78,7 +75,6 @@ const patchSchema = {
 type SettingsPatch = Partial<
   Pick<
     Settings,
-    | 'singleUser'
     | 'requireTwoFactor'
     | 'systemPrompt'
     | 'subagentSystemPrompt'
@@ -100,16 +96,8 @@ const withDefaultPrompt = (settings: Settings) => ({
 export const settingsRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, options) => {
   const auth = (): AuthService => options.agent.auth
 
-  // The only unauthenticated read in the app: the client cannot draw a login screen before it knows whether to.
-  server.get('/settings/public', { config: { public: true } }, async () => {
-    const settings = await auth().currentSettings()
-
-    return { singleUser: settings.singleUser }
-  })
-
   server.get('/settings', { schema: { response: { 200: settingsSchema } } }, async (request) => {
     AuthService.assertSignedIn(request.actor)
-    AuthService.assertCan(request.actor, 'settings.manage')
 
     return withDefaultPrompt(await auth().currentSettings())
   })
@@ -119,7 +107,6 @@ export const settingsRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serve
     { schema: { body: patchSchema, response: { 200: settingsSchema } } },
     async (request) => {
       AuthService.assertSignedIn(request.actor)
-      AuthService.assertCan(request.actor, 'settings.manage')
 
       if (request.body.backgroundModel !== undefined) {
         const [logins, models] = await Promise.all([
@@ -149,7 +136,7 @@ export const settingsRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serve
           : coAuthorPair(request.body)
       const patch = pair === undefined ? request.body : { ...request.body, ...pair }
 
-      return withDefaultPrompt(await auth().updateSettings(request.actor, patch))
+      return withDefaultPrompt(await auth().updateSettings(patch))
     },
   )
 }

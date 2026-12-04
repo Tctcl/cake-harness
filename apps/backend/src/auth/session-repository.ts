@@ -90,14 +90,14 @@ export class SessionRepository {
   }
 
   /**
-   * Disabling someone, changing their password or setting their role ends their sessions: an old cookie must not keep
-   * the permissions it was issued under. `except` is the session making the change, which stays signed in.
+   * Changing a password or removing a second factor ends every session of the account: an old cookie must not outlive
+   * the credential it was issued against. `except` is the session making the change, which stays signed in.
    */
   async removeForUser(userId: string, except: { readonly sessionId?: string | undefined } = {}): Promise<void> {
     await withClient(this.#pool, (client) => client.query(this.#removeForUser, [userId, except.sessionId ?? '']))
   }
 
-  /** Both directions of the single-user switch change what a live cookie means, so none of them survive it. */
+  /** Every session on the install, dropped when the installer sets the owner's password for the first time. */
   async removeAll(): Promise<void> {
     await withClient(this.#pool, (client) => client.query(this.#removeAll))
   }

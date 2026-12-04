@@ -47,10 +47,10 @@ const passwordSchema = {
   required: ['current', 'next'],
 } as const
 
-const initialPasswordSchema = {
+const secondFactorSchema = {
   type: 'object',
-  properties: { password: { type: 'string' } },
-  required: ['password'],
+  properties: { enabled: { type: 'boolean' } },
+  required: ['enabled'],
 } as const
 
 const codeSchema = {
@@ -66,8 +66,8 @@ const setupSchema = {
 } as const
 
 /**
- * The signed-in person's own account. Nothing here needs a permission: changing your password and managing your second
- * factor are things the account owns, not capabilities somebody granted.
+ * The signed-in person's own account: its git identity, SSH keys, password and second factor. There is nobody to grant
+ * anything to, so nothing here consults a permission.
  */
 export const accountRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, options) => {
   const auth = (): AuthService => options.agent.auth
@@ -178,16 +178,12 @@ export const accountRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server
     },
   )
 
-  // The only route a session with `pending === 'password'` may reach: the password an admin set is about to be replaced.
-  server.post('/auth/password/initial', { schema: { body: initialPasswordSchema } }, async (request, reply) => {
-    if (request.actor.pending !== 'password') {
-      throw new AppError('No password change is waiting.', { statusCode: 409, code: 'auth.no_step' })
-    }
+  // The account screen draws its second-factor card from this: the answer used to come from the user list, which is
+  // gone. It answers a half-signed-in session too, because `pending === 'totp-setup'` has no other way to know.
+  server.get('/account/second-factor', { schema: { response: { 200: secondFactorSchema } } }, async (request) => {
+    const user = await auth().users.findById(request.actor.id)
 
-    await auth().setInitialPassword(request.actor, (request.body as { password: string }).password)
-    reply.status(204)
-
-    return reply.send()
+    return { enabled: user === undefined ? false : AuthService.totpEnabled(user) }
   })
 
   server.post('/auth/password/change', { schema: { body: passwordSchema } }, async (request, reply) => {

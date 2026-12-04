@@ -6,15 +6,13 @@ Fastify HTTP service for Cake.
 through Fastify's logger, answers `GET /health`, signs people in, serves chat threads over a
 pi-durable session in Postgres, files those threads under a workspace and an agent, executes granted
 coding tools through pi-env in the workspace container, and renders errors as
-`{ error: { code, message } }`. Sign-in is a username and password behind a session cookie,
-with an optional TOTP second factor; a role holds the permissions a route checks, and
-ownership is row data rather than a permission ([`docs/auth.md`](../../docs/auth.md)).
-`singleUser` keeps an install to the one seeded identity, which is the only case where a
-request runs without signing in.
+`{ error: { code, message } }`. Cake is single-user: one account, a username and password behind a session cookie
+with an optional TOTP second factor, and every route but the public ones needs that session
+([`docs/auth.md`](../../docs/auth.md)). Ownership is a column on a row, not a permission.
 
 ```text
 src/index.ts          entry point: load config, open the agent, build, listen, close
-src/bootstrap-admin.ts one-off: give the seeded owner a username and password, turn accounts on
+src/bootstrap-admin.ts one-off: give the seeded owner a username and password
 src/server.ts         buildServer(config, { agent }) — the importable factory tests use
 src/config.ts         zod schema for process.env, loadConfig(), ConfigError
 src/errors.ts         AppError: statusCode + stable code for errors that cross HTTP
@@ -25,16 +23,13 @@ src/routes/events.ts  GET /events: the invalidation stream every signed-in clien
 src/events/bus.ts     the in-process bus those events are published to
 src/routes/auth.ts    /auth/login, /auth/logout, /auth/session and the second-factor check
 src/routes/account.ts the signed-in person's own password and second factor
-src/routes/roles.ts   GET /roles
-src/routes/users.ts   /users: list, create, reset, re-role, disable
-src/routes/settings.ts /settings, /settings/public, the switches on an install and the commit co-author
+src/routes/settings.ts /settings: the switches on an install and the commit co-author
 src/routes/credentials.ts /credentials: list, create, delete
 src/routes/terminals.ts the terminals of one environment, and the websocket that attaches to one
 src/routes/agent-runs.ts the agent's shell runs of one conversation, and the websocket that watches one
 src/shells/           one bash call in a pty: the stream reducer, the run registry, the pty path
-src/plugins/actor.ts  who is calling: the session cookie, the single-user fallback, the public routes
-src/auth/             password hashing, TOTP, sessions, roles, permissions, the commit co-author and the sealed
-                      secret box
+src/plugins/actor.ts  who is calling: the session cookie, and the routes that answer without one
+src/auth/             password hashing, TOTP, sessions, the commit co-author and the sealed secret box
 src/credentials/      user_credentials rows: a name, a kind and a sealed value
 src/secrets/          CipherGate: read a value by name, with a timeout and no fallback
 src/terminal/         PTY sessions: spawn, size, replay, reap
@@ -310,21 +305,14 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `GET /events` | — | a `text/event-stream` of invalidations, one frame per change: `{ "type": "threads" }` or `{ "type": "workspaces" }`, plus a `ping` every 25 s |
 | `POST /auth/login` | `{ "username", "password" }` | the actor and the session cookie, or `401` when the pair is wrong |
 | `POST /auth/logout` | — | `204`, cookie cleared |
-| `GET /auth/session` | — | `{ "id", "name", "username", "permissions", "pending", "singleUser" }` |
+| `GET /auth/session` | — | `{ "id", "name", "username", "pending" }` |
 | `POST /auth/2fa/verify` | `{ "code" }` | the actor once the second factor is satisfied |
-| `POST /auth/password/initial` | `{ "password" }` | `204`; `409 auth.no_step` unless a password change is waiting |
+| `GET /account/second-factor` | — | `{ "enabled" }`: whether this account has an authenticator enrolled |
 | `POST /auth/password/change` | `{ "current", "next" }` | `204` |
 | `POST /auth/2fa/setup` | — | `{ "secret", "uri" }`, which is not enabled until a code proves it |
 | `POST /auth/2fa/enable` | `{ "code" }` | `204` |
 | `POST /auth/2fa/disable` | `{ "password" }` | `204` |
-| `GET /roles` | — | `[role]`, each with `builtin`, `grantsAll` and its permissions; needs `users.manage` |
-| `GET /users` | — | `[user]`: `id`, `username`, `name`, `roleId`, `disabled`, `totp`, `passwordChange` |
-| `POST /users` | `{ "username", "roleId", "name"?, "password"? }` | `201` and `{ "user", "password" }`, the second field being the one-time password |
-| `POST /users/:id/reset` | — | `{ "user", "password" }`, a fresh one-time password |
-| `PUT /users/:id/role` | `{ "roleId" }` | `204` |
-| `PUT /users/:id/disabled` | `{ "disabled" }` | `204` |
-| `GET /settings`, `PUT /settings` | `{ "singleUser"?, "requireTwoFactor"? }` | the two switches on an install; needs `settings.manage` |
-| `GET /settings/public` | — | `{ "singleUser" }`: the only unauthenticated read, so a client knows whether to draw a login screen |
+| `GET /settings`, `PUT /settings` | `{ "requireTwoFactor" }` and the prompt, co-author and web-search fields | the switches on an install |
 | `GET /credentials` | — | `{ "credentials": [{ "id", "kind", "name", "expiresAt", "provider", "config", "billing", "note", "mcpId", "createdAt", "updatedAt" }] }`; the value never comes back |
 | `POST /credentials` | `{ "kind", "name", "value", "expiresAt"?, "provider"?, "config"?, "note"?, "mcpId"? }` | `201` and the credential; a `provider` key needs `provider` and is proved against it first, so `400 PROVIDER_KEY_INVALID` / `400 PROVIDER_KEY_NOT_ENTITLED` / `502 PROVIDER_UNAVAILABLE` / `400 PROVIDER_UNSUPPORTED` / `400 PROVIDER_CONFIG_INVALID`; `mcp` needs `mcpId` |
 | `DELETE /credentials/:credentialId` | — | `204`, or `409` while an MCP server still names it |
@@ -391,7 +379,7 @@ next to the `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_0` / `GIT_CONFIG_VALUE_0` trio 
 (`core.hooksPath`, at the environment's scope so no repository's own config is touched), and a `prepare-commit-msg` shim
 adds the line to every commit that shell makes.
 `src/auth/co-author.ts` derives the value — `Cake
-<364573380+Cake-harness@users.noreply.github.com>` until an admin fills in `coAuthorName` and `coAuthorEmail`, which
+<364573380+Cake-harness@users.noreply.github.com>` until the owner fills in `coAuthorName` and `coAuthorEmail`, which
 then replace it — and it is read per `bash` call, so an edit applies to the next command rather than the next container.
 A person's own terminal has no such variable, so their commits are untouched.
 

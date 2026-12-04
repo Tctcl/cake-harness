@@ -8,13 +8,11 @@ import { backgroundModelOr } from '../background/model-chain.js'
 import type { BackgroundModelChain } from '../background/model-chain.js'
 
 /**
- * The two switches that decide how the install treats people. Both live in the database rather than in the environment:
- * an admin changes them from the settings screen, and a restart must not be the way to turn single-user mode off.
+ * The install's own settings. They live in the database rather than in the environment: the owner changes them from the
+ * settings screen, and a restart must not be the way to change one.
  */
 export interface Settings {
-  /** No sign-in at all: every request is the owner, holding every permission. What this install was until now. */
-  readonly singleUser: boolean
-  /** A second factor is enrolled before a password is enough. Applying it to existing accounts forces enrolment. */
+  /** A second factor is enrolled before a password is enough. Turning it on forces the owner to enrol one. */
   readonly requireTwoFactor: boolean
   /** The app-wide system context; a missing or invalid row uses the built-in prompt. */
   readonly systemPrompt: string
@@ -35,7 +33,6 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  singleUser: true,
   requireTwoFactor: false,
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   subagentSystemPrompt: DEFAULT_SUBAGENT_SYSTEM_PROMPT,
@@ -47,7 +44,6 @@ export const DEFAULT_SETTINGS: Settings = {
   webSearchUrl: '',
 }
 
-const SINGLE_USER = 'single_user'
 const REQUIRE_TWO_FACTOR = 'require_two_factor'
 const SYSTEM_PROMPT = 'system_prompt'
 const SUBAGENT_SYSTEM_PROMPT = 'subagent_system_prompt'
@@ -82,7 +78,6 @@ export class SettingsRepository {
     const values = new Map(rows.rows.map((row) => [row.key, row.value]))
 
     return {
-      singleUser: booleanOr(values.get(SINGLE_USER), DEFAULT_SETTINGS.singleUser),
       requireTwoFactor: booleanOr(values.get(REQUIRE_TWO_FACTOR), DEFAULT_SETTINGS.requireTwoFactor),
       systemPrompt: stringOr(values.get(SYSTEM_PROMPT), DEFAULT_SETTINGS.systemPrompt),
       subagentSystemPrompt: stringOr(
@@ -100,7 +95,6 @@ export class SettingsRepository {
 
   async write(patch: Partial<Settings>): Promise<Settings> {
     const entries: [string, boolean | string | BackgroundModelChain][] = []
-    if (patch.singleUser !== undefined) entries.push([SINGLE_USER, patch.singleUser])
     if (patch.requireTwoFactor !== undefined) entries.push([REQUIRE_TWO_FACTOR, patch.requireTwoFactor])
     if (patch.systemPrompt !== undefined) entries.push([SYSTEM_PROMPT, patch.systemPrompt])
     if (patch.subagentSystemPrompt !== undefined) {

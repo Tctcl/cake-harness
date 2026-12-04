@@ -1,3 +1,4 @@
+import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fastify'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import type { Agent } from '../agent.js'
@@ -19,6 +20,36 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
  * `DATABASE_URL` the file reports nothing instead of failing.
  */
 const url = process.env['DATABASE_URL']
+
+const OWNER = 'admin'
+const PASSWORD = 'a password long enough to sign in'
+
+/**
+ * The owner is bootstrapped and signed in the way `install.sh` leaves an install: the point of this suite is the routes,
+ * and every one of them now needs a session. `inject` carries that session's cookie, so the cases below read as the
+ * browser's requests; `close` shuts the server down.
+ */
+const signedIn = (server: FastifyInstance, cookie: string) => ({
+  inject: async (options: InjectOptions): Promise<LightMyRequestResponse> =>
+    await server.inject({ ...options, headers: { cookie, ...options.headers } }),
+  close: async (): Promise<void> => {
+    await server.close()
+  },
+})
+
+/** What the installer does before a browser can sign in: a username and a password on the seeded owner row. */
+const install = async (server: FastifyInstance, auth: AuthService): Promise<string> => {
+  await auth.bootstrapOwner(OWNER, PASSWORD)
+  const signedInResponse = await server.inject({
+    method: 'POST',
+    url: '/auth/login',
+    payload: { username: OWNER, password: PASSWORD },
+  })
+  const cookie = String(signedInResponse.headers['set-cookie'] ?? '').split(';')[0]
+  if (cookie === undefined || cookie === '') throw new Error(`the owner could not sign in: ${signedInResponse.statusCode}`)
+
+  return cookie
+}
 
 if (url === undefined) {
   describe.skip('project routes (DATABASE_URL is not set)', () => {
@@ -71,7 +102,7 @@ if (url === undefined) {
     const agent = { auth, projects, capabilities: { tools: {}, skills: {}, servers: {} } } as unknown as Agent
     const server = buildServer(config, { agent })
 
-    return { server, workspaceId: workspace.id }
+    return { server: signedIn(server, await install(server, auth)), workspaceId: workspace.id }
   }
 
   describe('project routes', () => {

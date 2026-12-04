@@ -1,7 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 
 import { readCookie, SESSION_COOKIE } from '../auth/cookie.js'
-import { AuthService } from '../auth/service.js'
 import type { AuthService as AuthServiceType } from '../auth/service.js'
 import { AppError } from '../errors.js'
 
@@ -29,10 +28,5 @@ export const registerActor = (server: FastifyInstance, auth: AuthServiceType): v
     }
 
     request.actor = actor
-
-    if (config.permission !== undefined) {
-      // A half-signed-in session holds no permissions, so this refuses it too: signing in finishes before anything else.
-      AuthService.assertCan(actor, config.permission)
-    }
   })
 }

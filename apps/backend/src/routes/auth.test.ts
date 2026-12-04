@@ -30,7 +30,7 @@ if (url === undefined) {
     await Promise.all(pools.map((pool) => pool.end()))
   })
 
-  /** A fresh install per case: its own tables, migrated, the owner seeded and single-user mode on. */
+  /** A fresh install per case: its own tables, migrated, and the seeded owner with no password yet. */
   const install = async (
     environment: Record<string, string> = {},
     now: () => number = Date.now,
@@ -60,31 +60,43 @@ if (url === undefined) {
     return pair
   }
 
+  /** What `install.sh` leaves behind: the owner named, a password set, and a session to ask with. */
+  const installed = async (
+    environment: Record<string, string> = {},
+    now: () => number = Date.now,
+    providers?: Pick<ProviderApi, 'logins' | 'models'>,
+  ) => {
+    const result = await install(environment, now, providers)
+    await result.auth.bootstrapOwner('admin', PASSWORD)
+    const cookie = sessionCookieOf((await login(result.server, PASSWORD)).headers['set-cookie'])
+
+    return { ...result, cookie }
+  }
+
   describe('a fresh install', () => {
-    it('is single-user: every request is the owner and there is nothing to sign in to', async () => {
+    it('has nobody who can sign in, so nothing but the public routes answers', async () => {
       const { server } = await install()
       try {
-        const session = await server.inject({ method: 'GET', url: '/auth/session' })
-        expect(session.statusCode).toBe(200)
-        expect(session.json()).toMatchObject({ singleUser: true, pending: null })
-
-        expect((await login(server, PASSWORD)).statusCode).toBe(404)
+        expect((await server.inject({ method: 'GET', url: '/auth/session' })).statusCode).toBe(401)
+        expect((await server.inject({ method: 'GET', url: '/settings' })).statusCode).toBe(401)
+        expect((await login(server, PASSWORD)).statusCode).toBe(401)
       } finally {
         await server.close()
       }
     })
 
     it('stores the owner git identity used by environment manifests', async () => {
-      const { server } = await install()
+      const { server, cookie } = await installed()
       try {
         const saved = await server.inject({
           method: 'PUT',
           url: '/account/git',
+          headers: { cookie },
           payload: { name: 'A Developer', email: 'dev@example.com' },
         })
         expect(saved.statusCode).toBe(200)
         expect(saved.json()).toEqual({ name: 'A Developer', email: 'dev@example.com' })
-        await expect(server.inject({ method: 'GET', url: '/account/git' })).resolves.toMatchObject({
+        await expect(server.inject({ method: 'GET', url: '/account/git', headers: { cookie } })).resolves.toMatchObject({
           statusCode: 200,
           body: JSON.stringify({ name: 'A Developer', email: 'dev@example.com' }),
         })
@@ -94,9 +106,9 @@ if (url === undefined) {
     })
 
     it('serves the built-in system prompt and saves or resets an override through settings routes', async () => {
-      const { server } = await install()
+      const { server, cookie } = await installed()
       try {
-        const initial = await server.inject({ method: 'GET', url: '/settings' })
+        const initial = await server.inject({ method: 'GET', url: '/settings', headers: { cookie } })
         expect(initial.statusCode).toBe(200)
         expect(initial.json()).toMatchObject({
           systemPrompt: DEFAULT_SETTINGS.systemPrompt,
@@ -106,6 +118,7 @@ if (url === undefined) {
         const changed = await server.inject({
           method: 'PUT',
           url: '/settings',
+          headers: { cookie },
           payload: { systemPrompt: 'Use the concise house style.' },
         })
         expect(changed.statusCode).toBe(200)
@@ -117,6 +130,7 @@ if (url === undefined) {
         const reset = await server.inject({
           method: 'PUT',
           url: '/settings',
+          headers: { cookie },
           payload: { systemPrompt: DEFAULT_SETTINGS.systemPrompt },
         })
         expect(reset.statusCode).toBe(200)
@@ -150,7 +164,7 @@ if (url === undefined) {
         supportsReasoning: true,
         supportsTools: true,
       }
-      const { server } = await install({}, Date.now, {
+      const { server, cookie } = await installed({}, Date.now, {
         logins: async () => [login],
         models: async () => [model],
       })
@@ -158,17 +172,19 @@ if (url === undefined) {
         const saved = await server.inject({
           method: 'PUT',
           url: '/settings',
+          headers: { cookie },
           payload: { backgroundModel: [entry] },
         })
         expect(saved.statusCode).toBe(200)
         expect(saved.json()).toMatchObject({ backgroundModel: [entry] })
-        const loaded = await server.inject({ method: 'GET', url: '/settings' })
+        const loaded = await server.inject({ method: 'GET', url: '/settings', headers: { cookie } })
         expect(loaded.statusCode).toBe(200)
         expect(loaded.json()).toMatchObject({ backgroundModel: [entry] })
 
         const unknownKey = await server.inject({
           method: 'PUT',
           url: '/settings',
+          headers: { cookie },
           payload: { backgroundModel: [{ ...entry, credentialId: 'missing' }] },
         })
         expect(unknownKey.statusCode).toBe(400)
@@ -177,6 +193,7 @@ if (url === undefined) {
         const unknownModel = await server.inject({
           method: 'PUT',
           url: '/settings',
+          headers: { cookie },
           payload: { backgroundModel: [{ ...entry, modelId: 'missing' }] },
         })
         expect(unknownModel.statusCode).toBe(400)
@@ -187,9 +204,9 @@ if (url === undefined) {
     })
 
     it('serves, saves and resets the separate global subagent system prompt', async () => {
-      const { server } = await install()
+      const { server, cookie } = await installed()
       try {
-        const initial = await server.inject({ method: 'GET', url: '/settings' })
+        const initial = await server.inject({ method: 'GET', url: '/settings', headers: { cookie } })
         expect(initial.statusCode).toBe(200)
         expect(initial.json()).toMatchObject({
           subagentSystemPrompt: DEFAULT_SETTINGS.subagentSystemPrompt,
@@ -199,6 +216,7 @@ if (url === undefined) {
         const changed = await server.inject({
           method: 'PUT',
           url: '/settings',
+          headers: { cookie },
           payload: { subagentSystemPrompt: 'Report only verified results.' },
         })
         expect(changed.statusCode).toBe(200)
@@ -210,6 +228,7 @@ if (url === undefined) {
         const reset = await server.inject({
           method: 'PUT',
           url: '/settings',
+          headers: { cookie },
           payload: { subagentSystemPrompt: DEFAULT_SETTINGS.subagentSystemPrompt },
         })
         expect(reset.statusCode).toBe(200)
@@ -224,68 +243,75 @@ if (url === undefined) {
   })
 
   describe('bootstrapOwner', () => {
-    it('turns accounts on with the owner as the admin, once', async () => {
-      const { auth } = await install()
+    it('names the owner and sets the password that signing in needs, once', async () => {
+      const { auth, server } = await install()
 
       await expect(auth.bootstrapOwner('Admin', PASSWORD)).resolves.toBe('created')
-      // A second run must not reset a password the admin may have changed since.
+      // A second run must not reset a password the owner may have changed since.
       await expect(auth.bootstrapOwner('admin', 'another long password')).resolves.toBe('exists')
 
-      const settings = await auth.settings.read()
-      expect(settings.singleUser).toBe(false)
       const owner = await auth.users.findByUsername('admin')
-      expect(owner).toMatchObject({ username: 'admin', grantsAll: true, mustChangePassword: false })
+      expect(owner).toMatchObject({ username: 'admin' })
+      expect(owner?.passwordHash).not.toBeNull()
+      expect((await login(server, PASSWORD)).statusCode).toBe(200)
+
+      await server.close()
     })
 
-    it('is noticed by a running server within seconds, though another process made it', async () => {
-      let now = 0
-      const { server, pool, schema, secrets } = await install({}, () => now)
+    it('is visible to a running server at once, though another process made it', async () => {
+      const { server, pool, schema, secrets } = await install()
       try {
-        expect((await server.inject({ method: 'GET', url: '/auth/session' })).json()).toMatchObject({ singleUser: true })
-
-        // What install.sh does: a separate process with its own AuthService turns accounts on.
-        await new AuthService({ pool, schema, secrets }).bootstrapOwner('admin', PASSWORD)
-        now += 10_000
-
         expect((await server.inject({ method: 'GET', url: '/auth/session' })).statusCode).toBe(401)
+
+        // What install.sh does: a separate process with its own AuthService sets the password.
+        await new AuthService({ pool, schema, secrets }).bootstrapOwner('admin', PASSWORD)
+
+        expect((await login(server, PASSWORD)).statusCode).toBe(200)
       } finally {
         await server.close()
       }
     })
 
-    it('refuses a bad username or a short password and leaves single-user mode on', async () => {
+    it('notices a setting another process wrote once its brief cache has run out', async () => {
+      let now = 0
+      const { server, pool, schema, secrets } = await installed({}, () => now)
+      try {
+        // Another process turns the second-factor requirement on; this one still trusts what it read a moment ago.
+        await new AuthService({ pool, schema, secrets }).updateSettings({ requireTwoFactor: true })
+        expect((await login(server, PASSWORD)).json()).toMatchObject({ pending: null })
+
+        now += 10_000
+        expect((await login(server, PASSWORD)).json()).toMatchObject({ pending: 'totp-setup' })
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('refuses a bad username or a short password and leaves the owner without a password', async () => {
       const { auth } = await install()
 
       await expect(auth.bootstrapOwner('x', PASSWORD)).rejects.toMatchObject({ code: 'auth.invalid_username' })
       await expect(auth.bootstrapOwner('admin', 'short')).rejects.toMatchObject({ code: 'auth.invalid_password' })
-      expect((await auth.settings.read()).singleUser).toBe(true)
+      expect((await auth.users.findByUsername('admin'))?.passwordHash ?? null).toBeNull()
     })
   })
 
-  describe('with accounts on', () => {
-    const bootstrapped = async (environment: Record<string, string> = {}) => {
-      const installed = await install(environment)
-      await installed.auth.bootstrapOwner('admin', PASSWORD)
-
-      return installed
-    }
-
-    it('answers 401 to everything but the public routes until signed in', async () => {
-      const { server } = await bootstrapped()
+  describe('signing in', () => {
+    it('answers 401 to everything but the public routes until a session arrives', async () => {
+      const { server } = await installed()
       try {
         const workspaces = await server.inject({ method: 'GET', url: '/workspaces' })
         expect(workspaces.statusCode).toBe(401)
         expect(workspaces.json()).toMatchObject({ error: { code: 'auth.unauthenticated' } })
 
-        const publicSettings = await server.inject({ method: 'GET', url: '/settings/public' })
-        expect(publicSettings.json()).toEqual({ singleUser: false })
+        expect((await server.inject({ method: 'GET', url: '/health' })).statusCode).toBe(200)
       } finally {
         await server.close()
       }
     })
 
     it('signs in with the right password, case-insensitively by username, and signs out again', async () => {
-      const { server } = await bootstrapped()
+      const { server } = await installed()
       try {
         expect((await login(server, 'wrong password!!')).json()).toMatchObject({
           error: { code: 'auth.invalid_credentials' },
@@ -293,7 +319,7 @@ if (url === undefined) {
 
         const signedIn = await login(server, PASSWORD)
         expect(signedIn.statusCode).toBe(200)
-        expect(signedIn.json()).toMatchObject({ username: 'admin', pending: null, singleUser: false })
+        expect(signedIn.json()).toMatchObject({ username: 'admin', pending: null })
         const setCookie = signedIn.headers['set-cookie']
         expect(String(setCookie)).toContain('HttpOnly')
         expect(String(setCookie)).not.toContain('Secure')
@@ -311,7 +337,7 @@ if (url === undefined) {
     })
 
     it('marks the cookie Secure behind a TLS-terminating proxy when TRUST_PROXY is on', async () => {
-      const { server } = await bootstrapped({ TRUST_PROXY: 'true' })
+      const { server } = await installed({ TRUST_PROXY: 'true' })
       try {
         const signedIn = await login(server, PASSWORD, { 'x-forwarded-proto': 'https' })
         expect(String(signedIn.headers['set-cookie'])).toContain('Secure')
@@ -321,7 +347,7 @@ if (url === undefined) {
     })
 
     it('stops answering after too many failures from one address, even with the right password', async () => {
-      const { server } = await bootstrapped()
+      const { server } = await installed()
       try {
         for (let attempt = 0; attempt < LOGIN_FAILURE_LIMIT; attempt += 1) {
           expect((await login(server, 'wrong password!!')).statusCode).toBe(401)
@@ -335,32 +361,9 @@ if (url === undefined) {
       }
     })
 
-    it('refuses a second account while ownership is not per user', async () => {
-      const { server } = await bootstrapped()
-      try {
-        const cookie = sessionCookieOf((await login(server, PASSWORD)).headers['set-cookie'])
-        const roles = (await server.inject({ method: 'GET', url: '/roles', headers: { cookie } })).json<
-          { id: string; name: string }[]
-        >()
-        const member = roles.find((role) => role.name === 'member')
-
-        const created = await server.inject({
-          method: 'POST',
-          url: '/users',
-          headers: { cookie },
-          payload: { username: 'second', roleId: member?.id ?? '' },
-        })
-        expect(created.statusCode).toBe(409)
-        expect(created.json()).toMatchObject({ error: { code: 'auth.accounts_pending' } })
-      } finally {
-        await server.close()
-      }
-    })
-
     it('answers a too-short new password with 400, not a server error', async () => {
-      const { server } = await bootstrapped()
+      const { server, cookie } = await installed()
       try {
-        const cookie = sessionCookieOf((await login(server, PASSWORD)).headers['set-cookie'])
         const changed = await server.inject({
           method: 'POST',
           url: '/auth/password/change',
@@ -370,6 +373,19 @@ if (url === undefined) {
 
         expect(changed.statusCode).toBe(400)
         expect(changed.json()).toMatchObject({ error: { code: 'auth.invalid_password' } })
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('says whether the account has a second factor, and hides that from a signed-out caller', async () => {
+      const { server, cookie } = await installed()
+      try {
+        expect((await server.inject({ method: 'GET', url: '/account/second-factor' })).statusCode).toBe(401)
+
+        const read = await server.inject({ method: 'GET', url: '/account/second-factor', headers: { cookie } })
+        expect(read.statusCode).toBe(200)
+        expect(read.json()).toEqual({ enabled: false })
       } finally {
         await server.close()
       }

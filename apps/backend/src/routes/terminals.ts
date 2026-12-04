@@ -129,7 +129,7 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRoutesOptions> = async (
 
   server.get<{ Params: WorkspaceParams }>(
     '/workspaces/:workspaceId/environments/:environmentId/terminals',
-    { config: { permission: 'environments.create' }, schema: { response: { 200: terminalListSchema } } },
+    { schema: { response: { 200: terminalListSchema } } },
     async (request) => {
       await requireEnvironment(request.params.environmentId)
 
@@ -141,10 +141,7 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRoutesOptions> = async (
 
   server.post<{ Params: WorkspaceParams; Body: CreateTerminalRequestBody }>(
     '/workspaces/:workspaceId/environments/:environmentId/terminals',
-    {
-      config: { permission: 'environments.create' },
-      schema: { body: createTerminalBody, response: { 201: sessionSchema } },
-    },
+    { schema: { body: createTerminalBody, response: { 201: sessionSchema } } },
     async (request, reply) => {
       const environment = await requireEnvironment(request.params.environmentId)
       // Answered here, before anything is spawned: a stopped environment is a state to report, not an error to retry.
@@ -168,7 +165,7 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRoutesOptions> = async (
 
   server.delete<{ Params: TerminalParams }>(
     '/workspaces/:workspaceId/environments/:environmentId/terminals/:terminalId',
-    { config: { permission: 'environments.create' }, schema: { params: terminalParams } },
+    { schema: { params: terminalParams } },
     async (request, reply) => {
       requireSession(request.params.terminalId, request.params.environmentId)
       // Resolves once the process is gone, so a `204` means the program is dead rather than merely asked to be.
@@ -184,7 +181,7 @@ export const terminalRoutes: FastifyPluginAsync<TerminalRoutesOptions> = async (
    */
   server.get<{ Params: TerminalParams }>(
     '/workspaces/:workspaceId/environments/:environmentId/terminals/:terminalId/attach',
-    { websocket: true, config: { permission: 'environments.create' }, schema: { params: terminalParams } },
+    { websocket: true, schema: { params: terminalParams } },
     (socket, request) => {
       const send = (frame: ServerFrame): void => {
         if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame))

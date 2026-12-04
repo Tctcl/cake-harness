@@ -341,7 +341,7 @@ export const environmentRoutes: FastifyPluginAsync<{ agent: Agent; terminals: Te
 
   server.post<{ Body: { name: string } }>(
     '/environments',
-    { config: { permission: 'environments.create' }, schema: { body: createEnvironmentBody, response: { 201: environmentSchema } } },
+    { schema: { body: createEnvironmentBody, response: { 201: environmentSchema } } },
     async (request, reply) =>
       reply.code(201).send(toEnvironment(await environments.create(request.body.name))),
   )

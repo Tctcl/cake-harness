@@ -14,13 +14,9 @@ const OWNER: Actor = {
   id: '00000000-0000-4000-8000-000000000001',
   displayName: 'Owner',
   username: 'owner',
-  permissions: new Set(['settings.manage']),
   pending: null,
-  sessionId: null,
-  singleUser: true,
+  sessionId: 'session-1',
 }
-
-const MEMBER: Actor = { ...OWNER, displayName: 'Member', permissions: new Set() }
 
 /**
  * The settings routes over a stub of the one service they read and write: the co-author pair is validated here, so what
@@ -33,7 +29,7 @@ const serverOf = (actor: Actor, initial: Partial<Settings> = {}) => {
     auth: {
       resolve: async () => actor,
       currentSettings: async () => stored,
-      updateSettings: async (_actor: Actor, patch: Partial<Settings>) => {
+      updateSettings: async (patch: Partial<Settings>) => {
         stored = { ...stored, ...patch }
 
         return stored
@@ -158,11 +154,11 @@ describe('the co-author settings', () => {
     }
   })
 
-  it('are closed to anyone without settings.manage', async () => {
-    const { server } = serverOf(MEMBER)
+  it('are closed to a session that has not finished signing in', async () => {
+    const { server } = serverOf({ ...OWNER, pending: 'totp' })
     try {
-      expect((await server.inject({ method: 'GET', url: '/settings' })).statusCode).toBe(403)
-      expect((await put(server, { addCoAuthor: true })).statusCode).toBe(403)
+      expect((await server.inject({ method: 'GET', url: '/settings' })).statusCode).toBe(401)
+      expect((await put(server, { addCoAuthor: true })).statusCode).toBe(401)
     } finally {
       await server.close()
     }
