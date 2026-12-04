@@ -1,5 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify'
 
+import type { SshPortRange } from '../environments/ssh-ports.js'
+
 import { AuthService } from '../auth/service.js'
 import { coAuthorPair } from '../auth/co-author.js'
 import type { Settings } from '../auth/settings-repository.js'
@@ -93,8 +95,20 @@ const withDefaultPrompt = (settings: Settings) => ({
   defaultSubagentSystemPrompt: DEFAULT_SETTINGS.subagentSystemPrompt,
 })
 
-export const settingsRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, options) => {
+/** The install-wide half of SSH: the host a person puts in `~/.ssh/config`, and the ports containers are given. */
+export interface SshSettings {
+  readonly host: string
+  readonly portRange: SshPortRange
+}
+
+export const settingsRoutes: FastifyPluginAsync<{ agent: Agent; ssh: SshSettings }> = async (server, options) => {
   const auth = (): AuthService => options.agent.auth
+
+  // Install-wide, so every signed-in person reads the same answer: the SSH section of Settings shows it beside the keys.
+  server.get('/settings/ssh', async () => ({
+    host: options.ssh.host,
+    portRange: options.ssh.portRange,
+  }))
 
   server.get('/settings', { schema: { response: { 200: settingsSchema } } }, async (request) => {
     AuthService.assertSignedIn(request.actor)
