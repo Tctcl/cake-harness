@@ -9,9 +9,10 @@ security problem? **Do not open an issue** — read [SECURITY.md](SECURITY.md).
 
 ## Scope of a change
 
-One logical change per pull request. Fixing a bug does not come with a refactor
+One logical change per commit. Fixing a bug does not come with a refactor
 of the adjacent code, and formatting churn does not ride along with a behavioural
-change. If you find a problem you were not asked to fix, report it in an issue
+change. A pull request may carry one change or a **batch** of finished changes
+(`batch/…`), each in its own commits. If you find a problem you were not asked to fix, report it in an issue
 instead of expanding the pull request.
 
 ## Setting up
@@ -52,7 +53,8 @@ branch. There is no `dev` and no `staging` branch — stability is expressed by
 tags and deployments, not by branches.
 
 ```text
-feat/short-lived-topic ──squash──► main ──► release PR ──► tag vX.Y.Z
+feat/short-lived-topic ──rebase──► main ──► release PR ──► tag vX.Y.Z
+batch/several-changes  ──rebase──►
 ```
 
 1. Branch from `main` with a short-lived, prefixed name:
@@ -60,8 +62,11 @@ feat/short-lived-topic ──squash──► main ──► release PR ──►
 2. Keep it alive for hours or days, not weeks. Merge early rather than keeping
    a branch in sync with `main` by hand.
 3. Open a pull request. `main` requires two checks: `gates` and `commits`.
-4. Merge with **squash**. The pull request title becomes the single commit on
-   `main`, which is why it must be a valid Conventional Commit. Delete the branch.
+4. Merge with **rebase**. Every commit of the pull request lands on `main`
+   unchanged, which is why each one must be a valid Conventional Commit: they are
+   what release-please turns into the changelog and the version. Delete the branch.
+   A batch branch is assembled first: its changes are merged into it in order,
+   conflicts are resolved there once, and the gates run once for the whole batch.
 5. `main` must always be releasable. Do not merge knowingly broken code; hide
    unfinished work behind a flag rather than parking it on a branch.
 
@@ -104,8 +109,9 @@ not part of the normal flow.
 | `revert` | reverting an earlier commit |
 
 Commitlint enforces this on every local commit (`commitlint.config.mjs`), and CI
-enforces the pull request title, because squash merging makes that title the
-commit.
+checks every commit of a pull request with the same configuration, because rebase
+merging puts each of them on `main`. The pull request title is checked too, as the
+summary of the change or the batch.
 
 ## Pull requests
 

@@ -195,8 +195,15 @@ in CI or in a verification step.
 ## Branches and releases
 
 - Trunk-based: `main` is the only long-lived branch. Short-lived branches are
-  prefixed `feat/`, `fix/`, `docs/`, `chore/`, `refactor/` and merged by squash,
-  so the pull request title becomes the commit on `main`.
+  prefixed `feat/`, `fix/`, `docs/`, `chore/`, `refactor/`, and `batch/` for a pull
+  request that carries several finished changes at once.
+- Pull requests are merged by **rebase**, so every commit lands on `main` as it was
+  written and release-please sees each change. That is why every commit must be a
+  valid Conventional Commit on its own, and why a batch keeps each change in its own
+  commits instead of squashing them together.
+- A batch branch merges its changes in one place: conflicts (migration order, shared
+  files) are resolved there once, and the full gates run once for the batch. A change
+  that breaks the batch is taken out and goes into the next one.
 - There is no `dev` or `staging` branch. Do not create one without an explicit
   decision recorded in `docs/`.
 - Never bump a version or hand-write a changelog entry. `release-please` derives

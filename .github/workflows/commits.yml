@@ -1,7 +1,8 @@
 name: commits
 
-# The pull request title becomes the commit on main (squash merge), so that is
-# what release-please reads. Keep this list in sync with commitlint.config.mjs.
+# Pull requests are merged by rebase, so every commit lands on main and is what
+# release-please reads: each one is linted with commitlint.config.mjs. The title is
+# checked too, as the summary. Keep this list in sync with commitlint.config.mjs.
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
@@ -40,3 +41,32 @@ jobs:
             The title subject must start lowercase, describe the change in the
             imperative mood, and not end with a period.
           wip: true
+
+  every-commit:
+    name: every commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Enable pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Enable Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint every commit of the pull request
+        run: >-
+          pnpm exec commitlint
+          --from ${{ github.event.pull_request.base.sha }}
+          --to ${{ github.event.pull_request.head.sha }}
+          --verbose
