@@ -7,6 +7,7 @@ import {
   ListIcon,
   SquareTerminalIcon,
   TerminalIcon,
+  ZapIcon,
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 
@@ -21,5 +22,6 @@ export const PANEL_KIND_ICON: Readonly<Record<PanelKind, ComponentType<{ classNa
   subagents: BotIcon,
   todos: ListChecksIcon,
   terminal: TerminalIcon,
+  triggers: ZapIcon,
   usage: ChartColumnIcon,
 }
