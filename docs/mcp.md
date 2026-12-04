@@ -1,0 +1,102 @@
+# MCP servers, their auth methods, and Settings → MCP
+
+Cake speaks the Model Context Protocol over stdio and streamable http. What a
+grant means is in [`docs/workspaces.md`](./workspaces.md); this page is the
+catalog behind it: how a server is described, how it authenticates, and who may
+reach it.
+
+## One catalog, three kinds of row
+
+A server is described **once for the install**, not once per workspace. Every
+container of an install runs the same image with the same `/workspace`, so a
+server's command, working directory and literal variables mean the same thing in
+each of them. Workspace-specific behaviour lives in the link tables instead.
+
+| table | what a row is |
+| --- | --- |
+| `mcp_servers` | name, description, icon, transport, and either `command`/`args`/`cwd`/`env` (stdio) or `url` (http) |
+| `mcp_server_auths` | one way of authenticating one server: `none`, `key`, `bearer`, `oauth` or `env` |
+| `workspace_mcp_servers` | a workspace enabled a server, and the auth a run uses when the agent named none |
+| `agent_mcp_servers` | an agent was granted a server, and the auth its runs use when it named one |
+
+`mcp_server_auths` holds no cleartext: the secret and the OAuth material are
+sealed with the install's `SECRET_KEY`, the same box `user_credentials` uses, and
+a read over HTTP answers `hasSecret` rather than the value. A server is archived
+rather than deleted while anything still names it; the delete route refuses with
+`CAPABILITY_IN_USE`.
+
+The migration that introduced this shape (version 41) drops the older
+workspace-owned `workspace_mcp_servers` definition rather than converting it: its
+names were unique per workspace, the new table's are unique per owner, and MCP
+rows are staging data. `user_credentials` — including the GitHub token — is not
+touched.
+
+## The five auth methods
+
+| kind | http | stdio |
+| --- | --- | --- |
+| `none` | nothing | nothing |
+| `bearer` | `Authorization: Bearer <secret>` | `MCP_CREDENTIAL=<secret>` |
+| `key` | `<header_name>: <secret>` | refused — a header is not a variable |
+| `env` | refused — a variable is not a header | `<env_name>=<secret>` |
+| `oauth` | `Authorization: Bearer <access token>` | refused — a grant is an http one |
+
+A row is checked against its server's transport when it is written
+(`MCP_AUTH_INVALID`), and again before a run uses it (`MCP_AUTH_UNUSABLE`). The
+one table lives in `apps/backend/src/mcp/auth-resolution.ts`, so a run, a test and
+this page cannot drift.
+
+## Which auth a run uses
+
+First hit wins:
+
+1. the agent's `agent_mcp_servers.auth_id`;
+2. the workspace's `workspace_mcp_servers.default_auth_id` for that server;
+3. the server's only auth method;
+4. no auth at all.
+
+Several methods and neither of the first two answered is **ambiguous**, and the
+run refuses with `MCP_AUTH_AMBIGUOUS` naming the server rather than guessing who
+pays. A `none` row is a real method: "no auth" is a choice the UI shows, not an
+absence.
+
+## Signing in to an OAuth server
+
+An `oauth` row is completed in the browser, with nothing hardcoded per server:
+
+1. an unauthenticated call to the server reads `WWW-Authenticate:
+   Bearer resource_metadata="…"`;
+2. that RFC 9728 protected-resource metadata names the authorization server;
+3. its RFC 8414 metadata (or `openid-configuration`) gives the endpoints;
+4. RFC 7591 dynamic client registration registers this install, when the
+   authorization server offers it — without it the route answers
+   `MCP_OAUTH_NO_REGISTRATION` rather than pretending;
+5. the browser is sent to the authorization endpoint with **PKCE S256**, the
+   RFC 8707 `resource`, the scopes the metadata advertises, and a redirect to
+   `/settings/mcp`;
+6. the code comes back as a query on that page (or is pasted into the sign-in box
+   the same page shows), and the token endpoint answer is sealed onto the row.
+
+`mcp_oauth_flows` holds the attempt between those steps: the state, the sealed
+verifier and the redirect, for fifteen minutes, deleted as it is consumed. The
+redirect needs an absolute origin reachable from the browser, which is
+`PUBLIC_URL`, then `DOMAIN` over TLS, then the loopback address the backend
+listens on.
+
+An access token that has expired, or a row marked `needs-reauth`, is not retried:
+the run reports that the server cannot be used and the section offers "Sign in
+again".
+
+## Settings
+
+Settings has real URLs: `/settings/<section>`, with `/settings` for the first.
+Settings → MCP is `/settings/mcp`, which is why an OAuth callback lands somewhere
+meaningful.
+
+The section lists the servers with their auth methods and a **Used by** block:
+every workspace with a checkbox and, for an enabled one, the default auth a run
+falls back to. An agent's own grant and its auth method are edited in the agent's
+editor, because they are part of that profile.
+
+The workspace window no longer has an MCP tab: servers are not per workspace, so
+describing them there would have meant describing the same server twice.

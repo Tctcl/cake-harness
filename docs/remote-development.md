@@ -102,7 +102,8 @@ once and never stored.
 
 Every environment receives a unique host port from `CAKE_SSH_PORT_RANGE`
 (default `22000-22999`) and publishes container `22/tcp` there on all host
-interfaces. The SSH view reports `CAKE_SSH_HOST` and that stored port. The
+interfaces. The SSH view reports `CAKE_SSH_HOST` and that stored port. Settings →
+SSH shows the same install-wide host and port range beside the keys, the
 Environment tab supplies an SSH config block, a VS Code Remote-SSH URI, and
 listening development ports from `/proc/net/tcp` and `/proc/net/tcp6`.
 Development ports are forwarded through SSH; they are not published on the

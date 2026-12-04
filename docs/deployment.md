@@ -428,6 +428,7 @@ environment variables for Coolify. Only three values are required.
 | `CAKE_BIND` | `127.0.0.1` | host address the app is published on; `0.0.0.0` when nothing local proxies it |
 | `CAKE_HTTP_PORT` | `8080` | host port the app is published on |
 | `TRUST_PROXY` | `false` | `true` when something in front terminates TLS; makes the session cookie `Secure` |
+| `PUBLIC_URL` | `https://DOMAIN`, else `http://127.0.0.1:8080` | the origin a browser reaches this install at. An MCP sign-in returns to `<PUBLIC_URL>/settings/mcp`, so it must be reachable from the browser, not from inside the stack |
 | `ACME_EMAIL` | none | Let's Encrypt contact for the bundled proxy; optional |
 | `CAKE_PROXY_HTTP_PORT` / `CAKE_PROXY_HTTPS_PORT` | `80` / `443` | host ports for the bundled proxy |
 | `CAKE_STACK_NAME` | `cake` | compose project name, so two stacks on one host keep their networks and volumes apart |

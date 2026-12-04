@@ -41,24 +41,17 @@ part the model can read but the backend cannot store has nowhere to live.
 sub agent runs with its own tools (`apps/backend/src/delegations/delegate.ts`
 takes the selection from `toolSelectionOf()` and passes it as the child's
 `AgentChange`), but not with its own skills or MCP servers: `turnOfferOf()`, which
-adds both, is the parent's path only. And a credential reaches a server under one
-fixed name rather than a mapping: `apps/backend/src/mcp/credentials.ts` passes it
-as `MCP_CREDENTIAL` to a stdio process or as `Authorization: Bearer` to an http
-endpoint, because the workspace's server row has one literal `env` map and no
-per-variable schema.
+adds both, is the parent's path only.
 
 **Where it stands:** skills are read with the `skill` tool
 (`apps/backend/src/capabilities/skills.ts`) and a granted server's tools join the
 turn as `mcp__<server>__<tool>` (`apps/backend/src/mcp/`), installed per turn from
-live rows. The owner-level `mcp_servers` and `mcp_credentials` catalogs, with their
-`env_schema` and `secret_map`, predate the workspace-owned servers and are read by
-nothing: the credentials page writes `user_credentials` rows (`kind: 'mcp'`), and
-those are what a server's `credential_id` points at.
+live rows. How one auth method becomes a header or a variable is
+`apps/backend/src/mcp/auth-resolution.ts`, one table rather than a per-server
+mapping (see [`docs/mcp.md`](./mcp.md)).
 
 **What it would take:** the same two extension sets in the delegation's
-`AgentChange` (which needs the child conversation id, not the parent's), and
-either a per-server variable mapping on the row or the `env_schema`/`secret_map`
-pair wired to it, at which point the value stops being one string in one place.
+`AgentChange`, which needs the child conversation id rather than the parent's.
 
 ## 4. One hardcoded model
 
