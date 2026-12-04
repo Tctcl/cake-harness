@@ -41,6 +41,7 @@ import { Spinner } from '../ui/spinner.tsx'
 import { runningBashRuns, useAgentShellAutoOpen } from '../../lib/agent-shell-tabs.ts'
 import { Markdown } from './markdown.tsx'
 import { PromptInput } from './prompt-input.tsx'
+import { StopBanner } from './stop-banner.tsx'
 import { LiveRun } from './live-run.tsx'
 import { RunControls } from './run-controls.tsx'
 import { ThinkingBlock } from './thinking-block.tsx'
@@ -194,6 +195,10 @@ export function ChatPane({
       )}
 
       <StreamHealth status={state.status} lastFrameAt={state.lastFrameAt} />
+
+      {state.stop === null ? null : (
+        <StopBanner threadId={threadId} stop={state.stop} onOpenCheck={onOpenTodos} />
+      )}
 
       <TodoProgress threadId={threadId} onOpen={onOpenTodos} />
 

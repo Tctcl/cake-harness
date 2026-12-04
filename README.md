@@ -33,7 +33,8 @@ prompt and tool grants.
   **Conversation info → Snapshots**. A restore stores an undo point first.
 - Conversations live in Postgres through pi-durable. Reload, restart the stack, reopen the
   tab: transcript, an open `ask_user` question, the pinned state block and the todo list are
-  still there. A run that a restart interrupted is not resumed.
+  still there. A run a restart interrupted is picked up again when the backend comes back, and a
+  conversation that cannot move on says why above the composer instead of looking stuck.
 - Long shell commands can become a background job. `bash` answers with a job id at once, the
   command keeps running, and its output arrives in the chat when it finishes.
 - Provider keys are checked against the provider, encrypted before they are stored, and never

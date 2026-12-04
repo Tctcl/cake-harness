@@ -531,6 +531,12 @@ const stopSchema = {
   required: ['stopped'],
 } as const
 
+const resumeSchema = {
+  type: 'object',
+  properties: { resumed: { type: 'boolean' } },
+  required: ['resumed'],
+} as const
+
 // A page is the newest lines by default; `cursor` is the `nextCursor` a caller got back for the page above it.
 const messageQuery = {
   type: 'object',
@@ -1082,6 +1088,18 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
       await options.agent.stopThread(request.params.threadId)
 
       return { stopped: true }
+    },
+  )
+
+  // Resume without typing: durable continues the context the stopped, interrupted or failed run left behind. This is the
+  // action behind the pane's "why did it stop" banner, and a 202 only means the run was admitted.
+  server.post<{ Params: ThreadIdParams }>(
+    '/threads/:threadId/resume',
+    { schema: { params: threadIdParams, response: { 202: resumeSchema } } },
+    async (request, reply) => {
+      await options.agent.resumeThread(request.params.threadId)
+
+      return reply.code(202).send({ resumed: true })
     },
   )
 

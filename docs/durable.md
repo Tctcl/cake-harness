@@ -335,6 +335,63 @@ conversation is not an error and leaves it as it was. The abort's default scope
 leaves background work alone, so a compaction the conversation does not wait for
 is not cancelled with the answer it was summarizing.
 
+## Resuming what a restart cut off
+
+Durable keeps the work: a task a crash, an eviction or a `close()` interrupted is still live
+after the storage is reopened, and `Harness.resume()` continues it. Nothing called `resume()`, so a
+run the backend restarted under sat as a live pending task forever while the pane kept its spinner.
+`threads/resume-runs.ts` is that call, and it decides per conversation first:
+
+- **What counts as interrupted.** `harness.inspect()` after the reopen: a conversation with a live
+task in state `pending` was cut off. A parked call (an `ask_user` question, an approval gate) shows
+as `sleeping` and survives a restart without being interrupted, and a task the scheduler already
+marked `abortReason: "restart"` aborts itself, so neither is a decision here. A queued submission
+with no live task is not a cut-off run either: it waits for the next input, as before.
+- **What is resumable.** Durable needs nothing from Cake to continue a run; Cake's side is
+`HarnessOptions.env`, which resolves conversation → thread → workspace → container on every tool
+call. So a conversation whose thread row is gone or archived, or whose workspace is, is **ended**
+with `Conversation.abort()` — queued inputs withdrawn, the partial answer committed — and the
+reason is written to `thread_stop_reasons`. Everything else is resumed, including a sub agent's
+child conversation, which has no thread row of its own and is governed by the thread whose
+delegation row names it. Nor is a container a refusal: `EnvironmentApi.start()` brings a stopped or
+removed one back before the first tool call, and a tool that cannot reach one answers with an error
+result the model reads. A tool that was mid-flight is not a refusal either: durable hands the model
+an `interrupted` result for a call it may not replay and abandons the nested calls of a tool that is
+not replay-safe, so the run goes on with the evidence.
+- **Order.** Every verdict is reached before anything is written, and the aborts go out together:
+`Conversation.abort()` enables scheduling, so aborting one conversation while still deciding about
+another would let that one take a step first. `harness.resume()` is last, and it runs even when
+nothing was interrupted, because due sleeps need the scheduler too.
+
+The pass is started, not awaited, by `createAgent`: the server has to serve whether or not the log
+answers, and a failure is logged rather than fatal. `POST /threads/:threadId/resume` is the same
+resumption on demand — durable's `{ type: "continue" }`, which starts a run on the context as it is
+so the model answers the user message or tool results that are already there — and is what the
+banner's **Resume** and **Retry the turn** buttons call. A busy conversation refuses it with
+`409 RUN_IN_PROGRESS` rather than queueing it.
+
+## Why did it stop
+
+Every frame carries `stop`: one reason, derived per frame by `threads/stop-reason.ts`, never stored
+twice. Durable's `pi.live.runFailure` already holds the run's own end — `aborted`, `turn_limit`,
+`model_error`, `no_model`, `faulted`, `orphaned`, `interrupted`, `restart_limit`,
+`nothing_to_answer`, `reset` — so the table holds only what durable cannot know: whether a restart
+picked a run up again, and the error that killed the session the pane was following (written from
+`Supervisor.discard()`, so the staging failure that used to be a silent log line is now on screen).
+
+The precedence, and why: a session failure outranks everything, because the frames around it are
+exactly what stopped arriving; a parked call is what a working run is waiting for (`question` for
+`ask_user`, `approval` for anything else parked); the run's own failure is next; then a failing todo
+check, which is current state rather than history; then the restart record, which is the fuller
+account of an `aborted` or `interrupted` run Cake itself ended; and a conversation with none of
+these answered (`completed`). A run in flight carries `null`, so the banner never competes with the
+live view. `reset` and `nothing_to_answer` read as `completed`: neither is a stop to look at.
+
+The row is cleared when a run starts (`submit`, `resume`) and when the person stops one, because it
+then describes a run nobody is looking at any more. The pane renders one banner above the composer
+with the sentence and, where it applies, an action: **Resume**, **Retry the turn**, or **Open the
+failing check**. `completed` renders nothing at all.
+
 Sources (read 2026-11-22):
 
 - `@earendil-works/pi-durable` README — <https://github.com/earendil-works/pi/blob/main/packages/durable/README.md>

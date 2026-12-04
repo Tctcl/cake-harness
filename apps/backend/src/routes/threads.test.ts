@@ -331,6 +331,13 @@ if (url === undefined) {
         }
         stopped.push(id)
       },
+      // A resume is durable's continue; the route only has to reach it and carry the answer.
+      resumeThread: async (id: string) => {
+        if (id !== thread.id) {
+          throw new AppError('the thread does not exist', { statusCode: 404, code: 'THREAD_NOT_FOUND' })
+        }
+        stopped.push(`resumed ${id}`)
+      },
     } as unknown as Agent
 
     return {
@@ -511,6 +518,29 @@ if (url === undefined) {
         const missing = await server.inject({
           method: 'POST',
           url: '/threads/00000000-0000-4000-8000-000000000000/stop',
+        })
+        expect(missing.statusCode).toBe(404)
+        expect(missing.json()).toMatchObject({ error: { code: 'THREAD_NOT_FOUND' } })
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('resumes a stopped conversation without a new message', async () => {
+      const { server, thread, stopped } = await serve()
+      try {
+        const resumed = await server.inject({
+          method: 'POST',
+          url: `/threads/${thread.id}/resume`,
+          payload: {},
+        })
+        expect(resumed.statusCode).toBe(202)
+        expect(resumed.json()).toEqual({ resumed: true })
+        expect(stopped).toEqual([`resumed ${thread.id}`])
+
+        const missing = await server.inject({
+          method: 'POST',
+          url: '/threads/00000000-0000-4000-8000-000000000000/resume',
         })
         expect(missing.statusCode).toBe(404)
         expect(missing.json()).toMatchObject({ error: { code: 'THREAD_NOT_FOUND' } })

@@ -5,12 +5,13 @@ import type {
   ChatLiveTool,
   ChatMessage,
   ChatRun,
+  ChatStopReason,
   ChatTodoList,
   ChatToolCall,
   ChatUpdate,
   ChatUsage,
 } from './chat-api.ts'
-import { readMessages, sendMessage, stopThread, streamPath } from './chat-api.ts'
+import { readMessages, resumeThread, sendMessage, stopThread, streamPath } from './chat-api.ts'
 import { HttpError } from './http.ts'
 
 /** The server-sent event a thread's stream carries each frame in; it must match `frame('update', …)` in the backend. */
@@ -89,6 +90,8 @@ export interface ThreadSnapshot {
   readonly delegations: readonly ChatDelegation[]
   /** The conversation's task list, as the newest frame carried it: status and evidence, no check output. */
   readonly todos: ChatTodoList
+  /** Why the conversation is not moving, or null while a run is working: what the banner above the composer says. */
+  readonly stop: ChatStopReason | null
 }
 
 const NO_USAGE: ChatUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 }
@@ -147,6 +150,7 @@ const EMPTY: ThreadSnapshot = {
   runStartedAt: null,
   delegations: [],
   todos: NO_TODOS,
+  stop: null,
 }
 
 /**
@@ -411,6 +415,7 @@ function connect(threadId: string, attempt: number): void {
         runStartedAt: active ? (snapshot.runStartedAt ?? Date.now()) : null,
         delegations: payload.delegations ?? [],
         todos: payload.todos ?? NO_TODOS,
+        stop: payload.stop ?? null,
         status: 'live',
         lastFrameAt: now,
         error: null,
@@ -582,6 +587,26 @@ export function retry(threadId: string, localId: number): void {
   if (pending === undefined || pending.state !== 'failed') return
 
   deliver(threadId, localId, pending.text)
+}
+
+/**
+ * Continue the conversation without typing: the model answers what the stopped, interrupted or failed run left. The
+ * banner's action; the stream is what shows the run started, and a refusal (it is still going) is reported like any
+ * other failure.
+ */
+export function resumeRun(threadId: string): void {
+  update(threadId, (snapshot) => ({ ...snapshot, error: null, errorCode: null }))
+  ensureStream(threadId)
+  void resumeThread(threadId).then(
+    () => undefined,
+    (failure: unknown) => {
+      update(threadId, (snapshot) => ({
+        ...snapshot,
+        error: failure instanceof Error ? failure.message : 'the run could not be resumed',
+        errorCode: failure instanceof HttpError ? (failure.code ?? null) : null,
+      }))
+    },
+  )
 }
 
 /**

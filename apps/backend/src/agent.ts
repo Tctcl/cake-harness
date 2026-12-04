@@ -6,6 +6,7 @@ import { opencodeGoProvider } from '@earendil-works/pi-ai/providers/opencode-go'
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import {
   CompactionEntry,
+  ConversationBusy,
   DEFAULT_COMPACTION_POLICY,
   Harness,
   LiveDoc,
@@ -143,6 +144,10 @@ import { createGithubReleases } from './updates/releases.js'
 import type { ChatThread, ThreadTarget } from './threads/thread-repository.js'
 import { ThreadRepository } from './threads/thread-repository.js'
 import { updateThreadRunSettings as saveThreadRunSettings } from './threads/thread-run-settings.js'
+import { PostgresStopReasons } from './threads/stop-reason-repository.js'
+import type { StopReason } from './threads/stop-reason.js'
+import { stopReasonOf } from './threads/stop-reason.js'
+import { resumeInterruptedRuns } from './threads/resume-runs.js'
 import { AgentSwitchEntry, switchThreadAgent, switchedAgentOf } from './threads/agent-switch.js'
 import type { AgentSwitch } from './threads/agent-switch.js'
 import { completeWithBackgroundChain } from './background/model-chain.js'
@@ -327,6 +332,11 @@ export interface ThreadUpdate {
   readonly delegations: DelegationUpdate[]
   /** The conversation's task list, status and evidence without check output; the routes carry the output. */
   readonly todos: TodoView
+  /**
+   * Why the conversation is not moving, or null while a run is working. Every stop has one, so the pane can say what
+   * happened instead of leaving a spinner that never moves; `docs/durable.md` says how the reason is derived.
+   */
+  readonly stop: StopReason | null
 }
 
 /** Which slice of the transcript to read. The cursor is the opaque `nextCursor` of the page before it. */
@@ -491,6 +501,11 @@ export interface Agent {
    * conversation is idle; an idle conversation is left as it is.
    */
   stopThread(threadId: string): Promise<void>
+  /**
+   * Start a run on the context as it is, without a new message: the stopped, interrupted or failed run's user message or
+   * tool results are what the model answers. Durable's `continue`, which is how a conversation resumes without typing.
+   */
+  resumeThread(threadId: string): Promise<void>
   /**
    * Follow the thread until the returned function is called; `onChange` gets the whole current window. `onEnd` is called
    * when the watcher stops on its own — the Session under it failed — so a reader can reconnect on a fresh one instead of
@@ -950,10 +965,17 @@ class Supervisor {
   #opening: Promise<Harness> | undefined
   readonly #open: () => Promise<Harness>
   readonly #log: Logger
+  /** Where a failure that nothing else can record goes: the thread's own reason row, so the pane can show it. */
+  readonly #onSessionFailed: ((threadId: string, failure: unknown) => void) | undefined
 
-  constructor(open: () => Promise<Harness>, log: Logger) {
+  constructor(
+    open: () => Promise<Harness>,
+    log: Logger,
+    onSessionFailed?: (threadId: string, failure: unknown) => void,
+  ) {
     this.#open = open
     this.#log = log
+    this.#onSessionFailed = onSessionFailed
   }
 
   /** The live harness, reopening first when the previous one was discarded. */
@@ -980,6 +1002,9 @@ class Supervisor {
       },
       'discarded the durable harness; the next request reopens it',
     )
+    // Written down as well as logged: a session that died while a run was in flight is otherwise a view that stopped
+    // moving for no visible reason, which is the one bug this record exists for.
+    if (threadId !== undefined) this.#onSessionFailed?.(threadId, failure)
     if (harness === undefined) return
     this.#harness = undefined
 
@@ -1204,6 +1229,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const states = new PostgresConversationState(database.pool, database.schema)
   // The task list the agent owns: written by `todo_update`, completed only through `todo_complete`'s check gate.
   const todos = new PostgresConversationTodos(database.pool, database.schema)
+  // Why Cake itself ended a run: a restart it could not pick up, and a session that died under the pane.
+  const stopReasons = new PostgresStopReasons(database.pool, database.schema)
   const registry = createToolRegistry({
     systemPrompt: (conversationId) =>
       prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt),
@@ -1316,7 +1343,18 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       await storage.close(CONTEXT).catch(() => undefined)
       throw error
     }
-  }, log)
+  }, log, (threadId, failure) => {
+    // Not awaited: a session that already failed must not fail again through the row that explains it.
+    void stopReasons
+      .record(threadId, {
+        kind: 'session-failed',
+        resumed: false,
+        detail: failure instanceof Error ? failure.message : String(failure),
+      })
+      .catch((error: unknown) => {
+        log.error({ threadId, err: error }, 'could not record why the session failed')
+      })
+  })
   const autoTitles = new AutoTitles({
     threads,
     settings: auth,
@@ -1522,6 +1560,28 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     intervalMs: config.updateCheckIntervalMs,
   })
   updates.start()
+
+  // Durable keeps every run a restart cut off, and only `resume()` picks it up: without this a conversation the backend
+  // restarted under stays visibly busy forever. Started, not awaited — the server has to serve whether or not the log
+  // answers — and a conversation whose thread or workspace is gone is ended instead, with the reason its frame carries.
+  void supervisor
+    .harness()
+    .then((harness) =>
+      resumeInterruptedRuns({ harness, threads, delegations, workspaces, stopReasons, log }),
+    )
+    .then((outcomes) => {
+      if (outcomes.length === 0) return
+      log.warn(
+        {
+          resumed: outcomes.filter((outcome) => outcome.resumed).length,
+          ended: outcomes.filter((outcome) => !outcome.resumed).map((outcome) => outcome.reason),
+        },
+        'the last restart interrupted runs; the ones that could go on are resumed',
+      )
+    })
+    .catch((error: unknown) => {
+      log.error({ err: error }, 'failed to resume the runs the last restart interrupted')
+    })
 
   const capabilities = createCapabilityApi({
     ownerId,
@@ -2056,6 +2116,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       ])
 
       try {
+        // The person's own turn is the newest thing that happened, so whatever an earlier restart recorded no longer
+        // describes this conversation. Cleared before the input is admitted, where a failure still leaves it intact.
+        await stopReasons.clear(threadId)
         const conversation = await conversationOf(
           supervisor,
           idFromNumber(thread.durableConversationId),
@@ -2103,7 +2166,33 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         // still queued are withdrawn rather than started. The default scope leaves background work — a compaction the
         // conversation does not wait for — alone, because stopping the answer is what was asked for.
         await conversation.abort(CONTEXT)
+        // Durable's `aborted` now describes the stop itself, so a restart's record would only upstage it.
+        await stopReasons.clear(threadId)
       } catch (error) {
+        if (error instanceof SessionFailed) supervisor.discard(threadId, error)
+
+        throw error instanceof AppError ? error : unavailable(error)
+      }
+    },
+
+    async resumeThread(threadId) {
+      const thread = await threads.find(threadId)
+      if (thread === undefined) throw threadNotFound()
+      // An archived thread is kept for reading; its conversation is not offered to the model again.
+      if (thread.archivedAt !== null) {
+        throw new AppError('the thread is archived', { statusCode: 409, code: 'THREAD_ARCHIVED' })
+      }
+
+      try {
+        const conversation = await conversationOf(supervisor, idFromNumber(thread.durableConversationId))
+        // Nothing is typed and nothing is queued: durable starts a run on the context as it is, so the model answers the
+        // user message or tool results the stopped run left behind. A busy conversation refuses it rather than queueing.
+        await conversation.submit({ type: 'continue' }, CONTEXT)
+        await stopReasons.clear(threadId)
+      } catch (error) {
+        if (error instanceof ConversationBusy) {
+          throw new AppError('the run is still going', { statusCode: 409, code: 'RUN_IN_PROGRESS' })
+        }
         if (error instanceof SessionFailed) supervisor.discard(threadId, error)
 
         throw error instanceof AppError ? error : unavailable(error)
@@ -2177,7 +2266,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
               schedule()
             })
           }))
-          const [usage, live, children, currentThread, todoItems] = await Promise.all([
+          const [usage, live, children, currentThread, todoItems, recorded] = await Promise.all([
             harness.snapshot(UsageDoc, conversation.id, CONTEXT),
             harness.snapshot(LiveDoc, conversation.id, CONTEXT),
             Promise.all(records.map((record) =>
@@ -2185,6 +2274,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
             )),
             threads.find(threadId),
             todos.read(Number(conversation.id)),
+            stopReasons.read(threadId),
           ])
           if (stopped) return
 
@@ -2205,6 +2295,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
             live: activity,
             delegations: children,
             todos: todoViewOf(todoItems, { outputs: false, commands: false }),
+            stop: stopReasonOf({ live, todos: todoItems, recorded }),
           }
           last = update
           frames.push(update)
