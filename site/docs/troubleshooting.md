@@ -44,28 +44,26 @@ Removing `acme.json` discards the certificates Traefik holds and forces re-issua
 
 ## An agent has no provider access
 
-The error **“No _Provider_ key reaches this agent”** means the provider chain is incomplete:
+Cake answers in Settings → Providers's own words when no account can pay for a model:
 
-1. Add the key under **Settings → Credentials**. Validation must succeed before it is stored.
-2. Link the key on the workspace's **Providers** tab.
-3. Allow the selected model, or enable **Allow every model**.
-4. Check the agent profile and the conversation's key/model overrides.
+1. Add an account under **Settings → Providers**. A key is validated before it is stored; a provider with no read that can prove a key is stored unverified.
+2. Check that the model appears on the **Models** tab and is not deactivated, and that its route names at least one account.
+3. Check the agent profile and the conversation's model override: an unknown model is refused, not silently replaced.
 
 Related errors:
 
 | Code | Meaning |
 | --- | --- |
-| `AGENT_NO_KEY` | No provider key reaches the agent |
-| `AGENT_KEY_NOT_LINKED` | The selected key is not linked to this workspace |
-| `AGENT_MODEL_UNKNOWN` | The provider does not serve the selected model |
-| `AGENT_MODEL_NOT_ALLOWED` | The workspace does not allow the selected model |
-| `CAPABILITY_NOT_ALLOWED` | An agent names a skill or MCP server its workspace does not own |
+| `MODEL_NO_ACCOUNT` | No connected account offers the selected model any more |
+| `MODEL_UNKNOWN` | The install's model list does not offer the selected model |
+| `MODEL_DEACTIVATED` | The model is deactivated in Settings → Providers → Models |
+| `CAPABILITY_NOT_ALLOWED` | An agent names a skill or MCP server this workspace does not link |
 
 ## An agent cannot use a tool
 
-A new workspace needs no sync: the catalog is filled from the registry at startup, **Build** starts with every tool that can run in that workspace, and **Plan** starts with the read-only eight. Check the profile's grants under **Agents**: either **All tools available here** is on, or the individual tools are ticked.
+A new workspace needs no sync: the catalog is filled from the registry at startup, and the global **Build** starts with every tool that can run where the conversation runs, while the global **Plan** starts with its read-only grants. Check the profile's grants under **Agents**: either **All tools available here** is on, or the individual tools are ticked.
 
-If `read`, `write`, `edit`, or `bash` is expected, use a non-General workspace and make sure its container is running. General's agent has no shell or file tools even though its container exists; private-address URLs are refused by `web_fetch` there and anywhere else.
+If `read`, `write`, `edit`, or `bash` is expected, check that the conversation runs in an environment at all — a chat started with **Run in → Nowhere**, or one filed under a project with no environment, offers only the environment-free tools. Use a project that names an environment, or start the conversation on one. General's agent has no shell or file tools even though its environment exists; private-address URLs are refused by `web_fetch` there and anywhere else.
 
 Tool calls appear in the transcript. Inspect the failed call rather than inferring its location from the final response.
 

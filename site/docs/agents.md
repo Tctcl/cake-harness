@@ -6,23 +6,25 @@ sidebar:
   label: Agents
 ---
 
-An agent is a reusable profile inside a workspace. Profiles let the same Pi harness act as a builder, reviewer, researcher, or planner. Every agent receives Cake's application-wide base system prompt first; edit it in **Settings → Application settings**.
+An agent is a reusable profile. It lives in one workspace, or — when it belongs to no workspace — it is **global**: seeded once for the install and visible in every workspace. **Build**, **Plan** and **Explore** are the global ones. Profiles let the same Pi harness act as a builder, reviewer, researcher, or planner. Every agent receives Cake's application-wide base system prompt first; edit it in **Settings → Agents & prompts**.
 
 ## Profile settings
 
 | Setting | What it controls |
 | --- | --- |
 | Name and description | How the profile appears when starting a conversation |
-| Model | The model the profile uses; it must be allowed by the workspace and served by a linked provider key |
-| Provider key | The [provider](../providers/) key that pays for calls, or the workspace default |
+| Model | The model the profile uses; it must be in the install's model list |
 | Thinking level | `off`, `low`, `medium`, `high`, `xhigh`, or `max` |
 | System prompt append | Extra context or personality added after Cake's base system prompt |
 | Instructions | Standing instructions for its work |
 | Tool grants | Every available tool, or exactly the capabilities this profile may use |
+| Callable by (sub agents) | The agents that may name it in a `delegate` call; *every agent in every workspace* lifts that to everyone in reach |
 
-A model or key that the workspace does not permit is rejected when the profile is saved. Cake does not silently fall back to an unrelated credential. If no provider key reaches an agent, add one in **Settings → Credentials**, link it on **Providers**, and select an allowed model.
+Which account pays for a call is not a profile setting. Accounts are install-wide and each model's route decides the payer, so an unknown model is the one thing a profile can get wrong here. If no account can pay for any model, add one in **Settings → Providers**; GitHub, MCP and web search keys belong under **Settings → Keys** instead.
 
-The base prompt is followed by the agent's system prompt append and instructions. New agents start with an empty append. Changing a profile does not rewrite earlier transcript messages; for a one-chat change, use the conversation's model, thinking-level, and key controls instead.
+The base prompt is followed by the agent's system prompt append and instructions. New agents start with an empty append. Changing a profile does not rewrite earlier transcript messages; for a one-chat change, use the conversation's model and thinking-level controls instead.
+
+A global profile's grants are resolved per workspace at run time: `grant ∩ what the workspace links ∩ what the registry offers`. That is what lets **Build** work everywhere while a skill or MCP server one workspace never linked is simply dropped for that run. The workspace's tabs show such a profile read-only and name what is unavailable there.
 
 ## Example: a Plan agent
 
@@ -30,13 +32,13 @@ This profile inspects code and public documentation, then returns a plan. Its gr
 
 ### 1. Create the profile and select its tools
 
-New container-backed workspaces already include a **Plan** profile with exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add`, and `project_link`. To make your own, open **Agents**, select **New agent**, and name it **Plan**. Turn off **All tools available here**, then grant only those eleven tools. Do not grant `write`, `edit`, `bash`, `codemode`, or the other `project_*` writes: a plan writes the list it plans, it does not close work it never did.
+**Plan** exists once for the install and every workspace sees it, with exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add`, and `project_link`. To make your own, open **Agents**, select **New agent**, and name it **Plan**. Turn off **All tools available here**, then grant only those eleven tools. Do not grant `write`, `edit`, `bash`, `codemode`, or the other `project_*` writes: a plan writes the list it plans, it does not close work it never did.
 
 The registry's tool catalog is synchronized at startup, so there is no manual sync step. Other agents in the same workspace can independently keep editing and shell tools.
 
 ### 2. Choose its run settings
 
-Use a description such as “Inspect and plan without changing files.” Choose the model, thinking level, and provider key you want planning conversations to use. A higher thinking level can be useful, but it is not required.
+Use a description such as “Inspect and plan without changing files.” Choose the model and thinking level you want planning conversations to use. A higher thinking level can be useful, but it is not required.
 
 ### 3. Add the system prompt append
 
@@ -81,7 +83,7 @@ answer comes back as that tool's result.
 | Allowed models | The models a `delegate` call may override to |
 | System prompt append, instructions | The child's own text, separate from the app prompt and from the calling agent's |
 | Tool grants | Every tool, or exactly the ones this child may use |
-| Callable by | Which agents of the workspace may name it in a `delegate` call |
+| Callable by | Which agents may name it in a `delegate` call: global ones and the ones of the workspace the run happens in |
 
 What a `delegate` call does:
 
@@ -101,9 +103,9 @@ What a `delegate` call does:
 The **Sub agents** panel of a conversation lists its children with their model, status, and
 output so far, next to the parent's transcript.
 
-Each child is its own model call, paid for through the same workspace key. A verify child on a
+Each child is its own model call, paid for by whatever account its model routes to. A verify child on a
 cheaper model is the cheap way to get a second pair of eyes; it costs what that model costs.
 
 ## Profiles versus conversation overrides
 
-Use a **profile** for a durable role you will reuse. Use the **per-conversation controls** for a temporary change in model, thinking level, or provider key. The workspace's provider rules still provide the outer boundary for keys and models.
+Use a **profile** for a durable role you will reuse. Use the **per-conversation controls** for a temporary change in model or thinking level. Which account pays is neither: the model's route decides.

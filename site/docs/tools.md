@@ -46,9 +46,9 @@ A pi-env daemon inside the workspace container performs file and shell operation
 
 General has a container for skills, MCP servers and user terminals, but its agent receives only environment-free tools, currently `web_fetch`, `web_search`, `codemode` and `ask_user`; it is not a host or container shell and cannot use coding tools against either filesystem. Code mode itself has no filesystem, shell, or network access: JavaScript can only call the conversation's offered tools as `tools.<name>(args)`. It cannot call a tool the agent was not granted or that is unavailable in General. Code mode cannot make model calls. `web_fetch` refuses private addresses to keep it from becoming a proxy into the install's private network. It reads a URL you already know.
 
-`web_search` asks a search backend and answers a title, a URL and a snippet per result. It takes a `query`, an optional `count` from one to ten (five by default) and an optional `freshness` of `day`, `week`, `month` or `year`. The install chooses the backend in **Settings → Application settings**:
+`web_search` asks a search backend and answers a title, a URL and a snippet per result. It takes a `query`, an optional `count` from one to ten (five by default) and an optional `freshness` of `day`, `week`, `month` or `year`. The install chooses the backend in **Settings → Application**:
 
-- **Brave Search API** spends a key added on the **Credentials** page as a **Brave Search key**. The key is checked by running one search when it is saved, so a mistyped key is refused there rather than on the first search.
+- **Brave Search API** spends a key added on the **Keys** page as a **Brave Search key**. The key is checked by running one search when it is saved, so a mistyped key is refused there rather than on the first search.
 - **SearXNG** spends the base URL of your own instance. Enable the `json` output format in its `settings.yml`; the tool asks `/search?format=json` and cannot read an HTML page.
 
 Until one is configured the tool is not offered to any agent, whatever its grants say, because a search that cannot run is worse than an absent tool. Grants work as they do for every other tool: an allow-all agent gets `web_search` once a backend exists, and a restricted agent needs the grant. With the backend off, the tool disappears from the next turn and comes back when it is switched on. There is no key or address for the tool to leak: a search is made by the backend, so the workspace container never reaches the search provider.
@@ -68,20 +68,20 @@ A workspace owns its MCP servers; each agent selects which of them it may use, t
 
 A server that cannot be reached is not hidden: a tool it last advertised stays offered, and every call answers `the MCP server "<name>" is not reachable` with the reason. A server that has never been reached contributes nothing that turn, and the log records why. Tool results are capped before they reach the model, and anything long is elided by the same bound every other tool result goes through.
 
-Credentials: a server's **Variables** are literal and stored with the server. To keep a secret out of the database, choose a credential filed on the credentials page under the same **MCP id**; its value reaches a stdio server as the variable `MCP_CREDENTIAL` and an http server as `Authorization: Bearer <value>`. Anything more specific — a variable name your server actually reads — belongs in the literal variables.
+Credentials: a server's **Variables** are literal and stored with the server. To keep a secret out of the database, choose a key filed on the **Keys** page under the same **MCP id**; its value reaches a stdio server as the variable `MCP_CREDENTIAL` and an http server as `Authorization: Bearer <value>`. Anything more specific — a variable name your server actually reads — belongs in the literal variables.
 
 ## Configure agents
 
-The registry's tools are synchronized into the catalog automatically at startup. Every new container-backed workspace starts with **Build**, an allow-all default agent, and **Plan**, which is granted `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, and `todo_update`.
+The registry's tools are synchronized into the catalog automatically at startup. **Build**, **Plan** and **Explore** are seeded once for the install and every workspace sees them: **Build** is the allow-all default, **Plan** is granted `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user` and `todo_update` plus the read-and-add half of the project tools, and **Explore** is a read-only sub agent. A new workspace is not seeded with a pair of its own.
 
 On the workspace's **Agents** tab:
 
 1. Select a profile, or create one with **New agent**.
 2. Leave **All tools available here** on to offer every tool that can run in this workspace.
-3. Or turn it off and select individual grants. New workspaces' **Plan** agent receives exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, and `todo_update`. It does not receive `write`, `edit`, `bash`, `codemode`, or `todo_complete`: the completion is the gate that runs checks in the container. An implementation agent may also need `write`, `edit`, `bash`, and `todo_complete`.
+3. Or turn it off and select individual grants. The global **Plan** agent receives exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` and `project_link`, and a copy of it in a workspace should get no more. It does not receive `write`, `edit`, `bash`, `codemode`, or `todo_complete`: the completion is the gate that runs checks in the container. An implementation agent may also need `write`, `edit`, `bash`, and `todo_complete`.
 4. Save the profile to write its grants. Use `ask_user` when a blocking decision needs the person's input; choose 2–6 short options when useful, and allow free text by default.
 
-In General, `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, and `git` remain visible but unavailable to the agent even though its container exists. Disabled environment tools are never offered to a run, even if an old grant names them. Code mode remains available there, but its scripts can call only tools that General offers and the agent has been granted.
+In General, `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, and `git` remain visible but unavailable to the agent even though its container exists. The same is true of any conversation started with **Run in → Nowhere**. Disabled environment tools are never offered to a run, even if an old grant names them. Code mode remains available there, but its scripts can call only tools that the run offers and the agent has been granted.
 
 ```text
 harness registry
@@ -93,7 +93,7 @@ tools offered to the conversation
 tool call shown in the live transcript
 ```
 
-Provider permissions are separate: the **Providers** tab controls keys and models, not tools. Conversation model/key switches do not change tool grants.
+Provider permissions are separate: **Settings → Providers** owns the accounts and the one model list, not tools. Conversation model switches do not change tool grants.
 
 ## What is not connected yet
 

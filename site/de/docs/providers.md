@@ -1,21 +1,16 @@
 ---
 title: Provider
-description: Einen Key für jeden von pi-ai unterstützten Modell-Provider hinzufügen, seine Modelle für einen Workspace freigeben und sehen, welche Keys vor dem Speichern geprüft werden.
+description: Ein Konto für jeden von pi-ai unterstützten Modell-Provider hinzufügen, seine Modelle in einer Liste zusammenführen und sehen, welche Secrets vor dem Speichern geprüft werden.
 sidebar:
   order: 6
   label: Provider
 ---
 
-Cake spricht über `@earendil-works/pi-ai` mit Modell-Providern und bietet jeden Provider an, den diese Bibliothek mitbringt. Du fügst einen Key einmal unter **Settings → Credentials** hinzu; ein Workspace wählt danach, welche dieser Logins er ausgeben darf.
+Cake spricht über `@earendil-works/pi-ai` mit Modell-Providern und bietet jeden Provider an, den diese Bibliothek mitbringt. Du fügst ein Konto einmal unter **Settings → Providers** hinzu — einen Key oder eine Anmeldung —, und seine Modelle landen in der einen Liste der Installation. Welches Konto einen Aufruf bezahlt, entscheidet die Route des Modells, nicht ein Workspace.
 
 ## Was hinzugefügt werden kann
 
-Die meisten Provider laufen über einen API-Key: Anthropic, OpenAI, Google, OpenRouter, DeepSeek, Groq, Mistral, xAI, Together, Fireworks, Cerebras, Moonshot, Z.AI, Qwens Token-Pläne, MiniMax, Xiaomi, Cloudflare, Amazon Bedrock, Google Vertex, Azure, OpenCode und weitere. Die Liste auf der Credentials-Seite entsteht aus der installierten pi-ai-Version, ein Upgrade kann also Provider mitbringen, ohne dass Cake sich ändert.
-
-Zwei Provider werden mit Begründung aufgeführt und lassen sich noch nicht hinzufügen:
-
-- **OpenAI Codex** funktioniert nur per Anmeldung; pi-ai bietet dafür keinen API-Key.
-- **TypeSafe** liefert in pi-ai strukturierte Classifier, keine Chat-Modelle für einen Agent.
+Die meisten Provider laufen über einen API-Key: Anthropic, OpenAI, Google, OpenRouter, DeepSeek, Groq, Mistral, xAI, Together, Fireworks, Cerebras, Moonshot, Z.AI, Qwens Token-Pläne, MiniMax, Xiaomi, Cloudflare, Amazon Bedrock, Google Vertex, Azure, OpenCode und weitere. Die Liste im Tab **Accounts** entsteht aus der installierten pi-ai-Version, ein Upgrade kann also Provider mitbringen, ohne dass Cake sich ändert. Zwei Provider kennen gar keinen API-Key — **OpenAI Codex** und **GitHub Copilot** funktionieren nur per Anmeldung —, und der Tab startet diesen Ablauf für dich.
 
 ## Welche Einstellungen ein Provider braucht
 
@@ -30,7 +25,7 @@ Ein Login besteht aus einem Namen, dem Key und — nur wo der Provider es verlan
 | Gateway ID | Cloudflare AI Gateway | Das AI Gateway, über das Anfragen laufen |
 | Deployment | Azure | Der Deployment-Name, wenn die Ressource für alle Modelle einen nutzt |
 
-Die Einstellungen werden beim Speichern validiert: Eine Base URL muss `http(s)` sein, ohne Zugangsdaten, Query oder Fragment, und reines `http` ist nur für eine Loopback-Adresse erlaubt. Ein Key wird nie wieder angezeigt: Er wird mit dem Secret-Box-Key der Installation verschlüsselt und von keiner Route zurückgegeben.
+Die Einstellungen werden beim Speichern des Kontos validiert: Eine Base URL muss `http(s)` sein, ohne Zugangsdaten, Query oder Fragment, und reines `http` ist nur für eine Loopback-Adresse erlaubt. Ein Secret wird nie wieder angezeigt: Es wird mit dem Secret-Box-Key der Installation verschlüsselt und von keiner Route zurückgegeben.
 
 ## Wie ein Key geprüft wird
 
@@ -40,13 +35,13 @@ Wo es keinen solchen Lesezugriff gibt — Bedrocks Bearer-Token, Azures Deployme
 
 ## Modelle
 
-Ein hinzugefügter Key lädt die Modelle, die sein Provider anbietet, aus dem installierten pi-ai-Katalog: Kontextfenster, Output-Limit, Preise pro Million Token und ob das Modell denkt. Der Tab **Providers** eines Workspace erlaubt die Modelle, die seine Agents wählen dürfen, oder alle Modelle. **Refresh from providers** liest den Katalog neu ein, sodass ein Modell oder Preis aus einem pi-ai-Upgrade ohne erneute Key-Eingabe erscheint.
+Ein hinzugefügtes Konto lädt die Modelle, die sein Provider anbietet, aus dem installierten pi-ai-Katalog: Kontextfenster, Output-Limit, Preise pro Million Token und ob das Modell denkt. Die Modelle aller Konten werden zu einer installationsweiten Liste zusammengeführt — ein Modell, das zwei Konten anbieten, ist eine Zeile —, und der Tab **Models** sagt, welche Konten es bezahlen können und in welcher Reihenfolge. Ein Modell ohne Route wird einem Agent nicht angeboten.
 
-Modell-IDs sind provider-qualifiziert (`anthropic/claude-sonnet-5`, `openrouter/anthropic/claude-sonnet-5`), damit zwei Provider mit gleichnamigem Modell auseinanderbleiben. Der Key eines Agent muss zum Provider seines Modells gehören; Cake lehnt die Kombination beim Speichern des Profils ab, statt bei der ersten Nachricht zu scheitern.
+Der Key eines Modells ist `vendor:slug`, damit zwei Provider mit gleichnamigem Modell auseinanderbleiben und Schreibweisen zwischen Katalogen zusammengeführt statt verdoppelt werden. Ein Agent nennt ein Modell aus dieser Liste; Cake lehnt ein unbekanntes Modell beim Speichern des Profils ab, statt bei der ersten Nachricht zu scheitern.
 
-## Abos und OAuth
+## Abos und Anmeldungen
 
-pi-ai kennt auch Abo-Anmeldungen — unter anderem Claude Pro/Max, ChatGPT, SuperGrok, GitHub Copilot, Kimi Code, OpenRouter und Radius. Cake startet sie noch nicht: Der Ablauf braucht eine wartende Login-Sitzung im Backend und einen Credential-Store, in den ein erneuerter Token zurückgeschrieben werden kann. Bis dahin werden diese Provider mit Begründung aufgeführt; ein API-Key ist der Weg, sie zu nutzen.
+pi-ai kennt auch Abo-Anmeldungen — unter anderem Claude Pro/Max, ChatGPT, SuperGrok, GitHub Copilot, Kimi Code, OpenRouter und Radius. Cake startet die zwei Abläufe, die diese Provider brauchen: einen **Paste**-Ablauf (**Anthropic**, **OpenAI Codex**), bei dem die Seite die Authorize-URL zeigt und du den Code einfügst, den der Provider anzeigt, und einen **Device**-Ablauf (**GitHub Copilot**, **xAI**), bei dem die Seite einen Code für die Adresse des Providers zeigt und wartet, bis er antwortet. Ein Ablauf läuft nach fünfzehn Minuten ab und ist einmal verwendbar. Einen Token, den der Provider später nicht mehr akzeptiert, setzt das Konto auf **needs re-auth**; das Konto erneut hinzuzufügen räumt das auf.
 
 ## Was die Usage-Anzeige zeigt
 

@@ -33,9 +33,9 @@ Wähle einen nackten Hostnamen wie `cake.example.com`. Lege einen A- oder AAAA-E
 | `22/tcp` | SSH-Administration, falls du sie nutzt |
 | `80/tcp` | HTTP, auf HTTPS umgeleitet |
 | `443/tcp` | HTTPS und Let's-Encrypt-Validierung per TLS-ALPN |
-| `22000-22999/tcp` | SSH in Workspaces, standardmäßig; der konfigurierte `CAKE_SSH_PORT_RANGE`, falls geändert |
+| `22000-22999/tcp` | SSH in Environments, standardmäßig; der konfigurierte `CAKE_SSH_PORT_RANGE`, falls geändert |
 
-Nur Traefik veröffentlicht die Web-Ports. Jeder Workspace-Container veröffentlicht einen festen Host-Port aus dem konfigurierten Bereich für SSH; Ports von Development-Servern werden nicht einzeln veröffentlicht. Postgres und der Secrets-Store veröffentlichen keine Host-Ports. Agent-Tools sprechen mit dem pi-env-Daemon im Workspace-Container, ohne dass für jedes Tool ein Port geöffnet wird.
+Nur Traefik veröffentlicht die Web-Ports. Jeder Environment-Container veröffentlicht einen festen Host-Port aus dem konfigurierten Bereich für SSH; Ports von Development-Servern werden nicht einzeln veröffentlicht. Postgres und der Secrets-Store veröffentlichen keine Host-Ports. Agent-Tools sprechen mit dem pi-env-Daemon im Container des Environments, ohne dass für jedes Tool ein Port geöffnet wird.
 
 Die Zertifikatsausstellung nutzt **TLS-ALPN**, Port 443 muss also Traefik erreichen. Port 80 wird weiterhin für die übliche Umleitung von HTTP auf HTTPS gebraucht. Öffne den gesamten konfigurierten SSH-Portbereich in der Firewall des Servers und erlaube Clients, `CAKE_SSH_HOST` auf diesen Ports zu erreichen.
 

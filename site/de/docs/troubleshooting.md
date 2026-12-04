@@ -44,28 +44,26 @@ Wenn du `acme.json` löschst, sind die Zertifikate von Traefik weg und müssen n
 
 ## Ein Agent hat keinen Provider-Zugang
 
-Der Fehler **„No _Provider_ key reaches this agent“** heißt, dass die Provider-Kette unvollständig ist:
+Wenn kein Konto ein Modell bezahlen kann, antwortet Cake in den Worten von Settings → Providers:
 
-1. Füge den Key unter **Settings → Credentials** hinzu. Die Validierung muss gelingen, bevor er gespeichert wird.
-2. Verknüpfe den Key im Tab **Providers** des Workspace.
-3. Erlaube das gewählte Modell oder aktiviere **Allow every model**.
-4. Prüfe das Agent-Profil und die Key- und Modell-Overrides der Unterhaltung.
+1. Füge unter **Settings → Providers** ein Konto hinzu. Ein Key wird vor dem Speichern validiert; ein Provider ohne Lesezugriff, der einen Key beweisen kann, wird ungeprüft gespeichert.
+2. Prüfe, ob das Modell im Tab **Models** erscheint und nicht deaktiviert ist, und ob seine Route mindestens ein Konto nennt.
+3. Prüfe das Agent-Profil und den Modell-Override der Unterhaltung: ein unbekanntes Modell wird abgelehnt, nicht stillschweigend ersetzt.
 
 Verwandte Fehler:
 
 | Code | Bedeutung |
 | --- | --- |
-| `AGENT_NO_KEY` | Kein Provider-Key erreicht den Agent |
-| `AGENT_KEY_NOT_LINKED` | Der gewählte Key ist nicht mit diesem Workspace verknüpft |
-| `AGENT_MODEL_UNKNOWN` | Der Provider bietet das gewählte Modell nicht an |
-| `AGENT_MODEL_NOT_ALLOWED` | Der Workspace erlaubt das gewählte Modell nicht |
-| `CAPABILITY_NOT_ALLOWED` | Ein Agent nennt einen Skill oder MCP-Server, den sein Workspace nicht besitzt |
+| `MODEL_NO_ACCOUNT` | Kein verbundenes Konto bietet das gewählte Modell mehr an |
+| `MODEL_UNKNOWN` | Die Modellliste der Installation kennt das gewählte Modell nicht |
+| `MODEL_DEACTIVATED` | Das Modell ist unter Settings → Providers → Models deaktiviert |
+| `CAPABILITY_NOT_ALLOWED` | Ein Agent nennt einen Skill oder MCP-Server, den dieser Workspace nicht verknüpft |
 
 ## Ein Agent kann ein Tool nicht nutzen
 
-Ein neuer Workspace braucht keinen Sync: Der Katalog wird beim Start aus der Registry gefüllt, **Build** startet mit allen Tools, die in diesem Workspace laufen können, und **Plan** mit den acht rein lesenden. Prüfe die Grants des Profils unter **Agents**: entweder ist **All tools available here** an, oder die einzelnen Tools sind angehakt.
+Ein neuer Workspace braucht keinen Sync: Der Katalog wird beim Start aus der Registry gefüllt, und das globale **Build** startet mit allen Tools, die dort laufen können, wo die Unterhaltung läuft, während das globale **Plan** mit seinen rein lesenden Grants startet. Prüfe die Grants des Profils unter **Agents**: entweder ist **All tools available here** an, oder die einzelnen Tools sind angehakt.
 
-Wenn du `read`, `write`, `edit` oder `bash` erwartest, nutze einen Workspace außer General und achte darauf, dass sein Container läuft. Der Agent von General hat keine Shell- und Datei-Tools, obwohl sein Container existiert; URLs mit privaten Adressen lehnt `web_fetch` dort und überall sonst ab.
+Wenn du `read`, `write`, `edit` oder `bash` erwartest, prüfe zuerst, ob die Unterhaltung überhaupt in einem Environment läuft — ein Chat, der mit **Run in → Nowhere** gestartet wurde oder unter einem Projekt ohne Environment liegt, bietet nur die Tools ohne Umgebung. Nutze ein Projekt, das ein Environment nennt, oder starte die Unterhaltung auf einem. Der Agent von General hat keine Shell- und Datei-Tools, obwohl sein Environment existiert; URLs mit privaten Adressen lehnt `web_fetch` dort und überall sonst ab.
 
 Tool-Aufrufe erscheinen im Transcript. Sieh dir den fehlgeschlagenen Aufruf an, statt seinen Ort aus der endgültigen Antwort zu schließen.
 
@@ -82,7 +80,7 @@ Führe das Konto-Bootstrap nicht als Passwort-Reset aus: Ein Owner, der bereits 
 
 | Symptom | Ursache |
 | --- | --- |
-| `409 ENVIRONMENT_STOPPED` | Der Workspace-Container läuft nicht |
+| `409 ENVIRONMENT_STOPPED` | Der Container des Environments läuft nicht |
 | `409 TERMINAL_LIMIT_REACHED` | Der Container hat bereits `TERMINAL_MAX_SESSIONS` Sessions (Standard 8) |
 | `409 TERMINAL_BUSY` oder Close-Code `4409` | Ein anderer Client ist mit dieser Session verbunden |
 | Close-Code `4404` | Die Session ist weg, meist weil das Backend neu gestartet ist |

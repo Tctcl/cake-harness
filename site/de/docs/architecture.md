@@ -6,7 +6,7 @@ sidebar:
   label: Architektur
 ---
 
-Eine Cake-Installation ist ein Host, eine Domain und ein Compose-Projekt. Traefik beendet TLS; die Cake-App liefert Browser-Oberfläche und API unter derselben Origin aus. Workspace-Container legt das Backend dynamisch an, sie stehen nicht als Compose-Dienste in der Datei.
+Eine Cake-Installation ist ein Host, eine Domain und ein Compose-Projekt. Traefik beendet TLS; die Cake-App liefert Browser-Oberfläche und API unter derselben Origin aus. Environment-Container legt das Backend dynamisch an, sie stehen nicht als Compose-Dienste in der Datei.
 
 ## Anfrage- und Dienstübersicht
 
@@ -38,7 +38,7 @@ internet ------------------>|  Traefik  |
 Traefik -> read-only socket proxy -> /var/run/docker.sock
 ```
 
-Postgres speichert den Zustand der Plattform und die pi-durable-Unterhaltungen. Die App nutzt den Proxy mit Schreibrechten, um Workspace-Container anzulegen und Terminals zu verbinden. Tools in einem Workspace mit Container laufen über dessen pi-env-Daemon; sie laufen nicht im Backend und brauchen keine veröffentlichten Workspace-Ports.
+Postgres speichert den Zustand der Plattform und die pi-durable-Unterhaltungen. Die App nutzt den Proxy mit Schreibrechten, um Environment-Container anzulegen und Terminals zu verbinden. Tools in einer Unterhaltung, die in einem Environment läuft, laufen über dessen pi-env-Daemon; sie laufen nicht im Backend und brauchen keine veröffentlichten Container-Ports.
 
 ## Compose-Dienste
 

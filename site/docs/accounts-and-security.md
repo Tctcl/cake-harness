@@ -34,11 +34,11 @@ Cake uses RFC 6238 TOTP with a 30-second period and one step of accepted drift. 
 
 TOTP secrets are encrypted with AES-256-GCM using the key derived from `SECRET_KEY`. A database dump alone therefore does not reveal the second factor. Keep `SECRET_KEY` stable; replacing it makes existing enrolments unreadable.
 
-## Provider credentials
+## Provider accounts
 
-Provider keys are validated before storage and encrypted at rest. A workspace receives access by linking a stored key on its **Providers** tab, not by copying plaintext into a profile.
+Provider secrets are validated before storage and encrypted at rest. Accounts are install-wide: one added under **Settings → Providers** can pay for a call in any workspace, and each model's route decides which account pays. Nothing is copied into a workspace or a profile. GitHub, MCP and web search keys are different things and live under **Settings → Keys**.
 
-The same `SECRET_KEY` protects stored provider keys. Losing or rotating it without a migration makes those keys unreadable. Back up the installation environment securely and restrict access to it.
+The same `SECRET_KEY` protects stored provider secrets. Losing or rotating it without a migration makes them unreadable. Back up the installation environment securely and restrict access to it.
 
 ## Secrets store
 
