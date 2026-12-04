@@ -8,7 +8,6 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 const settingsOf = (overrides: Partial<ApplicationSettings> = {}): ApplicationSettings => ({
-  singleUser: true,
   requireTwoFactor: false,
   systemPrompt: 'The built-in prompt.',
   defaultSystemPrompt: 'The built-in prompt.',

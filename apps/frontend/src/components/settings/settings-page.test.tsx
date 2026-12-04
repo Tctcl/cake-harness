@@ -39,7 +39,6 @@ let currentSystemPrompt = defaultSystemPrompt
 let currentSubagentSystemPrompt = defaultSubagentSystemPrompt
 let currentBackgroundModel: readonly unknown[] = []
 const settings = () => ({
-  singleUser: true,
   requireTwoFactor: false,
   systemPrompt: currentSystemPrompt,
   defaultSystemPrompt,

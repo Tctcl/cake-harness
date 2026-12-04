@@ -174,16 +174,17 @@ backend keeps MCP servers and provider credentials in global tables
 (`docs/capabilities.md`, `docs/providers.md`) with no workspace column.
 
 Nothing renders until `AuthGate` (`src/components/auth/auth-gate.tsx`) has read
-`GET /auth/session`. A single-user install answers with the owner and passes
-straight through. An install with accounts shows the sign-in form, then any step
-the session still owes: a password an admin set, or a second factor. Any call that
-later answers `401 auth.unauthenticated` fires `cake:signed-out` from
+`GET /auth/session`. A `401` shows the sign-in form, then any step the session
+still owes: enrolling a second factor, or presenting one. Any call that later
+answers `401 auth.unauthenticated` fires `cake:signed-out` from
 `src/lib/http.ts`, and the gate shows the form again, so no screen handles a lost
-session on its own. Enrolling a second factor has no screen yet (`docs/auth.md`).
+session on its own.
 
 The account menu (`src/components/layout/user-menu.tsx`) shows the name from
 `GET /me` behind an initials mark, because there is no avatar upload. Sign out
-ends the session. In single-user mode it is shown disabled, with the reason.
+ends the session. There is one account, so there is no user or role screen: the
+Account section reads `GET /account/second-factor` and nothing else about who
+exists.
 
 ## Columns and panels
 

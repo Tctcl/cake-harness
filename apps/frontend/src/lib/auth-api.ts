@@ -3,14 +3,12 @@ import { HttpError, request } from './http.ts'
 /** The step a half-signed-in session still has to take before anything else answers. */
 export type PendingStep = 'password' | 'totp-setup' | 'totp'
 
-/** Who the browser is signed in as; in single-user mode the backend answers the owner without a cookie. */
+/** Who the browser is signed in as. There is one account, and a cookie is the only way to be it. */
 export interface Session {
   readonly id: string
   readonly name: string
   readonly username: string | null
-  readonly permissions: readonly string[]
   readonly pending: PendingStep | null
-  readonly singleUser: boolean
 }
 
 const post = (body: unknown): RequestInit => ({
@@ -55,32 +53,16 @@ export const verifySecondFactor = async (code: string): Promise<void> => {
   await request('/auth/2fa/verify', post({ code }))
 }
 
-/** Replaces a password an admin chose, for a session whose `pending` is `password`. */
-export const setInitialPassword = async (password: string): Promise<void> => {
-  await request('/auth/password/initial', post({ password }))
-}
-
 /** Replaces the signed-in account's password; every other session of the account is signed out. */
 export const changePassword = async (current: string, next: string): Promise<void> => {
   await request('/auth/password/change', post({ current, next }))
 }
 
-/** The account as the user list shows it; read for the account's own second-factor state. */
-export interface AccountRow {
-  readonly id: string
-  readonly username: string | null
-  readonly name: string
-  readonly totp: boolean
-}
+/** Whether the account has a second factor enrolled; the account screen draws its two forms from this. */
+export const readSecondFactor = async (): Promise<boolean> => {
+  const status = await request<{ readonly enabled: boolean }>('/account/second-factor')
 
-/** The user list, or `null` when this account may not read it (only admins may). */
-export const listAccounts = async (): Promise<AccountRow[] | null> => {
-  try {
-    return await request<AccountRow[]>('/users')
-  } catch (error) {
-    if (error instanceof HttpError && (error.status === 403 || error.status === 404)) return null
-    throw error
-  }
+  return status.enabled
 }
 
 /** Starts enrolment: the secret to type into an authenticator app, and the same as an `otpauth://` link. */

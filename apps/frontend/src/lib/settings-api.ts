@@ -11,7 +11,6 @@ export interface BackgroundModelEntry {
 export type WebSearchBackend = 'none' | 'brave' | 'searxng'
 
 export interface ApplicationSettings {
-  readonly singleUser: boolean
   readonly requireTwoFactor: boolean
   readonly systemPrompt: string
   readonly defaultSystemPrompt: string

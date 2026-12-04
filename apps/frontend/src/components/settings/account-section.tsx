@@ -5,8 +5,8 @@ import {
   changePassword,
   disableSecondFactor,
   enableSecondFactor,
-  listAccounts,
   readGitIdentity,
+  readSecondFactor,
   readSession,
   saveGitIdentity,
   startSecondFactor,
@@ -64,8 +64,8 @@ const useAction = () => {
 }
 
 /**
- * The signed-in account: who it is, its password and its second factor. A single-user install has no account to
- * manage, so this says that and how sign-in gets turned on instead of drawing forms that could not work.
+ * The signed-in account: who it is, its password and its second factor. It is the only account an install has, so there
+ * is no list of people here and nothing to grant.
  */
 export function AccountSection() {
   const [session, setSession] = useState<Session | null | undefined>(undefined)
@@ -83,13 +83,13 @@ export function AccountSection() {
     )
   }
 
-  if (session === null || session.singleUser) {
+  if (session === null) {
     return (
       <div className="flex max-w-prose flex-col gap-4 text-sm">
-        <Card title="Single-user mode">
+        <Card title="Not signed in">
           <p className="text-muted-foreground">
-            This install has no sign-in: everyone who can reach it acts as its owner. The installer turns sign-in on and
-            creates the first admin; see the Install page of the manual.
+            This install needs a sign-in, and the browser has none. Reload the page to sign in; if the owner password is
+            lost, `deploy/install.sh` writes a new one — see the Install page of the manual.
           </p>
         </Card>
         <GitIdentityCard />
@@ -107,7 +107,7 @@ export function AccountSection() {
       </Card>
       <GitIdentityCard />
       <PasswordCard />
-      <SecondFactorCard accountId={session.id} />
+      <SecondFactorCard />
     </div>
   )
 }
@@ -218,8 +218,8 @@ function PasswordCard() {
   )
 }
 
-/** Enrol or remove a TOTP authenticator. The state is read from the user list, which only an admin may read. */
-function SecondFactorCard({ accountId }: { accountId: string }) {
+/** Enrol or remove a TOTP authenticator, on the account that is signed in. */
+function SecondFactorCard() {
   const [enabled, setEnabled] = useState<boolean | null | undefined>(undefined)
   const [setup, setSetup] = useState<{ readonly secret: string; readonly uri: string } | null>(null)
   const [code, setCode] = useState('')
@@ -227,11 +227,8 @@ function SecondFactorCard({ accountId }: { accountId: string }) {
   const { busy, run, status } = useAction()
 
   useEffect(() => {
-    listAccounts().then(
-      (rows) => setEnabled(rows === null ? null : (rows.find((row) => row.id === accountId)?.totp ?? null)),
-      () => setEnabled(null),
-    )
-  }, [accountId])
+    readSecondFactor().then(setEnabled, () => setEnabled(null))
+  }, [])
 
   if (enabled === undefined || enabled === null) return null
 
