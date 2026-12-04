@@ -102,7 +102,8 @@ beforeEach(() => {
       }
     } else if (url.endsWith('/environments')) result = { environments: [] }
     else if (url.endsWith('/environment')) result = { environment: null }
-    else if (url.endsWith('/grants')) result = { tools: [], mcpServers: [], skills: [] }
+    else if (url.endsWith('/grants')) result = { tools: [], skills: [] }
+    else if (url.endsWith('/mcp')) result = { servers: [] }
     else if (url === '/threads/thread-1' && init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as { title: string | null }
       result = { ...thread, title: body.title }
@@ -209,7 +210,8 @@ describe('ThreadInfoSidebar', () => {
             thinkingLevel: 'low',
           }],
         }
-      } else if (url.endsWith('/grants')) body = { tools: [], mcpServers: [], skills: [] }
+      } else if (url.endsWith('/grants')) body = { tools: [], skills: [] }
+      else if (url.endsWith('/mcp')) body = { servers: [] }
       else if (url.endsWith('/ssh')) body = null
       else if (url.endsWith('/environments')) body = { environments: [] }
       else if (url.includes('/messages')) body = { messages: [], nextCursor: null }

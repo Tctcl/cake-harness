@@ -23,34 +23,6 @@ export interface CatalogTool extends Stamped {
   readonly inputSchema: unknown
 }
 
-export type McpTransport = 'stdio' | 'http'
-
-/**
- * One MCP server a workspace owns. It never carries a secret: the values under `env` name variables, and what fills them
- * lives on a credential. A server belongs to the workspace whose container runs it, so editing one here changes nothing
- * for any other workspace.
- */
-export interface WorkspaceMcpServer extends Stamped {
-  readonly workspaceId: string
-  readonly transport: McpTransport
-  /** stdio only: the executable. The rows after it in the editor are `args`. */
-  readonly command: string | null
-  readonly args: readonly string[]
-  /** stdio only: the directory the process starts in, inside the workspace's container. */
-  readonly cwd: string | null
-  /** http only: the endpoint. */
-  readonly url: string | null
-  /** stdio only: variables handed to the process, name to value. */
-  readonly env: Readonly<Record<string, string>>
-  /**
-   * The id credentials are filed under, so a key written on the credentials page can be offered here. Free text: the
-   * server and the key are recorded separately, and either may be created first.
-   */
-  readonly mcpId: string | null
-  /** The credential this server authenticates with, or `null` while none is chosen. */
-  readonly credentialId: string | null
-}
-
 const json = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { 'content-type': 'application/json' },
@@ -78,49 +50,14 @@ const catalogRoutes = (path: 'skills') => ({
 
 export const skillApi = catalogRoutes('skills')
 
-export interface McpServerInput {
-  readonly name: string
-  readonly description: string
-  readonly transport: McpTransport
-  readonly command?: string
-  readonly args?: readonly string[]
-  readonly cwd?: string
-  readonly url?: string
-  readonly env?: Readonly<Record<string, string>>
-  readonly mcpId?: string
-  readonly credentialId?: string | null
-}
-
-/**
- * The servers of one workspace. They hang off the workspace rather than a shared catalog because a server's process runs in
- * that workspace's container: its `cwd` and its `env` only mean anything inside it.
- */
-export const workspaceServerApi = {
-  list: async (workspaceId: string, archived = false): Promise<WorkspaceMcpServer[]> =>
-    (await request<{ servers: WorkspaceMcpServer[] }>(`/workspaces/${workspaceId}/mcp/servers${listQuery(archived)}`))
-      .servers,
-  create: async (workspaceId: string, input: McpServerInput): Promise<WorkspaceMcpServer> =>
-    await request<WorkspaceMcpServer>(`/workspaces/${workspaceId}/mcp/servers`, json('POST', input)),
-  update: async (workspaceId: string, id: string, patch: Partial<McpServerInput>): Promise<WorkspaceMcpServer> =>
-    await request<WorkspaceMcpServer>(`/workspaces/${workspaceId}/mcp/servers/${id}`, json('PATCH', patch)),
-  setArchived: async (workspaceId: string, id: string, archived: boolean): Promise<WorkspaceMcpServer> =>
-    await request<WorkspaceMcpServer>(`/workspaces/${workspaceId}/mcp/servers/${id}/${archived ? 'archive' : 'restore'}`, {
-      method: 'POST',
-    }),
-  remove: async (workspaceId: string, id: string): Promise<void> =>
-    await request<void>(`/workspaces/${workspaceId}/mcp/servers/${id}`, { method: 'DELETE' }),
-}
-
 /** What an agent was granted. Ids, not rows: the catalogs hold the names. */
 export interface ChatAgentGrants {
   readonly tools: readonly string[]
   readonly skills: readonly string[]
-  /** Ids of the servers its workspace owns: an agent selects among them rather than naming one of its own. */
-  readonly mcpServers: readonly string[]
 }
 
-/** What a workspace was granted, and whether it reaches everything instead. Ids, not rows. MCP servers are not
- * granted, because the workspace owns them already. */
+/** What a workspace was granted, and whether it reaches everything instead. Ids, not rows. MCP servers have their own
+ * enable list (`mcp-api.ts`), because a grant there names an auth method as well as a server. */
 export interface WorkspaceGrants {
   readonly skills: readonly string[]
 }

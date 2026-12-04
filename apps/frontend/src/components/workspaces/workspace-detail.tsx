@@ -5,7 +5,6 @@ import { Badge } from '../ui/badge.tsx'
 import { WorkspaceAgents } from './workspace-agents.tsx'
 import { WorkspaceCapabilities } from './workspace-capabilities.tsx'
 import { WorkspaceEnvironmentPanel } from './workspace-environment.tsx'
-import { WorkspaceMcp } from './workspace-mcp.tsx'
 import { WorkspaceOverview } from './workspace-overview.tsx'
 import { WorkspaceProjects } from './workspace-projects.tsx'
 import { WorkspaceProviders } from './workspace-providers.tsx'
@@ -20,12 +19,11 @@ const TABS = [
   { id: 'providers', label: 'Providers' },
   { id: 'usage', label: 'Usage' },
   { id: 'environment', label: 'Environment' },
-  { id: 'mcp', label: 'MCP' },
   { id: 'skills', label: 'Skills' },
 ] as const
 
 /** Tabs whose settings are stored and shown, but which no run reads yet (docs/deferred.md, item 2). */
-const NOT_WIRED: ReadonlySet<TabId> = new Set<TabId>(['mcp', 'skills'])
+const NOT_WIRED: ReadonlySet<TabId> = new Set<TabId>(['skills'])
 
 export type WorkspaceTabId = (typeof TABS)[number]['id']
 type TabId = WorkspaceTabId
@@ -109,7 +107,7 @@ export function WorkspaceDetail({
       >
         {NOT_WIRED.has(tab) ? (
           <p className="mb-4 max-w-3xl rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
-            Stored and editable, but not used by agents yet: MCP servers and skills.
+            Stored and editable, but not used by agents yet: skills.
             Tool grants, system prompts and instructions do apply.
           </p>
         ) : null}
@@ -123,7 +121,6 @@ export function WorkspaceDetail({
             onOpenTerminal={onOpenTerminal}
           />
         ) : null}
-        {tab === 'mcp' ? <WorkspaceMcp workspaceId={workspace.id} /> : null}
         {tab === 'skills' ? <WorkspaceCapabilities workspaceId={workspace.id} /> : null}
         {tab === 'projects' ? <WorkspaceProjects workspace={workspace} onOpenThread={onOpenThread} /> : null}
         {tab === 'agents' ? (

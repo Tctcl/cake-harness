@@ -1,38 +1,60 @@
+import { Suspense, lazy } from 'react'
+import type { ComponentType } from 'react'
+
 import { useNarrowScreen } from '../../lib/use-narrow-screen.ts'
-import { ThemePicker } from './theme-picker.tsx'
 import { AccountSection } from './account-section.tsx'
-import { CredentialsPage } from './credentials-page.tsx'
-import { SshKeysPage } from './ssh-keys-page.tsx'
+import { AgentsPromptsSection } from './agents-prompts-section.tsx'
+import { ApplicationSection } from './application-section.tsx'
+import { AppearanceSection } from './appearance-section.tsx'
+import { McpPage } from './mcp-page.tsx'
 import { SharedLinksPage } from './shared-links-page.tsx'
-import { ApplicationSettings } from './application-settings.tsx'
+import { SshSection } from './ssh-section.tsx'
 import type { Section, SectionId } from './sections.ts'
 import { SECTIONS, sectionOf } from './sections.ts'
 
+type Panel = ComponentType<Record<string, never>>
+
+/**
+ * Settings → Providers belongs to the provider-accounts work, which lands on its own branch. This page renders that
+ * component when it is present and nothing when it is not, so neither branch has to edit this file to merge: the glob is
+ * resolved at build time, and a module that does not exist simply contributes no key.
+ */
+const providerModules = import.meta.glob('./providers-page.tsx')
+
+const ProvidersPanel: Panel | null = (() => {
+  const load = providerModules['./providers-page.tsx']
+  if (load === undefined) return null
+
+  return lazy(async () => {
+    const module = (await load()) as { default?: unknown }
+    const candidate = module.default
+
+    return { default: typeof candidate === 'function' ? (candidate as Panel) : () => null }
+  })
+})()
+
 function SectionBody({ section }: { section: Section }) {
   switch (section.id) {
-    case 'application':
-      return (
-        <div className="flex max-w-prose flex-col gap-3 text-sm">
-          <div className="flex items-center justify-between gap-4 rounded-md border p-4">
-            <div className="flex flex-col gap-1">
-              <span className="font-medium">Theme</span>
-              <span className="text-muted-foreground">
-                Light, dark or follow the system. Stored in this browser, applied before the first paint.
-              </span>
-            </div>
-            <ThemePicker />
-          </div>
-          <ApplicationSettings />
-        </div>
+    case 'account':
+      return <AccountSection />
+    case 'providers':
+      return ProvidersPanel === null ? null : (
+        <Suspense fallback={<p className="text-muted-foreground">Loading providers…</p>}>
+          <ProvidersPanel />
+        </Suspense>
       )
-    case 'credentials':
-      return <CredentialsPage />
-    case 'ssh-keys':
-      return <SshKeysPage />
+    case 'mcp':
+      return <McpPage />
+    case 'ssh':
+      return <SshSection />
+    case 'agents':
+      return <AgentsPromptsSection />
+    case 'appearance':
+      return <AppearanceSection />
+    case 'application':
+      return <ApplicationSection />
     case 'shared-links':
       return <SharedLinksPage />
-    case 'user':
-      return <AccountSection />
     default:
       return null
   }
@@ -43,10 +65,11 @@ function SectionBody({ section }: { section: Section }) {
  * chrome — its title and the way out — belongs to the overlay around it.
  *
  * On a phone there is no room for the left column, so it is dropped rather than stacked: the title of the window switches
- * the section instead. The section itself is the caller's state, because that title lives in the window's header.
+ * the section instead. The section itself is the caller's state, because both that title and the address bar live there.
  *
- * What belongs to a workspace — its MCP servers, skills, environment and providers — is not here. It
- * lives behind the workspace manager, because it means nothing outside the workspace it belongs to.
+ * What belongs to one workspace — its agents, environment, providers and projects — stays in the workspace window. The
+ * MCP servers are here rather than there because they are described once for the install, with a per-workspace enable
+ * list on each server.
  */
 export function SettingsPage({
   section,
