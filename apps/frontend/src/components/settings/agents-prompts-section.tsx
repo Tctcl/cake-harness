@@ -6,6 +6,7 @@ import { Button } from '../ui/button.tsx'
 import { Label } from '../ui/label.tsx'
 import { Textarea } from '../ui/textarea.tsx'
 import { CoAuthorSettings } from './co-author-settings.tsx'
+import { GlobalAgentsSection } from './global-agents-section.tsx'
 
 type PromptField = 'systemPrompt' | 'subagentSystemPrompt'
 
@@ -16,7 +17,7 @@ const errorMessage = (failure: unknown): string =>
  * The prompts every agent starts from — the ordinary one and the sub agent one — and the commit trailer an agent writes.
  * They are the server's, not this browser's, which is why they are not under Appearance.
  */
-export function AgentsPromptsSection() {
+export function AgentsPromptsSection({ onOpenProviders }: { readonly onOpenProviders: () => void }) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [prompts, setPrompts] = useState<Record<PromptField, string>>({ systemPrompt: '', subagentSystemPrompt: '' })
   const [busy, setBusy] = useState<PromptField | null>(null)
@@ -99,6 +100,7 @@ export function AgentsPromptsSection() {
         }}
         onSaved={setSettings}
       />
+      <GlobalAgentsSection onOpenProviders={onOpenProviders} />
       <PromptEditor
         label="Sub agent system prompt"
         headingId="subagent-system-prompt-heading"

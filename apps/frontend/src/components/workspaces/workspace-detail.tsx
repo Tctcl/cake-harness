@@ -32,6 +32,7 @@ export function WorkspaceDetail({
   workspace,
   onChanged,
   onOpenCredentials,
+  onOpenAgents,
   onOpenThread,
   initialTab = 'overview',
 }: {
@@ -40,6 +41,8 @@ export function WorkspaceDetail({
   onChanged: () => void
   /** Leave for Settings → Credentials, where keys are added. */
   onOpenCredentials: () => void
+  /** Leave for Settings → Agents & prompts, where global profiles are edited. */
+  onOpenAgents: () => void
   /** Close this window and open one conversation in the shell, from a project's page. */
   onOpenThread: (threadId: string) => void
   /** The tab to open on, so a "set up a key" link can land on Providers. */
@@ -105,10 +108,18 @@ export function WorkspaceDetail({
         {tab === 'skills' ? <WorkspaceCapabilities workspaceId={workspace.id} /> : null}
         {tab === 'projects' ? <WorkspaceProjects workspace={workspace} onOpenThread={onOpenThread} /> : null}
         {tab === 'agents' ? (
-          <WorkspaceAgents workspace={workspace} onOpenProviders={onOpenCredentials} />
+          <WorkspaceAgents
+            workspace={workspace}
+            onOpenProviders={onOpenCredentials}
+            onOpenAgents={onOpenAgents}
+          />
         ) : null}
         {tab === 'subagents' ? (
-          <WorkspaceSubagents workspace={workspace} onOpenProviders={onOpenCredentials} />
+          <WorkspaceSubagents
+            workspace={workspace}
+            onOpenProviders={onOpenCredentials}
+            onOpenAgents={onOpenAgents}
+          />
         ) : null}
         {tab === 'usage' ? <WorkspaceUsagePanel workspaceId={workspace.id} /> : null}
       </div>

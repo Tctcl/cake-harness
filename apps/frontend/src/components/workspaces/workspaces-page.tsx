@@ -18,11 +18,14 @@ import { useNarrowScreen } from '../../lib/use-narrow-screen.ts'
  */
 export function WorkspacesPage({
   onOpenCredentials,
+  onOpenAgents,
   onOpenThread = () => {},
   initialWorkspaceId = null,
   initialTab = 'overview',
 }: {
   onOpenCredentials: () => void
+  /** Leave for Settings → Agents & prompts, where a global profile is edited once for the install. */
+  onOpenAgents: () => void
   /** Open one conversation in the shell, which closes this window: a project page links to what it lists. */
   onOpenThread?: (threadId: string) => void
   /** The workspace to open on, and its tab; another screen uses this to send the user to a specific fix. */
@@ -173,6 +176,7 @@ export function WorkspacesPage({
               workspace={selected}
               onChanged={reload}
               onOpenCredentials={onOpenCredentials}
+              onOpenAgents={onOpenAgents}
               onOpenThread={onOpenThread}
               initialTab={selected.id === initialWorkspaceId ? initialTab : 'overview'}
             />

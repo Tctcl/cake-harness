@@ -15,6 +15,7 @@ import {
 import { choicesOf } from '../../lib/workspace-choices.ts'
 import type { Choices } from '../../lib/workspace-choices.ts'
 import { MasterDetail } from '../layout/master-detail.tsx'
+import { GlobalProfileCard } from './global-profile-card.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
 import { Spinner } from '../ui/spinner.tsx'
@@ -36,10 +37,13 @@ export function WorkspaceProfiles({
   kind,
   workspace,
   onOpenProviders,
+  onOpenAgents,
 }: {
   readonly kind: ProfileKind
   readonly workspace: WorkspaceSummary
   readonly onOpenProviders: () => void
+  /** Opens Settings → Agents & prompts, where a global profile is the same everywhere and is edited once. */
+  readonly onOpenAgents: () => void
 }) {
   const [data, setData] = useState<ProfileData | null>(null)
   // `new` is the create form; an id is that profile's editor; null is the list alone.
@@ -100,8 +104,13 @@ export function WorkspaceProfiles({
     )
   }
 
-  const profiles: readonly (ChatAgent | ChatSubagent)[] = kind === 'agent' ? data.agents : data.subagents
-  const archived: readonly (ChatAgent | ChatSubagent)[] = kind === 'agent' ? data.archivedAgents : data.archivedSubagents
+  // The workspace's own profiles first, so the tab opens on something this workspace can edit; global ones follow.
+  const profiles: readonly (ChatAgent | ChatSubagent)[] = [...(kind === 'agent' ? data.agents : data.subagents)]
+    .sort((left, right) =>
+      Number(left.workspaceId === null) - Number(right.workspaceId === null) || left.name.localeCompare(right.name))
+  // A global row is archived and restored from Settings, where it is edited; a workspace tab only lists the live ones.
+  const archived: readonly (ChatAgent | ChatSubagent)[] = (kind === 'agent' ? data.archivedAgents : data.archivedSubagents)
+    .filter((profile) => profile.workspaceId !== null)
   const current = profiles.find((profile) => profile.id === editing)
   const noun = kind === 'agent' ? 'agent' : 'sub agent'
   const archivedGroup = archived.length === 0 ? null : (
@@ -179,6 +188,7 @@ export function WorkspaceProfiles({
       ...base,
       modelId: draft.modelId,
       allowedModels: [...new Set([draft.modelId, ...draft.allowedModels])],
+      callableByAll: draft.callableByAll,
       callableBy: draft.callableBy,
     }
     const saved = current === undefined
@@ -215,15 +225,29 @@ export function WorkspaceProfiles({
           id: profile.id,
           name: profile.name,
           detail: profile.description,
-          badge: 'isDefault' in profile && profile.isDefault
-            ? <Badge variant="secondary" className="text-[10px]">Default</Badge>
-            : undefined,
+          badge: (
+            <>
+              {profile.workspaceId === null
+                ? <Badge variant="outline" className="text-[10px]">Global</Badge>
+                : null}
+              {'isDefault' in profile && profile.isDefault
+                ? <Badge variant="secondary" className="text-[10px]">Default</Badge>
+                : null}
+            </>
+          ),
         }))}
         selection={editing}
         onSelect={setEditing}
         emptyText={kind === 'agent' ? 'No agents yet.' : 'No sub agents yet.'}
         archived={archivedGroup}
-        renderDetail={() => (
+        renderDetail={() => (current !== undefined && current.workspaceId === null ? (
+          <GlobalProfileCard
+            kind={kind}
+            profile={current}
+            workspace={workspace}
+            onOpenSettings={onOpenAgents}
+          />
+        ) : (
           <ProfileEditor
             key={`${kind}-${editing}-${loaded}`}
             kind={kind}
@@ -232,7 +256,7 @@ export function WorkspaceProfiles({
             choices={data.choices}
             callableAgents={data.agents}
             delegatesTo={current === undefined ? [] : data.subagents
-              .filter((subagent) => subagent.callableBy.includes(current.id))
+              .filter((subagent) => subagent.callableByAll || subagent.callableBy.includes(current.id))
               .map((subagent) => subagent.name)}
             onOpenProviders={onOpenProviders}
             onDone={(savedId) => {
@@ -247,7 +271,7 @@ export function WorkspaceProfiles({
               else await setSubagentArchived(workspace.id, current.id, true)
             }}
           />
-        )}
+        ))}
       />
     </div>
   )

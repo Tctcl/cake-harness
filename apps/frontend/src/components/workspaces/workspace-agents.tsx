@@ -5,9 +5,18 @@ import { WorkspaceProfiles } from './workspace-profiles.tsx'
 export function WorkspaceAgents({
   workspace,
   onOpenProviders,
+  onOpenAgents,
 }: {
   workspace: WorkspaceSummary
   onOpenProviders: () => void
+  onOpenAgents: () => void
 }) {
-  return <WorkspaceProfiles kind="agent" workspace={workspace} onOpenProviders={onOpenProviders} />
+  return (
+    <WorkspaceProfiles
+      kind="agent"
+      workspace={workspace}
+      onOpenProviders={onOpenProviders}
+      onOpenAgents={onOpenAgents}
+    />
+  )
 }

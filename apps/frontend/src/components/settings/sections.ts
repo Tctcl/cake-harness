@@ -88,7 +88,8 @@ export const SECTIONS = [
     label: 'Agents & prompts',
     icon: MessageSquareTextIcon,
     title: 'Agents & prompts',
-    description: 'The prompts every agent starts from, the commit trailer agents write, and the model they fall back to.',
+    description:
+      'The profiles every workspace shares, the prompts every agent starts from, and the commit trailer agents write.',
   },
   {
     id: 'appearance',

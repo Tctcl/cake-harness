@@ -69,6 +69,7 @@ const profile = (overrides: Partial<ChatSubagent> = {}): ChatSubagent => ({
   name: 'Reviewer',
   description: 'Review a change',
   allowAll: false,
+  callableByAll: false,
   systemPromptAppend: '',
   instructions: '',
   credentialId: null,
@@ -124,7 +125,7 @@ describe('WorkspaceSubagents', () => {
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(result ?? {}) })
     }))
 
-    render(<WorkspaceSubagents workspace={workspace} onOpenProviders={() => {}} />)
+    render(<WorkspaceSubagents workspace={workspace} onOpenProviders={() => {}} onOpenAgents={() => {}} />)
     fireEvent.click(await screen.findByRole('button', { name: 'New sub agent' }))
 
     const defaultModel = screen.getByRole('combobox', { name: 'Default model' })
@@ -191,7 +192,7 @@ describe('WorkspaceSubagents', () => {
       return { ok: true, status: 200, json: () => Promise.resolve(result ?? {}) }
     }))
 
-    render(<WorkspaceSubagents workspace={workspace} onOpenProviders={() => {}} />)
+    render(<WorkspaceSubagents workspace={workspace} onOpenProviders={() => {}} onOpenAgents={() => {}} />)
     await screen.findByRole('checkbox', { name: 'read' })
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Review the final diff' } })
     fireEvent.change(screen.getByRole('combobox', { name: 'Default model' }), { target: { value: 'deepseek:model-2' } })

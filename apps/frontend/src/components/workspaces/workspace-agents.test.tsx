@@ -99,7 +99,7 @@ describe('WorkspaceAgents tools', () => {
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(result) })
     }))
 
-    render(<WorkspaceAgents workspace={workspace} onOpenProviders={() => {}} />)
+    render(<WorkspaceAgents workspace={workspace} onOpenProviders={() => {}} onOpenAgents={() => {}} />)
 
     const read = await screen.findByRole('checkbox', { name: 'read' })
     const write = screen.getByRole('checkbox', { name: 'write' })
@@ -147,7 +147,7 @@ describe('WorkspaceAgents tools', () => {
       return { ok: true, status: 200, json: () => Promise.resolve(result) }
     }))
 
-    render(<WorkspaceAgents workspace={workspace} onOpenProviders={() => {}} />)
+    render(<WorkspaceAgents workspace={workspace} onOpenProviders={() => {}} onOpenAgents={() => {}} />)
 
     // Save refuses until the agent's tool grants have loaded, so wait for the tool list first.
     await screen.findByRole('checkbox', { name: 'web_fetch' })
@@ -159,5 +159,44 @@ describe('WorkspaceAgents tools', () => {
     // Past the delayed reload: the editor must show what was saved, not what it held before.
     await new Promise((resolve) => setTimeout(resolve, 300))
     await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('Answers anything'))
+  })
+})
+
+describe('WorkspaceAgents with a global profile', () => {
+  it('lists a global agent read-only, names what this workspace cannot offer, and links to Settings', async () => {
+    const opened: number[] = []
+    const globalAgent = {
+      ...agent,
+      id: 'global-1',
+      workspaceId: null,
+      name: 'Build',
+      description: 'Builds and changes things: every tool available.',
+      isDefault: true,
+    }
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+
+      let result: unknown = {}
+      if (url === '/workspaces/workspace-1/agents') result = { agents: [globalAgent] }
+      else if (url.endsWith('?archived=true')) result = { agents: [], subagents: [] }
+      else if (url === '/workspaces/workspace-1/subagents') result = { subagents: [] }
+      else if (url === '/models') result = { models: MODELS }
+      else if (url === '/agents/global-1/grants') result = { tools: [], skills: ['skill-2'] }
+      else if (url === '/workspaces/workspace-1/grants') result = { allowAll: false, grants: { skills: [] } }
+      else if (url === '/skills') result = { entries: [{ id: 'skill-2', name: 'deploy-notes' }] }
+
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(result) })
+    }))
+
+    render(
+      <WorkspaceAgents workspace={workspace} onOpenProviders={() => {}} onOpenAgents={() => opened.push(1)} />,
+    )
+
+    expect(await screen.findByRole('button', { name: /Build/ })).toHaveTextContent('Global')
+    // The first item is opened by the list, and a global profile opens read-only.
+    expect(await screen.findByText('Unavailable in this workspace')).toBeInTheDocument()
+    expect(screen.getByText('deploy-notes')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit in Settings' }))
+    expect(opened).toHaveLength(1)
   })
 })

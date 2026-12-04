@@ -318,7 +318,8 @@ export interface WorkspaceSummary {
 /** One profile inside a workspace: what a conversation gets, and the text that steers it. */
 export interface ChatAgent {
   readonly id: string
-  readonly workspaceId: string
+  /** `null` is a global definition: seeded once per owner and offered in every workspace. */
+  readonly workspaceId: string | null
   readonly name: string
   readonly description: string
   readonly isDefault: boolean

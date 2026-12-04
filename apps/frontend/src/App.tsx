@@ -444,6 +444,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
             initialWorkspaceId={workspacesTarget.workspaceId}
             initialTab={workspacesTarget.tab}
             onOpenCredentials={() => openSettings('providers')}
+            onOpenAgents={() => openSettings('agents')}
             onOpenThread={(id) => {
               setThreadId(id)
               setError(null)
