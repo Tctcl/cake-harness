@@ -14,10 +14,12 @@ import { SECTIONS, sectionOf } from './sections.ts'
 
 function SectionBody({
   section,
+  onSectionChange,
   onOpenSshKeys,
   onOpenTerminal,
 }: {
   section: Section
+  onSectionChange: (id: SectionId) => void
   onOpenSshKeys: () => void
   onOpenTerminal: (environmentId: string) => void
 }) {
@@ -35,7 +37,7 @@ function SectionBody({
     case 'ssh':
       return <SshSection />
     case 'agents':
-      return <AgentsPromptsSection />
+      return <AgentsPromptsSection onOpenProviders={() => onSectionChange('providers')} />
     case 'appearance':
       return <AppearanceSection />
     case 'application':
@@ -111,7 +113,12 @@ export function SettingsPage({
             <p className="text-sm text-muted-foreground">{current.description}</p>
           </header>
 
-          <SectionBody section={current} onOpenSshKeys={onOpenSshKeys} onOpenTerminal={onOpenTerminal} />
+          <SectionBody
+            section={current}
+            onSectionChange={onSectionChange}
+            onOpenSshKeys={onOpenSshKeys}
+            onOpenTerminal={onOpenTerminal}
+          />
         </div>
       </main>
     </div>

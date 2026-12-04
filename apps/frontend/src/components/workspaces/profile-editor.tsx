@@ -25,6 +25,7 @@ export type EditableProfile = ChatAgent | ChatSubagent
 /** The common editor state; only the sub agent save path sends the final two collections. */
 export interface ProfileEditorDraft extends AgentDraft {
   readonly allowedModels: readonly string[]
+  readonly callableByAll: boolean
   readonly callableBy: readonly string[]
   /** Only an agent has one; a sub agent's calls follow the workspace layer and the defaults. */
   readonly approvalPolicy: ApprovalPolicyLayer
@@ -51,6 +52,7 @@ const emptyDraft = (kind: ProfileKind, choices: Choices): ProfileEditorDraft => 
     modelId: firstModel,
     thinkingLevel: 'low',
     allowedModels: firstModel === null ? [] : [firstModel],
+    callableByAll: false,
     callableBy: [],
     approvalPolicy: EMPTY_APPROVAL_POLICY,
   }
@@ -66,6 +68,7 @@ const draftOf = (profile: EditableProfile): ProfileEditorDraft => ({
   modelId: profile.modelId,
   thinkingLevel: profile.thinkingLevel,
   allowedModels: 'allowedModels' in profile ? profile.allowedModels : [],
+  callableByAll: 'callableByAll' in profile ? profile.callableByAll : false,
   callableBy: 'callableBy' in profile ? profile.callableBy : [],
   approvalPolicy: 'approvalPolicy' in profile ? approvalPolicyOf(profile.approvalPolicy) : EMPTY_APPROVAL_POLICY,
 })
@@ -85,7 +88,8 @@ export function ProfileEditor({
 }: {
   readonly kind: ProfileKind
   readonly profile: EditableProfile | undefined
-  readonly workspace: WorkspaceSummary
+  /** The workspace whose ceiling bounds this profile, or `null` for a global one, which has no workspace of its own. */
+  readonly workspace: WorkspaceSummary | null
   readonly choices: Choices
   readonly callableAgents: readonly ChatAgent[]
   readonly delegatesTo: readonly string[]
@@ -327,7 +331,7 @@ export function ProfileEditor({
         {!draft.allowAll && visibleTools !== null ? (
           <div className="flex flex-col gap-2">
             {visibleTools.map((tool) => {
-              const unavailable = workspace.isDefault && ENVIRONMENT_TOOLS.has(tool.name)
+              const unavailable = workspace !== null && workspace.isDefault && ENVIRONMENT_TOOLS.has(tool.name)
               const id = `${kind}-tool-${tool.id}`
               return (
                 <div key={tool.id} className={`flex items-start gap-3 ${unavailable ? 'opacity-50' : ''}`}>
@@ -374,7 +378,17 @@ export function ProfileEditor({
         <fieldset className="flex flex-col gap-2 rounded-md border p-4">
           <legend className="px-1 font-medium">Callable by</legend>
           <p className="text-xs text-muted-foreground">Only these agents receive a delegate tool for this sub agent.</p>
-          {callableAgents.length === 0 ? <p className="text-muted-foreground">No live agents in this workspace.</p> : null}
+          <label className="flex items-center gap-2" htmlFor={`${kind}-callable-by-all`}>
+            <input
+              id={`${kind}-callable-by-all`}
+              type="checkbox"
+              className="size-4 accent-foreground"
+              checked={draft.callableByAll}
+              onChange={(event) => set('callableByAll', event.target.checked)}
+            />
+            Every agent in every workspace (a global sub agent callable without a caller row)
+          </label>
+          {callableAgents.length === 0 ? <p className="text-muted-foreground">No live agents to choose from.</p> : null}
           {callableAgents.map((agent) => {
             const id = `subagent-caller-${agent.id}`
             return (
@@ -428,7 +442,14 @@ export function ProfileEditor({
         </span>
       </div>
 
-      <AgentMcpGrants workspaceId={workspace.id} links={mcpLinks} onChange={(next) => setMcpLinks(next)} />
+      {workspace === null ? (
+        <p className="rounded-md border border-dashed p-3 text-muted-foreground">
+          MCP servers are chosen per workspace: this global profile&rsquo;s grants apply wherever a workspace enables the
+          server, so its editor does not pick servers here.
+        </p>
+      ) : (
+        <AgentMcpGrants workspaceId={workspace.id} links={mcpLinks} onChange={(next) => setMcpLinks(next)} />
+      )}
 
       {error === null ? null : (
         <p role="alert" className="text-destructive">
