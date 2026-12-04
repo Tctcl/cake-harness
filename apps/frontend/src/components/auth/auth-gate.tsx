@@ -81,9 +81,9 @@ export function AuthGate({ children }: { children: (signOut: (() => void) | unde
     return (
       <Centered>
         <p className="max-w-sm text-center text-sm">
-          This install requires a second factor, and enrolling one is not available while signing in. Turn the
-          requirement off in <strong>Settings → Account</strong> after signing in, or enrol through the API
-          (<code>POST /auth/2fa/setup</code>).
+          This install requires a second factor and this account has none. Enrol one with{' '}
+          <code>POST /auth/2fa/setup</code> and <code>POST /auth/2fa/enable</code> under this session, or turn the
+          requirement off.
         </p>
         <Button variant="outline" onClick={leave}>
           Sign out
