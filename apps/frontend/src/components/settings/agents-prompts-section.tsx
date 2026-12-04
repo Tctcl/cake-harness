@@ -5,16 +5,18 @@ import type { ApplicationSettings as Settings } from '../../lib/settings-api.ts'
 import { Button } from '../ui/button.tsx'
 import { Label } from '../ui/label.tsx'
 import { Textarea } from '../ui/textarea.tsx'
-import { BackgroundModelSettings } from './background-model-settings.tsx'
 import { CoAuthorSettings } from './co-author-settings.tsx'
-import { WebSearchSettings } from './web-search-settings.tsx'
 
 type PromptField = 'systemPrompt' | 'subagentSystemPrompt'
 
 const errorMessage = (failure: unknown): string =>
   failure instanceof Error ? failure.message : 'The prompt could not be saved.'
 
-export function ApplicationSettings() {
+/**
+ * The prompts every agent starts from — the ordinary one and the sub agent one — and the commit trailer an agent writes.
+ * They are the server's, not this browser's, which is why they are not under Appearance.
+ */
+export function AgentsPromptsSection() {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [prompts, setPrompts] = useState<Record<PromptField, string>>({ systemPrompt: '', subagentSystemPrompt: '' })
   const [busy, setBusy] = useState<PromptField | null>(null)
@@ -72,7 +74,7 @@ export function ApplicationSettings() {
   }
 
   return (
-    <>
+    <div className="flex max-w-prose flex-col gap-3 text-sm">
       <PromptEditor
         label="System prompt"
         headingId="system-prompt-heading"
@@ -89,17 +91,12 @@ export function ApplicationSettings() {
         }}
         onSave={(value) => void save('systemPrompt', value)}
       />
-      <BackgroundModelSettings initialChain={settings.backgroundModel ?? []} />
       <CoAuthorSettings
         initial={{
           addCoAuthor: settings.addCoAuthor,
           coAuthorName: settings.coAuthorName,
           coAuthorEmail: settings.coAuthorEmail,
         }}
-        onSaved={setSettings}
-      />
-      <WebSearchSettings
-        initial={{ webSearchBackend: settings.webSearchBackend, webSearchUrl: settings.webSearchUrl }}
         onSaved={setSettings}
       />
       <PromptEditor
@@ -118,7 +115,7 @@ export function ApplicationSettings() {
         }}
         onSave={(value) => void save('subagentSystemPrompt', value)}
       />
-    </>
+    </div>
   )
 }
 

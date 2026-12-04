@@ -67,6 +67,13 @@ function stubBackend() {
     }
     // The conversation list groups by project, so the shell reads them for every workspace.
     if (path.endsWith('/projects')) return reply({ projects: [] })
+    // Account, which the user menu opens, reads the git identity and whether there are other accounts.
+    if (path === '/account/git') return reply({ name: 'Cake', email: 'cake@example.com' })
+    if (path === '/users') return reply([])
+    // The MCP section and the panel's MCP count read their own routes; an install with no server is a valid state.
+    if (path.startsWith('/mcp/servers')) return reply({ servers: [] })
+    if (path.endsWith('/mcp')) return reply({ servers: [] })
+    if (path === '/settings/ssh') return reply({ host: 'cake.example.com', portRange: { first: 22000, last: 22999 } })
     // The sidebar asks which environment the agent works in; this workspace offers none, which is a valid state.
     if (path.endsWith('/environments')) return reply({ environments: [] })
     if (path.endsWith('/environment')) return reply({ environment: null })
@@ -362,7 +369,7 @@ describe('App', () => {
     const settings = await screen.findByRole('dialog', { name: 'Settings' })
     // The columns are still underneath: the window is over the chat, not instead of it.
     expect(screen.getByRole('complementary', { name: 'Conversations' })).toBeInTheDocument()
-    expect(within(settings).getByRole('heading', { name: 'Application settings' })).toBeInTheDocument()
+    expect(within(settings).getByRole('heading', { name: 'Account' })).toBeInTheDocument()
     // A wide screen keeps the word and the column of sections beside it.
     expect(within(settings).getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
     expect(within(settings).getByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument()
@@ -391,11 +398,10 @@ describe('App', () => {
     // No row to switch with, so nothing but the title offers the other sections.
     expect(within(settings).queryByRole('navigation', { name: 'Settings sections' })).toBeNull()
 
-    fireEvent.pointerDown(within(settings).getByRole('button', { name: 'Application settings' }))
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Credentials' }))
-
-    expect(within(settings).getByRole('heading', { level: 1, name: 'Credentials' })).toBeInTheDocument()
-    expect(within(settings).getByRole('button', { name: 'Credentials' })).toHaveAttribute('aria-haspopup', 'menu')
+    fireEvent.pointerDown(within(settings).getByRole('button', { name: 'Account' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'MCP' }))
+    expect(within(settings).getByRole('heading', { level: 1, name: 'MCP' })).toBeInTheDocument()
+    expect(within(settings).getByRole('button', { name: 'MCP' })).toHaveAttribute('aria-haspopup', 'menu')
   })
 
   it('opens the settings window on the section another screen sends it to', async () => {
@@ -412,10 +418,10 @@ describe('App', () => {
     fireEvent.click(within(workspacesWindow).getByRole('tab', { name: 'Providers' }))
     fireEvent.click(await within(workspacesWindow).findByRole('button', { name: 'Add a key' }))
 
-    // The workspace manager asks for the keys, so the window opens on the keys rather than on its first section.
+    // The workspace manager asks for the keys, so the window opens on Providers rather than on its first section.
     const settings = await screen.findByRole('dialog', { name: 'Settings' })
-    expect(within(settings).getByRole('heading', { level: 1, name: 'Credentials' })).toBeInTheDocument()
-    expect(within(settings).getByRole('button', { name: 'Credentials' })).toHaveAttribute('aria-current', 'page')
+    expect(within(settings).getByRole('heading', { level: 1, name: 'Providers' })).toBeInTheDocument()
+    expect(within(settings).getByRole('button', { name: 'Providers' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('opens workspaces as a window and re-reads the lists when it closes', async () => {

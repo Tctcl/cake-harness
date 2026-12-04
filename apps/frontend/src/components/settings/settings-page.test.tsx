@@ -17,7 +17,7 @@ function Harness({ initial }: { initial: SectionId }) {
 }
 
 /** The theme control inside Application settings is a tooltip trigger, so the columns render under a provider. */
-const renderPage = (initial: SectionId = 'application') =>
+const renderPage = (initial: SectionId = 'appearance') =>
   render(
     <TooltipProvider>
       <Harness initial={initial} />
@@ -90,15 +90,23 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('SettingsPage', () => {
-  it('opens on application settings and holds only the app and the user', () => {
+  it('offers every section, with the theme under Appearance and nothing of a workspace', () => {
     renderPage()
 
-    expect(screen.getByRole('heading', { name: 'Application settings' })).toBeDefined()
-    for (const label of ['Application settings', 'Credentials', 'SSH keys', 'Account']) {
+    for (const label of [
+      'Account',
+      'Providers',
+      'MCP',
+      'SSH',
+      'Agents & prompts',
+      'Appearance',
+      'Application',
+      'Shared links',
+    ]) {
       expect(screen.getByRole('button', { name: label })).toBeDefined()
     }
-    // What belongs to a workspace is edited in the workspace manager, not here.
-    for (const label of ['Tools', 'Skills', 'Prompts', 'MCPs', 'Workspaces']) {
+    // What belongs to one workspace is edited in the workspace manager, not here.
+    for (const label of ['Tools', 'Skills', 'Workspaces', 'Environments']) {
       expect(screen.queryByRole('button', { name: label })).toBeNull()
     }
     expect(screen.getByText('Theme')).toBeDefined()
@@ -129,10 +137,10 @@ describe('SettingsPage', () => {
   })
 
   it('opens on the section it is sent to', () => {
-    renderPage('credentials')
+    renderPage('appearance')
 
-    expect(screen.getByRole('button', { name: 'Credentials' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('heading', { level: 1, name: 'Credentials' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Appearance' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('heading', { level: 1, name: 'Appearance' })).toBeInTheDocument()
   })
 
   it('keeps the column of sections on a wide screen', () => {
@@ -147,14 +155,14 @@ describe('SettingsPage', () => {
     renderPage()
 
     expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Application settings' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Appearance' })).toBeInTheDocument()
   })
 
   it('switches the section from the window title on a narrow screen', async () => {
     stubNarrow(true)
 
     function Window() {
-      const [section, setSection] = useState<SectionId>('application')
+      const [section, setSection] = useState<SectionId>('appearance')
 
       return (
         <OverlayWindow
@@ -176,13 +184,13 @@ describe('SettingsPage', () => {
     const settings = screen.getByRole('dialog', { name: 'Settings' })
     expect(within(settings).queryByRole('navigation', { name: 'Settings sections' })).toBeNull()
 
-    fireEvent.pointerDown(within(settings).getByRole('button', { name: 'Application settings' }))
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Credentials' }))
+    fireEvent.pointerDown(within(settings).getByRole('button', { name: 'Appearance' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'MCP' }))
 
     // The page's own title, not the section's own headings inside it.
-    expect(within(settings).getByRole('heading', { level: 1, name: 'Credentials' })).toBeInTheDocument()
+    expect(within(settings).getByRole('heading', { level: 1, name: 'MCP' })).toBeInTheDocument()
     // The title follows the section, so it names what is on show rather than staying on what was opened.
-    expect(within(settings).getByRole('button', { name: 'Credentials' })).toHaveAttribute('aria-haspopup', 'menu')
+    expect(within(settings).getByRole('button', { name: 'MCP' })).toHaveAttribute('aria-haspopup', 'menu')
   })
 
   it('leaves the way out to the window around it', () => {
@@ -193,7 +201,7 @@ describe('SettingsPage', () => {
 
   it('adds, reorders and saves the background model chain', async () => {
     const fetch = vi.mocked(globalThis.fetch)
-    renderPage()
+    renderPage('application')
 
     const add = await screen.findByRole('button', { name: 'Add entry' })
     await waitFor(() => expect(add).toBeEnabled())
@@ -220,7 +228,7 @@ describe('SettingsPage', () => {
 
   it('saves the app-owned base prompt and resets it to the built-in default', async () => {
     const fetch = vi.mocked(globalThis.fetch)
-    renderPage()
+    renderPage('agents')
 
     const prompt = await screen.findByRole('textbox', { name: 'System prompt' })
     fireEvent.change(prompt, { target: { value: 'A custom system prompt.' } })
@@ -241,7 +249,7 @@ describe('SettingsPage', () => {
   })
 
   it('says both prompts only steer conversations that have not started', async () => {
-    renderPage()
+    renderPage('agents')
 
     const prompt = await screen.findByRole('textbox', { name: 'System prompt' })
     const editor = prompt.closest('section')
@@ -260,7 +268,7 @@ describe('SettingsPage', () => {
 
   it('saves the sub agent prompt and resets it independently', async () => {
     const fetch = vi.mocked(globalThis.fetch)
-    renderPage()
+    renderPage('agents')
 
     const prompt = await screen.findByRole('textbox', { name: 'Sub agent system prompt' })
     fireEvent.change(prompt, { target: { value: 'Return facts, paths and checks only.' } })

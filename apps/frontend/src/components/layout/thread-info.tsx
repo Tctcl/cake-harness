@@ -5,6 +5,7 @@ import type { ChatAgent, ChatThread, WorkspaceSummary } from '../../lib/chat-api
 import { listAgents, renameThread } from '../../lib/chat-api.ts'
 import type { ChatAgentGrants } from '../../lib/capability-api.ts'
 import { getAgentGrants } from '../../lib/capability-api.ts'
+import { agentMcpApi } from '../../lib/mcp-api.ts'
 import { snapshotOf, subscribeToThread } from '../../lib/chat-store.ts'
 import type { DevEnvironment } from '../../lib/environment-api.ts'
 import { getAgentEnvironment } from '../../lib/environment-api.ts'
@@ -94,13 +95,13 @@ function TitleField({ thread, onRenamed }: { thread: ChatThread; onRenamed: (thr
   )
 }
 
-function Counts({ grants }: { grants: ChatAgentGrants | null }) {
+function Counts({ grants, mcp }: { grants: ChatAgentGrants | null; mcp: number | null }) {
   if (grants === null) return <span className="text-sm text-muted-foreground">—</span>
 
   return (
     <span className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
       <span>{grants.tools.length} tools</span>
-      <span>{grants.mcpServers.length} MCP</span>
+      <span>{mcp ?? 0} MCP</span>
       <span>{grants.skills.length} skills</span>
     </span>
   )
@@ -122,6 +123,8 @@ export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSi
 
   const [agents, setAgents] = useState<ChatAgent[]>([])
   const [grants, setGrants] = useState<ChatAgentGrants | null>(null)
+  // MCP grants name an auth as well as a server, so they are read from their own route; only the count is shown here.
+  const [mcpCount, setMcpCount] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const workspaceId = thread?.workspaceId ?? null
@@ -181,6 +184,14 @@ export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSi
         if (!cancelled) setGrants(null)
       },
     )
+    void agentMcpApi.list(agentId).then(
+      (loaded) => {
+        if (!cancelled) setMcpCount(loaded.length)
+      },
+      () => {
+        if (!cancelled) setMcpCount(null)
+      },
+    )
 
     return () => {
       cancelled = true
@@ -214,7 +225,7 @@ export function ThreadInfoSidebar({ thread, workspace, onRenamed }: ThreadInfoSi
                 {agent.allowAll ? 'Everything the workspace allows' : 'A selection within the workspace'}
               </Field>
               <Field label="Granted">
-                <Counts grants={grants} />
+                <Counts grants={grants} mcp={mcpCount} />
               </Field>
             </>
           )}

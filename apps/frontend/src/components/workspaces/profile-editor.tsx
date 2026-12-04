@@ -1,3 +1,4 @@
+import { AgentMcpGrants } from '../mcp/agent-mcp-grants.tsx'
 import { useEffect, useState } from 'react'
 
 import type { AgentDraft } from '../../lib/agent-api.ts'
@@ -5,6 +6,8 @@ import { EMPTY_APPROVAL_POLICY, approvalPolicyOf } from '../../lib/approval-poli
 import type { ApprovalPolicyLayer } from '../../lib/approval-policy.ts'
 import type { CatalogTool, ChatAgentGrants } from '../../lib/capability-api.ts'
 import { getAgentGrants, listTools, setAgentGrants } from '../../lib/capability-api.ts'
+import { agentMcpApi } from '../../lib/mcp-api.ts'
+import type { AgentMcpLink } from '../../lib/mcp-api.ts'
 import type { ChatAgent, WorkspaceSummary } from '../../lib/chat-api.ts'
 import { DEFAULT_MODEL_ID, THINKING_LEVELS } from '../../lib/chat-api.ts'
 import type { ChatSubagent } from '../../lib/subagent-api.ts'
@@ -99,16 +102,20 @@ export function ProfileEditor({
   const [error, setError] = useState<string | null>(null)
   const [tools, setTools] = useState<CatalogTool[] | null>(null)
   const [grants, setGrants] = useState<ChatAgentGrants | null>(null)
+  // MCP grants name an auth as well as a server, so they have their own route and their own editor.
+  const [mcpLinks, setMcpLinks] = useState<readonly AgentMcpLink[]>([])
   const [selectedTools, setSelectedTools] = useState<readonly string[]>([])
 
   useEffect(() => {
     let cancelled = false
     const loadGrants = profile === undefined
-      ? Promise.resolve<ChatAgentGrants>({ tools: [], skills: [], mcpServers: [] })
+      ? Promise.resolve<ChatAgentGrants>({ tools: [], skills: [] })
       : getAgentGrants(profile.id)
-    void Promise.all([listTools(), loadGrants]).then(
-      ([catalog, linked]) => {
+    const loadMcp = profile === undefined ? Promise.resolve<AgentMcpLink[]>([]) : agentMcpApi.list(profile.id)
+    void Promise.all([listTools(), loadGrants, loadMcp]).then(
+      ([catalog, linked, mcp]) => {
         if (cancelled) return
+        setMcpLinks(mcp)
         const excluded = kind === 'subagent'
           ? new Set(catalog.filter((tool) => SUBAGENT_EXCLUDED_TOOLS.has(tool.name)).map((tool) => tool.id))
           : new Set<string>()
@@ -148,8 +155,8 @@ export function ProfileEditor({
       await setAgentGrants(savedId, {
         tools: selectedTools.filter((id) => !excluded.has(id)),
         skills: grants.skills,
-        mcpServers: grants.mcpServers,
       })
+      await agentMcpApi.replace(savedId, mcpLinks)
 
       return savedId
     })
@@ -439,6 +446,8 @@ export function ProfileEditor({
             : 'Changes apply from this sub agent’s next delegation.'}
         </span>
       </div>
+
+      <AgentMcpGrants workspaceId={workspace.id} links={mcpLinks} onChange={(next) => setMcpLinks(next)} />
 
       {error === null ? null : (
         <p role="alert" className="text-destructive">

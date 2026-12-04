@@ -116,7 +116,11 @@ describe('WorkspaceSubagents', () => {
         stored = [created]
         result = created
       } else if (url === '/agents/subagent-1/grants') {
-        result = method === 'GET' ? { tools: [], skills: [], mcpServers: [] } : body
+        result = method === 'GET' ? { tools: [], skills: [] } : body
+      } else if (url === '/agents/subagent-1/mcp') {
+        result = method === 'GET' ? { servers: [] } : body
+      } else if (url === '/workspaces/workspace-1/mcp') {
+        result = { servers: [] }
       }
 
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(result ?? {}) })
@@ -164,7 +168,7 @@ describe('WorkspaceSubagents', () => {
     })
     await waitFor(() => {
       const grants = calls.find((call) => call.url === '/agents/subagent-1/grants' && call.method === 'PUT')
-      expect(grants?.body).toEqual({ tools: ['read-id'], skills: [], mcpServers: [] })
+      expect(grants?.body).toEqual({ tools: ['read-id'], skills: [] })
     })
   })
 
@@ -183,7 +187,7 @@ describe('WorkspaceSubagents', () => {
         saved = true
         result = stored
       } else if (url === '/agents/subagent-1/grants') {
-        result = { tools: ['read-id', 'ask-id', 'delegate-id'], skills: [], mcpServers: [] }
+        result = { tools: ['read-id', 'ask-id', 'delegate-id'], skills: [] }
       }
 
       return { ok: true, status: 200, json: () => Promise.resolve(result ?? {}) }

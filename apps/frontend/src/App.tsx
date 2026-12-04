@@ -25,6 +25,7 @@ import { listProjects } from './lib/project-api.ts'
 import { HttpError } from './lib/http.ts'
 import { connectLiveLists } from './lib/live-lists.ts'
 import type { PanelChrome, PanelKind, PanelNode } from './lib/panel-layout.ts'
+import { sectionOfPath, pathOfSection } from './lib/settings-history.ts'
 import {
   PANEL_WIDTH,
   firstGroupId,
@@ -82,8 +83,12 @@ interface WorkspacesTarget {
  */
 function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   const narrow = useNarrowScreen()
-  const [view, setView] = useState<'chat' | 'settings' | 'workspaces'>('chat')
-  const [settingsSection, setSettingsSection] = useState<SectionId>('application')
+  // The address bar is the record of which window is open: `/settings/<section>` at start restores it, and a back or
+  // forward button moves between sections without a router.
+  const [view, setView] = useState<'chat' | 'settings' | 'workspaces'>(() =>
+    sectionOfPath(window.location.pathname) === null ? 'chat' : 'settings',
+  )
+  const [settingsSection, setSettingsSection] = useState<SectionId>(() => sectionOfPath(window.location.pathname) ?? 'account')
   const [workspacesTarget, setWorkspacesTarget] = useState<WorkspacesTarget>({ workspaceId: null, tab: 'overview' })
   const [me, setMe] = useState<CurrentUser | null>(null)
   const [loadingMe, setLoadingMe] = useState(true)
@@ -211,7 +216,31 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   const openSettings = (section: SectionId): void => {
     setSettingsSection(section)
     setView('settings')
+    window.history.pushState(null, '', pathOfSection(section))
   }
+
+  /** Leaving a window puts the address bar back to the chat, whichever window it was. */
+  const closeOverlay = (): void => {
+    window.history.pushState(null, '', '/')
+    setError(null)
+    setView('chat')
+  }
+
+  // The browser's own back and forward buttons: the path decides the view, so they cannot disagree with it.
+  useEffect(() => {
+    const onPopState = (): void => {
+      const section = sectionOfPath(window.location.pathname)
+      if (section === null) {
+        setView('chat')
+      } else {
+        setSettingsSection(section)
+        setView('settings')
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
 
   const showLeft = (open: boolean): void => setChrome((current) => ({ ...current, leftOpen: open }))
   const showRight = (open: boolean): void => setChrome((current) => ({ ...current, rightOpen: open }))
@@ -343,7 +372,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
         label={view === 'settings' ? 'Settings' : 'Workspaces'}
         title={
           view === 'settings' ? (
-            <SettingsSectionMenu section={settingsSection} onSelect={setSettingsSection} />
+            <SettingsSectionMenu section={settingsSection} onSelect={openSettings} />
           ) : (
             'Workspaces'
           )
@@ -354,18 +383,17 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
             loadWorkspaces()
             loadThreads()
           }
-          setError(null)
-          setView('chat')
+          closeOverlay()
         }}
       >
         {view === 'settings' ? (
-          <SettingsPage section={settingsSection} onSectionChange={setSettingsSection} />
+          <SettingsPage section={settingsSection} onSectionChange={openSettings} />
         ) : (
           <WorkspacesPage
             initialWorkspaceId={workspacesTarget.workspaceId}
             initialTab={workspacesTarget.tab}
-            onOpenCredentials={() => openSettings('credentials')}
-            onOpenSshKeys={() => openSettings('ssh-keys')}
+            onOpenCredentials={() => openSettings('providers')}
+            onOpenSshKeys={() => openSettings('ssh')}
             onOpenTerminal={openTerminal}
             onOpenThread={(id) => {
               setThreadId(id)
@@ -383,7 +411,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       <UserMenu
         user={me}
         loading={loadingMe}
-        onOpenSettings={() => openSettings('application')}
+        onOpenSettings={() => openSettings('account')}
         onOpenWorkspaces={() => openWorkspaces({ workspaceId: null, tab: 'overview' })}
         onSignOut={onSignOut}
       />

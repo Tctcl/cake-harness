@@ -1,7 +1,24 @@
-import { FingerprintIcon, KeyRoundIcon, LinkIcon, SettingsIcon, UserIcon } from 'lucide-react'
+import {
+  BlocksIcon,
+  FingerprintIcon,
+  KeyRoundIcon,
+  LinkIcon,
+  MessageSquareTextIcon,
+  PaletteIcon,
+  SettingsIcon,
+  UserIcon,
+} from 'lucide-react'
 import type { ComponentType } from 'react'
 
-export type SectionId = 'application' | 'credentials' | 'ssh-keys' | 'shared-links' | 'user'
+export type SectionId =
+  | 'account'
+  | 'providers'
+  | 'mcp'
+  | 'ssh'
+  | 'agents'
+  | 'appearance'
+  | 'application'
+  | 'shared-links'
 
 export interface Section {
   readonly id: SectionId
@@ -12,31 +29,60 @@ export interface Section {
 }
 
 /**
- * Every section of the settings window, in the order they are offered. The page renders the chosen one and the window's
- * title switches between them, so both read this one table rather than keeping their own copy.
+ * Every section of the settings window, in the order they are offered. The page renders the chosen one, the window's
+ * title switches it, and the address bar says which one is open — all three read this one table rather than keeping
+ * their own copy.
  */
 export const SECTIONS = [
   {
-    id: 'application',
-    label: 'Application settings',
-    icon: SettingsIcon,
-    title: 'Application settings',
-    description: 'How Cake looks in this browser, the global prompts ordinary agents and sub agents start from, and the web search backend.',
+    id: 'account',
+    label: 'Account',
+    icon: UserIcon,
+    title: 'Account',
+    description: 'Who you are signed in as, your password and your second factor.',
   },
   {
-    id: 'credentials',
-    label: 'Credentials',
+    id: 'providers',
+    label: 'Providers',
     icon: KeyRoundIcon,
-    title: 'Credentials',
-    description:
-      'Your provider, MCP, GitHub and web search keys. A provider key is checked against its provider, then linked to a workspace on its Providers tab.',
+    title: 'Providers',
+    description: 'Subscriptions and keys for the models agents run on, one row per sign-in.',
   },
   {
-    id: 'ssh-keys',
-    label: 'SSH keys',
+    id: 'mcp',
+    label: 'MCP',
+    icon: BlocksIcon,
+    title: 'MCP',
+    description:
+      'Model Context Protocol servers, how each one authenticates, and which workspaces and agents may use it.',
+  },
+  {
+    id: 'ssh',
+    label: 'SSH',
     icon: FingerprintIcon,
-    title: 'SSH keys',
-    description: 'Public keys authorize SSH access to your workspace containers.',
+    title: 'SSH',
+    description: 'The public keys that authorize SSH access, and the address containers are reached at.',
+  },
+  {
+    id: 'agents',
+    label: 'Agents & prompts',
+    icon: MessageSquareTextIcon,
+    title: 'Agents & prompts',
+    description: 'The prompts every agent starts from, the commit trailer agents write, and the model they fall back to.',
+  },
+  {
+    id: 'appearance',
+    label: 'Appearance',
+    icon: PaletteIcon,
+    title: 'Appearance',
+    description: 'How Cake looks in this browser.',
+  },
+  {
+    id: 'application',
+    label: 'Application',
+    icon: SettingsIcon,
+    title: 'Application',
+    description: 'Which web search backend agents may spend, and what runs when they do not need to think.',
   },
   {
     id: 'shared-links',
@@ -45,13 +91,6 @@ export const SECTIONS = [
     title: 'Shared links',
     description:
       'Links you handed out. Each one opens exactly what it was created for, without a session, until it expires or you revoke it.',
-  },
-  {
-    id: 'user',
-    label: 'Account',
-    icon: UserIcon,
-    title: 'Account',
-    description: 'Who you are signed in as, your password and your second factor.',
   },
 ] as const satisfies readonly Section[]
 

@@ -47,19 +47,19 @@ describe('WorkspacesPage', () => {
     const tabs = screen.getByRole('tablist', { name: /platform settings/i })
     expect(tabs).toBeDefined()
     expect(screen.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected')).toBe('true')
-    for (const label of ['Agents', 'Sub agents', 'Environment', 'MCP', 'Skills', 'Providers']) {
+    for (const label of ['Agents', 'Sub agents', 'Environment', 'Skills', 'Providers']) {
       expect(screen.getByRole('tab', { name: label })).toBeDefined()
     }
+    // MCP servers are described once in Settings → MCP, so the workspace has no tab of its own for them.
+    expect(screen.queryByRole('tab', { name: 'MCP' })).toBeNull()
     const labels = within(tabs).getAllByRole('tab').map((tab) => tab.textContent)
     expect(labels.indexOf('Sub agents')).toBe(labels.indexOf('Agents') + 1)
     expect(screen.queryByRole('tab', { name: 'Prompts' })).toBeNull()
     expect(screen.queryByRole('tab', { name: 'Tools' })).toBeNull()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'MCP' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'New server' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Skills' }))
 
-    expect(screen.getAllByText('New server')).not.toHaveLength(0)
-    expect(screen.getByRole('tab', { name: 'MCP' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tab', { name: 'Skills' }).getAttribute('aria-selected')).toBe('true')
   })
 
   it('starts the next workspace on its overview rather than on the previous one’s tab', async () => {

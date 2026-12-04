@@ -11,4 +11,7 @@ configure({ asyncUtilTimeout: 5000 })
 // enabled; this repo imports test APIs explicitly, so unmount manually.
 afterEach(() => {
   cleanup()
+  // The shell reads the address bar: `/settings/<section>` opens that section. Each test starts at the chat, so a
+  // section one test left in the URL cannot decide another test's first screen.
+  window.history.replaceState(null, '', '/')
 })

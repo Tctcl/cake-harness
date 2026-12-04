@@ -39,6 +39,14 @@ export type SettingsPatch = Partial<
   >
 >
 
+/** The install-wide half of SSH: the host a person puts in `~/.ssh/config`, and the ports containers are given. */
+export interface SshSettings {
+  readonly host: string
+  readonly portRange: { readonly first: number; readonly last: number }
+}
+
+export const readSshSettings = async (): Promise<SshSettings> => await request<SshSettings>('/settings/ssh')
+
 export const readSettings = async (): Promise<ApplicationSettings> =>
   await request<ApplicationSettings>('/settings')
 

@@ -75,8 +75,12 @@ describe('WorkspaceAgents tools', () => {
       } else if (url === '/tools') result = { tools }
       else if (url === '/agents/agent-1/grants') {
         result = method === 'GET'
-          ? { tools: ['read-id', 'web-id'], skills: ['skill-1'], mcpServers: ['server-1'] }
+          ? { tools: ['read-id', 'web-id'], skills: ['skill-1'] }
           : body
+      } else if (url === '/agents/agent-1/mcp') {
+        result = method === 'GET' ? { servers: [] } : body
+      } else if (url === '/workspaces/workspace-1/mcp') {
+        result = { servers: [] }
       }
 
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(result) })
@@ -98,7 +102,7 @@ describe('WorkspaceAgents tools', () => {
 
     await waitFor(() => {
       const saved = calls.find((call) => call.method === 'PUT' && call.url === '/agents/agent-1/grants')
-      expect(saved?.body).toEqual({ tools: ['read-id'], skills: ['skill-1'], mcpServers: ['server-1'] })
+      expect(saved?.body).toEqual({ tools: ['read-id'], skills: ['skill-1'] })
     })
   })
 
@@ -126,7 +130,9 @@ describe('WorkspaceAgents tools', () => {
       else if (url === '/workspaces/workspace-1/providers') {
         result = { loginIds: ['key'], allowedModels: [], allowAllModels: true }
       } else if (url === '/tools') result = { tools }
-      else if (url === '/agents/agent-1/grants') result = { tools: [], skills: [], mcpServers: [] }
+      else if (url === '/agents/agent-1/grants') result = { tools: [], skills: [] }
+      else if (url === '/agents/agent-1/mcp') result = { servers: [] }
+      else if (url === '/workspaces/workspace-1/mcp') result = { servers: [] }
 
       return { ok: true, status: 200, json: () => Promise.resolve(result) }
     }))

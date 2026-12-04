@@ -20,7 +20,7 @@ afterEach(() => vi.unstubAllGlobals())
 describe('SettingsSectionMenu', () => {
   it('is just the word on a wide screen, where the sections have a column of their own', () => {
     stubNarrow(false)
-    render(<SettingsSectionMenu section="credentials" onSelect={() => {}} />)
+    render(<SettingsSectionMenu section="mcp" onSelect={() => {}} />)
 
     expect(screen.getByText('Settings')).toBeInTheDocument()
     expect(screen.queryByRole('button')).toBeNull()
@@ -29,32 +29,35 @@ describe('SettingsSectionMenu', () => {
   it('is the current section, and the way to the others, on a narrow screen', async () => {
     stubNarrow(true)
     const onSelect = vi.fn()
-    render(<SettingsSectionMenu section="credentials" onSelect={onSelect} />)
+    render(<SettingsSectionMenu section="mcp" onSelect={onSelect} />)
 
-    const trigger = screen.getByRole('button', { name: 'Credentials' })
+    const trigger = screen.getByRole('button', { name: 'MCP' })
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
 
     fireEvent.pointerDown(trigger)
 
     const items = await screen.findAllByRole('menuitemradio')
     expect(items.map((item) => item.textContent)).toEqual([
-      'Application settings',
-      'Credentials',
-      'SSH keys',
-      'Shared links',
       'Account',
+      'Providers',
+      'MCP',
+      'SSH',
+      'Agents & prompts',
+      'Appearance',
+      'Application',
+      'Shared links',
     ])
-    expect(screen.getByRole('menuitemradio', { name: 'Credentials' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByRole('menuitemradio', { name: 'SSH keys' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('menuitemradio', { name: 'MCP' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('menuitemradio', { name: 'SSH' })).toHaveAttribute('aria-checked', 'false')
 
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'SSH keys' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'SSH' }))
 
-    expect(onSelect).toHaveBeenCalledWith('ssh-keys')
+    expect(onSelect).toHaveBeenCalledWith('ssh')
   })
 
   it('names the section it was told to show', () => {
     stubNarrow(true)
-    render(<SettingsSectionMenu section="user" onSelect={() => {}} />)
+    render(<SettingsSectionMenu section="account" onSelect={() => {}} />)
 
     expect(screen.getByRole('button', { name: 'Account' })).toBeInTheDocument()
   })
