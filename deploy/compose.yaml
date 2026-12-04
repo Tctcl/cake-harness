@@ -214,6 +214,9 @@ services:
       # Each workspace publishes SSH on one stable host port. Only the configured range needs a
       # firewall rule. CAKE_SSH_HOST defaults to DOMAIN, then to this Docker host's name.
       CAKE_SSH_HOST: ${CAKE_SSH_HOST:-}
+      # Where a browser reaches this install. An MCP sign-in comes back to <PUBLIC_URL>/settings/mcp,
+      # so it has to be the address the person's machine uses; unset, it falls back to DOMAIN.
+      PUBLIC_URL: ${PUBLIC_URL:-}
       CAKE_SSH_PORT_RANGE: ${CAKE_SSH_PORT_RANGE:-22000-22999}
     networks:
       - edge

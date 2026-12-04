@@ -158,6 +158,7 @@ validate() {
   ACME_EMAIL="${ACME_EMAIL:-$(env_value ACME_EMAIL)}"
   SSH_PORT_RANGE="${SSH_PORT_RANGE:-22000-22999}"
   SSH_HOST="${SSH_HOST:-$DOMAIN}"
+  PUBLIC_URL="${PUBLIC_URL:-$(env_value PUBLIC_URL)}"
 
   if [ -z "$PROXY" ]; then
     PROXY="$(env_value CAKE_PROXY)"
@@ -343,6 +344,8 @@ DOMAIN=$DOMAIN
 CAKE_PROXY=$PROXY
 CAKE_SSH_HOST=$SSH_HOST
 CAKE_SSH_PORT_RANGE=$SSH_PORT_RANGE
+# Where a browser reaches this install; unset, it falls back to https://$DOMAIN. An MCP sign-in returns here.
+PUBLIC_URL=$PUBLIC_URL
 ACME_EMAIL=$ACME_EMAIL
 CAKE_BIND=127.0.0.1
 CAKE_HTTP_PORT=8080
