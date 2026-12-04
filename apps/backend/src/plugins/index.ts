@@ -27,6 +27,8 @@ import { fileRoutes } from '../routes/files.js'
 import { terminalRoutes } from '../routes/terminals.js'
 import { registerStatic } from '../static.js'
 import { threadRoutes } from '../routes/threads.js'
+import { triggerRoutes } from '../routes/triggers.js'
+import { triggerWebhookRoutes } from '../routes/trigger-webhooks.js'
 import { updateRoutes } from '../routes/updates.js'
 import { usageRoutes } from '../routes/usage.js'
 import { workspaceRoutes } from '../routes/workspaces.js'
@@ -99,6 +101,10 @@ export async function registerPlugins(
   await server.register(updateRoutes, { agent: options.agent })
   await server.register(artifactRoutes, { agent: options.agent })
   await server.register(shareRoutes, { agent: options.agent })
+  await server.register(triggerRoutes, { agent: options.agent })
   // Last, and public by route: the signed-out surface never sees the session hook, so nothing it answers depends on one.
   await server.register(publicShareRoutes, { agent: options.agent, sendIndex })
+  // Also public by route, because the caller is a webhook: its own plugin, so the raw-body parser it needs exists for
+  // this route alone and every other JSON route keeps Fastify's parser.
+  await server.register(triggerWebhookRoutes, { agent: options.agent })
 }

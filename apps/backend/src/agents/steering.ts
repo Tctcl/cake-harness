@@ -51,10 +51,15 @@ export const submitOrSteer = async (
   context: Context,
   basis?: string,
   snapshot?: string,
+  /** Set when the message was not typed by the person, so the transcript can say where it came from. */
+  from?: InputEntry,
 ): Promise<Submission> =>
   submitAtNextBoundary(
     conversation,
-    { busy: steerSubmission(input), idle: turnSubmission(input, reminder, basis, snapshot) },
+    {
+      busy: steerSubmission(input, from),
+      idle: turnSubmission(input, reminder, basis, snapshot, from),
+    },
     context,
   )
 

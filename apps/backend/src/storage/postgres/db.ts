@@ -3,8 +3,8 @@ import { Pool as PostgresPool } from 'pg'
 
 import { isTransient } from './retry.js'
 
-/** A value a statement may bind. */
-export type Value = string | number | boolean | null | readonly (string | number)[]
+/** A value a statement may bind. `Date` binds as a timestamp, which `pg` sends as its own type rather than as text. */
+export type Value = string | number | boolean | Date | null | readonly (string | number)[]
 
 /** The connection a unit of work holds. */
 export type Queryable = PoolClient

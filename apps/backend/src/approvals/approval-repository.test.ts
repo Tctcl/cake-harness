@@ -128,7 +128,8 @@ if (url === undefined) {
 
         const policy = await approvals.policyFor(thread.durableConversationId)
 
-        expect(policy.tools).toEqual({ bash: 'allow', web_fetch: 'deny' })
+        // `trigger_create` is in Cake's own default ask list: a trigger keeps firing after the conversation ends.
+        expect(policy.tools).toEqual({ bash: 'allow', web_fetch: 'deny', trigger_create: 'ask' })
         expect(policy.outsideWorkspace).toBe('ask')
         // The workspace's rule is tried before Cake's own list, and both are there.
         expect(policy.commands.map((rule) => rule.id)[0]).toBe('docker-push')

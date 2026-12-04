@@ -19,6 +19,8 @@ import { createStateExtension } from '../capabilities/state.js'
 import { createProjectToolsExtension } from '../capabilities/project-tools.js'
 import type { ProjectToolsPort } from '../capabilities/project-tools.js'
 import { createTodosExtension } from '../capabilities/todos.js'
+import { createTriggerCreateExtension } from '../capabilities/trigger-create.js'
+import type { TriggerCreatePort } from '../capabilities/trigger-create.js'
 import { createWebExtension } from '../capabilities/web.js'
 import type { WebSearchResolver } from '../capabilities/web.js'
 import { createDelegateExtension } from '../delegations/delegate.js'
@@ -53,6 +55,8 @@ export interface ToolRegistryOptions {
   readonly approvals: ApprovalGateOptions
   /** Where `artifact_send` puts the file it was given: the conversation's own collection. */
   readonly artifacts: { readonly send: (input: SendArtifactInput) => Promise<ArtifactSummary> }
+  /** Where `trigger_create` builds a trigger: in the conversation's project, with its agent. */
+  readonly triggers: TriggerCreatePort
 }
 
 /**
@@ -94,6 +98,9 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   registry.install(createTodosExtension({ todos: options.todos }))
   // The project's own record: no environment, so General can hold these too, exactly like the todo tools.
   registry.install(createProjectToolsExtension({ projects: options.projects }))
+  // Work that outlives the run: the tool is installed here and gated like every other, and an install's default policy
+  // makes it ask first, because a trigger keeps firing after this conversation is closed.
+  registry.install(createTriggerCreateExtension({ triggers: options.triggers }))
   // The store, the `snapshots` tool and the per-turn snapshot: installed here so the catalog carries the tool, and
   // selected by every conversation, because the snapshot is Cake's job and not a grant the agent has to ask for.
   registry.install(createSnapshotsExtension())

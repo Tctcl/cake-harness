@@ -115,6 +115,10 @@ export type PostgresSchema = {
     readonly projectMcpExclusions: string
     /** Which of a global MCP server's auth methods one project's runs use, when the agent named none. */
     readonly projectMcpAuths: string
+    /** Work that arrives without a person: a webhook, a cron expression, or a polled upstream release. */
+    readonly triggers: string
+    /** One fire of a trigger: its event, the conversation it opened, and how it ended. */
+    readonly triggerRuns: string
   }
   readonly indexes: {
     readonly chatThreadsByOwner: string
@@ -160,6 +164,12 @@ export type PostgresSchema = {
     readonly artifactsByConversation: string
     readonly artifactsByOwner: string
     readonly shareLinksByOwner: string
+    // The panel reads one project's triggers and the owner's whole list; the ticker reads only what is due.
+    readonly triggersByProject: string
+    readonly triggersDue: string
+    // One run's history, a trigger's newest run, and the dedupe key that makes a redelivery a no-op.
+    readonly triggerRunsByTrigger: string
+    readonly triggerRunsDedupe: string
   }
 }
 
@@ -231,6 +241,8 @@ const PLATFORM_TABLE_NAMES = {
   projectSkillExclusions: 'project_skill_exclusions',
   projectMcpExclusions: 'project_mcp_exclusions',
   projectMcpAuths: 'project_mcp_auths',
+  triggers: 'triggers',
+  triggerRuns: 'trigger_runs',
 } as const
 
 const PLATFORM_INDEX_NAMES = {
@@ -285,6 +297,11 @@ const PLATFORM_INDEX_NAMES = {
   artifactsByConversation: 'artifacts_by_conversation',
   artifactsByOwner: 'artifacts_by_owner',
   shareLinksByOwner: 'share_links_by_owner',
+  triggersByProject: 'triggers_by_project',
+  triggersDue: 'triggers_by_next_due',
+  triggerRunsByTrigger: 'trigger_runs_by_trigger_started',
+  // One dedupe key per trigger: a redelivered webhook, or a release the poller has already reported, inserts nothing.
+  triggerRunsDedupe: 'trigger_runs_by_trigger_key',
 } as const
 
 const PREFIX = /^[a-z0-9_]*$/
@@ -1884,6 +1901,78 @@ const globalAgentsMigration = (schema: PostgresSchema): readonly string[] => {
   ]
 }
 
+/**
+ * Work that arrives without a person. A trigger belongs to a **project** (`project_id`, nullable) and never to a
+ * workspace: a project-less trigger names an environment the way a project-less conversation does, and its
+ * conversations land in the owner's default workspace. It has an agent, a message template, and a target that says
+ * whether a fire opens a conversation or appends to one.
+ *
+ * `config` is per kind: `{}` for a webhook (its secret is the sealed column), `{cron, timeZone}` for a schedule, and
+ * `{source, repo}` for a poll. `next_due_at` is what the ticker reads and claims; `cursor` is whatever the kind has
+ * to remember between fires (an ETag, the last release it saw).
+ *
+ * `trigger_runs` is both the history the panel shows and the durable half of firing: a unique `(trigger_id, dedupe_key)`
+ * makes a redelivery a no-op, and the row's status is what a restart sweeps. `granted_tools` is the creating agent's
+ * tool set at the moment it made the trigger; `chat_threads.tool_allowlist` is what narrows the fired conversation.
+ */
+const triggersMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables, indexes } = schema
+
+  return [
+    `CREATE TABLE ${tables.triggers} (
+      id uuid PRIMARY KEY,
+      owner_id uuid NOT NULL REFERENCES ${tables.users} (id),
+      -- What the work is about. NULL is a trigger with no project, like a chat without one.
+      project_id uuid REFERENCES ${tables.projects} (id) ON DELETE CASCADE,
+      environment_id uuid REFERENCES ${tables.environments} (id) ON DELETE SET NULL,
+      agent_id uuid NOT NULL REFERENCES ${tables.agents} (id) ON DELETE CASCADE,
+      name text NOT NULL,
+      description text NOT NULL DEFAULT '',
+      kind text NOT NULL CHECK (kind IN ('webhook', 'schedule', 'poll')),
+      config jsonb NOT NULL DEFAULT '{}'::jsonb,
+      message_template text NOT NULL,
+      target text NOT NULL DEFAULT 'new' CHECK (target IN ('new', 'append')),
+      -- The conversation an append trigger writes into. No foreign key: the thread may be archived or deleted.
+      thread_id uuid,
+      enabled boolean NOT NULL DEFAULT false,
+      -- Which agent built this row, and what it may do: NULL on both means a person built it.
+      created_by_agent_id uuid REFERENCES ${tables.agents} (id) ON DELETE SET NULL,
+      granted_tools text[],
+      -- A webhook's secret, sealed with the install's key. Never a plaintext column, and never logged.
+      secret_sealed text,
+      next_due_at timestamptz,
+      cursor jsonb NOT NULL DEFAULT '{}'::jsonb,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      archived_at timestamptz,
+      -- A target that appends has a thread, and a new-conversation trigger has none.
+      CONSTRAINT ${schema.prefix}triggers_append_thread
+        CHECK (target <> 'append' OR thread_id IS NOT NULL)
+    )`,
+    `CREATE INDEX ${indexes.triggersByProject} ON ${tables.triggers} (project_id, archived_at, name)`,
+    // The ticker's whole query: the few enabled rows whose time has come.
+    `CREATE INDEX ${indexes.triggersDue} ON ${tables.triggers} (next_due_at)
+      WHERE enabled AND next_due_at IS NOT NULL`,
+    `CREATE TABLE ${tables.triggerRuns} (
+      id uuid PRIMARY KEY,
+      trigger_id uuid NOT NULL REFERENCES ${tables.triggers} (id) ON DELETE CASCADE,
+      started_at timestamptz NOT NULL DEFAULT now(),
+      finished_at timestamptz,
+      status text NOT NULL CHECK (status IN ('queued', 'running', 'ok', 'failed', 'skipped')),
+      event jsonb NOT NULL DEFAULT '{}'::jsonb,
+      thread_id uuid,
+      message text NOT NULL DEFAULT '',
+      error text,
+      dedupe_key text NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX ${indexes.triggerRunsDedupe} ON ${tables.triggerRuns} (trigger_id, dedupe_key)`,
+    `CREATE INDEX ${indexes.triggerRunsByTrigger}
+      ON ${tables.triggerRuns} (trigger_id, started_at DESC)`,
+    // What a fired conversation may be offered: the creating agent's tools, frozen at the moment it built the trigger.
+    `ALTER TABLE ${tables.chatThreads} ADD COLUMN tool_allowlist text[]`,
+  ]
+}
+
 /** Ordered schema history: a released version is never edited, a change appends one. */
 export const MIGRATIONS: readonly { version: number; statements: (schema: PostgresSchema) => readonly string[] }[] = [
   // Versions 1, 3 and 8 created and repaired the durable log's tables, which no longer exist. They are gone from the list
@@ -1939,6 +2028,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   // other's version as already applied.
   { version: 44, statements: globalAgentsMigration },
   { version: 45, statements: projectOverridesMigration },
+  { version: 46, statements: triggersMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0
