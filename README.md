@@ -42,6 +42,11 @@ prompt and tool grants.
 - A snapshot after every turn that changed files. A shadow git store in the container takes a
   commit each time; the whole tree or single paths go back from the `snapshots` tool or from
   **Conversation info → Snapshots**. A restore stores an undo point first.
+- Triggers, for work that arrives without a person: a webhook with its own secret, a cron
+  schedule, or a GitHub release poll. A fire opens a conversation or appends to one, as the
+  agent the trigger names, and the **Triggers** tab shows the list, the editor and the run
+  history. Agents can build triggers themselves with `trigger_create`, behind the approval
+  policy ([`docs/triggers.md`](./docs/triggers.md)).
 - Conversations live in Postgres through pi-durable. Reload, restart the stack, reopen the
   tab: transcript, an open `ask_user` question, the pinned state block and the todo list are
   still there. A run a restart interrupted is picked up again when the backend comes back, and a

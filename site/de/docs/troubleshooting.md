@@ -2,7 +2,7 @@
 title: Fehlersuche
 description: Start, Zertifikate, Provider, Tools, Terminals, Secrets und Upgrades von Cake diagnostizieren.
 sidebar:
-  order: 15
+  order: 16
   label: Fehlersuche
 ---
 

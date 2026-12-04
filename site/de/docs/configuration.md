@@ -2,7 +2,7 @@
 title: Konfiguration
 description: Referenz für die Installationsdatei von Cake und jede Umgebungsvariable des Backends.
 sidebar:
-  order: 12
+  order: 13
   label: Konfiguration
 ---
 
