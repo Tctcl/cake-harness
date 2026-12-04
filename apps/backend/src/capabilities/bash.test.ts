@@ -47,7 +47,7 @@ const apiOf = (
 const ptyEnvOf = (frames: readonly string[], exitCode = 0): ExecutionEnv => {
   const connection = {
     info: async () => ({
-      protocol: 1, version: '1.7.0', os: 'linux', arch: 'x64', home: '/root', tmpdir: '/tmp',
+      protocol: 1, version: '1.8.0', os: 'linux', arch: 'x64', home: '/root', tmpdir: '/tmp',
       separator: '/', cwd: '/workspace', driveCwds: {},
     }),
     request: async (op: string, _json: unknown, options?: {
