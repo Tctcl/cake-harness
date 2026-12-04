@@ -21,6 +21,8 @@ src/errors.ts         AppError: statusCode + stable code for errors that cross H
 src/error-handler.ts  error and not-found handlers (registered on the root instance)
 src/plugins/index.ts  single plugin registration point
 src/routes/health.ts  GET /health
+src/routes/events.ts  GET /events: the invalidation stream every signed-in client keeps open
+src/events/bus.ts     the in-process bus those events are published to
 src/routes/auth.ts    /auth/login, /auth/logout, /auth/session and the second-factor check
 src/routes/account.ts the signed-in person's own password and second factor
 src/routes/roles.ts   GET /roles
@@ -301,6 +303,7 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | Route | Body | Answer |
 | --- | --- | --- |
 | `GET /me` | — | `{ "id", "name" }`: the identity the session belongs to |
+| `GET /events` | — | a `text/event-stream` of invalidations, one frame per change: `{ "type": "threads" }` or `{ "type": "workspaces" }`, plus a `ping` every 25 s |
 | `POST /auth/login` | `{ "username", "password" }` | the actor and the session cookie, or `401` when the pair is wrong |
 | `POST /auth/logout` | — | `204`, cookie cleared |
 | `GET /auth/session` | — | `{ "id", "name", "username", "permissions", "pending", "singleUser" }` |
@@ -519,6 +522,30 @@ curl -s -X POST http://127.0.0.1:8080/threads/$THREAD/messages \
   -H 'content-type: application/json' -d '{"message":"Reply with exactly: pong"}'
 # {"reply":"pong"}
 ```
+
+## Live lists
+
+A client loads the conversation list and the workspace list once, so a change made by another client — another tab,
+the phone — would stay invisible until a reload. `GET /events` closes that gap: an SSE stream, authenticated like
+every other route, that carries an *invalidation* rather than data. `{ "type": "threads" }` says the conversation list
+is out of date; `{ "type": "workspaces" }` says the workspace list is. The client reads the list again, so there is
+no copy of a row in a frame to drift from the row itself.
+
+`src/events/bus.ts` is the whole fan-out: an in-memory `Set` of listeners, with the process-wide singleton
+`cakeEvents`. One backend process is the deployment — the terminal and shell registries are process state for the same
+reason — so a second replica would need a broker in front of this, and the streams would need to hear about it. The bus
+has no audience key either: every list these events name is the local user's rows, so partitioning could only add a way
+to go stale.
+
+Routes publish after a write went through, never from a repository that may have been refused. `threads` follows a
+conversation being created, renamed, archived, restored, deleted, moved to another agent, and its automatic title being
+written by the background model. `workspaces` follows the workspace list itself. Archiving a workspace or an agent hides
+conversations below it, so those writes publish `threads` as well. Nothing publishes a payload: a client that receives
+an event fetches the list it names.
+
+The web client keeps one `EventSource` per signed-in tab (`apps/frontend/src/lib/live-lists.ts`), debounces a burst into
+one refetch per list, and reads both lists again when the tab becomes visible or the network returns, because a phone
+that slept through a change holds a socket that died without ever reporting an error.
 
 ## Errors
 
