@@ -61,6 +61,15 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      # Every backend test file migrates its own schema and drops it with one CASCADE, in parallel. With ~150 tables a
+      # schema, the default lock table (64 per connection) runs out ("out of shared memory", 53200) once several
+      # workers do that at the same moment. A service container takes no server flags, so set it and restart.
+      - name: Raise the Postgres lock table
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -U test -d cake_test -c 'ALTER SYSTEM SET max_locks_per_transaction = 512'
+          docker restart ${{ job.services.postgres.id }}
+          until docker exec ${{ job.services.postgres.id }} pg_isready -U test -d cake_test; do sleep 1; done
+
       - name: Test
         run: pnpm test
 
