@@ -25,6 +25,7 @@ interface GroupRow {
   readonly billed_tokens: string | null
   readonly cost_usd: string | number | null
   readonly priced_calls: string
+  readonly estimated_cost_usd?: string | number | null
 }
 
 interface BudgetRow {
@@ -54,6 +55,7 @@ const spendOf = (row: GroupRow): Omit<ModelSpend, 'provider' | 'model'> => ({
   cacheWrite: countOf(row.cache_write),
   billedTokens: countOf(row.billed_tokens),
   costUsd: countOf(row.cost_usd),
+  estimatedCostUsd: countOf(row.estimated_cost_usd ?? 0),
   pricedCalls: countOf(row.priced_calls),
 })
 
@@ -74,6 +76,13 @@ const spendColumns = (table: string): string => {
   count(${column('cost_usd')})::text AS priced_calls`
 }
 
+/** The split a monthly banner names: how much of the spend is an estimate rather than a provider's own bill. */
+const estimatedColumns = (table: string): string => {
+  const column = (name: string): string => (table === '' ? name : `${table}.${name}`)
+
+  return `sum(CASE WHEN ${column('estimated')} THEN ${column('cost_usd')} ELSE 0 END) AS estimated_cost_usd`
+}
+
 /**
  * The ledger of model calls, and the monthly cap a workspace may set.
  *
@@ -86,16 +95,17 @@ const statements = (schema: PostgresSchema) => {
 
   return {
     // A replay (a reopen that re-observes the same commit) must be a no-op, not a second charge. One placeholder row per
-    // call, fifteen bound values each; the caller never asks for zero.
+    // call, nineteen bound values each; the caller never asks for zero.
     record: (calls: number): string => `INSERT INTO ${tables.usageCalls}
       (conversation_id, entry_id, call_index, workspace_id, agent_id, provider, model,
-       input, output, cache_read, cache_write, reasoning, billed_tokens, cost_usd, recorded_at)
+       input, output, cache_read, cache_write, reasoning, billed_tokens, cost_usd, recorded_at,
+       account_id, estimated, failovers, attempts)
       VALUES ${Array.from({ length: calls }, (_, index) => {
-        const base = index * 15
+        const base = index * 19
 
         return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7},
           $${base + 8}, $${base + 9}, $${base + 10}, $${base + 11}, $${base + 12}, $${base + 13}, $${base + 14},
-          $${base + 15})`
+          $${base + 15}, $${base + 16}, $${base + 17}, $${base + 18}, $${base + 19}::jsonb)`
       }).join(',\n')}
       ON CONFLICT (conversation_id, entry_id, call_index) DO NOTHING`,
     // A thread owns its conversation; a sub agent's child conversation is owned by the delegation that started it.
@@ -107,10 +117,10 @@ const statements = (schema: PostgresSchema) => {
         WHERE d.child_conversation_id = $1)
       LIMIT 1`,
     workspace: `SELECT id FROM ${tables.workspaces} WHERE id = $1 AND owner_id = $2`,
-    byModel: `SELECT provider, model, ${spendColumns('')} FROM ${tables.usageCalls}
+    byModel: `SELECT provider, model, ${spendColumns('')}, ${estimatedColumns('')} FROM ${tables.usageCalls}
       WHERE workspace_id = $1 AND recorded_at >= $2
       GROUP BY provider, model ORDER BY sum(cost_usd) DESC NULLS LAST, count(*) DESC`,
-    byAgent: `SELECT u.agent_id, a.name, ${spendColumns('u')}
+    byAgent: `SELECT u.agent_id, a.name, ${spendColumns('u')}, ${estimatedColumns('u')}
       FROM ${tables.usageCalls} u
       LEFT JOIN ${tables.agents} a ON a.id = u.agent_id
       WHERE u.workspace_id = $1 AND u.recorded_at >= $2
@@ -162,6 +172,10 @@ export class UsageRepository {
       call.billedTokens,
       call.costUsd,
       call.at.toISOString(),
+      call.accountId,
+      call.estimated,
+      call.failovers,
+      JSON.stringify(call.attempts),
     ])
 
     const written = await this.#pool.query(this.#sql.record(attributed.length), values)

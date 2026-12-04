@@ -96,7 +96,7 @@ export const createUsageApi = (options: UsageApiOptions): UsageApi => {
   const view = async (workspaceId: string): Promise<WorkspaceUsage> => {
     const [read, allowance] = await Promise.all([
       figures(workspaceId),
-      options.meters === undefined ? undefined : options.meters.of(workspaceId),
+      options.meters === undefined ? undefined : options.meters.of(),
     ])
 
     return {

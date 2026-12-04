@@ -75,10 +75,21 @@ export type PostgresSchema = {
     readonly userCredentials: string
     /** Public keys authorized in every container the owner starts; private material never enters this table. */
     readonly userSshKeys: string
-    /** What a provider serves, cached; and the two link tables that say what one workspace may spend. */
+    /** The catalog cache the retired per-workspace provider wiring wrote; dropped, kept here so its migration still names it. */
     readonly providerModels: string
     readonly workspaceProviderLogins: string
     readonly workspaceProviderModels: string
+    /** One connected provider account: a sealed key or OAuth tokens, what it last offered, and its health. */
+    readonly providerAccounts: string
+    /** A login in progress: the server-side half of a device or paste flow, deleted when it is consumed. */
+    readonly oauthFlows: string
+    /** Which models the user turned off, and how each model's calls are routed across the accounts offering it. */
+    readonly modelSettings: string
+    readonly modelRoutes: string
+    readonly modelRouteTiers: string
+    readonly modelRouteAccounts: string
+    /** What an account's provider last answered about its allowance, per model where the provider meters per model. */
+    readonly accountQuota: string
     /** One row per model call: what it used and what it cost, written once and summed by reads. */
     readonly usageCalls: string
     /** A workspace's optional monthly ceiling, in one unit. Absent means the workspace has no cap. */
@@ -123,6 +134,8 @@ export type PostgresSchema = {
     readonly usersByUsername: string
     readonly userSshKeysByOwner: string
     readonly usageCallsByWorkspace: string
+    readonly providerAccountsByOwner: string
+    readonly usageCallsByAccount: string
     readonly artifactsByConversation: string
     readonly artifactsByOwner: string
     readonly shareLinksByOwner: string
@@ -180,6 +193,13 @@ const PLATFORM_TABLE_NAMES = {
   providerModels: 'provider_models',
   workspaceProviderLogins: 'workspace_provider_logins',
   workspaceProviderModels: 'workspace_provider_models',
+  providerAccounts: 'provider_accounts',
+  oauthFlows: 'oauth_flows',
+  modelSettings: 'model_settings',
+  modelRoutes: 'model_routes',
+  modelRouteTiers: 'model_route_tiers',
+  modelRouteAccounts: 'model_route_accounts',
+  accountQuota: 'account_quota',
   usageCalls: 'usage_calls',
   workspaceBudgets: 'workspace_budgets',
   artifacts: 'artifacts',
@@ -229,6 +249,9 @@ const PLATFORM_INDEX_NAMES = {
   userSshKeysByOwner: 'user_ssh_keys_by_owner',
   // Every usage read is "this workspace, since the start of the month".
   usageCallsByWorkspace: 'usage_calls_by_workspace',
+  // One account's models, and the whole list the pages read: both are "every account, in the order they were added".
+  providerAccountsByOwner: 'provider_accounts_by_owner',
+  usageCallsByAccount: 'usage_calls_by_account',
   artifactsByConversation: 'artifacts_by_conversation',
   artifactsByOwner: 'artifacts_by_owner',
   shareLinksByOwner: 'share_links_by_owner',
@@ -1562,6 +1585,156 @@ const singleUserMigration = (schema: PostgresSchema): readonly string[] => {
   ]
 }
 
+/**
+ * The model every run falls back to: cheap, fast and reasoning, on the account every install starts with. A key of the
+ * merged list (`vendor:slug`), because a model, not a key, decides who pays for it.
+ */
+export const DEFAULT_MODEL_KEY = 'deepseek:deepseek-v4.1-flash'
+
+/**
+ * Provider accounts replace "a credential of kind provider", and every key that used to be linked to one workspace becomes
+ * an install-wide account. Nothing is converted but the accounts themselves: the per-workspace selection is dropped (it has
+ * no meaning when a model, not a key, decides who pays), and a stored `model_id` is cleared because it names the old
+ * provider-qualified id rather than a key of the merged list. The sealed secrets are copied verbatim — same box, same
+ * `SECRET_KEY` — so every converted key still opens to what the user stored.
+ */
+const providerAccountsMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables, indexes } = schema
+
+  return [
+    `CREATE TABLE ${tables.providerAccounts} (
+      id uuid PRIMARY KEY,
+      owner_id uuid NOT NULL REFERENCES ${tables.users} (id) ON DELETE CASCADE,
+      provider text NOT NULL,
+      label text NOT NULL,
+      auth_method text NOT NULL CHECK (auth_method IN ('api-key', 'oauth', 'token')),
+      billing text NOT NULL CHECK (billing IN ('metered', 'subscription', 'personal')),
+      secret text NOT NULL,
+      refresh text,
+      expires_at timestamptz,
+      config jsonb NOT NULL DEFAULT '{}'::jsonb,
+      oauth_meta jsonb NOT NULL DEFAULT '{}'::jsonb,
+      status text NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'unverified', 'needs-reauth')),
+      status_reason text,
+      model_cache jsonb NOT NULL DEFAULT '[]'::jsonb,
+      archived_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (owner_id, provider, label)
+    )`,
+    `CREATE INDEX ${indexes.providerAccountsByOwner} ON ${tables.providerAccounts} (owner_id, created_at)`,
+
+    `CREATE TABLE ${tables.oauthFlows} (
+      id uuid PRIMARY KEY,
+      owner_id uuid NOT NULL REFERENCES ${tables.users} (id) ON DELETE CASCADE,
+      provider text NOT NULL,
+      kind text NOT NULL CHECK (kind IN ('paste', 'device')),
+      status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'complete', 'failed')),
+      state text UNIQUE,
+      verifier text,
+      device_code text,
+      verification_uri text,
+      user_code text,
+      interval_seconds integer NOT NULL DEFAULT 5,
+      account_id uuid,
+      detail text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      expires_at timestamptz NOT NULL
+    )`,
+
+    `CREATE TABLE ${tables.modelSettings} (
+      model_key text PRIMARY KEY,
+      active boolean NOT NULL DEFAULT true,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`,
+
+    `CREATE TABLE ${tables.modelRoutes} (model_key text PRIMARY KEY, updated_at timestamptz NOT NULL DEFAULT now())`,
+    `CREATE TABLE ${tables.modelRouteTiers} (
+      model_key text NOT NULL REFERENCES ${tables.modelRoutes} (model_key) ON DELETE CASCADE,
+      tier integer NOT NULL,
+      strategy text NOT NULL CHECK (strategy IN ('single', 'failover', 'round-robin')),
+      PRIMARY KEY (model_key, tier)
+    )`,
+    `CREATE TABLE ${tables.modelRouteAccounts} (
+      model_key text NOT NULL,
+      tier integer NOT NULL,
+      account_id uuid NOT NULL REFERENCES ${tables.providerAccounts} (id) ON DELETE CASCADE,
+      position integer NOT NULL,
+      PRIMARY KEY (model_key, tier, account_id),
+      FOREIGN KEY (model_key, tier) REFERENCES ${tables.modelRouteTiers} (model_key, tier) ON DELETE CASCADE
+    )`,
+
+    `CREATE TABLE ${tables.accountQuota} (
+      account_id uuid NOT NULL REFERENCES ${tables.providerAccounts} (id) ON DELETE CASCADE,
+      model_key text NOT NULL DEFAULT '',
+      state text NOT NULL CHECK (state IN ('ok', 'exhausted', 'unknown')),
+      -- "window" is a reserved word in Postgres, so it is quoted wherever it is named.
+      "window" text,
+      resets_at timestamptz,
+      source text NOT NULL CHECK (source IN ('meter', 'header', 'error', 'manual')),
+      detail text,
+      last_error text,
+      last_error_at timestamptz,
+      observed_at timestamptz NOT NULL,
+      PRIMARY KEY (account_id, model_key)
+    )`,
+
+    `ALTER TABLE ${tables.usageCalls}
+      ADD COLUMN account_id uuid REFERENCES ${tables.providerAccounts} (id) ON DELETE SET NULL,
+      ADD COLUMN estimated boolean NOT NULL DEFAULT false,
+      ADD COLUMN failovers integer NOT NULL DEFAULT 0,
+      ADD COLUMN attempts jsonb NOT NULL DEFAULT '[]'::jsonb`,
+    `CREATE INDEX ${indexes.usageCallsByAccount} ON ${tables.usageCalls} (account_id, recorded_at)`,
+
+    // The one part of the old shape worth keeping: the accounts, with their ciphertext untouched.
+    `INSERT INTO ${tables.providerAccounts}
+      (id, owner_id, provider, label, auth_method, billing, secret, config, status, created_at, updated_at)
+      SELECT id, owner_id, COALESCE(provider, 'opencode-go'), COALESCE(name, provider, 'key'), 'api-key',
+        CASE WHEN billing = 'subscription' THEN 'subscription' ELSE 'metered' END,
+        value, COALESCE(config, '{}'::jsonb), 'ok', created_at, updated_at
+      FROM ${tables.userCredentials}
+      WHERE kind = 'provider'`,
+    // A converted row is one the account table now owns. Deleting it also nulls every `credential_id` that named it, which
+    // is correct: an agent no longer names the key that pays for it.
+    `DELETE FROM ${tables.userCredentials} WHERE kind = 'provider'`,
+    `ALTER TABLE ${tables.userCredentials} DROP CONSTRAINT user_credentials_fields`,
+    `ALTER TABLE ${tables.userCredentials} DROP CONSTRAINT user_credentials_kind_check`,
+    `ALTER TABLE ${tables.userCredentials} DROP CONSTRAINT user_credentials_billing_check`,
+    `ALTER TABLE ${tables.userCredentials}
+      DROP COLUMN provider,
+      DROP COLUMN billing,
+      DROP COLUMN config`,
+    `ALTER TABLE ${tables.userCredentials} ADD CONSTRAINT user_credentials_kind_check
+      CHECK (kind IN ('mcp', 'github-token', 'brave-search'))`,
+    `ALTER TABLE ${tables.userCredentials} ADD CONSTRAINT user_credentials_fields CHECK (
+      (kind = 'mcp' AND mcp_id IS NOT NULL AND email IS NULL)
+      OR (kind = 'github-token' AND mcp_id IS NULL AND email IS NULL)
+      OR (kind = 'brave-search' AND mcp_id IS NULL AND email IS NULL)
+    )`,
+
+    // `credential_id` on an agent and on a conversation stays as the id the user last picked, but it no longer points at
+    // anything: which account pays is a property of the model now, and the id it used to hold named a `user_credentials`
+    // row that no longer exists. Dropping the reference keeps an old value harmless instead of refusing it.
+    `ALTER TABLE ${tables.agents} DROP CONSTRAINT IF EXISTS ${quote(`${schema.prefix}agents_credential_id_fkey`)}`,
+    `ALTER TABLE ${tables.chatThreads} DROP CONSTRAINT IF EXISTS ${quote(`${schema.prefix}chat_threads_credential_id_fkey`)}`,
+
+    `DROP TABLE ${tables.workspaceProviderModels}`,
+    `DROP TABLE ${tables.workspaceProviderLogins}`,
+    `DROP TABLE ${tables.providerModels}`,
+    `ALTER TABLE ${tables.workspaces} DROP COLUMN allow_all_models`,
+
+    // A model id is a key of the merged list now (`vendor:slug`), not a provider-qualified catalog id. Carrying the old
+    // values over would only make every agent name a model that does not exist; clearing them falls back to the default.
+    `UPDATE ${tables.chatThreads} SET model_id = NULL WHERE model_id IS NOT NULL`,
+    `UPDATE ${tables.agents} SET model_id = NULL WHERE kind = 'agent' AND model_id IS NOT NULL`,
+    // A sub agent may not be without a model, so it gets the install's default one and a ceiling of exactly it.
+    `UPDATE ${tables.agents}
+      SET model_id = ${literal(DEFAULT_MODEL_KEY)},
+          allowed_models = ARRAY[${literal(DEFAULT_MODEL_KEY)}]
+      WHERE kind = 'subagent'`,
+  ]
+}
+
 /** Ordered schema history: a released version is never edited, a change appends one. */
 export const MIGRATIONS: readonly { version: number; statements: (schema: PostgresSchema) => readonly string[] }[] = [
   // Versions 1, 3 and 8 created and repaired the durable log's tables, which no longer exist. They are gone from the list
@@ -1611,6 +1784,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   // 41 comes after 40 because the two features merged in that order: a database that applied one must not read the
   // other's version as already applied.
   { version: 41, statements: mcpServerCatalogMigration },
+  { version: 42, statements: providerAccountsMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

@@ -69,23 +69,23 @@ import { createUsageRecorder } from './usage/recorder.js'
 import { UsageRepository } from './usage/usage-repository.js'
 import { createProviderApi } from './providers/api.js'
 import type { ProviderApi } from './providers/api.js'
-import { catalogModelIds } from './providers/catalog.js'
-import { createProviderLogins } from './providers/login-service.js'
+import { AccountRepository, accountCredentials } from './providers/accounts.js'
 import { fetchMeters } from './providers/provider-client.js'
-import { ProviderRepository } from './providers/provider-repository.js'
-import { registerKeyProvider, storedCredentials } from './providers/stored-credentials.js'
+import { CallJournal, createProviderRouter } from './providers/router-models.js'
+import { RoutingRepository } from './providers/routing-repository.js'
+import { OAuthService, oauthRefresh } from './providers/oauth.js'
 import {
   mergeRunSettings,
+  modelCatalogOf,
   resolveRunSettings,
   validateRunSettings,
   validateSubagentRunSettings,
 } from './agents/run-settings.js'
 import type {
-  KeyCatalog,
+  ModelCatalog,
   RunSettings,
   RunSettingsOverrides,
   RunSettingsPatch,
-  WorkspaceReach,
 } from './agents/run-settings.js'
 import type { ToolSelection } from './agents/tool-selection.js'
 import { selectTools } from './agents/tool-selection.js'
@@ -1287,79 +1287,88 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     publicUrl: config.publicUrl,
     fetch: globalThis.fetch,
   })
-  // Provider keys are credentials of one kind, so they live in the same table and are read through their own api.
-  const providerRepository = new ProviderRepository(database.pool, database.schema, config.secrets)
+  // Every connected provider account of this install: a sealed key or OAuth pair, what its provider offers, and its health.
+  const accountRepository = new AccountRepository(database.pool, database.schema, config.secrets)
+  const routingRepository = new RoutingRepository(database.pool, database.schema)
   // What every model call used and cost, written from the durable commits below and summed by the usage routes.
   const usageRepository = new UsageRepository(database.pool, database.schema)
-  const usageRecorder = createUsageRecorder({ ledger: usageRepository, log })
+  const callJournal = new CallJournal()
+  const usageRecorder = createUsageRecorder({ ledger: usageRepository, log, journal: callJournal, accounts: accountRepository })
   // The plan's windows are read through when a workspace asks; nothing about them is stored (see `usage/meters.ts`).
-  const meters = createMeterReader({ ownerId, providers: providerRepository, workspaces, fetchMeters })
+  const meters = createMeterReader({ ownerId, accounts: accountRepository, fetchMeters })
   const usage = createUsageApi({ ownerId, usage: usageRepository, meters })
-  // Every provider the installed catalog knows is runnable, so the api needs no third opinion on it.
-  const providers = createProviderApi({ ownerId, providers: providerRepository })
-  // Chats authenticate with the keys stored on the credentials page, each registered as its own provider so an agent's
-  // model reference names the key that pays for it. A bare provider id serves conversations written before per-key ones.
-  const models = createModels({ credentials: storedCredentials(providerRepository, ownerId) })
-  const logins = await providerRepository.logins(ownerId)
-  for (const login of logins) registerKeyProvider(models, login)
-  /** Every provider-qualified model id the installed pi-ai catalog serves, which is what a saved setting is checked on. */
-  const modelIds = catalogModelIds()
+  // Chats authenticate with the accounts: each is its own model-runtime provider (`<provider>~<account id>`), and the
+  // router in front of them decides which one a model call spends (see `providers/router-models.ts`).
+  const accountModels = createModels({
+    credentials: accountCredentials(accountRepository, ownerId, (provider, credential) => oauthRefresh(provider, credential)),
+  })
+  const router = createProviderRouter({
+    ownerId,
+    models: accountModels,
+    accounts: accountRepository,
+    routing: routingRepository,
+    journal: callJournal,
+    log,
+  })
+  await router.refreshCatalog()
+  const models = router.models
+  const oauth = new OAuthService({
+    ownerId,
+    accounts: accountRepository,
+    secrets: config.secrets,
+    schema: database.schema,
+    pool: database.pool,
+    onAccount: async (account) => {
+      router.adopt(account)
+      await router.refreshCatalog()
+    },
+  })
+  await oauth.sweep()
+  const providers = createProviderApi({ ownerId, accounts: accountRepository, routing: routingRepository, router, oauth, log })
   // The user's own keys, apart from the MCP credentials a server definition carries: a key outlives the server it serves.
-  // A provider key is proven upstream before it is stored, and its provider's catalog is cached with it.
   const credentialRepository = new CredentialRepository(database.pool, database.schema, config.secrets)
   const userCredentials = createCredentialApi({
     ownerId,
     credentials: credentialRepository,
-    providerLogins: createProviderLogins({ models, providers: providerRepository }),
     // A search key is checked by searching with it; a key that answers one search is a key that works.
     searchKeys: { check: (key) => probeBraveKey(key) },
   })
-  // The catalog the pages read is the installed one: a stale or missing cache is refreshed at boot rather than served.
-  await providers.refresh()
 
-  /** The settings a run of `profile` uses right now, registering its key's provider on the way. */
+  /** Which models can run: the one merged list, rebuilt whenever an account or a setting changed. */
+  const modelCatalog = async (): Promise<ModelCatalog> => {
+    if (router.list().length === 0) await router.refreshCatalog()
+
+    return modelCatalogOf(router.list())
+  }
+
+  /**
+   * The settings a run of `profile` uses right now: a model of the merged list, which the router resolves to an account.
+   * Refused before the run starts, so a person is told what is wrong instead of watching a turn fail.
+   */
   const runSettingsOf = async (
     profile: AgentProfile,
     overrides?: RunSettingsOverrides,
   ): Promise<RunSettings> => {
-    const [reach, keys] = await Promise.all([reachOf(profile.workspaceId), keyCatalog()])
-    const settings = resolveRunSettings(mergeRunSettings(profile, overrides), reach, keys)
-    const login = keys.logins.find((candidate) => candidate.id === settings.credentialId)
-    if (login !== undefined) registerKeyProvider(models, login)
+    const settings = resolveRunSettings(mergeRunSettings(profile, overrides), await modelCatalog())
+    const decision = await router.routingOf(settings.model.modelId)
+    if (decision.attempts.length === 0) {
+      throw new AppError(
+        `Every account that offers this model is out of allowance${decision.resetsAt === null ? '' : ` until ${decision.resetsAt.toISOString()}`}.`,
+        { statusCode: 409, code: 'PROVIDER_EXHAUSTED' },
+      )
+    }
 
     return settings
   }
 
-  const reachOf = async (workspaceId: string): Promise<WorkspaceReach> => {
-    const [workspace, linked] = await Promise.all([
-      workspaces.find(workspaceId),
-      providerRepository.workspaceProviders(ownerId, workspaceId),
-    ])
-    if (workspace === undefined || linked === undefined) {
-      throw new AppError('the workspace does not exist', { statusCode: 404, code: 'WORKSPACE_NOT_FOUND' })
-    }
-
-    return { allowAll: workspace.allowAll, ...linked }
-  }
-
-  const keyCatalog = async (): Promise<KeyCatalog> => ({
-    logins: (await providerRepository.logins(ownerId)).map((login) => ({
-      id: login.id,
-      provider: login.provider,
-      config: login.config,
-    })),
-    modelIds,
-  })
   const validateSubagentSettings = async (
-    workspaceId: string,
     settings: {
       readonly credentialId: string | null
       readonly modelId: string
       readonly allowedModels: readonly string[]
     },
   ): Promise<void> => {
-    const [reach, keys] = await Promise.all([reachOf(workspaceId), keyCatalog()])
-    validateSubagentRunSettings(settings, reach, keys)
+    validateSubagentRunSettings(settings, await modelCatalog())
   }
   const auth = new AuthService({ pool: database.pool, schema: database.schema, secrets: config.secrets })
   /**
@@ -1614,15 +1623,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
       return titleTranscript(chatMessages(page.items.toReversed()))
     },
-    complete: async (chain, context) => {
-      const logins = await providerRepository.logins(ownerId)
-      for (const entry of chain) {
-        const login = logins.find((candidate) => candidate.id === entry.credentialId)
-        if (login !== undefined) registerKeyProvider(models, login)
-      }
-
-      return completeWithBackgroundChain(models, chain, context)
-    },
+    complete: async (chain, context) => await completeWithBackgroundChain(models, chain, context),
     log: (failure) => {
       if (config.nodeEnv !== 'test') console.error('automatic title generation failed', failure)
     },
@@ -1925,7 +1926,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     },
 
     async createAgent(workspaceId, input) {
-      validateRunSettings(input, await reachOf(workspaceId), await keyCatalog())
+      validateRunSettings(input, await modelCatalog())
 
       return agents.create(workspaceId, input)
     },
@@ -1933,7 +1934,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     async updateAgent(id, patch) {
       const existing = await agents.find(id)
       if (existing === undefined || existing.kind !== 'agent') return undefined
-      validateRunSettings(patch, await reachOf(existing.workspaceId), await keyCatalog())
+      validateRunSettings(patch, await modelCatalog())
 
       return agents.update(id, patch)
     },
@@ -1964,7 +1965,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     },
 
     async createSubagent(workspaceId, input) {
-      await validateSubagentSettings(workspaceId, {
+      await validateSubagentSettings({
         credentialId: input.credentialId ?? null,
         modelId: input.modelId,
         allowedModels: input.allowedModels,
@@ -1976,7 +1977,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     async updateSubagent(id, patch) {
       const existing = await subagents.find(id)
       if (existing === undefined) return undefined
-      await validateSubagentSettings(existing.workspaceId, {
+      await validateSubagentSettings({
         credentialId: patch.credentialId === undefined ? existing.credentialId : patch.credentialId,
         modelId: patch.modelId ?? existing.modelId,
         allowedModels: patch.allowedModels ?? existing.allowedModels,
@@ -2022,7 +2023,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     },
 
     updateThreadRunSettings(id, patch) {
-      return saveThreadRunSettings({ threads, agents, reachOf, keyCatalog }, id, patch)
+      return saveThreadRunSettings({ threads, agents, modelCatalog }, id, patch)
     },
 
     async switchThreadAgent(id, agentId) {
@@ -2031,8 +2032,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
           {
             threads,
             agents,
-            reachOf,
-            keyCatalog,
+            modelCatalog,
             record: async (thread, agent) => {
               const harness = await supervisor.harness()
               await harness.commit(

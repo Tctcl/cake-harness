@@ -2,14 +2,18 @@ import { describe, expect, it } from 'vitest'
 
 import type { AgentProfile } from './agent-repository.js'
 import {
-  credentialIdOf,
+  accountIdOf,
+  DEFAULT_MODEL_KEY,
   mergeRunSettings,
+  modelCatalogOf,
   providerIdFor,
   resolveRunSettings,
+  ROUTER_PROVIDER,
+  unusableOverrides,
   validateRunSettings,
   validateSubagentRunSettings,
 } from './run-settings.js'
-import type { KeyCatalog, WorkspaceReach } from './run-settings.js'
+import type { GlobalModel } from '../providers/model-list.js'
 import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 
 const agent = (overrides: Partial<AgentProfile> = {}): AgentProfile => ({
@@ -32,197 +36,150 @@ const agent = (overrides: Partial<AgentProfile> = {}): AgentProfile => ({
   ...overrides,
 })
 
-const reach = (overrides: Partial<WorkspaceReach> = {}): WorkspaceReach => ({
-  allowAll: false,
-  loginIds: [],
-  allowAllModels: false,
-  allowedModels: [],
-  ...overrides,
+const model = (key: string, active = true, accountCount = 2): GlobalModel => ({
+  key,
+  name: key,
+  vendor: key.split(':')[0] ?? 'other',
+  contextWindow: 200_000,
+  maxOutput: 8_192,
+  active,
+  offerings: Array.from({ length: accountCount }, (_, index) => ({
+    accountId: `account-${index}`,
+    label: `key ${index}`,
+    provider: 'opencode-go',
+    billing: 'subscription' as const,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    modelId: key,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  })),
 })
 
-/** Three stored keys, newest first: two on OpenCode Go and one on Anthropic. */
-const keys: KeyCatalog = {
-  logins: [
-    { id: 'new', provider: 'opencode-go', config: {} },
-    { id: 'old', provider: 'opencode-go', config: {} },
-    { id: 'claude', provider: 'anthropic', config: {} },
-  ],
-  modelIds: new Set([
-    'opencode-go/deepseek-v4.1-flash',
-    'opencode-go/kimi-k3',
-    'anthropic/claude-sonnet-4',
-  ]),
-}
+/** The one merged list: two models offered by accounts, one deactivated, one whose accounts are gone. */
+const catalog = modelCatalogOf([
+  model('deepseek:deepseek-v4.1-flash'),
+  model('anthropic:claude-fable-5'),
+  model('openai:gpt-6.1-sol', false),
+  model('deepseek:deepseek-v4-pro', true, 0),
+])
 
 describe('provider ids', () => {
-  it('round-trips a key id through its provider id, and leaves a bare provider alone', () => {
+  it('round-trips an account id through its provider id, and leaves a bare provider alone', () => {
     expect(providerIdFor('opencode-go', 'abc')).toBe('opencode-go~abc')
-    expect(credentialIdOf('opencode-go~abc')).toBe('abc')
-    expect(credentialIdOf('opencode-go')).toBeUndefined()
-    expect(credentialIdOf('anthropic~abc')).toBe('abc')
-  })
-})
-
-describe('mergeRunSettings', () => {
-  it('overlays only the fields a conversation overrides and leaves the agent unchanged', () => {
-    const profile = agent({ credentialId: 'old', modelId: 'opencode-go/kimi-k3', thinkingLevel: 'low' })
-    const merged = mergeRunSettings(profile, { credentialId: 'new', thinkingLevel: 'high' })
-
-    expect(merged).toMatchObject({ credentialId: 'new', modelId: 'opencode-go/kimi-k3', thinkingLevel: 'high' })
-    expect(profile).toMatchObject({ credentialId: 'old', modelId: 'opencode-go/kimi-k3', thinkingLevel: 'low' })
-  })
-
-  it('uses the agent setting wherever a conversation override is null or omitted', () => {
-    const profile = agent({ credentialId: 'old', modelId: 'opencode-go/kimi-k3', thinkingLevel: 'medium' })
-
-    expect(mergeRunSettings(profile)).toEqual(profile)
-    expect(
-      mergeRunSettings(profile, { credentialId: null, modelId: null, thinkingLevel: null }),
-    ).toEqual(profile)
+    expect(accountIdOf('opencode-go~abc')).toBe('abc')
+    expect(accountIdOf('opencode-go')).toBeUndefined()
+    expect(accountIdOf('anthropic~abc')).toBe('abc')
   })
 })
 
 describe('resolveRunSettings', () => {
-  it('uses the agent s own key, model and thinking level when the workspace allows them', () => {
-    const settings = resolveRunSettings(
-      agent({ credentialId: 'old', modelId: 'opencode-go/kimi-k3', thinkingLevel: 'high' }),
-      reach({ loginIds: ['old'], allowedModels: ['opencode-go/kimi-k3'] }),
-      keys,
-    )
+  it('resolves an agent’s own model to the router, with the model key as its id', () => {
+    const settings = resolveRunSettings(agent({ modelId: 'anthropic:claude-fable-5' }), catalog)
 
     expect(settings).toEqual({
-      model: { provider: 'opencode-go~old', modelId: 'kimi-k3' },
-      thinkingLevel: 'high',
-      credentialId: 'old',
-    })
-  })
-
-  it('falls back to the newest key the workspace links, then to the default model', () => {
-    const settings = resolveRunSettings(agent(), reach({ loginIds: ['old', 'new'], allowAllModels: true }), keys)
-
-    expect(settings.model).toEqual({ provider: 'opencode-go~new', modelId: 'deepseek-v4.1-flash' })
-  })
-
-  it('lets a workspace that reaches everything use the owner s newest key and any model', () => {
-    expect(resolveRunSettings(agent(), reach({ allowAll: true }), keys).credentialId).toBe('new')
-  })
-
-  it('ignores an agent key the workspace no longer links instead of running with it', () => {
-    expect(resolveRunSettings(agent({ credentialId: 'old' }), reach({ loginIds: ['new'], allowAllModels: true }), keys)
-      .credentialId).toBe('new')
-  })
-
-  it('pays for a model with a key of the provider that serves it, not the workspace s newest key', () => {
-    const settings = resolveRunSettings(
-      agent({ modelId: 'anthropic/claude-sonnet-4' }),
-      reach({ loginIds: ['new', 'claude'], allowAllModels: true }),
-      keys,
-    )
-
-    expect(settings).toEqual({
-      model: { provider: 'anthropic~claude', modelId: 'claude-sonnet-4' },
+      model: { provider: ROUTER_PROVIDER, modelId: 'anthropic:claude-fable-5' },
       thinkingLevel: 'low',
-      credentialId: 'claude',
     })
   })
 
-  it('refuses with what to do when no key of the model s provider reaches the agent', () => {
-    expect(() => resolveRunSettings(agent(), reach(), keys)).toThrow(expect.objectContaining({ code: 'AGENT_NO_KEY' }))
-    expect(() => resolveRunSettings(agent(), reach({ allowAll: true }), { ...keys, logins: [] })).toThrow(
-      /Settings → Credentials/,
-    )
-    expect(() =>
-      resolveRunSettings(
-        agent({ modelId: 'anthropic/claude-sonnet-4' }),
-        reach({ allowAll: true }),
-        { ...keys, logins: keys.logins.filter((login) => login.provider === 'opencode-go') },
-      ),
-    ).toThrow(/No Anthropic key reaches this agent/)
+  it('falls back to the install’s default model', () => {
+    expect(resolveRunSettings(agent(), catalog).model.modelId).toBe(DEFAULT_MODEL_KEY)
   })
 
-  it('refuses a model the workspace does not allow', () => {
-    expect(() =>
-      resolveRunSettings(agent({ modelId: 'opencode-go/kimi-k3' }), reach({ loginIds: ['new'] }), keys),
-    ).toThrow(expect.objectContaining({ code: 'AGENT_MODEL_NOT_ALLOWED', statusCode: 409 }))
+  it('keeps running a model the user deactivated, because a conversation that already names it must not brick', () => {
+    expect(resolveRunSettings(agent({ modelId: 'openai:gpt-6.1-sol' }), catalog).model.modelId).toBe('openai:gpt-6.1-sol')
   })
 
-  it('refuses a model id that names no provider', () => {
-    expect(() => resolveRunSettings(agent({ modelId: 'kimi-k3' }), reach({ allowAll: true }), keys)).toThrow(
-      expect.objectContaining({ code: 'AGENT_MODEL_UNKNOWN' }),
+  it('refuses a model whose every account is gone, naming the model and where to go', () => {
+    expect(() => resolveRunSettings(agent({ modelId: 'deepseek:deepseek-v4-pro' }), catalog)).toThrow(
+      expect.objectContaining({ code: 'MODEL_NO_ACCOUNT' }),
     )
   })
-})
 
-describe('validateSubagentRunSettings', () => {
-  it('requires a unique allowed list containing the default and validates every model and the key', () => {
-    const valid = {
-      credentialId: 'new',
-      modelId: 'opencode-go/deepseek-v4.1-flash',
-      allowedModels: ['opencode-go/deepseek-v4.1-flash', 'opencode-go/kimi-k3'],
-    }
-    expect(() => validateSubagentRunSettings(
-      valid,
-      reach({ loginIds: ['new'], allowedModels: valid.allowedModels }),
-      keys,
-    )).not.toThrow()
-    expect(() => validateSubagentRunSettings(
-      { ...valid, modelId: 'opencode-go/gpt-1', allowedModels: ['opencode-go/deepseek-v4.1-flash'] },
-      reach({ loginIds: ['new'], allowAllModels: true }),
-      keys,
-    )).toThrow(expect.objectContaining({ code: 'SUBAGENT_DEFAULT_MODEL_NOT_ALLOWED' }))
-    expect(() => validateSubagentRunSettings(
-      { ...valid, allowedModels: ['opencode-go/deepseek-v4.1-flash', 'opencode-go/deepseek-v4.1-flash'] },
-      reach({ loginIds: ['new'], allowAllModels: true }),
-      keys,
-    )).toThrow(expect.objectContaining({ code: 'SUBAGENT_MODELS_INVALID' }))
-    expect(() => validateSubagentRunSettings(
-      valid,
-      reach({ loginIds: ['new'], allowedModels: ['opencode-go/deepseek-v4.1-flash'] }),
-      keys,
-    )).toThrow(expect.objectContaining({ code: 'AGENT_MODEL_NOT_ALLOWED' }))
-  })
-
-  it('refuses a default model the sub agent s own key cannot pay for', () => {
-    expect(() => validateSubagentRunSettings(
-      { credentialId: 'claude', modelId: 'opencode-go/kimi-k3', allowedModels: ['opencode-go/kimi-k3'] },
-      reach({ loginIds: ['claude'], allowedModels: ['opencode-go/kimi-k3'] }),
-      keys,
-    )).toThrow(expect.objectContaining({ code: 'AGENT_MODEL_PROVIDER_MISMATCH' }))
+  it('refuses a model Cake does not know', () => {
+    expect(() => resolveRunSettings(agent({ modelId: 'opencode-go/kimi-k3' }), catalog)).toThrow(
+      expect.objectContaining({ code: 'MODEL_UNKNOWN' }),
+    )
   })
 })
 
 describe('validateRunSettings', () => {
-  it('accepts a linked key and an allowed, known model, and leaves unset fields alone', () => {
-    expect(() =>
-      validateRunSettings(
-        { credentialId: 'new', modelId: 'opencode-go/kimi-k3' },
-        reach({ loginIds: ['new'], allowedModels: ['opencode-go/kimi-k3'] }),
-        keys,
-      ),
-    ).not.toThrow()
-    expect(() => validateRunSettings({}, reach(), keys)).not.toThrow()
-    expect(() => validateRunSettings({ credentialId: null, modelId: null }, reach(), keys)).not.toThrow()
+  it('accepts nothing to check and a model that can run', () => {
+    expect(() => validateRunSettings({}, catalog)).not.toThrow()
+    expect(() => validateRunSettings({ credentialId: null, modelId: null }, catalog)).not.toThrow()
+    expect(() => validateRunSettings({ modelId: 'deepseek:deepseek-v4.1-flash' }, catalog)).not.toThrow()
   })
 
-  it('names the problem: an unlinked key, an unknown model, a disallowed model', () => {
-    expect(() => validateRunSettings({ credentialId: 'old' }, reach({ loginIds: ['new'] }), keys)).toThrow(
-      expect.objectContaining({ code: 'AGENT_KEY_NOT_LINKED', statusCode: 400 }),
-    )
-    expect(() => validateRunSettings({ modelId: 'opencode-go/gpt-1' }, reach({ allowAllModels: true }), keys)).toThrow(
-      expect.objectContaining({ code: 'AGENT_MODEL_UNKNOWN' }),
-    )
-    expect(() => validateRunSettings({ modelId: 'opencode-go/kimi-k3' }, reach(), keys)).toThrow(
-      expect.objectContaining({ code: 'AGENT_MODEL_NOT_ALLOWED' }),
+  it('refuses an unknown model, with the code the editor shows inline', () => {
+    expect(() => validateRunSettings({ modelId: 'opencode-go/gpt-1' }, catalog)).toThrow(
+      expect.objectContaining({ code: 'MODEL_UNKNOWN' }),
     )
   })
 
-  it('refuses a key and a model of two different providers', () => {
+  it('refuses a deactivated model for a new selection, and says where it is turned back on', () => {
+    expect(() => validateRunSettings({ modelId: 'openai:gpt-6.1-sol' }, catalog)).toThrow(
+      expect.objectContaining({ code: 'MODEL_DEACTIVATED', message: expect.stringContaining('Settings → Providers') }),
+    )
+  })
+
+  it('refuses a model no account offers any more', () => {
+    expect(() => validateRunSettings({ modelId: 'deepseek:deepseek-v4-pro' }, catalog)).toThrow(
+      expect.objectContaining({ code: 'MODEL_NO_ACCOUNT' }),
+    )
+  })
+})
+
+describe('unusableOverrides', () => {
+  it('does not clear a deactivated model: the person chose it and it still runs', () => {
+    expect(unusableOverrides({ credentialId: null, modelId: 'openai:gpt-6.1-sol', thinkingLevel: null }, catalog)).toEqual([])
+  })
+
+  it('clears a model the catalog stopped serving, and a thinking level it does not know', () => {
+    expect(
+      unusableOverrides({ credentialId: null, modelId: 'gone:model', thinkingLevel: 'enormous' as never }, catalog),
+    ).toEqual(['modelId', 'thinkingLevel'])
+  })
+})
+
+describe('validateSubagentRunSettings', () => {
+  const settings = (overrides: Partial<{ modelId: string; allowedModels: string[] }> = {}): {
+    credentialId: string | null
+    modelId: string
+    allowedModels: string[]
+  } => ({
+    credentialId: null,
+    modelId: 'deepseek:deepseek-v4.1-flash',
+    allowedModels: ['deepseek:deepseek-v4.1-flash'],
+    ...overrides,
+  })
+
+  it('accepts a ceiling whose default is inside it', () => {
+    expect(() => validateSubagentRunSettings(settings(), catalog)).not.toThrow()
+  })
+
+  it('refuses a repeated ceiling, an empty one, and a default outside it', () => {
     expect(() =>
-      validateRunSettings(
-        { credentialId: 'claude', modelId: 'opencode-go/kimi-k3' },
-        reach({ loginIds: ['claude'], allowAllModels: true }),
-        keys,
-      ),
-    ).toThrow(expect.objectContaining({ code: 'AGENT_MODEL_PROVIDER_MISMATCH', statusCode: 400 }))
+      validateSubagentRunSettings(settings({ allowedModels: ['deepseek:deepseek-v4.1-flash', 'deepseek:deepseek-v4.1-flash'] }), catalog),
+    ).toThrow(expect.objectContaining({ code: 'SUBAGENT_MODELS_INVALID' }))
+    expect(() => validateSubagentRunSettings(settings({ allowedModels: [] }), catalog)).toThrow(
+      expect.objectContaining({ code: 'SUBAGENT_MODELS_INVALID' }),
+    )
+    expect(() =>
+      validateSubagentRunSettings(settings({ modelId: 'anthropic:claude-fable-5' }), catalog),
+    ).toThrow(expect.objectContaining({ code: 'SUBAGENT_DEFAULT_MODEL_NOT_ALLOWED' }))
+  })
+
+  it('refuses a ceiling member the merged list does not serve', () => {
+    expect(() =>
+      validateSubagentRunSettings(settings({ allowedModels: ['deepseek:deepseek-v4.1-flash', 'gone:model'] }), catalog),
+    ).toThrow(expect.objectContaining({ code: 'MODEL_UNKNOWN' }))
+  })
+})
+
+describe('mergeRunSettings', () => {
+  it('keeps the agent’s setting when an override is null', () => {
+    const merged = mergeRunSettings(agent({ modelId: 'anthropic:claude-fable-5' }), { modelId: null, thinkingLevel: 'high' })
+
+    expect(merged.modelId).toBe('anthropic:claude-fable-5')
+    expect(merged.thinkingLevel).toBe('high')
   })
 })

@@ -7,9 +7,8 @@ import { createSchema, openCakeDatabase } from './index.js'
 import { CURRENT_SCHEMA_VERSION, LEGACY_DEFAULT_SYSTEM_PROMPT, MIGRATIONS, migrate } from './schema.js'
 import { providerIdFor } from '../../agents/run-settings.js'
 import { createSecretBox } from '../../auth/secret-box.js'
-import { CredentialRepository } from '../../credentials/credential-repository.js'
-import { ProviderRepository } from '../../providers/provider-repository.js'
-import { registerKeyProvider, storedCredentials } from '../../providers/stored-credentials.js'
+import { AccountRepository, accountCredentials, registerAccountProvider } from '../../providers/accounts.js'
+import { oauthRefresh } from '../../providers/oauth.js'
 import { ensureLocalUser } from '../../threads/local-user.js'
 import {
   DEFAULT_WORKSPACE_DESCRIPTION,
@@ -32,11 +31,11 @@ if (url === undefined) {
       const schema = createSchema(prefix)
       created.push(...Object.values(schema.tables))
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBe(41)
+        expect(CURRENT_SCHEMA_VERSION).toBe(42)
         const versions = await database.pool.query<{ version: number }>(
           `SELECT version FROM ${schema.tables.migrations} ORDER BY version`,
         )
-        expect(versions.rows.at(-1)?.version).toBe(41)
+        expect(versions.rows.at(-1)?.version).toBe(42)
 
         // Cake is single-user: the role tables arrive with migration 11 and are dropped again by 40.
         const retired = [schema.tables.roles, schema.tables.rolePermissions, schema.tables.userPermissionOverrides]
@@ -134,32 +133,36 @@ if (url === undefined) {
 
         await migrate(pool, schema)
 
-        const [credential] = await new CredentialRepository(pool, schema, secrets).list(ownerId)
-        expect(credential).toMatchObject({
+        // The old key is an install-wide account now, with its label and its ciphertext carried over untouched.
+        const accounts = new AccountRepository(pool, schema, secrets)
+        const [account] = await accounts.list(ownerId)
+        expect(account).toMatchObject({
           id: credentialId,
-          kind: 'provider',
           provider: 'opencode-go',
+          label: 'work laptop',
+          authMethod: 'api-key',
           billing: 'subscription',
-          name: 'work laptop',
         })
-        // The email the old page asked for is login metadata now, not a column a `provider` row may keep.
-        expect(credential?.config).toEqual({ email: 'luke@example.com' })
 
-        // Read back the way a run reads it: the sealed key still opens, and it is served under this login.
-        const providers = new ProviderRepository(pool, schema, secrets)
+        // Read back the way a run reads it: the sealed key still opens, and it is served under this account.
         const runtimeId = providerIdFor('opencode-go', credentialId)
         const models = createModels({
-          credentials: storedCredentials(providers, ownerId),
+          credentials: accountCredentials(accounts, ownerId, (provider, credential) => oauthRefresh(provider, credential)),
           authContext: { env: async () => undefined, fileExists: async () => false },
         })
-        const [login] = await providers.logins(ownerId)
-        if (login === undefined) throw new Error('the converted login was not read back')
-        registerKeyProvider(models, login)
+        if (account === undefined) throw new Error('the converted account was not read back')
+        registerAccountProvider(models, account)
 
         const model = models.getModel(runtimeId, 'deepseek-v4.1-flash')
         expect(model?.provider).toBe(runtimeId)
-        if (model === undefined) throw new Error('the converted login serves no model')
+        if (model === undefined) throw new Error('the converted account serves no model')
         await expect(models.getAuth(model)).resolves.toMatchObject({ auth: { apiKey: 'go-plan-key' } })
+
+        // The old per-workspace wiring has no reader left, and neither has the provider kind of `user_credentials`.
+        for (const table of [schema.tables.workspaceProviderLogins, schema.tables.workspaceProviderModels, schema.tables.providerModels]) {
+          const gone = await pool.query<{ table_name: string | null }>('SELECT to_regclass($1) AS table_name', [table])
+          expect(gone.rows[0]?.table_name).toBeNull()
+        }
       } finally {
         await pool.end()
       }

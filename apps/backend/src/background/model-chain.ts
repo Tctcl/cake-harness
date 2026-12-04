@@ -3,9 +3,8 @@ import type { Models } from '@earendil-works/pi-ai/models'
 
 import { THINKING_LEVELS } from '../agents/agent-repository.js'
 import type { ThinkingLevel } from '../agents/agent-repository.js'
-import { providerIdFor, validateRunSettings } from '../agents/run-settings.js'
-import type { KeyCatalog } from '../agents/run-settings.js'
-import { splitModel } from '../providers/model-id.js'
+import { ROUTER_PROVIDER, validateRunSettings } from '../agents/run-settings.js'
+import type { ModelCatalog } from '../agents/run-settings.js'
 
 /** One background job's model choice. Unlike a run, it may move down this list when its key is exhausted. */
 export interface BackgroundModelEntry {
@@ -18,10 +17,9 @@ export type BackgroundModelChain = readonly BackgroundModelEntry[]
 
 export type BackgroundModels = Pick<Models, 'getModel' | 'completeSimple'>
 
-/** Validate global background choices against every stored key, not against one workspace's narrower grants. */
-export const validateBackgroundModel = (chain: BackgroundModelChain, keys: KeyCatalog): void => {
-  const everywhere = { allowAll: true, loginIds: [], allowAllModels: true, allowedModels: [] } as const
-  for (const entry of chain) validateRunSettings(entry, everywhere, keys)
+/** Validate global background choices against the one merged list: a background job answers for the whole install. */
+export const validateBackgroundModel = (chain: BackgroundModelChain, catalog: ModelCatalog): void => {
+  for (const entry of chain) validateRunSettings(entry, catalog)
 }
 
 /** A hand-edited or old settings value fails closed: background work is opt-in, never borrowed from an agent's key. */
@@ -82,10 +80,8 @@ export const completeWithBackgroundChain = async (
   let exhausted: unknown
   for (const entry of chain) {
     try {
-      // The provider family comes from the qualified model id: the key pays for one provider's endpoint.
-      const provider = splitModel(entry.modelId)?.provider
-      const model =
-        provider === undefined ? undefined : models.getModel(providerIdFor(provider, entry.credentialId), entry.modelId)
+      // A background job names a model of the merged list: which account pays is the router's decision, not the setting's.
+      const model = models.getModel(ROUTER_PROVIDER, entry.modelId)
       if (model === undefined) throw new Error(`Background model is not installed: ${entry.modelId}`)
       const options = entry.thinkingLevel === 'off' ? {} : { reasoning: entry.thinkingLevel }
       const result = await models.completeSimple(model, context, options)

@@ -1,4 +1,3 @@
-import { createModels } from '@earendil-works/pi-ai/models'
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fastify'
 import { afterAll, describe, expect, it } from 'vitest'
 
@@ -8,8 +7,6 @@ import { loadConfig } from '../config.js'
 import { createCredentialApi } from '../credentials/api.js'
 import type { SearchKeyHooks } from '../credentials/api.js'
 import { CredentialRepository } from '../credentials/credential-repository.js'
-import { createProviderLogins } from '../providers/login-service.js'
-import { ProviderRepository } from '../providers/provider-repository.js'
 import { buildServer } from '../server.js'
 import { createPool } from '../storage/postgres/db.js'
 import { createSchema, migrate } from '../storage/postgres/schema.js'
@@ -71,16 +68,10 @@ if (url === undefined) {
     const schema = createSchema(`cred${run}_${caseIndex++}_`)
     await migrate(pool, schema)
     const auth = new AuthService({ pool, schema, secrets: config.secrets })
-    // The provider is answered for rather than reached: every key this suite stores is proven by a `200`.
-    const providers = new ProviderRepository(pool, schema, config.secrets)
+    // A provider account is not one of these kinds any more: it has its own page and its own suite.
     const credentials = createCredentialApi({
       ownerId: LOCAL_USER_ID,
       credentials: new CredentialRepository(pool, schema, config.secrets),
-      providerLogins: createProviderLogins({
-        models: createModels(),
-        providers,
-        fetcher: async () => new Response('[]', { status: 200 }),
-      }),
       ...hooks,
     })
     // Single-user mode, as a fresh install is: every request is the owner. The catalogs are looked up at registration.
@@ -98,16 +89,14 @@ if (url === undefined) {
         const created = await server.inject({
           method: 'POST',
           url: '/credentials',
-          payload: { kind: 'provider', provider: 'anthropic', name: 'work', value: 'sk-never-returned' },
+          payload: { kind: 'mcp', mcpId: 'github', name: 'work', value: 'sk-never-returned' },
         })
         expect(created.statusCode).toBe(201)
         expect(created.body).not.toContain('sk-never-returned')
         const { id } = created.json<{ id: string }>()
 
         const listed = await server.inject({ method: 'GET', url: '/credentials' })
-        expect(listed.json()).toMatchObject({
-          credentials: [{ id, kind: 'provider', provider: 'anthropic', config: {}, billing: 'metered' }],
-        })
+        expect(listed.json()).toMatchObject({ credentials: [{ id, kind: 'mcp', mcpId: 'github' }] })
         expect(listed.body).not.toContain('sk-never-returned')
 
         expect((await server.inject({ method: 'DELETE', url: `/credentials/${id}` })).statusCode).toBe(204)
@@ -129,7 +118,7 @@ if (url === undefined) {
         })
 
         expect(created.statusCode).toBe(201)
-        expect(created.json()).toMatchObject({ kind: 'github-token', provider: null, note: null, mcpId: null })
+        expect(created.json()).toMatchObject({ kind: 'github-token', note: null, mcpId: null })
         expect(created.body).not.toContain('ghp-never-returned')
         expect((await server.inject({ method: 'GET', url: '/credentials' })).body).not.toContain('ghp-never-returned')
       } finally {
@@ -167,7 +156,7 @@ if (url === undefined) {
           payload: { kind: 'brave-search', name: 'search', value: 'brave-good' },
         })
         expect(accepted.statusCode).toBe(201)
-        expect(accepted.json()).toMatchObject({ kind: 'brave-search', provider: null, billing: null, mcpId: null })
+        expect(accepted.json()).toMatchObject({ kind: 'brave-search', mcpId: null })
         expect(accepted.body).not.toContain('brave-good')
         expect(checked).toEqual(['brave-bad', 'brave-good'])
       } finally {
@@ -198,17 +187,16 @@ if (url === undefined) {
       }
     })
 
-    it('names the provider a provider key belongs to, and the server an MCP key does', async () => {
+    it('refuses a provider account on this route, and names the server an MCP key needs', async () => {
       const server = await serve()
       try {
-        // Which provider a key reaches is the one field a provider login cannot be written without.
-        const noProvider = await server.inject({
+        // A provider sign-in carries more than a secret, so it has its own page: this route does not accept the kind.
+        const provider = await server.inject({
           method: 'POST',
           url: '/credentials',
-          payload: { kind: 'provider', name: 'work', value: 'sk-1' },
+          payload: { kind: 'provider', provider: 'anthropic', name: 'work', value: 'sk-1' },
         })
-        expect(noProvider.statusCode).toBe(400)
-        expect(noProvider.json()).toMatchObject({ error: { code: 'CREDENTIAL_PROVIDER_REQUIRED' } })
+        expect(provider.statusCode).toBe(400)
 
         const noServer = await server.inject({
           method: 'POST',

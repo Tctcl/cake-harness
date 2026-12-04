@@ -1,6 +1,10 @@
 import type { CommitChange, CommitObserver, CommitPublication, EntryRecord, Harness } from '@earendil-works/pi-durable'
 
 import type { Logger } from '../logger.js'
+import type { AccountRepository } from '../providers/accounts.js'
+import { accountIdOf } from '../agents/run-settings.js'
+import { costClassOf } from '../providers/prices.js'
+import type { CallJournal } from '../providers/router-models.js'
 import type { CallSpend, UsageCall } from './accounting.js'
 import { callsOfEntry } from './accounting.js'
 import type { Attribution, UsageRepository } from './usage-repository.js'
@@ -8,9 +12,16 @@ import type { Attribution, UsageRepository } from './usage-repository.js'
 /** The rows a recorder writes, and the attribution it needs; narrowed so a test can answer both without a database. */
 export type UsageLedger = Pick<UsageRepository, 'record' | 'attributionOf'>
 
+/** What the router saw of a call, and who the account is: both narrowed so a test needs neither a database nor a router. */
+export type UsageRouting = Pick<CallJournal, 'claim'>
+
 export interface UsageRecorderOptions {
   readonly ledger: UsageLedger
   readonly log: Logger
+  /** The attempts the router kept for a call. Absent in a build that routes nothing: every row is then a first attempt. */
+  readonly journal?: UsageRouting | undefined
+  /** The account store, read for the billing kind that decides whether a figure is exact or an estimate. */
+  readonly accounts?: Pick<AccountRepository, 'byProviderId'> | undefined
 }
 
 export interface UsageRecorder {
@@ -44,7 +55,7 @@ const spends = (entry: EntryRecord): boolean =>
  * from the transcript, not a running counter.
  */
 export const createUsageRecorder = (options: UsageRecorderOptions): UsageRecorder => {
-  const { ledger, log } = options
+  const { ledger, log, journal, accounts } = options
   // Attribution is per conversation and never changes: a thread keeps its workspace and agent, a delegation keeps its
   // sub agent. Only a hit is cached, so a row written before its owner exists is retried on the next commit.
   const attributions = new Map<number, Attribution>()
@@ -65,7 +76,7 @@ export const createUsageRecorder = (options: UsageRecorderOptions): UsageRecorde
     entry: EntryRecord,
     call: { readonly callIndex: number; readonly provider: string; readonly model: string; readonly spend: CallSpend; readonly at: Date },
     attribution: Attribution,
-  ): UsageCall => ({
+  ): Omit<UsageCall, 'accountId' | 'estimated' | 'failovers' | 'attempts'> => ({
     conversationId: Number(entry.conversationId),
     entryId: Number(entry.id),
     callIndex: call.callIndex,
@@ -76,6 +87,15 @@ export const createUsageRecorder = (options: UsageRecorderOptions): UsageRecorde
     workspaceId: attribution.workspaceId,
     agentId: attribution.agentId,
   })
+
+  /** What the account's billing says about the figure: exact for a metered key and OpenCode Go, an estimate otherwise. */
+  const estimatedOf = async (providerId: string): Promise<boolean> => {
+    if (accounts === undefined) return false
+    const account = await accounts.byProviderId(providerId).catch(() => undefined)
+    if (account === undefined) return false
+
+    return costClassOf(account.billing, account.provider) === 'estimated'
+  }
 
   const write = async (observed: readonly Pending[]): Promise<void> => {
     // One attribution read per conversation per batch, then one insert for the whole batch.
@@ -89,7 +109,19 @@ export const createUsageRecorder = (options: UsageRecorderOptions): UsageRecorde
         continue
       }
 
-      for (const call of callsOfEntry(entry)) rows.push(rowOf(entry, call, attribution))
+      for (const call of callsOfEntry(entry)) {
+        // The committed message names the account that served it (`<provider>~<account id>`); the journal adds who refused
+        // the call before that, which the transcript deliberately does not carry.
+        const routing = journal?.claim(call.provider, call.model, call.at.getTime())
+        const accountId = accountIdOf(call.provider) ?? routing?.accountId ?? null
+        rows.push({
+          ...rowOf(entry, call, attribution),
+          accountId,
+          estimated: await estimatedOf(call.provider),
+          failovers: routing?.attempts.length ?? 0,
+          attempts: routing?.attempts ?? [],
+        })
+      }
     }
 
     if (rows.length > 0) await ledger.record(rows)

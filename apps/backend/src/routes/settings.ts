@@ -8,6 +8,7 @@ import type { Settings } from '../auth/settings-repository.js'
 import { DEFAULT_SETTINGS } from '../auth/settings-repository.js'
 import type { Agent } from '../agent.js'
 import { THINKING_LEVELS } from '../agents/agent-repository.js'
+import { modelCatalogOf } from '../agents/run-settings.js'
 import { validateBackgroundModel } from '../background/model-chain.js'
 import { searxngUrlProblem, WEB_SEARCH_BACKENDS } from '../capabilities/web-search.js'
 import { AppError } from '../errors.js'
@@ -123,14 +124,30 @@ export const settingsRoutes: FastifyPluginAsync<{ agent: Agent; ssh: SshSettings
       AuthService.assertSignedIn(request.actor)
 
       if (request.body.backgroundModel !== undefined) {
-        const [logins, models] = await Promise.all([
-          options.agent.providers.logins(),
-          options.agent.providers.models(),
-        ])
-        validateBackgroundModel(request.body.backgroundModel, {
-          logins: logins.map((login) => ({ id: login.id, provider: login.provider, config: login.config })),
-          modelIds: new Set(models.map((model) => model.id)),
-        })
+        // A background chain names models of the one merged list: which account pays is the router's decision.
+        const models = await options.agent.providers.models()
+        validateBackgroundModel(
+          request.body.backgroundModel,
+          modelCatalogOf(
+            models.map((model) => ({
+              key: model.key,
+              name: model.name,
+              vendor: model.vendor,
+              contextWindow: model.contextWindow,
+              maxOutput: model.maxOutput,
+              active: model.active,
+              offerings: model.offerings.map((offering) => ({
+                accountId: offering.accountId,
+                label: offering.label,
+                provider: offering.provider,
+                billing: offering.billing,
+                cost: offering.cost,
+                modelId: model.key,
+                createdAt: '',
+              })),
+            })),
+          ),
+        )
       }
 
       // A SearXNG backend is a URL the tool will call, so the one that would not parse is refused where it is written
