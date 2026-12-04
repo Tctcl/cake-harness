@@ -34,8 +34,10 @@ const byAnswer = (snapshots: readonly ThreadSnapshot[]): TurnChangeMap => {
  * it changed files in does. Failures are silent here — the chip is an extra, and the conversation without one is the
  * same conversation.
  */
-export function useTurnChanges(threadId: string | null): TurnChangeMap {
-  const state = useThreadSnapshot(threadId)
+export function useTurnChanges(threadId: string | null | undefined): TurnChangeMap {
+  // A pane with no conversation yet passes nothing at all; that is the same answer as `null`, not a third state.
+  const id = threadId ?? null
+  const state = useThreadSnapshot(id)
   // The newest stored line is enough: it moves exactly when the transcript grew, which is when a new turn may exist.
   const newest = state.messages.at(-1)?.id ?? 0
   const [loaded, setLoaded] = useState<{ threadId: string; changes: TurnChangeMap } | null>(null)
@@ -43,24 +45,27 @@ export function useTurnChanges(threadId: string | null): TurnChangeMap {
   const read = useCallback(async (id: string): Promise<TurnChangeMap> => byAnswer(await listSnapshots(id)), [])
 
   useEffect(() => {
-    if (threadId === null) return
+    if (id === null) return
 
     let cancelled = false
-    void read(threadId).then(
+    void read(id).then(
       (changes) => {
-        if (!cancelled) setLoaded({ threadId, changes })
+        if (!cancelled) setLoaded({ threadId: id, changes })
       },
       () => {
         // A conversation that runs in no container answers an empty list; one whose store cannot be read answers the
         // same thing here, because a chip is not worth an error banner.
-        if (!cancelled) setLoaded({ threadId, changes: NONE })
+        if (!cancelled) setLoaded({ threadId: id, changes: NONE })
       },
     )
 
     return () => {
       cancelled = true
     }
-  }, [threadId, newest, read])
+  }, [id, newest, read])
 
-  return loaded?.threadId === threadId ? loaded.changes : NONE
+  // Nothing loaded and no thread are both `undefined` in the comparison below, so they are refused before it.
+  if (loaded === null || id === null) return NONE
+
+  return loaded.threadId === id ? loaded.changes : NONE
 }
