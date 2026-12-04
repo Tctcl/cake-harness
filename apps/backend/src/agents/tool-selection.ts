@@ -1,5 +1,7 @@
 import type { Extension, RegistrySnapshot, ToolRegistration } from '@earendil-works/pi-durable'
 
+import { MCP_EXTENSION_PREFIX } from '../mcp/names.js'
+
 export const CODING_TOOLS_EXTENSION = 'coding-tools'
 export const CAKE_EXTENSION = 'cake'
 export const SUBAGENT_CAKE_EXTENSION = 'cake-subagent'
@@ -64,8 +66,12 @@ export const selectTools = (input: ToolSelectionInput): ToolSelection => {
 
   // General's container runs skills and MCP servers, never the agent's own shell or file tools.
   const hasEnvironment = !input.workspace.isDefault && input.hasEnvironment
+  // A server's tools are selected by the grant of the server, never by a tool grant: the catalog is a startup snapshot of
+  // the registry, so it must not grow a row per server, and an `allowAll` agent must not inherit another's servers.
   const available = input.registry.tools().filter(
-    ({ extension }) => hasEnvironment || !ENV_EXTENSIONS.has(extension.name),
+    ({ extension }) =>
+      !extension.name.startsWith(MCP_EXTENSION_PREFIX)
+      && (hasEnvironment || !ENV_EXTENSIONS.has(extension.name)),
   )
   const granted = input.agent.allowAll
     ? undefined

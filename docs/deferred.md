@@ -35,35 +35,30 @@ part the model can read but the backend cannot store has nowhere to live.
 - A way to reference uploads from a message entry so the harness sees them, and
   the frontend's vendored `Attachment` element wired to the upload route.
 
-## 2. MCP servers and skills do not yet drive the run
+## 3. A run's skills and MCP servers stop at the agent that owns them
 
-**Missing:** an agent's `mcp_servers` and `skills` have no effect on what the
-harness may do. Tool grants are wired.
+**Missing:** two things a grant names still do not reach every run. A delegated
+sub agent runs with its own tools (`apps/backend/src/delegations/delegate.ts`
+takes the selection from `toolSelectionOf()` and passes it as the child's
+`AgentChange`), but not with its own skills or MCP servers: `turnOfferOf()`, which
+adds both, is the parent's path only. And a credential reaches a server under one
+fixed name rather than a mapping: `apps/backend/src/mcp/credentials.ts` passes it
+as `MCP_CREDENTIAL` to a stdio process or as `Authorization: Bearer` to an http
+endpoint, because the workspace's server row has one literal `env` map and no
+per-variable schema.
 
-**Where it stands:** model, thinking level, instructions and agent tool grants
-are applied on every submission. Coding tools execute in the workspace container
-and `web_fetch` is env-free. A granted skill is named in the turn's reminder
-(`src/agents/turn-reminder.ts`), but its body does not reach the model, and MCP
-clients are still absent.
+**Where it stands:** skills are read with the `skill` tool
+(`apps/backend/src/capabilities/skills.ts`) and a granted server's tools join the
+turn as `mcp__<server>__<tool>` (`apps/backend/src/mcp/`), installed per turn from
+live rows. The owner-level `mcp_servers` and `mcp_credentials` catalogs, with their
+`env_schema` and `secret_map`, predate the workspace-owned servers and are read by
+nothing: the credentials page writes `user_credentials` rows (`kind: 'mcp'`), and
+those are what a server's `credential_id` points at.
 
-**What it would take:** MCP clients over pi-env `openProcess`, resolving MCP
-credentials at launch, and extension sections for granted skills.
-
-The storage and the write path exist now. The catalogs (`tools`, `skills`,
-`mcp_servers`, `mcp_credentials`) and their link tables hold the selections.
-`src/routes/capabilities.ts` reads and writes the catalogs and grants, and the
-workspace manager's Skills and MCP tabs draw them. Tool grants are selected in
-each agent's editor and reach the harness; skill and MCP grants do not yet.
-`createCapabilityApi().setAgentGrants()` enforces the remaining workspace
-ceilings with `400 CAPABILITY_NOT_ALLOWED`.
-
-Credentials are never stored here: an `mcp_credentials` row names a CipherGate
-consumer and the secrets that fill a server's `env_schema`, and the value is
-fetched when a run starts. The client that fetches them exists now, but only one
-caller uses it: `apps/backend/src/secrets/ciphergate.ts` reads a secret by name on
-behalf of `apps/backend/src/environments/manifest.ts`, which serves workspace
-credentials. Resolving a run's MCP credentials is still unimplemented — the
-`mcp_credentials` rows are read by the capability routes and by nothing else.
+**What it would take:** the same two extension sets in the delegation's
+`AgentChange` (which needs the child conversation id, not the parent's), and
+either a per-server variable mapping on the row or the `env_schema`/`secret_map`
+pair wired to it, at which point the value stops being one string in one place.
 
 ## 4. One hardcoded model
 

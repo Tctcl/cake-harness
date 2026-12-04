@@ -59,6 +59,7 @@ import { EnvironmentRepository } from './environments/environment-repository.js'
 import { CapabilityLinks } from './capabilities/capability-links.js'
 import { WorkspaceMcpServerRepository } from './capabilities/mcp-repository.js'
 import { SkillRepository } from './capabilities/text-repository.js'
+import type { TextEntry } from './capabilities/text-repository.js'
 import { createProviderApi } from './providers/api.js'
 import type { ProviderApi } from './providers/api.js'
 import { checkKey, fetchModels } from './providers/provider-client.js'
@@ -84,7 +85,11 @@ import { syncToolCatalog } from './agents/tool-catalog.js'
 import { composeSystemAppend } from './agents/base-prompt.js'
 import { PromptSnapshotRepository } from './agents/prompt-snapshot.js'
 import { createToolRegistry } from './agents/tool-registry.js'
-import type { ReminderSkill, PreviousTurn } from './agents/turn-reminder.js'
+import { reminderTools, withCapabilityExtensions } from './agents/capability-extensions.js'
+import { createSkillsExtension } from './capabilities/skills.js'
+import { createMcpSessions } from './mcp/sessions.js'
+import { connectionOf } from './mcp/daemon.js'
+import type { PreviousTurn } from './agents/turn-reminder.js'
 import type { TurnReminderInput } from './agents/turn-reminder.js'
 import { offerReminder, reminderOf } from './agents/turn-reminder.js'
 import { readPreviousTurn } from './agents/previous-turn.js'
@@ -1283,6 +1288,21 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const reports = createSnapshotReports({ open: (target, context) => executionEnvironment.open(target, context) })
   // And once more for the checks the repository declares, which every reminder names and every completion resolves.
   const repoChecks = createRepoChecks({ open: (target, context) => executionEnvironment.open(target, context) })
+  // The MCP servers an agent's grants name. Remote ones are called from here; a stdio one is a process started through the
+  // same daemon the tools use, in the conversation's own container.
+  const mcpSessions = createMcpSessions({
+    ownerId,
+    links,
+    servers,
+    credentials: credentialRepository,
+    registry,
+    log,
+    openConnection: async (conversationId) =>
+      connectionOf(await executionEnvironment.open(
+        { conversationId: idFromNumber<ConversationId>(conversationId) },
+        CONTEXT,
+      )),
+  })
   const supervisor = new Supervisor(async () => {
     const storage = await openDurableStorage()
     try {
@@ -1355,14 +1375,15 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     })
   }
 
-  /** The skills an agent is granted, read live for its reminder. Nothing runs a skill yet, so naming them is all it does. */
-  const grantedSkillsOf = async (agentId: string): Promise<ReminderSkill[]> => {
+  /**
+   * The skills an agent is granted, read live: their names ride in the reminder and their bodies are behind the `skill`
+   * tool, which is built from these same rows so the grant is the only thing that decides what can be read.
+   */
+  const grantedSkillsOf = async (agentId: string): Promise<TextEntry[]> => {
     const [grants, catalog] = await Promise.all([links.readAgent(agentId), skills.list(ownerId)])
     const granted = new Set(grants.skills)
 
-    return catalog
-      .filter((skill) => granted.has(skill.id))
-      .map(({ name, description }) => ({ name, description }))
+    return catalog.filter((skill) => granted.has(skill.id))
   }
 
   /**
@@ -1393,7 +1414,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     const previous = conversationId === undefined
       ? undefined
       : await previousTurnOf(conversationId).catch(() => undefined)
-    const [selection, granted, environment, state, report, todoItems, repoCheckFacts] = await Promise.all([
+    const [selection, grantedSkills, environment, state, report, todoItems, repoCheckFacts, mcpExtensions] = await Promise.all([
       toolSelectionOf(profile, callable),
       grantedSkillsOf(profile.id),
       // A manifest that cannot be read is not the user's problem: the turn goes ahead without the environment section.
@@ -1415,16 +1436,24 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       conversationId === undefined
         ? undefined
         : repoChecks.of(idFromNumber<ConversationId>(conversationId), CONTEXT).catch(() => undefined),
+      // The agent's MCP servers, dialled for this turn: their tools are the ones the turn can actually call.
+      mcpSessions.extensionsFor({ profile, conversationId }),
     ])
     const snapshot = report === undefined ? undefined : snapshotSummary(report)
     const todoLinks = threadId === undefined || todoItems === undefined
       ? undefined
       : await linksOf(threadId, todoItems)
+    // The two kinds of grant that are not tool grants: an agent's skills and its MCP servers. Both bring tools of their
+    // own, so they join the selection rather than being filtered by it.
+    const offer = withCapabilityExtensions(selection, [
+      grantedSkills.length === 0 ? undefined : createSkillsExtension(grantedSkills),
+      ...mcpExtensions,
+    ])
     const input: TurnReminderInput = {
       instructions: profile.instructions,
-      tools: selection.tools,
+      tools: reminderTools(offer.tools),
       subagents: callable,
-      skills: granted,
+      skills: grantedSkills.map(({ name, description }) => ({ name, description })),
       environment,
       state,
       snapshot,
@@ -1434,7 +1463,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     }
 
     return {
-      selection,
+      selection: offer,
       ...offerReminder(input, previous),
       ...(report?.head === undefined || report.head === null ? {} : { snapshotBase: report.head }),
     }
@@ -2232,6 +2261,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       updates.stop()
       try {
         await autoTitles.close()
+        await mcpSessions.close()
         await supervisor.close()
       } finally {
         try {

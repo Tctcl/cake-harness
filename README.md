@@ -40,10 +40,13 @@ prompt and tool grants.
   read back. Deployment secrets live in CipherGate. Sign-in is a password with an optional
   TOTP second factor. An install starts in single-user mode; turning
   that off adds accounts with roles and permissions.
+- Skills and MCP servers reach runs. A granted skill's name and one line ride in the turn's
+  reminder and its instructions load on demand through the `skill` tool; a granted MCP server's
+  tools appear as `mcp__<server>__<tool>`, called from the backend for an endpoint and run inside
+  the workspace container for a command.
 
 ## What it does not do yet
 
-- MCP servers and skills can be stored and granted, but no run uses them.
 - There is no web search. `web_fetch` retrieves a URL you already know.
 
 ## Try it

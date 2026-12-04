@@ -27,7 +27,13 @@ the backend with public-address and redirect checks. Tool
 grants are effective at conversation creation and before every submission: an
 agent with `allowAll` receives every available registry tool, and a restricted
 agent receives exactly its available grants. There is no workspace tool ceiling.
-MCP and skill grants remain unwired.
+A skill grant and an MCP server grant are that agent's own: a skill's instructions
+load on demand through the `skill` tool, and a server's tools join the turn under
+`mcp__<server>__<tool>` when that server is granted. A remote server is called from
+the backend; a stdio server is a process started through the workspace's pi-env
+daemon, so a workspace without a container can run the first and not the second.
+Neither one passes through the tool catalog, which stays a snapshot of the
+registry taken at startup.
 
 The registry syncs into the tool catalog at startup. Every new non-default
 workspace starts with **Build**, its default allow-all agent, and **Plan**, which
