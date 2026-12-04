@@ -6,7 +6,8 @@ import type { Extension } from '@earendil-works/pi-durable'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { AgentProfile } from '../agents/agent-repository.js'
-import type { WorkspaceMcpServer } from '../capabilities/mcp-repository.js'
+import type { McpAuthLaunch } from './auth-resolution.js'
+import type { McpServer } from './server-repository.js'
 import { createMcpSessions } from './sessions.js'
 
 const WORKSPACE = 'workspace-1'
@@ -90,24 +91,33 @@ const startFakeServer = async (): Promise<FakeServer> => {
   }
 }
 
-const serverRow = (overrides: Partial<WorkspaceMcpServer> = {}): WorkspaceMcpServer => ({
+const serverRow = (overrides: Partial<McpServer> = {}): McpServer => ({
   id: 'server-1',
-  workspaceId: WORKSPACE,
   name: 'github',
   description: '',
+  icon: null,
   transport: 'http',
   command: null,
   args: [],
   cwd: null,
   url: 'http://127.0.0.1:1/mcp',
   env: {},
-  mcpId: null,
-  credentialId: null,
   archivedAt: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
   ...overrides,
 })
+
+/** The grant the turn reads, and the auth the catalog resolves for it: a bearer token, so the fake server sees one. */
+const BEARER: McpAuthLaunch = {
+  kind: 'bearer',
+  headerName: null,
+  envName: null,
+  secret: 's3cret',
+  accessToken: null,
+  expiresAt: null,
+  status: 'ok',
+}
 
 interface World {
   readonly installed: Extension[]
@@ -115,14 +125,21 @@ interface World {
   readonly sessions: ReturnType<typeof createMcpSessions>
 }
 
-const world = (servers: readonly WorkspaceMcpServer[], granted: readonly string[]): World => {
+const world = (servers: readonly McpServer[], granted: readonly string[]): World => {
   const installed: Extension[] = []
   const warnings: World['warnings'] = []
   const sessions = createMcpSessions({
     ownerId: OWNER,
-    links: { readAgent: async () => ({ tools: [], skills: [], mcpServers: [...granted] }) },
-    servers: { find: async (_workspaceId, id) => servers.find((entry) => entry.id === id) },
-    credentials: { readValue: async () => 's3cret' },
+    catalog: {
+      agentServers: async () => granted.map((serverId) => ({ agentId: 'agent-1', serverId, authId: null })),
+      resolve: async (_workspaceId, serverId) => {
+        const server = servers.find((entry) => entry.id === serverId)
+
+        return server === undefined || server.archivedAt !== null
+          ? undefined
+          : { server, auth: server.transport === 'http' ? BEARER : null }
+      },
+    },
     registry: {
       install: (extension) => {
         installed.push(extension)
@@ -151,7 +168,7 @@ afterEach(async () => {
 describe('the MCP servers behind one turn', () => {
   it('turns a granted server’s tools into a selectable extension, called from the backend', async () => {
     running = await startFakeServer()
-    const server = serverRow({ url: running.url, credentialId: 'credential-1' })
+    const server = serverRow({ url: running.url })
     const world1 = world([server], [server.id])
 
     const extensions = await world1.sessions.extensionsFor({ profile: PROFILE })
@@ -165,7 +182,7 @@ describe('the MCP servers behind one turn', () => {
     await expect(tool?.execute({}, {} as never, {} as never)).resolves.toEqual({
       output: [{ type: 'text', text: 'found three issues' }],
     })
-    // The credential is what the server sees, as a bearer token: nothing else on the row named a header.
+    // The auth method is what the server sees, as a bearer token: nothing else on the server named a header.
     expect(running.seen.some((entry) => entry.authorization === 'Bearer s3cret')).toBe(true)
     await world1.sessions.close()
   })

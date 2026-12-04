@@ -1,12 +1,6 @@
 import { AppError } from '../errors.js'
 import { assertWithinCeiling } from '../agents/capabilities.js'
 import type { AgentGrants, CapabilityLinks, WorkspaceGrants } from './capability-links.js'
-import type {
-  WorkspaceMcpServer,
-  WorkspaceMcpServerInput,
-  WorkspaceMcpServerPatch,
-  WorkspaceMcpServerRepository,
-} from './mcp-repository.js'
 import type { SkillRepository, TextEntry, TextInput, TextPatch } from './text-repository.js'
 import type { Tool, ToolRepository } from './tool-repository.js'
 
@@ -30,23 +24,15 @@ export interface TextCatalog {
 /**
  * Everything the capability surface needs, in one object the routes can reach through the agent.
  *
- * The catalogs are workspace-independent: a tool, skill, MCP server or credential exists once per owner, and a
- * workspace only decides which of them are reachable. That is why the links live here rather than on the catalog rows.
+ * The catalogs are workspace-independent: a tool, skill or credential exists once per owner, and a workspace only
+ * decides which of them are reachable. That is why the links live here rather than on the catalog rows. MCP servers have
+ * their own catalog (`mcp/catalog.ts`), because a grant there names an auth method as well as a server.
  */
 export interface CapabilityApi {
   readonly tools: {
     list(query?: { archived?: boolean | undefined }): Promise<Tool[]>
   }
   readonly skills: TextCatalog
-  readonly servers: {
-    list(workspaceId: string, query?: { archived?: boolean | undefined }): Promise<WorkspaceMcpServer[]>
-    find(workspaceId: string, id: string): Promise<WorkspaceMcpServer | undefined>
-    create(workspaceId: string, input: WorkspaceMcpServerInput): Promise<WorkspaceMcpServer>
-    update(workspaceId: string, id: string, patch: WorkspaceMcpServerPatch): Promise<WorkspaceMcpServer>
-    archive(workspaceId: string, id: string): Promise<WorkspaceMcpServer>
-    restore(workspaceId: string, id: string): Promise<WorkspaceMcpServer>
-    remove(workspaceId: string, id: string): Promise<void>
-  }
   workspaceGrants(workspaceId: string): Promise<WorkspaceGrantSet>
   setWorkspaceGrants(workspaceId: string, grants: WorkspaceGrants): Promise<WorkspaceGrantSet>
   agentGrants(agentId: string): Promise<AgentGrants>
@@ -57,7 +43,6 @@ export interface CapabilityApiOptions {
   readonly ownerId: string
   readonly tools: ToolRepository
   readonly skills: SkillRepository
-  readonly servers: WorkspaceMcpServerRepository
   readonly links: CapabilityLinks
   readonly readWorkspace: (id: string) => Promise<{ readonly allowAll: boolean; readonly archivedAt: Date | null } | undefined>
   readonly readAgent: (id: string) => Promise<{ readonly workspaceId: string; readonly archivedAt: Date | null } | undefined>
@@ -108,15 +93,6 @@ export const createCapabilityApi = (options: CapabilityApiOptions): CapabilityAp
       list: (query) => options.tools.list(ownerId, archivedScope(query)),
     },
     skills: textCatalog(options.skills, ownerId),
-    servers: {
-      list: (workspaceId, query) => options.servers.list(workspaceId, archivedScope(query)),
-      find: (workspaceId, id) => options.servers.find(workspaceId, id),
-      create: (workspaceId, input) => options.servers.create(workspaceId, input),
-      update: (workspaceId, id, patch) => options.servers.update(workspaceId, id, patch),
-      archive: (workspaceId, id) => options.servers.archive(workspaceId, id),
-      restore: (workspaceId, id) => options.servers.restore(workspaceId, id),
-      remove: (workspaceId, id) => options.servers.delete(workspaceId, id),
-    },
     workspaceGrants,
 
     async setWorkspaceGrants(workspaceId, grants) {
@@ -136,15 +112,8 @@ export const createCapabilityApi = (options: CapabilityApiOptions): CapabilityAp
       const workspace = await options.readWorkspace(agent.workspaceId)
       if (workspace === undefined) throw unknown('workspace')
 
-      // Skills and servers retain their workspace ceiling. Tools are agent grants and need no workspace intersection.
-      assertWithinCeiling(
-        {
-          allowAll: workspace.allowAll,
-          ...(await links.readWorkspace(agent.workspaceId)),
-          mcpServers: (await options.servers.list(agent.workspaceId)).map((server) => server.id),
-        },
-        grants,
-      )
+      // Skills retain their workspace ceiling. Tools are agent grants and need no workspace intersection.
+      assertWithinCeiling({ allowAll: workspace.allowAll, ...(await links.readWorkspace(agent.workspaceId)) }, grants)
 
       await links.replaceAgent(agentId, grants)
 

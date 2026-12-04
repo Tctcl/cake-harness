@@ -6,7 +6,7 @@ import { ensureLocalUser } from '../threads/local-user.js'
 import { AgentRepository } from '../agents/agent-repository.js'
 import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
 import { CapabilityLinks } from './capability-links.js'
-import { WorkspaceMcpServerRepository } from './mcp-repository.js'
+import { SkillRepository } from './text-repository.js'
 import { ToolRepository } from './tool-repository.js'
 
 /** Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets a prefix. */
@@ -30,7 +30,7 @@ if (url === undefined) {
       tools: ToolRepository
       workspaces: WorkspaceRepository
       agents: AgentRepository
-      mcp: WorkspaceMcpServerRepository
+      skills: SkillRepository
       ownerId: string
     }) => Promise<void>,
   ): Promise<void> => {
@@ -45,7 +45,7 @@ if (url === undefined) {
         tools: new ToolRepository(database.pool, schema),
         workspaces: new WorkspaceRepository(database.pool, schema),
         agents: new AgentRepository(database.pool, schema),
-        mcp: new WorkspaceMcpServerRepository(database.pool, schema),
+        skills: new SkillRepository(database.pool, schema),
         ownerId,
       })
     } finally {
@@ -74,31 +74,20 @@ if (url === undefined) {
       })
     })
 
-    it('keeps the servers a workspace owns out of its grants, and lets an agent select one of them', async () => {
-      await withWorld(async ({ links, workspaces, agents, mcp, ownerId }) => {
+    it('grants a skill to one agent without touching its sibling', async () => {
+      await withWorld(async ({ links, workspaces, agents, skills, ownerId }) => {
         const workspace = await workspaces.create(ownerId, { name: 'Platform' }, IMAGE)
         const first = await agents.create(workspace.id, { name: 'first' })
         const second = await agents.create(workspace.id, { name: 'second' })
+        const skill = await skills.create(ownerId, { name: 'house-style', body: 'Write plainly.' })
 
-        const server = await mcp.create(workspace.id, {
-          name: 'github',
-          transport: 'stdio',
-          command: 'github-mcp',
-        })
+        await links.replaceWorkspace(workspace.id, { skills: [skill.id] })
+        await links.replaceAgent(first.id, { tools: [], skills: [] })
+        await links.replaceAgent(second.id, { tools: [], skills: [skill.id] })
 
-        await links.replaceWorkspace(workspace.id, { skills: [] })
-        await links.replaceAgent(first.id, { tools: [], skills: [], mcpServers: [] })
-        await links.replaceAgent(second.id, {
-          tools: [],
-          skills: [],
-          mcpServers: [server.id],
-        })
-
-        // A server is owned by the workspace, not granted to it, so it never appears on the workspace ceiling.
-        expect(await links.readWorkspace(workspace.id)).toEqual({ skills: [] })
-
-        expect((await links.readAgent(first.id)).mcpServers).toEqual([])
-        expect((await links.readAgent(second.id)).mcpServers).toEqual([server.id])
+        expect(await links.readWorkspace(workspace.id)).toEqual({ skills: [skill.id] })
+        expect(await links.readAgent(first.id)).toEqual({ tools: [], skills: [] })
+        expect(await links.readAgent(second.id)).toEqual({ tools: [], skills: [skill.id] })
       })
     })
 

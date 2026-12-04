@@ -40,6 +40,17 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ DATABASE_URL, CAKE_SSH_PORT_RANGE: '22000' })).toThrow(/CAKE_SSH_PORT_RANGE/)
   })
 
+  it('answers where a browser reaches the install, for an MCP sign-in to return to', () => {
+    // PUBLIC_URL wins, then the install's domain over TLS, then the loopback address this process listens on.
+    expect(loadConfig({ DATABASE_URL, PUBLIC_URL: 'https://cake.example.com/' }).publicUrl).toBe(
+      'https://cake.example.com',
+    )
+    expect(loadConfig({ DATABASE_URL, DOMAIN: 'cake.example.com' }).publicUrl).toBe('https://cake.example.com')
+    expect(loadConfig({ DATABASE_URL, PORT: '9090' }).publicUrl).toBe('http://127.0.0.1:9090')
+    // Compose passes an unset variable through as '', which means "not configured", not "configured as empty".
+    expect(loadConfig({ DATABASE_URL, PUBLIC_URL: '' }).publicUrl).toBe('http://127.0.0.1:8080')
+  })
+
   it('derives a seal key in development and refuses to run without one in production', () => {
     const development = loadConfig({ DATABASE_URL })
     expect(development.secrets.open(development.secrets.seal('secret'))).toBe('secret')

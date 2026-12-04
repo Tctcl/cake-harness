@@ -161,15 +161,6 @@ const capabilitiesOf = (): CapabilityApi => ({
     restore: unused,
     remove: unused,
   },
-  servers: {
-    list: async () => [],
-    find: unused,
-    create: unused,
-    update: unused,
-    archive: unused,
-    restore: unused,
-    remove: unused,
-  },
   workspaceGrants: unused,
   setWorkspaceGrants: unused,
   agentGrants: unused,
@@ -227,6 +218,26 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
   return {
     auth: authOf(),
     capabilities: capabilitiesOf(),
+    // The MCP routes register against these; a test that exercises them stubs the whole surface instead.
+    mcp: {
+      servers: {
+        list: async () => [],
+        find: async () => undefined,
+        create: unused,
+        update: unused,
+        archive: unused,
+        restore: unused,
+        remove: unused,
+      },
+      auths: { list: async () => [], create: unused, update: unused, remove: unused },
+      usage: unused,
+      workspaceServers: async () => [],
+      setWorkspaceServers: unused,
+      agentServers: async () => [],
+      setAgentServers: unused,
+      resolve: async () => undefined,
+    },
+    mcpOauth: { start: unused, finish: unused },
     projects: projectsOf(),
     environments: environmentsOf(),
     // Only the credential routes read a key; a test that needs another store stubs that one instead.

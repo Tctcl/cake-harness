@@ -2,10 +2,6 @@ import type { FastifyPluginAsync } from 'fastify'
 
 import type { Agent } from '../agent.js'
 import type { WorkspaceGrants, AgentGrants } from '../capabilities/capability-links.js'
-import type {
-  WorkspaceMcpServerInput,
-  WorkspaceMcpServerPatch,
-} from '../capabilities/mcp-repository.js'
 import type { TextInput, TextPatch } from '../capabilities/text-repository.js'
 import { AppError } from '../errors.js'
 
@@ -22,17 +18,6 @@ const idParams = (name: string) =>
 const textIdParams = idParams('id')
 const workspaceIdParams = idParams('workspaceId')
 const agentIdParams = idParams('agentId')
-
-/** A server is named by its workspace and its own id: the workspace is part of the identity, not a filter. */
-const workspaceServerParams = {
-  type: 'object',
-  properties: {
-    workspaceId: { type: 'string', pattern: uuid },
-    id: { type: 'string', pattern: uuid },
-  },
-  required: ['workspaceId', 'id'],
-  additionalProperties: false,
-} as const
 
 const archivedQuery = {
   type: 'object',
@@ -94,92 +79,18 @@ const toolSchema = {
   required: ['id', 'name', 'description', 'source', 'inputSchema', 'archivedAt', 'createdAt', 'updatedAt'],
 } as const
 
-const serverSchema = {
-  type: 'object',
-  properties: {
-    id: { type: 'string' },
-    workspaceId: { type: 'string' },
-    name: { type: 'string' },
-    description: { type: 'string' },
-    transport: { type: 'string', enum: ['stdio', 'http'] },
-    command: { type: ['string', 'null'] },
-    args: { type: 'array', items: { type: 'string' } },
-    cwd: { type: ['string', 'null'] },
-    url: { type: ['string', 'null'] },
-    env: { type: 'object', additionalProperties: { type: 'string' } },
-    mcpId: { type: ['string', 'null'] },
-    credentialId: { type: ['string', 'null'] },
-    ...timestamps,
-  },
-  required: [
-    'id',
-    'workspaceId',
-    'name',
-    'description',
-    'transport',
-    'command',
-    'args',
-    'cwd',
-    'url',
-    'env',
-    'mcpId',
-    'credentialId',
-    'archivedAt',
-    'createdAt',
-    'updatedAt',
-  ],
-} as const
-
-// The transport decides which of `command`/`url` is meaningful, so the schema allows either and the database refuses
-// the pair that contradicts it — duplicating that check here would be a second place to keep in step.
-const serverInputBody = {
-  type: 'object',
-  properties: {
-    name: { type: 'string', minLength: 1 },
-    description: { type: 'string' },
-    transport: { type: 'string', enum: ['stdio', 'http'] },
-    command: { type: 'string', minLength: 1 },
-    args: { type: 'array', items: { type: 'string' } },
-    cwd: { type: 'string', minLength: 1 },
-    url: { type: 'string', minLength: 1 },
-    env: { type: 'object', additionalProperties: { type: 'string' } },
-    mcpId: { type: 'string', minLength: 1 },
-    credentialId: { type: ['string', 'null'] },
-  },
-  required: ['name', 'transport'],
-  additionalProperties: false,
-} as const
-
-const serverPatchBody = {
-  type: 'object',
-  properties: {
-    name: { type: 'string', minLength: 1 },
-    description: { type: 'string' },
-    transport: { type: 'string', enum: ['stdio', 'http'] },
-    command: { type: ['string', 'null'] },
-    args: { type: 'array', items: { type: 'string' } },
-    cwd: { type: ['string', 'null'] },
-    url: { type: ['string', 'null'] },
-    env: { type: 'object', additionalProperties: { type: 'string' } },
-    mcpId: { type: ['string', 'null'] },
-    credentialId: { type: ['string', 'null'] },
-  },
-  additionalProperties: false,
-} as const
-
 const agentGrantsBody = {
   type: 'object',
   properties: {
     tools: stringList,
     skills: stringList,
-    // Ids of the workspace's own servers: an agent selects from what the workspace created, it does not define one.
-    mcpServers: stringList,
   },
-  required: ['tools', 'skills', 'mcpServers'],
+  required: ['tools', 'skills'],
   additionalProperties: false,
 } as const
 
-// A workspace owns its MCP servers and each agent selects its own tools, so only skills remain a workspace grant.
+// A workspace grants skills and each agent selects its own tools; MCP servers have their own routes, because a grant
+// there names an auth method beside the server.
 const workspaceGrantsBody = {
   type: 'object',
   properties: { skills: stringList },
@@ -295,66 +206,6 @@ export const capabilityRoutes: FastifyPluginAsync<{ agent: Agent }> = async (ser
   )
 
   textRoutes(server, 'skills', capabilities)
-
-  server.get<{ Params: { workspaceId: string }; Querystring: { archived?: 'true' | 'false' } }>(
-    '/workspaces/:workspaceId/mcp/servers',
-    {
-      schema: {
-        params: workspaceIdParams,
-        querystring: archivedQuery,
-        response: { 200: { type: 'object', properties: { servers: { type: 'array', items: serverSchema } } } },
-      },
-    },
-    async (request) => ({
-      servers: (
-        await capabilities.servers.list(request.params.workspaceId, {
-          archived: request.query.archived === 'true',
-        })
-      ).map(toTextEntry),
-    }),
-  )
-
-  server.post<{ Params: { workspaceId: string }; Body: WorkspaceMcpServerInput }>(
-    '/workspaces/:workspaceId/mcp/servers',
-    { schema: { params: workspaceIdParams, body: serverInputBody, response: { 201: serverSchema } } },
-    async (request, reply) =>
-      reply
-        .code(201)
-        .send(toTextEntry(await capabilities.servers.create(request.params.workspaceId, request.body))),
-  )
-
-  server.patch<{ Params: { workspaceId: string; id: string }; Body: WorkspaceMcpServerPatch }>(
-    '/workspaces/:workspaceId/mcp/servers/:id',
-    { schema: { params: workspaceServerParams, body: serverPatchBody, response: { 200: serverSchema } } },
-    async (request) =>
-      toTextEntry(
-        await capabilities.servers.update(request.params.workspaceId, request.params.id, request.body),
-      ),
-  )
-
-  server.post<{ Params: { workspaceId: string; id: string } }>(
-    '/workspaces/:workspaceId/mcp/servers/:id/archive',
-    { schema: { params: workspaceServerParams, response: { 200: serverSchema } } },
-    async (request) =>
-      toTextEntry(await capabilities.servers.archive(request.params.workspaceId, request.params.id)),
-  )
-
-  server.post<{ Params: { workspaceId: string; id: string } }>(
-    '/workspaces/:workspaceId/mcp/servers/:id/restore',
-    { schema: { params: workspaceServerParams, response: { 200: serverSchema } } },
-    async (request) =>
-      toTextEntry(await capabilities.servers.restore(request.params.workspaceId, request.params.id)),
-  )
-
-  server.delete<{ Params: { workspaceId: string; id: string } }>(
-    '/workspaces/:workspaceId/mcp/servers/:id',
-    { schema: { params: workspaceServerParams } },
-    async (request, reply) => {
-      await capabilities.servers.remove(request.params.workspaceId, request.params.id)
-
-      return reply.code(204).send()
-    },
-  )
 
   server.get<{ Params: { workspaceId: string } }>(
     '/workspaces/:workspaceId/grants',

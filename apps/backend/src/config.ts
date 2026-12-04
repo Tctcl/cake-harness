@@ -61,6 +61,11 @@ export interface Config {
   readonly secrets: SecretBox
   /** Whether `X-Forwarded-*` from the proxy is believed. Without it a cookie is never `Secure` behind TLS. */
   readonly trustProxy: boolean
+  /**
+   * Where this install answers browsers, without a trailing slash. An MCP sign-in comes back to
+   * `<publicUrl>/settings/mcp`, so it has to be reachable from the machine the browser runs on, not from the container.
+   */
+  readonly publicUrl: string
   /** How many terminals an environment may hold, how much output a reattach replays, and when an abandoned one ends. */
   readonly terminals: TerminalLimits
 }
@@ -85,7 +90,7 @@ export type DeploymentMode = (typeof deploymentModes)[number]
  * An optional string that compose may hand through as `''`: an install that does not set it passes it on empty, and
  * that means "not configured", not "configured as empty".
  */
-const optionalString = (schema: z.ZodString) =>
+const optionalString = <T extends z.ZodType>(schema: T) =>
   z.preprocess((value) => (value === '' ? undefined : value), schema.optional())
 
 const environmentSchema = z.object({
@@ -130,6 +135,9 @@ const environmentSchema = z.object({
     .min(0, 'must be 0 or more')
     .default(900_000),
   FRONTEND_DIR: z.string().min(1).optional(),
+  // Where a browser reaches this install. Unset, it falls back to DOMAIN over TLS, then to the loopback address the
+  // backend listens on — the only two things this process can know without being told.
+  PUBLIC_URL: optionalString(z.url({ protocol: /^https?$/, error: 'must be an http:// or https:// URL' })),
   // A shell is a resource. Eight tabs is more than a person reads and far fewer than a runaway loop can open, and the
   // idle timeout is what stops a forgotten tab from holding a container open for a week.
   TERMINAL_MAX_SESSIONS: z.coerce
@@ -216,12 +224,21 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     frontendDir: parsed.data.FRONTEND_DIR,
     secrets: secretBox(parsed.data.SECRET_KEY, parsed.data.NODE_ENV, parsed.data.DATABASE_URL),
     trustProxy: parsed.data.TRUST_PROXY,
+    publicUrl: publicUrlOf(parsed.data.PUBLIC_URL, parsed.data.DOMAIN, parsed.data.PORT),
     terminals: {
       maxSessions: parsed.data.TERMINAL_MAX_SESSIONS,
       scrollbackBytes: parsed.data.TERMINAL_SCROLLBACK_BYTES,
       idleTimeoutMs: parsed.data.TERMINAL_IDLE_TIMEOUT_MS,
     },
   }
+}
+
+/** `PUBLIC_URL` wins, then the install's own domain, then the loopback address: a redirect needs an absolute origin. */
+const publicUrlOf = (configured: string | undefined, domain: string | undefined, port: number): string => {
+  if (configured !== undefined) return configured.replace(/\/+$/, '')
+  if (domain !== undefined) return `https://${domain}`.replace(/\/+$/, '')
+
+  return `http://127.0.0.1:${String(port)}`
 }
 
 /** Unwired when neither variable is set; setting only one is a startup failure, not a silent fallback. */

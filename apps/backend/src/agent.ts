@@ -57,7 +57,6 @@ import { createExecutionEnvironment } from './environments/execution-env.js'
 import { createCapabilityManifests } from './environments/capabilities.js'
 import { EnvironmentRepository } from './environments/environment-repository.js'
 import { CapabilityLinks } from './capabilities/capability-links.js'
-import { WorkspaceMcpServerRepository } from './capabilities/mcp-repository.js'
 import { SkillRepository } from './capabilities/text-repository.js'
 import type { TextEntry } from './capabilities/text-repository.js'
 import { createUsageApi } from './usage/api.js'
@@ -96,6 +95,13 @@ import { PromptSnapshotRepository } from './agents/prompt-snapshot.js'
 import { createToolRegistry } from './agents/tool-registry.js'
 import { reminderTools, withCapabilityExtensions } from './agents/capability-extensions.js'
 import { createSkillsExtension } from './capabilities/skills.js'
+import { McpServerAuthRepository } from './mcp/auth-repository.js'
+import type { McpCatalog } from './mcp/catalog.js'
+import { createMcpCatalog } from './mcp/catalog.js'
+import { McpOauthFlowRepository } from './mcp/oauth-flow-repository.js'
+import type { McpOauthService } from './mcp/oauth-service.js'
+import { createMcpOauthService } from './mcp/oauth-service.js'
+import { McpServerRepository } from './mcp/server-repository.js'
 import { createMcpSessions } from './mcp/sessions.js'
 import { connectionOf } from './mcp/daemon.js'
 import { conversationLocation, createProjectApi, projectBinding } from './projects/api.js'
@@ -481,8 +487,12 @@ export interface Agent {
   agentRuns(threadId: string): Promise<readonly AgentRunView[]>
   /** Watch one of those runs; `undefined` when no run of this thread has that id. */
   attachAgentRun(threadId: string, runId: string, sink: ShellRunSink): Promise<ShellRunAttachment | undefined>
-  /** The catalog of tools, skills and MCP servers, and who may reach which of them. */
+  /** The catalog of tools and skills, and who may reach which of them. */
   capabilities: CapabilityApi
+  /** MCP servers, their auth methods, which workspace enables which, and which auth an agent's runs use. */
+  readonly mcp: McpCatalog
+  /** The two halves of an MCP sign-in: discovery and registration, then the token exchange. */
+  readonly mcpOauth: McpOauthService
   /** The containers a workspace can run in, and which of them an agent works in. */
   environments: EnvironmentApi
   /**
@@ -1244,9 +1254,39 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const delegations = new DelegationRepository(database.pool, database.schema)
   const tools = new ToolRepository(database.pool, database.schema)
   const skills = new SkillRepository(database.pool, database.schema)
-  const servers = new WorkspaceMcpServerRepository(database.pool, database.schema)
+  const mcpServers = new McpServerRepository(database.pool, database.schema)
+  const mcpAuths = new McpServerAuthRepository(database.pool, database.schema, config.secrets)
   const links = new CapabilityLinks(database.pool, database.schema)
   const ownerId = await ensureLocalUser(database.pool, database.schema)
+  // MCP servers belong to the owner, their auth methods are rows beside them, and the two link tables say who reaches
+  // which. The catalog composes them so "which auth does this run use" has one answer.
+  const mcpCatalog = createMcpCatalog({
+    ownerId,
+    servers: mcpServers,
+    auths: mcpAuths,
+    readWorkspace: async (id) => {
+      const workspace = await workspaces.find(id)
+
+      return workspace === undefined
+        ? undefined
+        : { name: workspace.name, archivedAt: workspace.archivedAt }
+    },
+    readAgent: async (id) => {
+      const agent = await agents.find(id)
+
+      return agent === undefined
+        ? undefined
+        : { name: agent.name, workspaceId: agent.workspaceId, archivedAt: agent.archivedAt }
+    },
+  })
+  const mcpOauth = createMcpOauthService({
+    ownerId,
+    servers: mcpServers,
+    auths: mcpAuths,
+    flows: new McpOauthFlowRepository(database.pool, database.schema, config.secrets),
+    publicUrl: config.publicUrl,
+    fetch: globalThis.fetch,
+  })
   // Provider keys are credentials of one kind, so they live in the same table and are read through their own api.
   const providerRepository = new ProviderRepository(database.pool, database.schema, config.secrets)
   // What every model call used and cost, written from the durable commits below and summed by the usage routes.
@@ -1499,9 +1539,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   // same daemon the tools use, in the conversation's own container.
   const mcpSessions = createMcpSessions({
     ownerId,
-    links,
-    servers,
-    credentials: credentialRepository,
+    catalog: mcpCatalog,
     registry,
     log,
     openConnection: async (conversationId) =>
@@ -1808,7 +1846,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     ownerId,
     tools,
     skills,
-    servers,
     links,
     readWorkspace: async (id) => {
       const workspace = await workspaces.find(id)
@@ -1826,8 +1863,11 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     },
   })
 
+  // The owner id is resolved after the repositories are built, so the catalog takes it here rather than in its options.
   return {
     auth,
+    mcp: mcpCatalog,
+    mcpOauth,
     capabilities,
     projects,
     environments,
