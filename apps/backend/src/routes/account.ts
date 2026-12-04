@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify'
 
+import type { Actor } from '../auth/actor.js'
 import { AuthService } from '../auth/service.js'
 import { AppError } from '../errors.js'
 import type { Agent } from '../agent.js'
@@ -72,6 +73,17 @@ const setupSchema = {
 export const accountRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, options) => {
   const auth = (): AuthService => options.agent.auth
   const sshKeys = options.agent.sshKeys
+
+  /**
+   * Enrolling is how a session that owes a second factor finishes signing in, so it cannot demand a finished session.
+   * A session that owes a *code* instead must present it: starting a new enrolment would replace the secret it cannot
+   * prove, which is the one way past the factor it already has.
+   */
+  const assertEnrolling = (actor: Actor): void => {
+    if (actor.pending === 'totp') {
+      throw new AppError('Present the second factor this account already has.', { statusCode: 409, code: 'auth.no_step' })
+    }
+  }
 
   server.get('/account/git', { schema: { response: { 200: gitIdentitySchema } } }, async (request) => {
     AuthService.assertSignedIn(request.actor)
@@ -197,7 +209,7 @@ export const accountRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server
   })
 
   server.post('/auth/2fa/setup', { schema: { response: { 200: setupSchema } } }, async (request) => {
-    AuthService.assertSignedIn(request.actor)
+    assertEnrolling(request.actor)
 
     return auth().startTotpSetup(request.actor)
   })

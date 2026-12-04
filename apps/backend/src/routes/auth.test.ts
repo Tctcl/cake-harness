@@ -1,3 +1,4 @@
+import { Secret, TOTP } from 'otpauth'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import type { Agent } from '../agent.js'
@@ -16,6 +17,10 @@ import type { ProviderApi } from '../providers/api.js'
  */
 const url = process.env['DATABASE_URL']
 const PASSWORD = 'correct horse battery staple'
+
+/** A code from the secret an enrolment just handed back, generated the way an authenticator app would. */
+const codeFor = (base32: string): string =>
+  new TOTP({ secret: Secret.fromBase32(base32), digits: 6, period: 30, algorithm: 'SHA1' }).generate()
 
 if (url === undefined) {
   describe.skip('auth routes (DATABASE_URL is not set)', () => {
@@ -373,6 +378,59 @@ if (url === undefined) {
 
         expect(changed.statusCode).toBe(400)
         expect(changed.json()).toMatchObject({ error: { code: 'auth.invalid_password' } })
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('lets a session that owes enrolment enrol, and finishes signing in with the code', async () => {
+      const { server, auth } = await installed()
+      try {
+        await auth.updateSettings({ requireTwoFactor: true })
+
+        const cookie = sessionCookieOf((await login(server, PASSWORD)).headers['set-cookie'])
+        const pending = await server.inject({ method: 'GET', url: '/auth/session', headers: { cookie } })
+        expect(pending.json()).toMatchObject({ pending: 'totp-setup' })
+
+        // The account screen is unreachable while pending, so this is the one way to finish.
+        const setup = await server.inject({ method: 'POST', url: '/auth/2fa/setup', headers: { cookie } })
+        expect(setup.statusCode).toBe(200)
+        const { secret } = setup.json<{ secret: string }>()
+
+        const enabled = await server.inject({
+          method: 'POST',
+          url: '/auth/2fa/enable',
+          headers: { cookie },
+          payload: { code: codeFor(secret) },
+        })
+        expect(enabled.statusCode).toBe(204)
+        expect((await server.inject({ method: 'GET', url: '/auth/session', headers: { cookie } })).json()).toMatchObject({
+          pending: null,
+        })
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('refuses a new enrolment while a session owes the code it already has', async () => {
+      const { server, auth } = await installed()
+      try {
+        await auth.updateSettings({ requireTwoFactor: true })
+
+        const first = sessionCookieOf((await login(server, PASSWORD)).headers['set-cookie'])
+        const setup = await server.inject({ method: 'POST', url: '/auth/2fa/setup', headers: { cookie: first } })
+        const { secret } = setup.json<{ secret: string }>()
+        await server.inject({
+          method: 'POST',
+          url: '/auth/2fa/enable',
+          headers: { cookie: first },
+          payload: { code: codeFor(secret) },
+        })
+
+        const owing = sessionCookieOf((await login(server, PASSWORD)).headers['set-cookie'])
+        const refused = await server.inject({ method: 'POST', url: '/auth/2fa/setup', headers: { cookie: owing } })
+        expect(refused.statusCode).toBe(409)
+        expect(refused.json()).toMatchObject({ error: { code: 'auth.no_step' } })
       } finally {
         await server.close()
       }
