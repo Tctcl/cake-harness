@@ -19,6 +19,7 @@ import {
 import { globalAgentSeedStatements, GLOBAL_PLAN_TOOL_NAMES } from '../../agents/global-defaults.js'
 import type { Queryable } from './db.js'
 import { projectOverridesMigration } from './project-overrides-migration.js'
+import { workspaceRemovalMigration } from './workspace-removal-migration.js'
 import { withTransaction } from './db.js'
 
 /**
@@ -102,8 +103,10 @@ export type PostgresSchema = {
     readonly accountQuota: string
     /** One row per model call: what it used and what it cost, written once and summed by reads. */
     readonly usageCalls: string
-    /** A workspace's optional monthly ceiling, in one unit. Absent means the workspace has no cap. */
+    /** The pre-K3 name of `projectBudgets`; migrations 34 and 47 still create and read it. */
     readonly workspaceBudgets: string
+    /** A project's optional monthly ceiling, in one unit. Absent means the project has no cap. */
+    readonly projectBudgets: string
     /** Files an agent sent to a conversation; the bytes live beside them so a listing never reads one. */
     readonly artifacts: string
     readonly artifactContents: string
@@ -123,10 +126,13 @@ export type PostgresSchema = {
   readonly indexes: {
     readonly chatThreadsByOwner: string
     readonly chatThreadsByWorkspace: string
+    /** The sidebar reads one project's conversations; "No project" reads the owner's NULL ones. */
+    readonly chatThreadsByProject: string
     readonly workspacesByOwner: string
     readonly workspacesByOwnerOrder: string
     readonly oneDefaultWorkspace: string
     readonly agentsByWorkspace: string
+    readonly agentsByProject: string
     readonly oneDefaultAgent: string
     readonly oneGlobalDefaultAgent: string
     readonly subagentCallersByAgent: string
@@ -134,6 +140,10 @@ export type PostgresSchema = {
     readonly delegationsByStatus: string
     readonly projectsByWorkspace: string
     readonly projectsBySlug: string
+    readonly projectsByOwner: string
+    /** The sidebar's order, which is the owner's arrangement. */
+    readonly projectsByOwnerOrder: string
+    readonly projectsByOwnerSlug: string
     /** The delete check reads "is any project in this environment", which is one row per project that names it. */
     readonly projectsByEnvironment: string
     readonly projectAreasBySlug: string
@@ -234,6 +244,7 @@ const PLATFORM_TABLE_NAMES = {
   accountQuota: 'account_quota',
   usageCalls: 'usage_calls',
   workspaceBudgets: 'workspace_budgets',
+  projectBudgets: 'project_budgets',
   artifacts: 'artifacts',
   artifactContents: 'artifact_contents',
   shareLinks: 'share_links',
@@ -248,11 +259,13 @@ const PLATFORM_TABLE_NAMES = {
 const PLATFORM_INDEX_NAMES = {
   chatThreadsByOwner: 'chat_threads_by_owner',
   chatThreadsByWorkspace: 'chat_threads_by_workspace',
+  chatThreadsByProject: 'chat_threads_by_project',
   workspacesByOwner: 'workspaces_by_owner',
   // The list order the user arranges by dragging: one position per workspace, per owner.
   workspacesByOwnerOrder: 'workspaces_by_owner_order',
   oneDefaultWorkspace: 'workspaces_one_default',
   agentsByWorkspace: 'agents_by_workspace',
+  agentsByProject: 'agents_by_project',
   oneDefaultAgent: 'agents_one_default',
   // One global default per owner: the profile a workspace with no default of its own answers with.
   oneGlobalDefaultAgent: 'agents_one_global_default',
@@ -260,8 +273,12 @@ const PLATFORM_INDEX_NAMES = {
   delegationsByThread: 'delegations_by_thread',
   delegationsByStatus: 'delegations_by_status',
   projectsByWorkspace: 'projects_by_workspace',
-  // The slug is the folder, so two projects of one workspace may not share one: the container would not know which.
+  // The slug is the folder, so two projects of one owner may not share one: the container would not know which.
   projectsBySlug: 'projects_by_workspace_slug',
+  projectsByOwner: 'projects_by_owner',
+  // The sidebar's order, which is the owner's arrangement.
+  projectsByOwnerOrder: 'projects_by_owner_order',
+  projectsByOwnerSlug: 'projects_by_owner_slug',
   projectsByEnvironment: 'projects_by_environment',
   projectAreasBySlug: 'project_areas_by_project_slug',
   // The overview reads "everything in this area" and "everything of this kind" from the one index.
@@ -2029,6 +2046,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 44, statements: globalAgentsMigration },
   { version: 45, statements: projectOverridesMigration },
   { version: 46, statements: triggersMigration },
+  { version: 47, statements: workspaceRemovalMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0
