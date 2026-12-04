@@ -751,6 +751,19 @@ const projectsMigration = (schema: PostgresSchema): readonly string[] => {
 }
 
 /**
+ * What each tool call may do once its grant allowed it: `allow`, `ask` or `deny`, plus the shell patterns and the
+ * workspace boundary that make a call worth stopping. An empty object says "nothing of its own", so every layer above
+ * the built-in defaults stays as it was until a person edits it.
+ *
+ * The policy lives on the profile that sets it — an agent, or a workspace for the agents inside it — rather than in a
+ * table of its own: it is one short document read whole, never queried by field.
+ */
+const approvalPolicyMigration = (schema: PostgresSchema): readonly string[] => [
+  `ALTER TABLE ${schema.tables.agents} ADD COLUMN approval_policy jsonb NOT NULL DEFAULT '{}'::jsonb`,
+  `ALTER TABLE ${schema.tables.workspaces} ADD COLUMN approval_policy jsonb NOT NULL DEFAULT '{}'::jsonb`,
+]
+
+/**
  * What the container reported about itself. Beside the environment rather than in a table of its own: there is one report
  * per environment, each boot replaces it, and nothing reads it by anything but the environment id. `reported_at` is the
  * report's own instant, so it survives being stored in a different timezone than it was produced in.
@@ -1369,6 +1382,8 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   // 36 comes after 35 because the two features merged in that order: a database that applied one must not read the
   // other's version as already applied.
   { version: 36, statements: searchKeyMigration },
+  // Our own migration comes after everything main already applied: a version on main is never renumbered or reordered.
+  { version: 37, statements: approvalPolicyMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

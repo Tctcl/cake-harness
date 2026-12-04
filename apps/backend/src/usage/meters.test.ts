@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 import type { UpstreamMeter } from '../providers/provider-client.js'
 import type { ProviderLogin } from '../providers/provider-repository.js'
 import { createMeterReader } from './meters.js'
@@ -48,6 +49,7 @@ const readerOf = (options: {
           description: '',
           isDefault: false,
           allowAll: options.allowAll === true,
+          approvalPolicy: EMPTY_APPROVAL_POLICY,
           archivedAt: null,
           position: 0,
           createdAt: new Date(0),

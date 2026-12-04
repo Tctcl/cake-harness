@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest'
 
 import { readDelegationUpdate } from '../agent.js'
 import type { AgentProfile, ThinkingLevel } from '../agents/agent-repository.js'
+import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 import { createSubagentCakeExtension } from '../agents/cake-extension.js'
 import type { ChatThread } from '../threads/thread-repository.js'
 import type { ConversationTodosRepository, TodoItem } from '../threads/conversation-todos.js'
@@ -56,6 +57,7 @@ const subagentProfile = (instructions = ''): AgentProfile => ({
   credentialId: null,
   modelId: callable.modelId,
   thinkingLevel: callable.thinkingLevel,
+  approvalPolicy: EMPTY_APPROVAL_POLICY,
   archivedAt: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),

@@ -10,6 +10,7 @@ const workspace = {
   isDefault: true,
   allowAll: true,
   position: 0,
+  approvalPolicy: { tools: {}, commands: [] },
 }
 
 const agent = {

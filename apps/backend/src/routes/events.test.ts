@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify'
 import { describe, expect, it } from 'vitest'
 
 import type { Agent } from '../agent.js'
+import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 import { cakeEvents } from '../events/bus.js'
 import type { ChatThread } from '../threads/thread-repository.js'
 import type { Workspace } from '../workspaces/workspace-repository.js'
@@ -40,6 +41,7 @@ const workspace: Workspace = {
   allowAll: true,
   archivedAt: null,
   position: 0,
+  approvalPolicy: EMPTY_APPROVAL_POLICY,
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
   updatedAt: new Date('2026-01-01T00:00:00.000Z'),
 }

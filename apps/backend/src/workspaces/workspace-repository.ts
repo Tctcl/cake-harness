@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 
 import type { Pool } from 'pg'
 
+import { approvalPolicyOf } from '../approvals/policy.js'
+import type { ApprovalPolicyLayer } from '../approvals/policy.js'
 import { AppError } from '../errors.js'
 import type { Value } from '../storage/postgres/db.js'
 import { rowsOf, withClient, withTransaction } from '../storage/postgres/db.js'
@@ -29,6 +31,8 @@ export interface Workspace {
   readonly archivedAt: Date | null
   /** Where the workspace sits in the user's list, 0 at the top. Ordering is the user's, not a recency signal. */
   readonly position: number
+  /** The layer this workspace puts over its agents' approval policies; empty means it leaves them alone. */
+  readonly approvalPolicy: ApprovalPolicyLayer
   readonly createdAt: Date
   readonly updatedAt: Date
 }
@@ -37,6 +41,7 @@ export interface WorkspaceInput {
   readonly name: string
   readonly description?: string
   readonly allowAll?: boolean
+  readonly approvalPolicy?: ApprovalPolicyLayer
 }
 
 export type WorkspacePatch = Partial<WorkspaceInput>
@@ -49,6 +54,7 @@ interface WorkspaceRow {
   readonly allow_all: boolean
   readonly archived_at: Date | null
   readonly position: number
+  readonly approval_policy: unknown
   readonly created_at: Date
   readonly updated_at: Date
 }
@@ -61,6 +67,7 @@ const toWorkspace = (row: WorkspaceRow): Workspace => ({
   allowAll: row.allow_all,
   archivedAt: row.archived_at,
   position: row.position,
+  approvalPolicy: approvalPolicyOf(row.approval_policy),
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 })
@@ -71,7 +78,8 @@ interface MissingEnvironmentRow {
   readonly name: string
 }
 
-const COLUMNS = `id, name, description, is_default, allow_all, archived_at, position, created_at, updated_at`
+const COLUMNS = `id, name, description, is_default, allow_all, archived_at, position, approval_policy, created_at,
+  updated_at`
 
 const immutable = (): AppError =>
   new AppError('the default workspace cannot be edited, archived or deleted', {
@@ -352,6 +360,11 @@ export class WorkspaceRepository {
     if (patch.name !== undefined) assign('name', patch.name)
     if (patch.description !== undefined) assign('description', patch.description)
     if (patch.allowAll !== undefined) assign('allow_all', patch.allowAll)
+    if (patch.approvalPolicy !== undefined) {
+      // A document, not a scalar: bound as JSON text and stored by the column's own jsonb input.
+      values.push(JSON.stringify(patch.approvalPolicy))
+      assignments.push(`approval_policy = $${values.length}::jsonb`)
+    }
     if (assignments.length === 0) return existing
 
     values.push(id)

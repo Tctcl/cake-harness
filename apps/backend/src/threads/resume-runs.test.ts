@@ -6,6 +6,7 @@ import { Harness, LiveDoc, MemoryStorage, createRegistry } from '@earendil-works
 import type { Conversation, Storage, Submission } from '@earendil-works/pi-durable'
 import { describe, expect, it } from 'vitest'
 
+import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 import { silentLogger } from '../logger.js'
 import type { Workspace } from '../workspaces/workspace-repository.js'
 import { resumeInterruptedRuns } from './resume-runs.js'
@@ -78,6 +79,7 @@ const workspace = (): Workspace => ({
   allowAll: false,
   archivedAt: null,
   position: 0,
+  approvalPolicy: EMPTY_APPROVAL_POLICY,
   createdAt: new Date(0),
   updatedAt: new Date(0),
 })

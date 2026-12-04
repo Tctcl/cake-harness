@@ -10,6 +10,7 @@ const workspace = {
   isDefault: false,
   allowAll: true,
   position: 0,
+  approvalPolicy: { tools: {}, commands: [] },
 }
 
 const project = {

@@ -155,7 +155,8 @@ export function WorkspaceProfiles({
   )
 
   const saveProfile = async (draft: ProfileEditorDraft): Promise<string> => {
-    const base: AgentDraft = {
+    // Everything both profile kinds share; the approval policy is the agent's alone.
+    const base: Omit<AgentDraft, 'approvalPolicy'> = {
       name: draft.name,
       description: draft.description,
       allowAll: draft.allowAll,
@@ -167,9 +168,11 @@ export function WorkspaceProfiles({
     }
 
     if (kind === 'agent') {
+      // Only an agent carries an approval policy; a sub agent's calls follow the workspace layer and the defaults.
+      const agent: AgentDraft = { ...base, approvalPolicy: draft.approvalPolicy }
       const saved = current === undefined
-        ? await createAgent(workspace.id, base)
-        : await updateAgent(workspace.id, current.id, base)
+        ? await createAgent(workspace.id, agent)
+        : await updateAgent(workspace.id, current.id, agent)
       return saved.id
     }
 

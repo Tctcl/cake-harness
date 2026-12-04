@@ -135,6 +135,7 @@ describe('liveActivity', () => {
         droppedLines: 3,
         diagnostics: [],
         question: null,
+        approval: null,
       },
       {
         id: 'call-2',
@@ -145,6 +146,7 @@ describe('liveActivity', () => {
         droppedLines: 0,
         diagnostics: ['the pattern matched nothing'],
         question: null,
+        approval: null,
       },
       {
         id: 'call-3',
@@ -155,6 +157,7 @@ describe('liveActivity', () => {
         droppedLines: 0,
         diagnostics: [],
         question: null,
+        approval: null,
       },
     ])
   })

@@ -1,10 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
+import type { ApprovalPolicyLayer } from '../../lib/approval-policy.ts'
+import { approvalPolicyOf } from '../../lib/approval-policy.ts'
+import { listTools } from '../../lib/capability-api.ts'
 import type { WorkspaceSummary } from '../../lib/chat-api.ts'
 import { archiveWorkspace, updateWorkspace } from '../../lib/chat-api.ts'
 import { Button } from '../ui/button.tsx'
 import { Input } from '../ui/input.tsx'
 import { Textarea } from '../ui/textarea.tsx'
+import { ApprovalPolicySection } from './approval-policy-section.tsx'
 
 /**
  * What a workspace is, by name and description, plus the switch that decides how far its skills and providers reach.
@@ -22,6 +26,27 @@ export function WorkspaceOverview({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [guard, setGuard] = useState<'reach' | 'archive' | null>(null)
+  const [policy, setPolicy] = useState<ApprovalPolicyLayer>(() => approvalPolicyOf(workspace.approvalPolicy))
+  const [toolNames, setToolNames] = useState<readonly string[]>([])
+
+  // The layer's rows name the tools this install offers; the catalog is the one list every workspace shares.
+  useEffect(() => {
+    if (workspace.isDefault) return
+    let cancelled = false
+    const load = async (): Promise<void> => {
+      try {
+        const catalog = await listTools()
+        if (!cancelled) setToolNames(catalog.map((tool) => tool.name))
+      } catch {
+        // A catalog that cannot be read leaves the rows at the entries already set, and saving still works.
+      }
+    }
+    void load()
+
+    return () => {
+      cancelled = true
+    }
+  }, [workspace.isDefault])
 
   const changed = name.trim() !== workspace.name || description !== workspace.description
 
@@ -116,6 +141,28 @@ export function WorkspaceOverview({
           </div>
         ) : null}
       </div>
+
+      {/* General's own container runs no agent tools, so its layer has nothing to decide. */}
+      {workspace.isDefault ? null : (
+        <div className="flex flex-col gap-2">
+          <ApprovalPolicySection
+            idPrefix="workspace"
+            policy={policy}
+            toolNames={toolNames}
+            disabled={busy}
+            onChange={setPolicy}
+          />
+          <Button
+            type="button"
+            size="sm"
+            className="w-fit"
+            disabled={busy}
+            onClick={() => void run(() => updateWorkspace(workspace.id, { approvalPolicy: policy }))}
+          >
+            Save approvals
+          </Button>
+        </div>
+      )}
 
       <div className="flex flex-col gap-2 rounded-md border p-4">
         <span className="font-medium">Archive</span>

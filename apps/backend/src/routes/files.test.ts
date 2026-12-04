@@ -10,6 +10,7 @@ import { FileError } from '@earendil-works/pi-durable/env'
 import type { BinaryReader, DirReader, FileInfo, Result } from '@earendil-works/pi-durable/env'
 
 import type { FileEnvironment } from '../files/browse.js'
+import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 import { registerErrorHandling } from '../error-handler.js'
 import type { Workspace } from '../workspaces/workspace-repository.js'
 import { contentDisposition, fileRoutes } from './files.js'
@@ -162,6 +163,7 @@ const workspaceOf = (overrides: Partial<Workspace> = {}): Workspace => ({
   allowAll: true,
   archivedAt: null,
   position: 0,
+  approvalPolicy: EMPTY_APPROVAL_POLICY,
   createdAt: new Date(0),
   updatedAt: new Date(0),
   ...overrides,

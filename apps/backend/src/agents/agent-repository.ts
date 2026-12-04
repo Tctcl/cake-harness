@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 
 import type { Pool, QueryResultRow } from 'pg'
 
+import { EMPTY_APPROVAL_POLICY, approvalPolicyOf } from '../approvals/policy.js'
+import type { ApprovalPolicyLayer } from '../approvals/policy.js'
 import { AppError } from '../errors.js'
 import type { Value } from '../storage/postgres/db.js'
 import { rowsOf, withClient, withTransaction } from '../storage/postgres/db.js'
@@ -31,6 +33,8 @@ export interface AgentProfile {
   /** The model id within the provider, or `null` for the platform default. */
   readonly modelId: string | null
   readonly thinkingLevel: ThinkingLevel
+  /** What the agent's tool calls may do once their grants allowed them; empty means the built-in defaults decide. */
+  readonly approvalPolicy: ApprovalPolicyLayer
   readonly archivedAt: Date | null
   readonly createdAt: Date
   readonly updatedAt: Date
@@ -45,6 +49,7 @@ export interface AgentInput {
   readonly credentialId?: string | null
   readonly modelId?: string | null
   readonly thinkingLevel?: ThinkingLevel
+  readonly approvalPolicy?: ApprovalPolicyLayer
 }
 
 export type AgentPatch = Partial<AgentInput>
@@ -62,6 +67,7 @@ interface AgentRow {
   readonly credential_id: string | null
   readonly model_id: string | null
   readonly thinking_level: ThinkingLevel
+  readonly approval_policy: unknown
   readonly archived_at: Date | null
   readonly created_at: Date
   readonly updated_at: Date
@@ -84,13 +90,15 @@ const toAgent = (row: AgentRow): AgentProfile => ({
   credentialId: row.credential_id,
   modelId: row.model_id,
   thinkingLevel: row.thinking_level,
+  approvalPolicy: approvalPolicyOf(row.approval_policy),
   archivedAt: row.archived_at,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 })
 
 const COLUMNS = `id, kind, workspace_id, name, description, is_default, allow_all,
-  system_prompt_append, instructions, credential_id, model_id, thinking_level, archived_at, created_at, updated_at`
+  system_prompt_append, instructions, credential_id, model_id, thinking_level, approval_policy, archived_at,
+  created_at, updated_at`
 
 const immutable = (): AppError =>
   new AppError('the default agent cannot be archived or deleted', {
@@ -165,8 +173,8 @@ export class AgentRepository {
 
     const text = `INSERT INTO ${this.#schema.tables.agents}
       (id, workspace_id, name, description, allow_all, system_prompt_append, instructions, credential_id, model_id,
-       thinking_level)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING ${COLUMNS}`
+       thinking_level, approval_policy)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb) RETURNING ${COLUMNS}`
     const rows = await this.#select(text, [
       randomUUID(),
       workspaceId,
@@ -179,6 +187,7 @@ export class AgentRepository {
       input.credentialId ?? null,
       input.modelId ?? null,
       input.thinkingLevel ?? 'low',
+      JSON.stringify(input.approvalPolicy ?? EMPTY_APPROVAL_POLICY),
     ])
     const row = rows[0]
     if (row === undefined) throw new Error('The agent insert returned no row')
@@ -202,6 +211,11 @@ export class AgentRepository {
       values.push(value)
       assignments.push(`${column} = $${values.length}`)
     }
+    // A document, not a scalar: the policy is bound as JSON text and stored by the column's own jsonb input.
+    const assignPolicy = (column: string, value: unknown): void => {
+      values.push(JSON.stringify(value))
+      assignments.push(`${column} = $${values.length}::jsonb`)
+    }
 
     if (patch.name !== undefined) assign('name', patch.name)
     if (patch.description !== undefined) assign('description', patch.description)
@@ -211,6 +225,7 @@ export class AgentRepository {
     if (patch.credentialId !== undefined) assign('credential_id', patch.credentialId)
     if (patch.modelId !== undefined) assign('model_id', patch.modelId)
     if (patch.thinkingLevel !== undefined) assign('thinking_level', patch.thinkingLevel)
+    if (patch.approvalPolicy !== undefined) assignPolicy('approval_policy', patch.approvalPolicy)
     if (assignments.length === 0) return existing
 
     values.push(id)

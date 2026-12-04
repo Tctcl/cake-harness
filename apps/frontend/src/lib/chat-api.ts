@@ -1,3 +1,4 @@
+import type { ApprovalPolicyLayer } from './approval-policy.ts'
 import { request } from './http.ts'
 
 /** The identity block above the workspace picker reads this: who the sessions belong to. */
@@ -21,7 +22,16 @@ export type ChatBlock =
 /** One line of a thread's transcript, as the backend renders it. `id` is the durable entry id and the merge key. */
 export interface ChatMessage {
   readonly id: number
-  readonly role: 'user' | 'assistant' | 'compaction' | 'reset' | 'context' | 'switch' | 'job' | 'check'
+  readonly role:
+    | 'user'
+    | 'assistant'
+    | 'compaction'
+    | 'reset'
+    | 'context'
+    | 'switch'
+    | 'job'
+    | 'check'
+    | 'approval'
   /** The line's text; on a `switch` line it is the name of the agent the conversation moved to. */
   readonly text: string
   readonly blocks: readonly ChatBlock[]
@@ -54,6 +64,14 @@ export interface ChatMessage {
     | undefined
   /** What a `check` line reports: the harness-run checks that decided an item's completion. */
   readonly check?: ChatTodoCheckLine | undefined
+  /** What an `approval` line reports: one decision a person made at a tool call's gate. */
+  readonly approval?:
+    | {
+        readonly tool: string
+        readonly decision: 'once' | 'conversation' | 'deny'
+        readonly reason: string | null
+      }
+    | undefined
 }
 
 /** Where one item is in its life. Only the harness sets `done`, after the item's checks pass. */
@@ -174,6 +192,16 @@ export interface ChatLiveTool {
   readonly droppedLines: number
   readonly diagnostics: readonly string[]
   readonly question: { readonly text: string; readonly options: readonly string[]; readonly allowFreeText: boolean } | null
+  /** What a call waiting at an approval gate would do, or null when nothing is waiting on a person. */
+  readonly approval: ChatApprovalCard | null
+}
+
+/** A call stopped by the approval policy until somebody answers: what it is, and why it stopped. */
+export interface ChatApprovalCard {
+  readonly tool: string
+  /** The call's arguments as JSON text, clipped by the backend. */
+  readonly arguments: string
+  readonly reason: string
 }
 
 /** Why a run ended without an answer, kept until a later run starts. */
@@ -279,6 +307,8 @@ export interface WorkspaceSummary {
   readonly allowAll: boolean
   /** Where the workspace sits in the user's list, 0 at the top. The order is arranged by dragging, not by recency. */
   readonly position: number
+  /** The layer this workspace puts over its agents' approval policies; empty leaves them alone. */
+  readonly approvalPolicy: ApprovalPolicyLayer
 }
 
 /** One profile inside a workspace: what a conversation gets, and the text that steers it. */
@@ -297,6 +327,8 @@ export interface ChatAgent {
   /** The model id, or `null` for the platform default. */
   readonly modelId: string | null
   readonly thinkingLevel: ThinkingLevel
+  /** What the agent's tool calls may do once their grants allowed them; empty means the built-in defaults decide. */
+  readonly approvalPolicy: ApprovalPolicyLayer
 }
 
 /** How hard the model reasons, in pi-ai's names. */
@@ -346,7 +378,12 @@ export const archiveWorkspace = async (id: string): Promise<WorkspaceSummary> =>
 /** One partial edit of a workspace; the fields left out keep their value. */
 export const updateWorkspace = async (
   id: string,
-  patch: { readonly name?: string; readonly description?: string; readonly allowAll?: boolean },
+  patch: {
+    readonly name?: string
+    readonly description?: string
+    readonly allowAll?: boolean
+    readonly approvalPolicy?: ApprovalPolicyLayer
+  },
 ): Promise<WorkspaceSummary> =>
   await request<WorkspaceSummary>(`/workspaces/${id}`, {
     method: 'PATCH',
@@ -475,6 +512,19 @@ export const answerQuestion = async (threadId: string, callId: string, answer: s
   await request(
     `/threads/${threadId}/questions/${encodeURIComponent(callId)}/answer`,
     send({ answer }),
+  )
+}
+
+/** Answer one call waiting at its approval gate. A deny's reason is what the model reads. */
+export const approveToolCall = async (
+  threadId: string,
+  callId: string,
+  decision: 'once' | 'conversation' | 'deny',
+  reason?: string,
+): Promise<void> => {
+  await request(
+    `/threads/${threadId}/approvals/${encodeURIComponent(callId)}`,
+    send(reason === undefined ? { decision } : { decision, reason }),
   )
 }
 
