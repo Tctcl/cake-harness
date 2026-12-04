@@ -47,11 +47,13 @@ describe('WorkspacesPage', () => {
     const tabs = screen.getByRole('tablist', { name: /platform settings/i })
     expect(tabs).toBeDefined()
     expect(screen.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected')).toBe('true')
-    for (const label of ['Agents', 'Sub agents', 'Environment', 'Skills', 'Providers']) {
+    for (const label of ['Agents', 'Sub agents', 'Environment', 'Skills']) {
       expect(screen.getByRole('tab', { name: label })).toBeDefined()
     }
-    // MCP servers are described once in Settings → MCP, so the workspace has no tab of its own for them.
+    // MCP servers are described once in Settings → MCP, and which account pays is a property of the model, so the
+    // workspace has no tab of its own for either.
     expect(screen.queryByRole('tab', { name: 'MCP' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Providers' })).toBeNull()
     const labels = within(tabs).getAllByRole('tab').map((tab) => tab.textContent)
     expect(labels.indexOf('Sub agents')).toBe(labels.indexOf('Agents') + 1)
     expect(screen.queryByRole('tab', { name: 'Prompts' })).toBeNull()
@@ -68,12 +70,12 @@ describe('WorkspacesPage', () => {
     render(<WorkspacesPage onOpenCredentials={() => {}} onOpenTerminal={() => {}} />)
 
     fireEvent.click(await screen.findByRole('button', { name: /platform/i }))
-    fireEvent.click(screen.getByRole('tab', { name: 'Providers' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Skills' }))
     fireEvent.click(screen.getByRole('button', { name: /sandbox/i }))
 
     expect(screen.getByRole('tablist', { name: /sandbox settings/i })).toBeDefined()
     expect(screen.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('tab', { name: 'Providers' }).getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByRole('tab', { name: 'Skills' }).getAttribute('aria-selected')).toBe('false')
   })
 
   it('keeps Add workspace usable and points at the name when it is empty', async () => {

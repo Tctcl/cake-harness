@@ -49,7 +49,7 @@ vi.mock('../../lib/chat-api.ts', async (importOriginal) => {
         systemPromptAppend: '',
         instructions: '',
         credentialId: null,
-        modelId: 'kimi-k3',
+        modelId: 'deepseek:kimi-k3',
         thinkingLevel: 'low',
       },
     ],
@@ -86,39 +86,33 @@ vi.mock('../../lib/usage-api.ts', () => ({
 }))
 
 vi.mock('../../lib/provider-api.ts', () => ({
-  listProviderLogins: async () => [
-    { id: 'key-1', provider: 'opencode-go', label: 'Work key', createdAt: '2026-01-01T00:00:00.000Z' },
-    { id: 'key-2', provider: 'opencode-go', label: 'Spare key', createdAt: '2026-01-02T00:00:00.000Z' },
-  ],
+  // The one merged list: a model's key is what an agent names, and every account that offers it is behind the route.
   listProviderModels: async () => [
     {
-      id: 'deepseek-v4.1-flash',
-      provider: 'opencode-go',
+      key: 'deepseek:deepseek-v4.1-flash',
+      id: 'deepseek:deepseek-v4.1-flash',
+      vendor: 'deepseek',
       name: 'DeepSeek Flash',
+      active: true,
       contextWindow: 1000,
       maxOutput: 100,
-      inputUsdPerMillion: null,
-      outputUsdPerMillion: null,
-      supportsReasoning: true,
-      supportsTools: true,
+      costClass: 'exact',
+      offerings: [],
+      route: { tiers: [], isDefault: true },
     },
     {
-      id: 'kimi-k3',
-      provider: 'opencode-go',
+      key: 'deepseek:kimi-k3',
+      id: 'deepseek:kimi-k3',
+      vendor: 'deepseek',
       name: 'Kimi K3',
+      active: true,
       contextWindow: 1000,
       maxOutput: 100,
-      inputUsdPerMillion: null,
-      outputUsdPerMillion: null,
-      supportsReasoning: true,
-      supportsTools: true,
+      costClass: 'exact',
+      offerings: [],
+      route: { tiers: [], isDefault: true },
     },
   ],
-  getWorkspaceProviders: async () => ({
-    loginIds: ['key-1', 'key-2'],
-    allowedModels: ['deepseek-v4.1-flash', 'kimi-k3'],
-    allowAllModels: false,
-  }),
 }))
 
 const THREAD_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
@@ -1120,7 +1114,7 @@ describe('ChatPane', () => {
     await waitFor(() => expect(screen.queryByRole('menuitemradio', { name: /Reviewer/ })).not.toBeInTheDocument())
   })
 
-  it('sets the model, the thinking level and the key from the model menu', async () => {
+  it('sets the model and the thinking level from the model menu', async () => {
     const backend = vi.fn((_path: string, init?: RequestInit) =>
       init?.method === 'PATCH'
         ? reply({ ...threadResponse(null), overrides: { ...OVERRIDES, ...JSON.parse(String(init.body)) } })
@@ -1144,18 +1138,12 @@ describe('ChatPane', () => {
       expect(screen.getByRole('button', { name: 'Model and thinking: Kimi K3, high' })).toBeInTheDocument(),
     )
 
-    openMenu(screen.getByRole('button', { name: /Model and thinking/ }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Key' }))
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Spare key' }))
-
-    await waitFor(() => {
-      const patches = backend.mock.calls.filter((call) => call[1]?.method === 'PATCH')
-      expect(patches.map((call) => [call[0], JSON.parse(String(call[1]?.body))])).toEqual([
-        [`/threads/${THREAD_ID}/run-settings`, { modelId: 'kimi-k3' }],
-        [`/threads/${THREAD_ID}/run-settings`, { thinkingLevel: 'high' }],
-        [`/threads/${THREAD_ID}/run-settings`, { credentialId: 'key-2' }],
-      ])
-    })
+    // No key menu: which account pays is a property of the model, so the conversation names a model and nothing else.
+    expect(screen.queryByRole('menuitem', { name: 'Key' })).toBeNull()
+    expect(backend.mock.calls.filter((call) => call[1]?.method === 'PATCH').map((call) => JSON.parse(String(call[1]?.body)))).toEqual([
+      { modelId: 'deepseek:kimi-k3' },
+      { thinkingLevel: 'high' },
+    ])
   })
 
   it('hands a setting back to the agent default with null', async () => {
@@ -1167,7 +1155,7 @@ describe('ChatPane', () => {
         ...threadResponse(null),
         overrides: {
           credentialId: body['credentialId'] === undefined ? 'key-2' : body['credentialId'],
-          modelId: body['modelId'] === undefined ? 'kimi-k3' : body['modelId'],
+          modelId: body['modelId'] === undefined ? 'deepseek:kimi-k3' : body['modelId'],
           thinkingLevel: body['thinkingLevel'] === undefined ? 'high' : body['thinkingLevel'],
         },
       })
@@ -1176,7 +1164,7 @@ describe('ChatPane', () => {
 
     render(<ChatPane threadId={THREAD_ID} />)
     openMenu(await screen.findByRole('button', { name: /Model and thinking/ }))
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Agent default (deepseek-v4.1-flash)' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Agent default (deepseek:deepseek-v4.1-flash)' }))
 
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /Model and thinking/ })).toHaveTextContent('DeepSeek Flash'),

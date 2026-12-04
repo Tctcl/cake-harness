@@ -7,7 +7,6 @@ import { WorkspaceCapabilities } from './workspace-capabilities.tsx'
 import { WorkspaceEnvironmentPanel } from './workspace-environment.tsx'
 import { WorkspaceOverview } from './workspace-overview.tsx'
 import { WorkspaceProjects } from './workspace-projects.tsx'
-import { WorkspaceProviders } from './workspace-providers.tsx'
 import { WorkspaceSubagents } from './workspace-subagents.tsx'
 import { WorkspaceUsagePanel } from './workspace-usage.tsx'
 
@@ -16,7 +15,6 @@ const TABS = [
   { id: 'projects', label: 'Projects' },
   { id: 'agents', label: 'Agents' },
   { id: 'subagents', label: 'Sub agents' },
-  { id: 'providers', label: 'Providers' },
   { id: 'usage', label: 'Usage' },
   { id: 'environment', label: 'Environment' },
   { id: 'skills', label: 'Skills' },
@@ -124,13 +122,10 @@ export function WorkspaceDetail({
         {tab === 'skills' ? <WorkspaceCapabilities workspaceId={workspace.id} /> : null}
         {tab === 'projects' ? <WorkspaceProjects workspace={workspace} onOpenThread={onOpenThread} /> : null}
         {tab === 'agents' ? (
-          <WorkspaceAgents workspace={workspace} onOpenProviders={() => setTab('providers')} />
+          <WorkspaceAgents workspace={workspace} onOpenProviders={onOpenCredentials} />
         ) : null}
         {tab === 'subagents' ? (
-          <WorkspaceSubagents workspace={workspace} onOpenProviders={() => setTab('providers')} />
-        ) : null}
-        {tab === 'providers' ? (
-          <WorkspaceProviders workspace={workspace} onOpenCredentials={onOpenCredentials} />
+          <WorkspaceSubagents workspace={workspace} onOpenProviders={onOpenCredentials} />
         ) : null}
         {tab === 'usage' ? <WorkspaceUsagePanel workspaceId={workspace.id} /> : null}
       </div>

@@ -5,6 +5,7 @@ import {
   LinkIcon,
   MessageSquareTextIcon,
   PaletteIcon,
+  PlugIcon,
   SettingsIcon,
   UserIcon,
 } from 'lucide-react'
@@ -13,6 +14,7 @@ import type { ComponentType } from 'react'
 export type SectionId =
   | 'account'
   | 'providers'
+  | 'credentials'
   | 'mcp'
   | 'ssh'
   | 'agents'
@@ -44,9 +46,17 @@ export const SECTIONS = [
   {
     id: 'providers',
     label: 'Providers',
-    icon: KeyRoundIcon,
+    icon: PlugIcon,
     title: 'Providers',
-    description: 'Subscriptions and keys for the models agents run on, one row per sign-in.',
+    description:
+      'The accounts that pay for model calls, and the one list of models they add up to. An account can be a key or a sign-in; a model routes across the accounts that offer it.',
+  },
+  {
+    id: 'credentials',
+    label: 'Keys',
+    icon: KeyRoundIcon,
+    title: 'Keys',
+    description: 'Your MCP, GitHub and web search keys. A provider key is not here: it is an account under Providers.',
   },
   {
     id: 'mcp',

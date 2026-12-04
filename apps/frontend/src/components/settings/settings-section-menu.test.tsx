@@ -40,6 +40,7 @@ describe('SettingsSectionMenu', () => {
     expect(items.map((item) => item.textContent)).toEqual([
       'Account',
       'Providers',
+      'Keys',
       'MCP',
       'SSH',
       'Agents & prompts',

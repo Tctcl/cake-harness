@@ -1,21 +1,14 @@
-import type { WorkspaceSummary } from './chat-api.ts'
-import type { ProviderLogin, ProviderModel, WorkspaceProviders } from './provider-api.ts'
+import type { ProviderModel } from './provider-api.ts'
 
-/** The keys and models a workspace offers, shared by agent defaults and per-conversation overrides. */
+/** The models an agent may pick, shared by agent defaults and per-conversation overrides. */
 export interface Choices {
-  readonly keys: readonly ProviderLogin[]
   readonly models: readonly ProviderModel[]
 }
 
-export const choicesOf = (
-  workspace: WorkspaceSummary,
-  logins: readonly ProviderLogin[],
-  models: readonly ProviderModel[],
-  providers: WorkspaceProviders,
-): Choices => ({
-  keys: workspace.allowAll ? logins : logins.filter((login) => providers.loginIds.includes(login.id)),
-  models:
-    workspace.allowAll || providers.allowAllModels
-      ? models
-      : models.filter((model) => providers.allowedModels.includes(model.id)),
+/**
+ * What is on offer: the one merged list, minus the models the user deactivated. Nothing narrows it per workspace — every
+ * connected account is usable everywhere, and which of them pays is the route's business.
+ */
+export const choicesOf = (models: readonly ProviderModel[]): Choices => ({
+  models: models.filter((model) => model.active),
 })

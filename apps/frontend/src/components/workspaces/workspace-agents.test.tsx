@@ -53,6 +53,22 @@ const tools = [
 
 afterEach(() => vi.unstubAllGlobals())
 
+/** The one merged list the pickers read; a single model is enough for a grants test. */
+const MODELS = [
+  {
+    key: 'deepseek:model-1',
+    id: 'deepseek:model-1',
+    vendor: 'deepseek',
+    name: 'Model 1',
+    active: true,
+    contextWindow: 1000,
+    maxOutput: 100,
+    costClass: 'exact' as const,
+    offerings: [],
+    route: { tiers: [], isDefault: true },
+  },
+]
+
 describe('WorkspaceAgents tools', () => {
   it('greys environment tools in General and saves agent grants', async () => {
     const calls: { url: string; method: string; body?: unknown }[] = []
@@ -68,11 +84,8 @@ describe('WorkspaceAgents tools', () => {
       else if (url === '/workspaces/workspace-1/subagents') result = { subagents: [subagent] }
       else if (url === '/workspaces/workspace-1/agents') result = method === 'GET' ? { agents: [agent] } : agent
       else if (url === '/workspaces/workspace-1/agents/agent-1') result = agent
-      else if (url === '/providers/logins') result = { logins: [{ id: 'key', label: 'Work' }] }
-      else if (url === '/providers/models') result = { models: [] }
-      else if (url === '/workspaces/workspace-1/providers') {
-        result = { loginIds: ['key'], allowedModels: [], allowAllModels: true }
-      } else if (url === '/tools') result = { tools }
+      else if (url === '/models') result = { models: MODELS }
+      else if (url === '/tools') result = { tools }
       else if (url === '/agents/agent-1/grants') {
         result = method === 'GET'
           ? { tools: ['read-id', 'web-id'], skills: ['skill-1'] }
@@ -125,11 +138,8 @@ describe('WorkspaceAgents tools', () => {
         stored = { ...stored, ...(JSON.parse(String(init?.body)) as Partial<typeof agent>) }
         saved = true
         result = stored
-      } else if (url === '/providers/logins') result = { logins: [{ id: 'key', label: 'Work' }] }
-      else if (url === '/providers/models') result = { models: [] }
-      else if (url === '/workspaces/workspace-1/providers') {
-        result = { loginIds: ['key'], allowedModels: [], allowAllModels: true }
-      } else if (url === '/tools') result = { tools }
+      } else if (url === '/models') result = { models: MODELS }
+      else if (url === '/tools') result = { tools }
       else if (url === '/agents/agent-1/grants') result = { tools: [], skills: [] }
       else if (url === '/agents/agent-1/mcp') result = { servers: [] }
       else if (url === '/workspaces/workspace-1/mcp') result = { servers: [] }

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 
 import { THINKING_LEVELS } from '../../lib/chat-api.ts'
-import type { ProviderLogin, ProviderModel } from '../../lib/provider-api.ts'
-import { listProviderLogins, listProviderModels } from '../../lib/provider-api.ts'
+import type { ProviderModel } from '../../lib/provider-api.ts'
+import { listProviderModels } from '../../lib/provider-api.ts'
 import { updateSettings } from '../../lib/settings-api.ts'
 import type { BackgroundModelEntry } from '../../lib/settings-api.ts'
 import { Button } from '../ui/button.tsx'
@@ -21,7 +21,6 @@ export function BackgroundModelSettings({
   readonly initialChain: readonly BackgroundModelEntry[]
 }) {
   const [draft, setDraft] = useState<BackgroundModelEntry[]>([...initialChain])
-  const [logins, setLogins] = useState<ProviderLogin[]>([])
   const [models, setModels] = useState<ProviderModel[]>([])
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -30,11 +29,10 @@ export function BackgroundModelSettings({
 
   useEffect(() => {
     let cancelled = false
-    void Promise.all([listProviderLogins(), listProviderModels()]).then(
-      ([keys, catalog]) => {
+    void listProviderModels().then(
+      (catalog) => {
         if (cancelled) return
-        setLogins(keys)
-        setModels(catalog)
+        setModels(catalog.filter((model) => model.active))
         setLoaded(true)
       },
       (failure: unknown) => {
@@ -84,11 +82,11 @@ export function BackgroundModelSettings({
   }
 
   const add = (): void => {
-    const credentialId = logins[0]?.id
     const modelId = models[0]?.id
-    if (credentialId === undefined || modelId === undefined) return
+    if (modelId === undefined) return
     setSaved(false)
-    setDraft((current) => [...current, { credentialId, modelId, thinkingLevel: 'off' }])
+    // No account: which one pays for a background job is the model's route, exactly as for a turn.
+    setDraft((current) => [...current, { credentialId: '', modelId, thinkingLevel: 'off' }])
   }
 
   return (
@@ -96,37 +94,20 @@ export function BackgroundModelSettings({
       <div className="flex flex-col gap-1">
         <h2 id="background-model-heading" className="font-medium">Background model</h2>
         <p className="text-muted-foreground">
-          Used for titles and other background jobs; the next entry is used only when the one before is out of usage.
+          Used for titles and other background jobs; the next entry is used only when the one before cannot run.
         </p>
       </div>
 
       {draft.length === 0 ? <p className="text-muted-foreground">No background model configured.</p> : (
         <ol className="flex flex-col gap-3">
           {draft.map((entry, index) => {
-            // The models list is every provider the owner has a login on; a key that left leaves no choices.
-            const availableModels = logins.some((login) => login.id === entry.credentialId) ? models : []
+            // The list is the one merged one: a model nobody offers any more has no choices.
+            const availableModels = models.some((model) => model.id === entry.modelId) ? models : []
             const position = index + 1
 
             return (
-              <li key={`${entry.credentialId}-${index}`} className="flex flex-col gap-3 rounded-md border p-3">
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor={`background-key-${index}`}>Key {position}</Label>
-                    <select
-                      id={`background-key-${index}`}
-                      className={selectClass}
-                      value={entry.credentialId}
-                      onChange={(event) => change(index, {
-                        credentialId: event.target.value,
-                        modelId: models[0]?.id ?? '',
-                      })}
-                    >
-                      {logins.some((login) => login.id === entry.credentialId) ? null : (
-                        <option value={entry.credentialId}>Unavailable key</option>
-                      )}
-                      {logins.map((login) => <option key={login.id} value={login.id}>{login.label}</option>)}
-                    </select>
-                  </div>
+              <li key={`${entry.modelId}-${index}`} className="flex flex-col gap-3 rounded-md border p-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor={`background-model-${index}`}>Model {position}</Label>
                     <select
@@ -194,7 +175,7 @@ export function BackgroundModelSettings({
           type="button"
           size="sm"
           variant="outline"
-          disabled={!loaded || logins.length === 0 || models.length === 0}
+          disabled={!loaded || models.length === 0}
           onClick={add}
         >
           Add entry

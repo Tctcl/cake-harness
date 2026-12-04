@@ -161,8 +161,7 @@ export function ProfileEditor({
       return savedId
     })
 
-  // A profile may still name a key or model the workspace has since stopped offering; it stays visible as itself.
-  const keyMissing = draft.credentialId !== null && !choices.keys.some((key) => key.id === draft.credentialId)
+  // A profile may still name a model the merged list has since stopped offering; it stays visible as itself.
   const modelMissing = draft.modelId !== null && !choices.models.some((model) => model.id === draft.modelId)
   const modelOptions = kind === 'subagent'
     ? [...new Set([
@@ -245,24 +244,6 @@ export function ProfileEditor({
         </div>
 
         <div className="flex flex-col gap-2">
-          <Label htmlFor={`${kind}-key`}>Key</Label>
-          <select
-            id={`${kind}-key`}
-            className={selectClass}
-            value={draft.credentialId ?? ''}
-            onChange={(event) => set('credentialId', event.target.value === '' ? null : event.target.value)}
-          >
-            <option value="">Workspace default</option>
-            {keyMissing ? <option value={draft.credentialId ?? ''}>A key not linked here</option> : null}
-            {choices.keys.map((key) => (
-              <option key={key.id} value={key.id}>
-                {key.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex flex-col gap-2">
           <Label htmlFor={`${kind}-thinking`}>{kind === 'agent' ? 'Thinking' : 'Default thinking'}</Label>
           <select
             id={`${kind}-thinking`}
@@ -321,11 +302,11 @@ export function ProfileEditor({
         </fieldset>
       ) : null}
 
-      {choices.keys.length === 0 ? (
+      {choices.models.length === 0 ? (
         <p className="text-muted-foreground">
-          No key reaches this workspace yet.{' '}
+          No model is on offer yet.{' '}
           <button type="button" className="underline" onClick={onOpenProviders}>
-            Link one on the Providers tab
+            Add a provider account
           </button>{' '}
           or the {noun} cannot answer.
         </p>

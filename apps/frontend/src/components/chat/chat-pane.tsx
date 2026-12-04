@@ -3,8 +3,8 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import type { ChatAgent, ChatMessage, ChatThread, ChatToolCall } from '../../lib/chat-api.ts'
-import { getWorkspace, listAgents, readThread } from '../../lib/chat-api.ts'
-import { getWorkspaceProviders, listProviderLogins, listProviderModels } from '../../lib/provider-api.ts'
+import { listAgents, readThread } from '../../lib/chat-api.ts'
+import { listProviderModels } from '../../lib/provider-api.ts'
 import { listWorkspaceSubagents } from '../../lib/subagent-api.ts'
 import { useThreadSnapshot } from '../../lib/use-thread-snapshot.ts'
 import type { TurnChangeMap } from '../../lib/use-turn-changes.ts'
@@ -121,12 +121,9 @@ export function ChatPane({
     let cancelled = false
     const load = async (): Promise<void> => {
       const thread = await readThread(threadId)
-      const [workspace, agents, logins, models, providers, subagents, archivedSubagents] = await Promise.all([
-        getWorkspace(thread.workspaceId),
+      const [agents, models, subagents, archivedSubagents] = await Promise.all([
         listAgents(thread.workspaceId),
-        listProviderLogins(),
         listProviderModels(),
-        getWorkspaceProviders(thread.workspaceId),
         listWorkspaceSubagents(thread.workspaceId),
         listWorkspaceSubagents(thread.workspaceId, true),
       ])
@@ -138,7 +135,7 @@ export function ChatPane({
         thread,
         agent,
         agents,
-        choices: choicesOf(workspace, logins, models, providers),
+        choices: choicesOf(models),
         subagentNames: new Map([...subagents, ...archivedSubagents].map((subagent) => [subagent.id, subagent.name])),
       })
     }

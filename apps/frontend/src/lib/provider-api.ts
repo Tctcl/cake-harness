@@ -1,14 +1,12 @@
 /**
- * Provider logins and the models behind them. A login is the user's, not a workspace's: it is stored once, and a
- * workspace links the ones it may use, the same way a skill is granted rather than copied.
- *
- * Keys are added in Settings → Credentials (`credentials-api.ts`); here they are only listed by label and linked.
+ * Provider accounts, the one merged model list, and the routes between them. An account is the install's, not a
+ * workspace's: it is connected once in Settings → Providers and every agent may spend it, because which account pays for a
+ * call is a property of the model, not of the workspace.
  */
 
-import type { BillingKind } from './credentials-api.ts'
 import { request } from './http.ts'
 
-/** One non-secret setting a provider login may carry beside its key. */
+/** One non-secret setting a provider account may carry beside its key. */
 export interface ProviderConfigField {
   readonly name: string
   readonly label: string
@@ -24,46 +22,96 @@ export interface ProviderDescriptor {
   readonly login:
     | { readonly kind: 'api-key'; readonly keyLabel: string }
     | { readonly kind: 'unsupported'; readonly reason: string }
-  /** The OAuth/subscription login pi-ai offers and Cake cannot start yet, with the reason. */
+  /** The OAuth sign-in pi-ai declares, with the reason it is not offered when Cake cannot start it. */
   readonly oauth: { readonly name: string; readonly subscription: boolean; readonly reason: string } | null
-  readonly billing: BillingKind
+  readonly billing: 'metered' | 'subscription'
   readonly fields: readonly ProviderConfigField[]
   readonly modelCount: number
 }
 
-/** One stored provider key, belonging to the user. Two keys on one provider are two logins. */
-export interface ProviderLogin {
-  readonly id: string
-  /** The pi-ai provider id, e.g. `anthropic`; `catalog` maps it to a name. */
+/** Which shape a provider's sign-in is: a code pasted back, or one shown for the provider to poll. */
+export interface ProviderLoginMethod {
   readonly provider: string
-  /** What the user called it, so two keys on one provider can be told apart. */
-  readonly label: string
-  readonly config: Readonly<Record<string, string>>
-  readonly billing: BillingKind
-  readonly createdAt: string
+  readonly shape: 'paste' | 'device'
 }
 
-/** What the catalog knows about a model, which is what a run reports once it uses one. */
-export interface ProviderModel {
-  /** Provider-qualified, e.g. `anthropic/claude-sonnet-4`: what an agent and a workspace grant name. */
+export type AccountStatus = 'ok' | 'unverified' | 'needs-reauth'
+export type AccountBilling = 'metered' | 'subscription' | 'personal'
+/** `exact` is the provider's own list price for that account; `estimated` is the equivalent price of a subscription. */
+export type CostClass = 'exact' | 'estimated'
+
+/** One allowance observation: a plan's window, the account's own or one the provider meters per model. */
+export interface AccountQuota {
+  readonly accountId: string
+  readonly modelKey: string
+  readonly state: 'ok' | 'exhausted' | 'unknown'
+  readonly window: string | null
+  readonly resetsAt: string | null
+  readonly source: 'meter' | 'header' | 'error' | 'manual'
+  readonly detail: string | null
+}
+
+/** One connected account. The secret is never part of this shape. */
+export interface ProviderAccount {
   readonly id: string
   readonly provider: string
+  readonly providerName: string
+  readonly label: string
+  readonly authMethod: 'api-key' | 'oauth' | 'token'
+  readonly billing: AccountBilling
+  readonly status: AccountStatus
+  readonly statusReason: string | null
+  readonly config: Readonly<Record<string, string>>
+  readonly expiresAt: string | null
+  readonly createdAt: string
+  readonly modelCount: number
+  readonly costClass: CostClass
+  readonly quota: AccountQuota | null
+}
+
+/** One account's claim on a model: which account serves it, and at what price. */
+export interface ModelOffering {
+  readonly accountId: string
+  readonly label: string
+  readonly provider: string
+  readonly billing: AccountBilling
+  readonly costClass: CostClass
+  readonly cost: { readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number }
+}
+
+export type RouteStrategy = 'single' | 'failover' | 'round-robin'
+
+export interface RouteTier {
+  readonly strategy: RouteStrategy
+  readonly accounts: readonly { readonly accountId: string; readonly label: string }[]
+}
+
+/** One row of the merged list. `key` (`vendor:slug`) is what an agent names, and what a route and the ledger use. */
+export interface ProviderModel {
+  readonly key: string
+  readonly id: string
   readonly name: string
+  readonly vendor: string
+  readonly active: boolean
   readonly contextWindow: number | null
   readonly maxOutput: number | null
-  readonly inputUsdPerMillion: number | null
-  readonly outputUsdPerMillion: number | null
-  readonly supportsReasoning: boolean
-  readonly supportsTools: boolean
+  readonly costClass: CostClass
+  readonly offerings: readonly ModelOffering[]
+  readonly route: { readonly tiers: readonly RouteTier[]; readonly isDefault: boolean }
 }
 
-/** What a workspace may reach: the logins it links, and which of their models it allows. */
-export interface WorkspaceProviders {
-  readonly loginIds: readonly string[]
-  /** Provider-qualified model ids the workspace allows its agents to pick. */
-  readonly allowedModels: readonly string[]
-  /** Every model any linked login reaches, so a model added later is allowed without being listed. */
-  readonly allowAllModels: boolean
+/** A login in progress, with the URL to open and, for a device flow, the code to enter there. */
+export interface OAuthFlow {
+  readonly id: string
+  readonly provider: string
+  readonly kind: 'paste' | 'device'
+  readonly status: 'pending' | 'complete' | 'failed'
+  readonly url: string
+  readonly userCode: string | null
+  readonly verificationUri: string | null
+  readonly expiresAt: string
+  readonly detail: string | null
+  readonly accountId: string | null
 }
 
 const json = (method: string, body: unknown): RequestInit => ({
@@ -72,43 +120,69 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
+/** The wire shape: a model's key is its id on the wire, so every picker keeps naming one thing. */
+interface ModelWire extends Omit<ProviderModel, 'id'> {}
+
+const withId = (model: ModelWire): ProviderModel => ({ ...model, id: model.key })
+
 /** Every provider the installed pi-ai knows, unsupported ones included so a page can say why. */
 export const listProviders = async (): Promise<ProviderDescriptor[]> =>
   (await request<{ providers: ProviderDescriptor[] }>('/providers')).providers
 
-export const listProviderLogins = async (): Promise<ProviderLogin[]> =>
-  (await request<{ logins: ProviderLogin[] }>('/providers/logins')).logins
+/** The providers Cake can start a sign-in for, and which shape each one is. */
+export const listLoginMethods = async (): Promise<ProviderLoginMethod[]> =>
+  (await request<{ methods: ProviderLoginMethod[] }>('/providers/logins')).methods
 
-/** Every model the linked providers serve, across every provider the user has a login on. */
+export const listAccounts = async (): Promise<ProviderAccount[]> =>
+  (await request<{ accounts: ProviderAccount[] }>('/provider-accounts')).accounts
+
+/** Every model of the one merged list, sorted by name, each with the accounts that offer it. */
 export const listProviderModels = async (): Promise<ProviderModel[]> =>
-  (await request<{ models: ProviderModel[] }>('/providers/models')).models
+  (await request<{ models: ModelWire[] }>('/models')).models.map(withId)
 
-/** Re-reads the installed catalog of every provider with a login, so a price or model change lands. */
+/** Re-reads every account's catalog, so a price or a model change lands without a restart. */
 export const refreshProviderModels = async (): Promise<void> =>
-  await request<void>('/providers/refresh', { method: 'POST' })
+  await request<void>('/models/refresh', { method: 'POST' })
 
-export const getWorkspaceProviders = async (workspaceId: string): Promise<WorkspaceProviders> =>
-  await request<WorkspaceProviders>(`/workspaces/${workspaceId}/providers`)
-
-export const setWorkspaceProviders = async (
-  workspaceId: string,
-  providers: WorkspaceProviders,
-): Promise<WorkspaceProviders> =>
-  await request<WorkspaceProviders>(`/workspaces/${workspaceId}/providers`, json('PUT', providers))
-
-/** What one provider has been used for since it was linked, in the units a run reports. */
-export interface ProviderUsage {
+export const addProviderKey = async (input: {
   readonly provider: string
-  /** Which currency this row is in: a plan's allowance or a metered key's list price. */
-  readonly billing: BillingKind
-  /** Two keys on one provider are two logins; the panel says so rather than listing the same provider twice. */
-  readonly loginCount: number
-  readonly requests: number
-  readonly inputTokens: number
-  readonly outputTokens: number
-  readonly costUsd: number
-}
+  readonly label: string
+  readonly key: string
+  readonly config: Readonly<Record<string, string>>
+}): Promise<ProviderAccount> => await request<ProviderAccount>('/provider-accounts', json('POST', input))
 
-/** The usage of the providers this workspace reaches, one row per provider and billing kind. */
-export const listProviderUsage = async (workspaceId: string): Promise<ProviderUsage[]> =>
-  (await request<{ usage: ProviderUsage[] }>(`/workspaces/${workspaceId}/providers/usage`)).usage
+export const renameAccount = async (accountId: string, label: string): Promise<ProviderAccount> =>
+  await request<ProviderAccount>(`/provider-accounts/${accountId}`, json('PUT', { label }))
+
+export const removeAccount = async (accountId: string): Promise<void> =>
+  await request<void>(`/provider-accounts/${accountId}`, { method: 'DELETE' })
+
+/** Starts a sign-in: the answer carries the URL, and for a device flow the code to type there. */
+export const beginLogin = async (provider: string, label?: string): Promise<OAuthFlow> =>
+  await request<OAuthFlow>('/provider-accounts/login', json('POST', { provider, ...(label === undefined ? {} : { label }) }))
+
+/** Polls a device flow once; `pending` while the person has not finished in the provider's page. */
+export const pollLogin = async (flowId: string, label?: string): Promise<OAuthFlow> =>
+  await request<OAuthFlow>(
+    `/provider-accounts/login/${flowId}${label === undefined ? '' : `?label=${encodeURIComponent(label)}`}`,
+  )
+
+/** Finishes a paste flow with what the provider showed. */
+export const finishLogin = async (flowId: string, code: string, label?: string): Promise<OAuthFlow> =>
+  await request<OAuthFlow>(`/provider-accounts/login/${flowId}`, json('POST', { code, ...(label === undefined ? {} : { label }) }))
+
+export const cancelLogin = async (flowId: string): Promise<void> =>
+  await request<void>(`/provider-accounts/login/${flowId}`, { method: 'DELETE' })
+
+/** Turns one model on or off for new selections. A conversation that already names it keeps running it. */
+export const setModelActive = async (key: string, active: boolean): Promise<void> =>
+  await request<void>(`/models/${encodeURIComponent(key)}`, json('PUT', { active }))
+
+export const setModelRoute = async (
+  key: string,
+  tiers: readonly { readonly strategy: RouteStrategy; readonly accountIds: readonly string[] }[],
+): Promise<void> => await request<void>(`/models/${encodeURIComponent(key)}/route`, json('PUT', { tiers }))
+
+/** "Reset to default": the rows go, and the model routes over every offering account again. */
+export const resetModelRoute = async (key: string): Promise<void> =>
+  await request<void>(`/models/${encodeURIComponent(key)}/route`, { method: 'DELETE' })

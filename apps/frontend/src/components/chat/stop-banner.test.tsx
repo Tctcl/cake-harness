@@ -46,6 +46,17 @@ describe('StopBanner', () => {
     expect(fetchStub.mock.calls[0]?.[0]).toBe(`/threads/${THREAD_ID}/resume`)
   })
 
+  it('says how long the allowance is out, and offers a retry once it may be back', async () => {
+    const fetchStub = vi.fn((_path: string) => reply({ resumed: true }))
+    vi.stubGlobal('fetch', fetchStub)
+    const detail = 'Claude Fable 5 is out of allowance on 2 accounts — the Work key account resets in 2 h 10 m.'
+    render(<StopBanner threadId={THREAD_ID} stop={{ kind: 'exhausted', detail }} />)
+
+    expect(screen.getByText(detail)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(fetchStub).toHaveBeenCalled())
+  })
+
   it('says a restart was resumed, with nothing to click', () => {
     render(<StopBanner threadId={THREAD_ID} stop={{ kind: 'restarted', resumed: true, detail: null }} />)
 

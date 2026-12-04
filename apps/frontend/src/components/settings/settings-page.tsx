@@ -1,48 +1,24 @@
-import { Suspense, lazy } from 'react'
-import type { ComponentType } from 'react'
-
 import { useNarrowScreen } from '../../lib/use-narrow-screen.ts'
 import { AccountSection } from './account-section.tsx'
 import { AgentsPromptsSection } from './agents-prompts-section.tsx'
-import { ApplicationSection } from './application-section.tsx'
 import { AppearanceSection } from './appearance-section.tsx'
+import { ApplicationSection } from './application-section.tsx'
+import { CredentialsPage } from './credentials-page.tsx'
 import { McpPage } from './mcp-page.tsx'
+import { ProvidersPage } from './providers-page.tsx'
 import { SharedLinksPage } from './shared-links-page.tsx'
 import { SshSection } from './ssh-section.tsx'
 import type { Section, SectionId } from './sections.ts'
 import { SECTIONS, sectionOf } from './sections.ts'
-
-type Panel = ComponentType<Record<string, never>>
-
-/**
- * Settings → Providers belongs to the provider-accounts work, which lands on its own branch. This page renders that
- * component when it is present and nothing when it is not, so neither branch has to edit this file to merge: the glob is
- * resolved at build time, and a module that does not exist simply contributes no key.
- */
-const providerModules = import.meta.glob('./providers-page.tsx')
-
-const ProvidersPanel: Panel | null = (() => {
-  const load = providerModules['./providers-page.tsx']
-  if (load === undefined) return null
-
-  return lazy(async () => {
-    const module = (await load()) as { default?: unknown }
-    const candidate = module.default
-
-    return { default: typeof candidate === 'function' ? (candidate as Panel) : () => null }
-  })
-})()
 
 function SectionBody({ section }: { section: Section }) {
   switch (section.id) {
     case 'account':
       return <AccountSection />
     case 'providers':
-      return ProvidersPanel === null ? null : (
-        <Suspense fallback={<p className="text-muted-foreground">Loading providers…</p>}>
-          <ProvidersPanel />
-        </Suspense>
-      )
+      return <ProvidersPage />
+    case 'credentials':
+      return <CredentialsPage />
     case 'mcp':
       return <McpPage />
     case 'ssh':
