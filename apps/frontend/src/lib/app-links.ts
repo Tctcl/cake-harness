@@ -91,5 +91,14 @@ export const parseAppLink = (href: string): AppLinkTarget | null => {
  */
 export const WORKSPACE_ROOT = '/home/dev/workspace'
 
-export const absoluteWorkspacePath = (path: string): string =>
-  path === '.' || path === '' ? WORKSPACE_ROOT : `${WORKSPACE_ROOT}/${path.replace(/^\.\//, '')}`
+/**
+ * A path in the tree, made absolute under the root the panel is browsing: the environment's own folder, which is
+ * `WORKSPACE_ROOT` by default. A file's path is relative to that root, and `.` is the root itself.
+ */
+export const absoluteWorkspacePath = (path: string, root: string = WORKSPACE_ROOT): string => {
+  const base = root.replace(/\/+$/, '') || '/'
+  const relative = path.replace(/^\.\//, '')
+  if (relative === '.' || relative === '') return base
+
+  return base === '/' ? `/${relative}` : `${base}/${relative}`
+}
