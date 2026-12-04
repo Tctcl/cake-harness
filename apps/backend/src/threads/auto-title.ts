@@ -1,6 +1,7 @@
 import type { AssistantMessage, Context } from '@earendil-works/pi-ai'
 
 import type { BackgroundModelChain } from '../background/model-chain.js'
+import { cakeEvents } from '../events/bus.js'
 import type { ChatThread, ThreadRepository } from './thread-repository.js'
 
 const TRANSCRIPT_LINES = 12
@@ -127,6 +128,8 @@ export class AutoTitles {
 
     const updated = await threads.setAutoTitle(threadId, title, transcript.latestEntryId)
     if (updated === undefined) return
+    // The list draws the title, and the client that reads it may not have this conversation open, so it is told too.
+    cakeEvents.publish({ type: 'threads' })
     for (const listener of this.#listeners.get(threadId) ?? []) listener()
   }
 }
