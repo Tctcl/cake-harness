@@ -36,11 +36,11 @@ if (url === undefined) {
       const schema = createSchema(prefix)
       created.push(...Object.values(schema.tables))
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBe(46)
+        expect(CURRENT_SCHEMA_VERSION).toBe(47)
         const versions = await database.pool.query<{ version: number }>(
           `SELECT version FROM ${schema.tables.migrations} ORDER BY version`,
         )
-        expect(versions.rows.at(-1)?.version).toBe(46)
+        expect(versions.rows.at(-1)?.version).toBe(47)
 
         // Cake is single-user: the role tables arrive with migration 11 and are dropped again by 40.
         const retired = [schema.tables.roles, schema.tables.rolePermissions, schema.tables.userPermissionOverrides]
