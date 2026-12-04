@@ -39,7 +39,7 @@ export function WorkspaceDetail({
   workspace: WorkspaceSummary
   /** Ask the shell to read the workspace list again after a rename, an archive or a change of reach. */
   onChanged: () => void
-  /** Leave for Settings → Credentials, where keys are added. */
+  /** Leave for Settings → Providers, where provider accounts are added. */
   onOpenCredentials: () => void
   /** Leave for Settings → Agents & prompts, where global profiles are edited. */
   onOpenAgents: () => void

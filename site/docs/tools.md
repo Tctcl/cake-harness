@@ -61,7 +61,7 @@ A skill is a name, one line about it, and the text itself. Granting one to an ag
 
 ## MCP servers
 
-A workspace owns its MCP servers; each agent selects which of them it may use, the same way it selects tools. A granted server's tools are offered to the run as `mcp__<server>__<tool>`, with the server's own input schema and description, and a call is a JSON-RPC request to that server.
+MCP servers are described once for the whole install in **Settings → MCP**, with their sign-in methods; a workspace enables the ones it uses, and each agent selects which of those it may use, the same way it selects tools. A granted server's tools are offered to the run as `mcp__<server>__<tool>`, with the server's own input schema and description, and a call is a JSON-RPC request to that server.
 
 - An **http** server is reached from the backend: one POST per message, answered either as JSON or as an event stream, with the session id the server hands out at the handshake. It works in every workspace, including General.
 - A **stdio** server is a command started inside the workspace's container through the pi-env daemon, with the row's working directory and variables. It needs a container, so General cannot run one.

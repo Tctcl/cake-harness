@@ -74,4 +74,4 @@ Provider-Rechte sind davon getrennt: **Settings → Providers** verwaltet die Ko
 
 ## Was noch nicht angebunden ist
 
-Dass MCP-Server und Skill-Grants Runs erreichen, ist geplant. Eine passende Konfiguration zu speichern heißt nicht, dass der heutige Run sie genutzt hat. Die oben beschriebenen implementierten Tools führen aus, was dort steht, und erscheinen im Chat-Transcript.
+MCP-Server werden einmal für die ganze Installation unter **Settings → MCP** beschrieben, mit ihren Anmeldemethoden; ein Workspace aktiviert die, die er nutzt, und jeder Agent wählt daraus, wie bei Tools. Die Tools eines freigegebenen Servers bekommt der Run als `mcp__<server>__<tool>`. Freigegebene Skills nennt der Reminder des Turns, und der Agent liest sie mit dem `skill`-Tool. Die oben beschriebenen implementierten Tools führen aus, was dort steht, und erscheinen im Chat-Transcript.
