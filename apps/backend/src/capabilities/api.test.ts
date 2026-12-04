@@ -8,7 +8,6 @@ import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
 import { createCapabilityApi } from './api.js'
 import type { CapabilityApi } from './api.js'
 import { CapabilityLinks } from './capability-links.js'
-import { WorkspaceMcpServerRepository } from './mcp-repository.js'
 import { SkillRepository } from './text-repository.js'
 import { ToolRepository } from './tool-repository.js'
 
@@ -47,7 +46,6 @@ if (url === undefined) {
         ownerId,
         tools,
         skills: new SkillRepository(database.pool, schema),
-        servers: new WorkspaceMcpServerRepository(database.pool, schema),
         links: new CapabilityLinks(database.pool, schema),
         readWorkspace: async (id) => {
           const workspace = await workspaces.find(id)
@@ -98,10 +96,10 @@ if (url === undefined) {
         await api.setWorkspaceGrants(workspace.id, { skills: [] })
 
         await expect(
-          api.setAgentGrants(agent.id, { tools: [bash], skills: [], mcpServers: [] }),
+          api.setAgentGrants(agent.id, { tools: [bash], skills: [] }),
         ).resolves.toMatchObject({ tools: [bash] })
         await expect(
-          api.setAgentGrants(agent.id, { tools: [read], skills: [], mcpServers: [] }),
+          api.setAgentGrants(agent.id, { tools: [read], skills: [] }),
         ).resolves.toMatchObject({ tools: [read] })
       })
     })
@@ -118,7 +116,6 @@ if (url === undefined) {
           api.setAgentGrants(agent.id, {
             tools: all.map((tool) => tool.id),
             skills: [],
-            mcpServers: [],
           }),
         ).resolves.toMatchObject({ tools: all.map((tool) => tool.id) })
       })

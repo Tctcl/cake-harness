@@ -53,6 +53,10 @@ export type PostgresSchema = {
     readonly skills: string
     readonly mcpServers: string
     readonly mcpCredentials: string
+    /** One way of authenticating one MCP server: a header, a bearer token, an OAuth grant or a stdio variable. */
+    readonly mcpServerAuths: string
+    /** A sign-in to an MCP server while it is in flight: the state, the sealed PKCE verifier, and when it expires. */
+    readonly mcpOauthFlows: string
     readonly workspaceTools: string
     readonly workspacePrompts: string
     readonly workspaceSkills: string
@@ -111,6 +115,9 @@ export type PostgresSchema = {
     readonly mcpServersByName: string
     readonly mcpCredentialsByLabel: string
     readonly mcpCredentialsByIdServer: string
+    readonly mcpServerAuthsByLabel: string
+    readonly mcpServerAuthsByIdServer: string
+    readonly mcpOauthFlowsByAuth: string
     readonly workspaceMcpServersByName: string
     readonly sessionsByUser: string
     readonly usersByUsername: string
@@ -149,6 +156,8 @@ const PLATFORM_TABLE_NAMES = {
   skills: 'skills',
   mcpServers: 'mcp_servers',
   mcpCredentials: 'mcp_credentials',
+  mcpServerAuths: 'mcp_server_auths',
+  mcpOauthFlows: 'mcp_oauth_flows',
   workspaceTools: 'workspace_tools',
   workspacePrompts: 'workspace_prompts',
   workspaceSkills: 'workspace_skills',
@@ -211,6 +220,9 @@ const PLATFORM_INDEX_NAMES = {
   mcpCredentialsByLabel: 'mcp_credentials_by_server_label',
   // Lets a link name a credential together with its server, so the database refuses a credential bound to the wrong one.
   mcpCredentialsByIdServer: 'mcp_credentials_by_id_server',
+  mcpServerAuthsByLabel: 'mcp_server_auths_by_server_label',
+  mcpServerAuthsByIdServer: 'mcp_server_auths_by_id_server',
+  mcpOauthFlowsByAuth: 'mcp_oauth_flows_by_auth',
   workspaceMcpServersByName: 'workspace_mcp_servers_by_workspace_name',
   sessionsByUser: 'sessions_by_user',
   usersByUsername: 'users_by_username',
@@ -825,6 +837,121 @@ const shareLinksMigration = (schema: PostgresSchema): readonly string[] => {
       revoked_at timestamptz
     )`,
     `CREATE INDEX ${indexes.shareLinksByOwner} ON ${tables.shareLinks} (created_by, created_at DESC)`,
+  ]
+}
+
+/**
+ * MCP servers become owner-level definitions with their auth methods beside them, and the two link tables become the
+ * link tables they always meant to be: a workspace enables a server and may name the auth a run defaults to, and an
+ * agent's grant names the server and optionally the auth it runs as.
+ *
+ * The workspace-owned `workspace_mcp_servers` table is dropped rather than converted. Its names were unique per
+ * workspace and the new table's are unique per owner, so two workspaces running a server called `files` cannot both
+ * become one row, and the duplicate would have to invent a suffix. MCP rows are staging data; `user_credentials` — the
+ * GitHub token included — is not touched here.
+ *
+ * `mcp_server_auths` carries every way of authenticating one server (J-design §1.2): nothing, a key in a named header,
+ * a bearer token, an OAuth 2.1 grant, or a variable handed to a stdio process. Secrets are sealed by the repository, the
+ * same box `user_credentials` uses, and the check constraint is what stops a row being half-written.
+ */
+const mcpServerCatalogMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables, indexes } = schema
+
+  return [
+    // Links first: they name the table being replaced.
+    `DROP TABLE ${tables.agentMcpServers}`,
+    `DROP TABLE ${tables.workspaceMcpServers}`,
+
+    `CREATE TABLE ${tables.mcpServers} (
+      id uuid PRIMARY KEY,
+      owner_id uuid NOT NULL REFERENCES ${tables.users} (id) ON DELETE CASCADE,
+      name text NOT NULL,
+      description text NOT NULL DEFAULT '',
+      icon text,
+      transport text NOT NULL CHECK (transport IN ('stdio', 'http')),
+      command text,
+      args text[] NOT NULL DEFAULT '{}',
+      cwd text,
+      url text,
+      env jsonb NOT NULL DEFAULT '{}'::jsonb,
+      archived_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT mcp_servers_transport_target CHECK (
+        (transport = 'stdio' AND command IS NOT NULL AND url IS NULL)
+        OR (transport = 'http' AND url IS NOT NULL AND command IS NULL)
+      )
+    )`,
+    `CREATE UNIQUE INDEX ${indexes.mcpServersByName} ON ${tables.mcpServers} (owner_id, name)`,
+
+    `CREATE TABLE ${tables.mcpServerAuths} (
+      id uuid PRIMARY KEY,
+      mcp_server_id uuid NOT NULL REFERENCES ${tables.mcpServers} (id) ON DELETE CASCADE,
+      owner_id uuid NOT NULL REFERENCES ${tables.users} (id) ON DELETE CASCADE,
+      label text NOT NULL,
+      kind text NOT NULL CHECK (kind IN ('none', 'key', 'bearer', 'oauth', 'env')),
+      header_name text,
+      env_name text,
+      secret text,
+      oauth_authorization_endpoint text,
+      oauth_token_endpoint text,
+      oauth_registration_endpoint text,
+      oauth_client_id text,
+      oauth_client_secret text,
+      oauth_resource text,
+      oauth_scopes text[] NOT NULL DEFAULT '{}',
+      oauth_access text,
+      oauth_refresh text,
+      oauth_expires_at timestamptz,
+      status text NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'needs-reauth')),
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT mcp_server_auths_fields CHECK (
+        (kind = 'none' AND secret IS NULL AND header_name IS NULL AND env_name IS NULL)
+        OR (kind = 'key' AND header_name IS NOT NULL AND secret IS NOT NULL AND env_name IS NULL)
+        OR (kind = 'bearer' AND header_name IS NULL AND secret IS NOT NULL AND env_name IS NULL)
+        OR (kind = 'env' AND env_name IS NOT NULL AND secret IS NOT NULL AND header_name IS NULL)
+        OR (kind = 'oauth' AND secret IS NULL AND header_name IS NULL AND env_name IS NULL)
+      )
+    )`,
+    `CREATE UNIQUE INDEX ${indexes.mcpServerAuthsByLabel}
+      ON ${tables.mcpServerAuths} (mcp_server_id, label)`,
+    // Lets a link name an auth together with its server, so the database refuses an auth bound to the wrong one.
+    `CREATE UNIQUE INDEX ${indexes.mcpServerAuthsByIdServer}
+      ON ${tables.mcpServerAuths} (id, mcp_server_id)`,
+
+    // No default beyond the auth: a server enabled for a workspace is reachable by its agents.
+    `CREATE TABLE ${tables.workspaceMcpServers} (
+      workspace_id uuid NOT NULL REFERENCES ${tables.workspaces} (id) ON DELETE CASCADE,
+      mcp_server_id uuid NOT NULL REFERENCES ${tables.mcpServers} (id) ON DELETE CASCADE,
+      default_auth_id uuid,
+      PRIMARY KEY (workspace_id, mcp_server_id),
+      FOREIGN KEY (default_auth_id, mcp_server_id)
+        REFERENCES ${tables.mcpServerAuths} (id, mcp_server_id)
+    )`,
+    // A null auth means "the auth this workspace defaults to for this server".
+    `CREATE TABLE ${tables.agentMcpServers} (
+      agent_id uuid NOT NULL REFERENCES ${tables.agents} (id) ON DELETE CASCADE,
+      mcp_server_id uuid NOT NULL REFERENCES ${tables.mcpServers} (id) ON DELETE CASCADE,
+      auth_id uuid,
+      PRIMARY KEY (agent_id, mcp_server_id),
+      FOREIGN KEY (auth_id, mcp_server_id)
+        REFERENCES ${tables.mcpServerAuths} (id, mcp_server_id)
+    )`,
+
+    // One row per sign-in in flight. The verifier and the client secret are sealed by the repository, so a database read
+    // cannot finish someone's login, and a sweeper deletes what expired.
+    `CREATE TABLE ${tables.mcpOauthFlows} (
+      id uuid PRIMARY KEY,
+      owner_id uuid NOT NULL REFERENCES ${tables.users} (id) ON DELETE CASCADE,
+      auth_id uuid NOT NULL REFERENCES ${tables.mcpServerAuths} (id) ON DELETE CASCADE,
+      state text NOT NULL UNIQUE,
+      verifier text NOT NULL,
+      redirect_uri text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      expires_at timestamptz NOT NULL
+    )`,
+    `CREATE INDEX ${indexes.mcpOauthFlowsByAuth} ON ${tables.mcpOauthFlows} (auth_id)`,
   ]
 }
 
@@ -1481,6 +1608,9 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 38, statements: artifactsMigration },
   { version: 39, statements: shareLinksMigration },
   { version: 40, statements: singleUserMigration },
+  // 41 comes after 40 because the two features merged in that order: a database that applied one must not read the
+  // other's version as already applied.
+  { version: 41, statements: mcpServerCatalogMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

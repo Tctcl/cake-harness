@@ -4,16 +4,15 @@ import type { Queryable, Value } from '../storage/postgres/db.js'
 import { withTransaction } from '../storage/postgres/db.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 
-/** What a workspace allows its agents to reach. MCP servers are owned by the workspace; tools belong to each agent. */
+/** What a workspace allows its agents to reach. MCP servers are enabled in `mcp/catalog.ts`; tools belong to each agent. */
 export interface WorkspaceGrants {
   readonly skills: readonly string[]
 }
 
-/** What one agent selected. MCP servers are ids of the workspace's own rows. */
+/** What one agent selected. Its MCP servers are the MCP catalog's own link rows, because a grant names an auth too. */
 export interface AgentGrants {
   readonly tools: readonly string[]
   readonly skills: readonly string[]
-  readonly mcpServers: readonly string[]
 }
 
 /** The three statements one flat link table needs, built once from identifiers this module owns. */
@@ -43,7 +42,6 @@ export class CapabilityLinks {
     readonly agent: {
       readonly tools: LinkSql
       readonly skills: LinkSql
-      readonly servers: LinkSql
     }
   }
 
@@ -57,8 +55,6 @@ export class CapabilityLinks {
       agent: {
         tools: linkSql(tables.agentTools, 'agent_id', 'tool_id'),
         skills: linkSql(tables.agentSkills, 'agent_id', 'skill_id'),
-        // A server id here is one of the workspace's own rows: `mcpServerRepository` is what enforces that on write.
-        servers: linkSql(tables.agentMcpServers, 'agent_id', 'mcp_server_id'),
       },
     }
   }
@@ -86,20 +82,18 @@ export class CapabilityLinks {
       async (client) => ({
         tools: await this.#ids(client, sql.tools.read, agentId),
         skills: await this.#ids(client, sql.skills.read, agentId),
-        mcpServers: await this.#ids(client, sql.servers.read, agentId),
       }),
       { readOnly: true },
     )
   }
 
-  /** Replaces an agent's selection. The server ids must be rows of the agent's own workspace. */
+  /** Replaces an agent's tools and skills. Its MCP grants are replaced through the MCP catalog. */
   async replaceAgent(agentId: string, grants: AgentGrants): Promise<void> {
     const sql = this.#sql.agent
 
     await withTransaction(this.#pool, async (client) => {
       await this.#replace(client, sql.tools, agentId, grants.tools)
       await this.#replace(client, sql.skills, agentId, grants.skills)
-      await this.#replace(client, sql.servers, agentId, grants.mcpServers)
     })
   }
 

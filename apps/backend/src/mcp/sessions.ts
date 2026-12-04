@@ -2,25 +2,35 @@ import type { Extension, Registry } from '@earendil-works/pi-durable'
 import type { Connection } from '@earendil-works/pi-env'
 
 import type { AgentProfile } from '../agents/agent-repository.js'
-import type { CapabilityLinks } from '../capabilities/capability-links.js'
-import type { WorkspaceMcpServer, WorkspaceMcpServerRepository } from '../capabilities/mcp-repository.js'
-import type { CredentialRepository } from '../credentials/credential-repository.js'
 import type { Logger } from '../logger.js'
-import { openDaemonStdio } from './daemon.js'
+import type { McpAuthLaunch } from './auth-resolution.js'
+import { authEnv, authHeaders } from './auth-resolution.js'
+import type { McpCatalog } from './catalog.js'
 import type { McpSession, McpToolInfo } from './client.js'
 import { connectSession } from './client.js'
-import { launchEnv, launchHeaders } from './credentials.js'
+import { openDaemonStdio } from './daemon.js'
 import { createHttpChannel } from './http-channel.js'
 import { createMcpExtension } from './tools.js'
 
 /** A server that just failed is not retried on every turn: the cached tools keep answering meanwhile. */
 const RETRY_AFTER_MS = 30_000
 
+/** What opening a transport needs of a server row, so this module does not depend on the repository's whole shape. */
+interface LaunchableServer {
+  readonly id: string
+  readonly name: string
+  readonly transport: 'stdio' | 'http'
+  readonly command: string | null
+  readonly args: readonly string[]
+  readonly cwd: string | null
+  readonly url: string | null
+  readonly env: Readonly<Record<string, string>>
+}
+
 export interface McpSessionsOptions {
   readonly ownerId: string
-  readonly links: Pick<CapabilityLinks, 'readAgent'>
-  readonly servers: Pick<WorkspaceMcpServerRepository, 'find'>
-  readonly credentials: Pick<CredentialRepository, 'readValue'>
+  /** The catalog answers both questions a turn has: what this agent was granted, and which auth that grant uses. */
+  readonly catalog: Pick<McpCatalog, 'agentServers' | 'resolve'>
   /** The process registry, because durable stores extension *names*: one that is not installed cannot be selected. */
   readonly registry: Pick<Registry, 'install'>
   /** The converse of `connectionOf`: the daemon behind a conversation's workspace, when it has one. */
@@ -42,9 +52,6 @@ interface ServerEntry {
   /** Epoch ms before which a failed server is not dialled again. */
   retryAt: number
 }
-
-const visible = (server: WorkspaceMcpServer | undefined): server is WorkspaceMcpServer =>
-  server !== undefined && server.archivedAt === null
 
 /**
  * The MCP servers behind one turn's grants, and the sessions they are reached through.
@@ -74,28 +81,17 @@ export const createMcpSessions = (options: McpSessionsOptions): McpSessions => {
     return created
   }
 
-  const credentialOf = async (server: WorkspaceMcpServer): Promise<string | undefined> => {
-    if (server.credentialId === null) return undefined
-    const value = await options.credentials.readValue(options.ownerId, server.credentialId)
-    if (value === undefined) {
-      throw new Error(`its credential (${server.credentialId}) no longer exists`)
-    }
-
-    return value
-  }
-
   /** Open the transport and do the handshake; the caller decides what a failure means. */
-  const connect = async (server: WorkspaceMcpServer, conversationId: number | undefined): Promise<McpSession> => {
-    const credential = await credentialOf(server)
+  const open = async (
+    server: LaunchableServer,
+    auth: McpAuthLaunch | null,
+    conversationId: number | undefined,
+  ): Promise<McpSession> => {
     if (server.transport === 'http') {
       if (server.url === null || server.url === '') throw new Error('its URL is empty')
 
       return await connectSession(
-        createHttpChannel({
-          url: server.url,
-          headers: launchHeaders(credential),
-          timeoutMs: timeouts.request,
-        }),
+        createHttpChannel({ url: server.url, headers: authHeaders(auth), timeoutMs: timeouts.request }),
         timeouts,
       )
     }
@@ -109,84 +105,80 @@ export const createMcpSessions = (options: McpSessionsOptions): McpSessions => {
     const { channel } = await openDaemonStdio(connection, {
       argv: [server.command, ...server.args],
       cwd: server.cwd ?? undefined,
-      env: launchEnv(server.env, credential),
+      env: authEnv(server.env, auth),
     })
 
     return await connectSession(channel, timeouts)
   }
 
-  const sessionFor = async (server: WorkspaceMcpServer, conversationId: number | undefined): Promise<McpSession> => {
-    const entry = entryOf(server.id)
-    if (entry.session !== undefined) return entry.session
-    if (closed) throw new Error('the MCP runtime is closed')
-
-    const session = await connect(server, conversationId)
-    entry.session = session
-    entry.retryAt = 0
-
-    return session
-  }
-
-  /** Dial the server and refresh what it offers; a failure leaves the last known tools in place. */
-  const ensure = async (server: WorkspaceMcpServer, conversationId: number | undefined): Promise<ServerEntry> => {
-    const entry = entryOf(server.id)
-    if (entry.session !== undefined) return entry
-    if (Date.now() < entry.retryAt) return entry
-    if (closed) return entry
-
-    try {
-      const session = await connect(server, conversationId)
-      const tools = await session.listTools()
-      entry.session = session
-      entry.tools = tools
-      entry.retryAt = 0
-
-      return entry
-    } catch (error) {
-      entry.retryAt = Date.now() + RETRY_AFTER_MS
-      options.log.warn(
-        { server: server.name, workspaceId: server.workspaceId, reason: error instanceof Error ? error.message : String(error) },
-        'an MCP server could not be reached',
-      )
-      throw error instanceof Error ? error : new Error(String(error))
-    }
-  }
-
-  /** One server's extension, or `undefined` when it has never been reachable and so has nothing to offer. */
-  const extensionFor = async (
-    server: WorkspaceMcpServer,
-    conversationId: number | undefined,
-  ): Promise<Extension | undefined> => {
-    let entry: ServerEntry
-    try {
-      entry = await ensure(server, conversationId)
-    } catch {
-      // Already logged; a server that is down keeps the tools it last advertised, so every call still answers.
-      entry = entryOf(server.id)
-    }
-    if (entry.tools.length === 0) return undefined
-
-    const extension = createMcpExtension(server, entry.tools, {
-      serverName: server.name,
-      session: () => sessionFor(server, conversationId),
-    })
-    options.registry.install(extension)
-
-    return extension
-  }
-
   return {
     async extensionsFor(target) {
       if (closed) return []
-      const grants = await options.links.readAgent(target.profile.id)
-      if (grants.mcpServers.length === 0) return []
+      const grants = await options.catalog.agentServers(target.profile.id)
+      if (grants.length === 0) return []
 
-      const found = await Promise.all(
-        grants.mcpServers.map((id) => options.servers.find(target.profile.workspaceId, id)),
+      // Resolved together: one slow read must not delay the others, and a turn waits for all of them anyway.
+      const resolved = await Promise.all(
+        grants.map(async (grant) => {
+          try {
+            return await options.catalog.resolve(target.profile.workspaceId, grant.serverId, grant.authId)
+          } catch (error) {
+            // A server whose auth is ambiguous or unusable is reported once here rather than failing the turn.
+            options.log.warn(
+              {
+                serverId: grant.serverId,
+                workspaceId: target.profile.workspaceId,
+                reason: error instanceof Error ? error.message : String(error),
+              },
+              'an MCP server could not be resolved',
+            )
+
+            return undefined
+          }
+        }),
       )
-      // Dialled together: one slow endpoint must not delay the others, and a turn waits for all of them anyway.
+
       const built = await Promise.all(
-        found.filter(visible).map((server) => extensionFor(server, target.conversationId)),
+        resolved.map(async (found): Promise<Extension | undefined> => {
+          if (found === undefined) return undefined
+          const { server, auth } = found
+          const entry = entryOf(server.id)
+          if (entry.session === undefined && Date.now() >= entry.retryAt) {
+            try {
+              const session = await open(server, auth, target.conversationId)
+              entry.tools = await session.listTools()
+              entry.session = session
+              entry.retryAt = 0
+            } catch (error) {
+              entry.retryAt = Date.now() + RETRY_AFTER_MS
+              options.log.warn(
+                {
+                  server: server.name,
+                  workspaceId: target.profile.workspaceId,
+                  reason: error instanceof Error ? error.message : String(error),
+                },
+                'an MCP server could not be reached',
+              )
+            }
+          }
+          // A server that has never been reachable has nothing to offer; the next turn tries it again.
+          if (entry.tools.length === 0) return undefined
+
+          const extension = createMcpExtension(server, entry.tools, {
+            serverName: server.name,
+            session: async () => {
+              if (entry.session !== undefined) return entry.session
+              if (closed) throw new Error('the MCP runtime is closed')
+              const session = await open(server, auth, target.conversationId)
+              entry.session = session
+
+              return session
+            },
+          })
+          options.registry.install(extension)
+
+          return extension
+        }),
       )
 
       return built.filter((extension): extension is Extension => extension !== undefined)
