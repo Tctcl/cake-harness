@@ -106,7 +106,9 @@ export function WorkspaceDetail({
         ) : null}
         {tab === 'overview' ? <WorkspaceOverview workspace={workspace} onChanged={onChanged} /> : null}
         {tab === 'skills' ? <WorkspaceCapabilities workspaceId={workspace.id} /> : null}
-        {tab === 'projects' ? <WorkspaceProjects workspace={workspace} onOpenThread={onOpenThread} /> : null}
+        {tab === 'projects' ? (
+          <WorkspaceProjects workspace={workspace} onOpenThread={onOpenThread} onOpenProviders={onOpenCredentials} />
+        ) : null}
         {tab === 'agents' ? (
           <WorkspaceAgents
             workspace={workspace}

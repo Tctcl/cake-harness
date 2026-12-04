@@ -8,12 +8,10 @@ import {
   PROJECT_MODES,
   archiveProject,
   createProject,
-  createProjectArea,
   listProjects,
   readProjectOverview,
-  updateProject,
 } from '../../lib/project-api.ts'
-import { ProjectOverviewPane } from '../projects/project-overview.tsx'
+import { ProjectDetail } from '../projects/project-detail.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../ui/empty.tsx'
@@ -36,8 +34,11 @@ const MODE_LABELS: Readonly<Record<ProjectMode, string>> = {
 export function WorkspaceProjects({
   workspace,
   onOpenThread,
+  onOpenProviders,
 }: {
   workspace: WorkspaceSummary
+  /** Opens the providers settings, which the profile editor inside a project's Agents tab links to. */
+  onOpenProviders: () => void
   onOpenThread: (threadId: string) => void
 }) {
   const [projects, setProjects] = useState<Project[]>([])
@@ -55,7 +56,6 @@ export function WorkspaceProjects({
   const [mode, setMode] = useState<ProjectMode>('clone')
   const [remoteUrl, setRemoteUrl] = useState('')
   const [areaHint, setAreaHint] = useState('')
-  const [areaName, setAreaName] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -285,76 +285,18 @@ export function WorkspaceProjects({
       )}
 
       {selected === null ? null : (
-        <div className="flex flex-col gap-3 rounded-md border p-3">
-          <ProjectOverviewPane overview={selected} onOpenThread={onOpenThread} onChanged={refresh} />
-
-          <div className="flex flex-col gap-2 border-t pt-3">
-            <h3 className="text-sm font-medium">Environment</h3>
-            <select
-              aria-label={`Environment of ${selected.project.name}`}
-              className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm"
-              value={projects.find((candidate) => candidate.id === selected.project.id)?.environmentId ?? ''}
-              onChange={(event) => {
-                const next = event.target.value
-                void run(async () => {
-                  await updateProject(selected.project.id, { environmentId: next === '' ? null : next })
-                })
-              }}
-            >
-              <option value="">None — runs nowhere</option>
-              {environments.map((environment) => (
-                <option key={environment.id} value={environment.id}>
-                  {environment.name} · {environment.folder}
-                </option>
-              ))}
-            </select>
-            <p className="text-xs text-muted-foreground">
-              A project with no environment keeps its page and its items; its conversations run with no container.
-            </p>
-          </div>
-
-          <div className="flex flex-col gap-2 border-t pt-3">
-            <h3 className="text-sm font-medium">Areas</h3>
-            <ul className="flex flex-wrap gap-1">
-              {selected.areas.map((area) => (
-                <li key={area.id}>
-                  <Badge variant="outline" className="text-[10px]">
-                    {area.slug}
-                    {area.path === '' ? '' : ` → ${area.path}`}
-                  </Badge>
-                </li>
-              ))}
-              {selected.areas.length === 0 ? (
-                <li className="text-xs text-muted-foreground">No areas yet: the whole repository is the project.</li>
-              ) : null}
-            </ul>
-            <form
-              className="flex items-end gap-2"
-              onSubmit={(event) => {
-                event.preventDefault()
-                void run(async () => {
-                  await createProjectArea(selected.project.id, { name: areaName, path: areaName })
-                  setAreaName('')
-                })
-              }}
-            >
-              <div className="flex flex-1 flex-col gap-1">
-                <Label htmlFor="project-area-name">Path inside the repository</Label>
-                <Input
-                  id="project-area-name"
-                  value={areaName}
-                  required
-                  placeholder="apps/backend"
-                  onChange={(event) => setAreaName(event.target.value)}
-                />
-              </div>
-              <Button type="submit" variant="outline" size="sm" disabled={busy}>
-                Add area
-              </Button>
-            </form>
-          </div>
-
-        </div>
+        <ProjectDetail
+          project={{
+            ...selected.project,
+            environmentId: projects.find((candidate) => candidate.id === selected.project.id)?.environmentId ?? null,
+          }}
+          overview={selected}
+          environments={environments}
+          workspace={workspace}
+          onChanged={refresh}
+          onOpenThread={onOpenThread}
+          onOpenProviders={onOpenProviders}
+        />
       )}
     </div>
   )

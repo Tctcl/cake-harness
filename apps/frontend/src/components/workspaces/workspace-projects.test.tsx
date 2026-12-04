@@ -114,7 +114,7 @@ describe('WorkspaceProjects', () => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
     }))
 
-    render(<WorkspaceProjects workspace={workspace} onOpenThread={() => {}} />)
+    render(<WorkspaceProjects workspace={workspace} onOpenThread={() => {}} onOpenProviders={() => {}} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'chord-postgres' }))
     expect(await screen.findByText('Fix the KV cache path')).toBeInTheDocument()
@@ -148,7 +148,7 @@ describe('WorkspaceProjects', () => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
     }))
 
-    render(<WorkspaceProjects workspace={workspace} onOpenThread={() => {}} />)
+    render(<WorkspaceProjects workspace={workspace} onOpenThread={() => {}} onOpenProviders={() => {}} />)
     fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'chord-postgres' } })
@@ -176,7 +176,7 @@ describe('WorkspaceProjects', () => {
         json: () => Promise.resolve(urlOf(input) === '/environments' ? { environments: [environment] } : { projects: [] }),
       })))
 
-    render(<WorkspaceProjects workspace={workspace} onOpenThread={() => {}} />)
+    render(<WorkspaceProjects workspace={workspace} onOpenThread={() => {}} onOpenProviders={() => {}} />)
 
     const empty = await screen.findByText('No projects in this workspace.')
     expect(empty).toBeInTheDocument()
@@ -205,11 +205,13 @@ describe('WorkspaceProjects', () => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
     }))
 
-    render(<WorkspaceProjects workspace={workspace} onOpenThread={() => {}} />)
+    render(<WorkspaceProjects workspace={workspace} onOpenThread={() => {}} onOpenProviders={() => {}} />)
     fireEvent.click(await screen.findByRole('button', { name: 'chord-postgres' }))
     await screen.findByText('Fix the KV cache path')
 
-    const select = await screen.findByLabelText(`Environment of ${project.name}`)
+    // Where a project runs is one of its page's tabs now.
+    fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
+    const select = await screen.findByLabelText('Environment')
     await waitFor(() => expect(select).toHaveValue(environment.id))
     fireEvent.change(select, { target: { value: '' } })
 
