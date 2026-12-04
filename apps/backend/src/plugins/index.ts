@@ -24,6 +24,7 @@ import { terminalRoutes } from '../routes/terminals.js'
 import { registerStatic } from '../static.js'
 import { threadRoutes } from '../routes/threads.js'
 import { updateRoutes } from '../routes/updates.js'
+import { usageRoutes } from '../routes/usage.js'
 import { workspaceRoutes } from '../routes/workspaces.js'
 import { DockerPtys } from '../terminal/pty.js'
 import { TerminalSessions } from '../terminal/sessions.js'
@@ -84,6 +85,7 @@ export async function registerPlugins(
   await server.register(projectRoutes, { agent: options.agent })
   await server.register(credentialRoutes, { agent: options.agent })
   await server.register(providerRoutes, { agent: options.agent })
+  await server.register(usageRoutes, { agent: options.agent })
   await server.register(environmentRoutes, { agent: options.agent, terminals })
   await server.register(terminalRoutes, { environments: options.agent.environments, terminals })
   await server.register(updateRoutes, { agent: options.agent })

@@ -61,9 +61,17 @@ import { CapabilityLinks } from './capabilities/capability-links.js'
 import { WorkspaceMcpServerRepository } from './capabilities/mcp-repository.js'
 import { SkillRepository } from './capabilities/text-repository.js'
 import type { TextEntry } from './capabilities/text-repository.js'
+import { createUsageApi } from './usage/api.js'
+import type { UsageApi } from './usage/api.js'
+import type { TurnSpend } from './usage/accounting.js'
+import { turnSpendOf } from './usage/accounting.js'
+import { admitTurn } from './usage/admission.js'
+import { createMeterReader } from './usage/meters.js'
+import { createUsageRecorder } from './usage/recorder.js'
+import { UsageRepository } from './usage/usage-repository.js'
 import { createProviderApi } from './providers/api.js'
 import type { ProviderApi } from './providers/api.js'
-import { checkKey, fetchModels } from './providers/provider-client.js'
+import { checkKey, fetchMeters, fetchModels } from './providers/provider-client.js'
 import { ProviderRepository } from './providers/provider-repository.js'
 import { registerKeyProvider, storedCredentials } from './providers/stored-credentials.js'
 import {
@@ -217,6 +225,11 @@ export interface ChatMessage {
   readonly sections?: readonly { readonly key: string; readonly text: string | null }[]
   readonly toolsAdded?: readonly string[]
   readonly toolsRemoved?: readonly string[]
+  /**
+   * What the answer cost, from the usage its own message carries: the one figure the transcript can show without
+   * reading the ledger, and the reason the line under an assistant turn needs no second request.
+   */
+  readonly spend?: TurnSpend | undefined
   /** What a job line reports: which job finished and what it ran. */
   readonly job?: { readonly id: number; readonly tool: string; readonly label: string; readonly failed: boolean } | undefined
   /** What a check line reports: the harness-run checks that decided an item's completion. */
@@ -393,6 +406,11 @@ export interface ThreadQuery extends ArchiveQuery {
   readonly workspaceId?: string | undefined
 }
 
+/** How a turn is admitted. The only override is the one the chat banner offers: this turn, once. */
+export interface SubmitOptions {
+  readonly budgetOverride?: boolean | undefined
+}
+
 export interface Agent {
   /** Sessions, permissions and the settings that decide whether there are accounts at all. */
   readonly auth: AuthService
@@ -444,6 +462,8 @@ export interface Agent {
   readonly sshKeys: SshKeyApi
   /** The provider keys this user stored, the models they reach, and what each workspace may spend. */
   providers: ProviderApi
+  /** What each workspace has spent this month, per model and per agent, and the cap it may set. */
+  usage: UsageApi
   /** What this install runs and whether a newer release exists, as of the last check. */
   updateStatus(): UpdateStatus
   /** Ask now rather than waiting for the interval. */
@@ -502,8 +522,11 @@ export interface Agent {
    * are dropped, and `clearedOverrides` says which.
    */
   switchThreadAgent(id: string, agentId: string): Promise<AgentSwitch | undefined>
-  /** Admit one input and return at once: the answer arrives through `watch`. */
-  submit(threadId: string, input: string): Promise<string>
+  /**
+   * Admit one input and return at once: the answer arrives through `watch`. Refused with `BUDGET_EXCEEDED` when the
+   * workspace's month has reached its cap, unless `budgetOverride` asks for this one turn anyway.
+   */
+  submit(threadId: string, input: string, options?: SubmitOptions): Promise<string>
   /**
    * Stop the run in flight. Resolves once nothing of it is left running, so a caller that gets an answer knows the
    * conversation is idle; an idle conversation is left as it is.
@@ -720,6 +743,7 @@ export const chatMessages = (entries: readonly EntryRecord[]): ChatMessage[] =>
         stopReason,
         errorMessage,
         reason: null,
+        spend: turnSpendOf(message.usage),
       },
     ]
   })
@@ -1160,6 +1184,12 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const ownerId = await ensureLocalUser(database.pool, database.schema)
   // Provider keys are credentials of one kind, so they live in the same table and are read through their own api.
   const providerRepository = new ProviderRepository(database.pool, database.schema, config.secrets)
+  // What every model call used and cost, written from the durable commits below and summed by the usage routes.
+  const usageRepository = new UsageRepository(database.pool, database.schema)
+  const usageRecorder = createUsageRecorder({ ledger: usageRepository, log })
+  // The plan's windows are read through when a workspace asks; nothing about them is stored (see `usage/meters.ts`).
+  const meters = createMeterReader({ ownerId, providers: providerRepository, workspaces, fetchMeters })
+  const usage = createUsageApi({ ownerId, usage: usageRepository, meters })
   const chatModels = new Set(opencodeGoProvider().getModels().map((model) => model.id))
   const providers = createProviderApi({
     ownerId,
@@ -1369,11 +1399,15 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const supervisor = new Supervisor(async () => {
     const storage = await openDurableStorage()
     try {
-      return await Harness.open(
+      const harness = await Harness.open(
         storage,
         { models, registry, env: (target, context) => executionEnvironment.open(target, context) },
         CONTEXT,
       )
+      // The ledger follows the log: every commit of every conversation carries the usage of the answer it committed.
+      usageRecorder.observe(harness)
+
+      return harness
     } catch (error) {
       // `Harness.open` failed, so no Session holds this storage and nothing else will close its pool.
       await storage.close(CONTEXT).catch(() => undefined)
@@ -1656,6 +1690,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     credentials: userCredentials,
     sshKeys,
     providers,
+    usage,
 
     updateStatus() {
       return updates.status()
@@ -2144,7 +2179,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       }
     },
 
-    async submit(threadId, input) {
+    async submit(threadId, input, submitOptions) {
       const thread = await threads.find(threadId)
       if (thread === undefined) throw threadNotFound()
       // An archived thread is kept for reading; its conversation is not offered to the model again.
@@ -2154,6 +2189,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
       const profile = await agents.find(thread.agentId)
       if (profile === undefined) throw new AppError('the agent does not exist', { statusCode: 404, code: 'AGENT_NOT_FOUND' })
+      // Before the turn is admitted, and never against one already running: a started run is left to finish, because
+      // stopping it would still pay for what it used and lose the work that bought.
+      await admitTurn(usage, profile.workspaceId, submitOptions?.budgetOverride === true)
       // Outside the try: a missing key is the user's to fix, so it answers 409 with the fix rather than 503.
       const [settings, offer] = await Promise.all([
         runSettingsOf(profile, thread.overrides),
@@ -2396,6 +2434,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     async close() {
       updates.stop()
       try {
+        // Rows observed but not yet written are flushed with the process that paid for them.
+        await usageRecorder.flush()
         await autoTitles.close()
         await mcpSessions.close()
         await supervisor.close()

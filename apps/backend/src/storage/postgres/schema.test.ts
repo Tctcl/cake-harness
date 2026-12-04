@@ -24,11 +24,11 @@ if (url === undefined) {
       const schema = createSchema(prefix)
       created.push(...Object.values(schema.tables))
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBe(33)
+        expect(CURRENT_SCHEMA_VERSION).toBe(34)
         const versions = await database.pool.query<{ version: number }>(
           `SELECT version FROM ${schema.tables.migrations} ORDER BY version`,
         )
-        expect(versions.rows.at(-1)?.version).toBe(33)
+        expect(versions.rows.at(-1)?.version).toBe(34)
 
         for (const table of [schema.tables.prompts, schema.tables.workspacePrompts, schema.tables.agentPrompts]) {
           const result = await database.pool.query<{ table_name: string | null }>(

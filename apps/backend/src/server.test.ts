@@ -241,6 +241,12 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
       setWorkspaceProviders: unused,
       usage: unused,
     },
+    // The usage routes are their own suite; registration only needs the shape.
+    usage: {
+      workspace: unused,
+      setBudget: unused,
+      month: unused,
+    },
     updateStatus: () => ({
       channel: 'production',
       deployment: 'compose',

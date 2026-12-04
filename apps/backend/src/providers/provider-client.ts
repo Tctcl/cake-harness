@@ -25,6 +25,22 @@ export interface UpstreamModel {
   readonly supportsTools: boolean
 }
 
+/**
+ * One allowance window of a subscription plan, as the provider meters it: a percentage of the plan and when it resets.
+ * `percent` is a whole number, so meters prove a window and cannot bill a request — see `docs/providers.md`.
+ */
+export interface UpstreamMeter {
+  /** `rolling` (five hours), `weekly` or `monthly`, as the endpoint names them. */
+  readonly meter: string
+  readonly percent: number
+  /** `ok` or `rate-limited`; anything else is passed through rather than guessed at. */
+  readonly status: string
+  readonly resetsAt: string | null
+}
+
+/** The windows a plan meters, in the order a reader thinks of them. */
+const METERS = ['rolling', 'weekly', 'monthly'] as const
+
 /** Why a key was refused, so the route can say which one it was instead of "bad request". */
 export type ProviderKeyProblem = 'invalid' | 'entitlement' | 'unavailable'
 
@@ -128,6 +144,29 @@ export const checkKey = async (key: string): Promise<ProviderKeyCheck> => {
   }
 
   return { ok: false, problem: 'unavailable', message: `the provider answered ${response.status}` }
+}
+
+/**
+ * The three allowance meters of a subscription key, or `undefined` when the endpoint could not be read. A metered key
+ * answers no meters rather than an error: it has no windows to report, which is not a failure to report them.
+ */
+export const fetchMeters = async (key: string): Promise<readonly UpstreamMeter[] | undefined> => {
+  const response = await get('/usage', key)
+  if (response === undefined || !response.ok) return undefined
+
+  const usage = json(json(await bodyOf(response))?.['usage'])
+  if (usage === undefined) return []
+
+  return METERS.flatMap((meter): UpstreamMeter[] => {
+    const entry = json(usage[meter])
+    if (entry === undefined) return []
+
+    const percent = number(entry['percent'])
+    const status = text(entry['status'])
+    if (percent === null || status === undefined) return []
+
+    return [{ meter, percent, status, resetsAt: text(entry['resetsAt'] ?? entry['resets_at']) ?? null }]
+  })
 }
 
 /** The models this key can reach, or `undefined` when the endpoint could not be read at all. */

@@ -529,7 +529,12 @@ export function loadOlder(threadId: string): void {
   )
 }
 
-function deliver(threadId: string, localId: number, text: string): void {
+/** How a line is sent: the only option so far is the one-turn budget override the refusal banner offers. */
+export interface SendOptions {
+  readonly budgetOverride?: boolean
+}
+
+function deliver(threadId: string, localId: number, text: string, options: SendOptions = {}): void {
   update(threadId, (snapshot) => ({
     ...snapshot,
     pending: snapshot.pending.map((item) =>
@@ -539,7 +544,7 @@ function deliver(threadId: string, localId: number, text: string): void {
     errorCode: null,
   }))
 
-  void sendMessage(threadId, text).then(
+  void sendMessage(threadId, text, options).then(
     () => undefined,
     (failure: unknown) => {
       update(threadId, (snapshot) => {
@@ -561,7 +566,7 @@ function deliver(threadId: string, localId: number, text: string): void {
 }
 
 /** Show the line at once and hand it over; the answer comes back through the stream, not this call. */
-export function send(threadId: string, text: string): void {
+export function send(threadId: string, text: string, options: SendOptions = {}): void {
   const localId = nextLocalId
   nextLocalId += 1
 
@@ -578,15 +583,18 @@ export function send(threadId: string, text: string): void {
     errorCode: null,
   }))
   ensureStream(threadId)
-  deliver(threadId, localId, text)
+  deliver(threadId, localId, text, options)
 }
 
-/** Send a line that failed again, reusing the same optimistic row so the pane does not grow duplicates. */
-export function retry(threadId: string, localId: number): void {
+/**
+ * Send a line that failed again, reusing the same optimistic row so the pane does not grow duplicates. A retry after a
+ * budget refusal passes `budgetOverride`, which is what makes the banner's "send this one anyway" a single turn.
+ */
+export function retry(threadId: string, localId: number, options: SendOptions = {}): void {
   const pending = entryOf(threadId).snapshot.pending.find((item) => item.localId === localId)
   if (pending === undefined || pending.state !== 'failed') return
 
-  deliver(threadId, localId, pending.text)
+  deliver(threadId, localId, pending.text, options)
 }
 
 /**

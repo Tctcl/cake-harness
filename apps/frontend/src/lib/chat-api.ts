@@ -28,6 +28,16 @@ export interface ChatMessage {
   readonly stopReason: string | null
   readonly errorMessage: string | null
   readonly reason: string | null
+  /** What this answer cost, from the usage its own message carries; absent on every line but an assistant one. */
+  readonly spend?:
+    | {
+        readonly input: number
+        readonly output: number
+        readonly billedTokens: number
+        /** Null when nothing could price the call: the tokens are counted and the dollars are not. */
+        readonly costUsd: number | null
+      }
+    | undefined
   /** The reminder Cake appended after this user's words; absent on every other line and on inputs that carried none. */
   readonly reminder?: string | undefined
   readonly sections?: readonly { readonly key: string; readonly text: string | null }[]
@@ -448,8 +458,16 @@ export const readToolCallDetails = async (threadId: string, callId: string): Pro
  * Hand one message to the agent. The answer arrives on the thread's stream, not in this response, so a resolved promise
  * only means the input was admitted.
  */
-export const sendMessage = async (threadId: string, message: string): Promise<void> => {
-  await request(`/threads/${threadId}/messages`, send({ message }))
+/** Send one line. `budgetOverride` is the chat's "send this one anyway" when the month has reached its cap. */
+export const sendMessage = async (
+  threadId: string,
+  message: string,
+  options: { readonly budgetOverride?: boolean } = {},
+): Promise<void> => {
+  await request(
+    `/threads/${threadId}/messages`,
+    send({ message, ...(options.budgetOverride === true ? { budgetOverride: true } : {}) }),
+  )
 }
 
 /** Deliver the person's answer to one parked ask_user call. */
