@@ -19,6 +19,8 @@ export default defineConfig({
     proxy: {
       // `ws` so the development server forwards the terminal attach upgrade instead of answering it with a 404.
       '/threads': { target: 'http://127.0.0.1:8080', ws: true },
+      // The invalidation stream the shell keeps open: an unproxied `/events` would be answered with `index.html`.
+      '/events': { target: 'http://127.0.0.1:8080' },
       '/workspaces': { target: 'http://127.0.0.1:8080', ws: true },
       '/agents': { target: 'http://127.0.0.1:8080' },
       '/tools': { target: 'http://127.0.0.1:8080' },

@@ -4,6 +4,7 @@ import type { Agent } from '../agent.js'
 import type { AgentInput, AgentPatch, AgentProfile } from '../agents/agent-repository.js'
 import { THINKING_LEVELS } from '../agents/agent-repository.js'
 import { AppError } from '../errors.js'
+import { cakeEvents } from '../events/bus.js'
 import type { Workspace, WorkspacePatch } from '../workspaces/workspace-repository.js'
 import type { SubagentInput, SubagentPatch, SubagentProfile } from '../subagents/subagent-repository.js'
 
@@ -314,6 +315,11 @@ const toSubagent = (subagent: SubagentProfile) => ({
 })
 
 export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, options) => {
+  const workspaceListChanged = (): void => cakeEvents.publish({ type: 'workspaces' })
+  // Archiving a workspace hides the conversations below it, and so does archiving an agent: both move a list the sidebar
+  // draws, so both are announced.
+  const threadListChanged = (): void => cakeEvents.publish({ type: 'threads' })
+
   server.get<{ Querystring: ArchivedQuery }>(
     '/workspaces',
     { schema: { querystring: archivedQuery, response: { 200: workspaceListSchema } } },
@@ -327,8 +333,12 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
   server.post<{ Body: CreateWorkspaceBody }>(
     '/workspaces',
     { config: { permission: 'workspaces.create' }, schema: { body: createWorkspaceBody, response: { 201: workspaceSchema } } },
-    async (request, reply) =>
-      reply.code(201).send(toWorkspace(await options.agent.createWorkspace(request.body))),
+    async (request, reply) => {
+      const created = await options.agent.createWorkspace(request.body)
+      workspaceListChanged()
+
+      return reply.code(201).send(toWorkspace(created))
+    },
   )
 
   // Before the `:workspaceId` routes on purpose: "order" is a word, not an id, and matching it as one would be a 404
@@ -336,9 +346,12 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
   server.put<{ Body: ReorderWorkspacesBody }>(
     '/workspaces/order',
     { schema: { body: reorderWorkspacesBody, response: { 200: workspaceListSchema } } },
-    async (request) => ({
-      workspaces: (await options.agent.reorderWorkspaces(request.body.order)).map(toWorkspace),
-    }),
+    async (request) => {
+      const workspaces = await options.agent.reorderWorkspaces(request.body.order)
+      workspaceListChanged()
+
+      return { workspaces: workspaces.map(toWorkspace) }
+    },
   )
 
   server.get<{ Params: WorkspaceIdParams }>(
@@ -363,6 +376,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
       if (workspace === undefined) {
         throw notFound('the workspace does not exist', 'WORKSPACE_NOT_FOUND')
       }
+      workspaceListChanged()
 
       return toWorkspace(workspace)
     },
@@ -376,6 +390,8 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
       if (workspace === undefined) {
         throw notFound('the workspace does not exist', 'WORKSPACE_NOT_FOUND')
       }
+      workspaceListChanged()
+      threadListChanged()
 
       return toWorkspace(workspace)
     },
@@ -389,6 +405,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
       if (workspace === undefined) {
         throw notFound('the workspace does not exist', 'WORKSPACE_NOT_FOUND')
       }
+      workspaceListChanged()
 
       return toWorkspace(workspace)
     },
@@ -400,6 +417,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
     async (request, reply) => {
       const removed = await options.agent.deleteWorkspace(request.params.workspaceId)
       if (!removed) throw notFound('the workspace does not exist', 'WORKSPACE_NOT_FOUND')
+      workspaceListChanged()
 
       return reply.code(204).send()
     },
@@ -444,6 +462,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
     async (request) => {
       const agent = await options.agent.archiveAgent(request.params.agentId)
       if (agent === undefined) throw notFound('the agent does not exist', 'AGENT_NOT_FOUND')
+      threadListChanged()
 
       return toAgent(agent)
     },
@@ -455,6 +474,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
     async (request) => {
       const agent = await options.agent.restoreAgent(request.params.agentId)
       if (agent === undefined) throw notFound('the agent does not exist', 'AGENT_NOT_FOUND')
+      threadListChanged()
 
       return toAgent(agent)
     },
@@ -466,6 +486,7 @@ export const workspaceRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serv
     async (request, reply) => {
       const removed = await options.agent.deleteAgent(request.params.agentId)
       if (!removed) throw notFound('the agent does not exist', 'AGENT_NOT_FOUND')
+      threadListChanged()
 
       return reply.code(204).send()
     },

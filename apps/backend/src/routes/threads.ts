@@ -4,6 +4,7 @@ import type { Agent, StopWatch, ThreadUpdate } from '../agent.js'
 import { THINKING_LEVELS } from '../agents/agent-repository.js'
 import type { RunSettingsPatch } from '../agents/run-settings.js'
 import { AppError } from '../errors.js'
+import { cakeEvents } from '../events/bus.js'
 import type { ChatThread } from '../threads/thread-repository.js'
 import type { DelegationRecord } from '../delegations/delegation-repository.js'
 
@@ -799,6 +800,12 @@ const toDelegation = (delegation: DelegationRecord) => ({
 const notFound = (): AppError =>
   new AppError('the thread does not exist', { statusCode: 404, code: 'THREAD_NOT_FOUND' })
 
+/**
+ * A conversation the list shows has changed, so every other client reads the list again. Published from the route rather
+ * than from the repository, because it is the request that knows the write went through rather than being refused.
+ */
+const threadListChanged = (): void => cakeEvents.publish({ type: 'threads' })
+
 export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, options) => {
   server.get<{ Querystring: ThreadListQuery }>(
     '/threads',
@@ -833,6 +840,7 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
         workspaceId: request.body.workspaceId,
         agentId: request.body.agentId,
       })
+      threadListChanged()
 
       return reply.code(201).send(toThread(created))
     },
@@ -844,6 +852,7 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     async (request) => {
       const thread = await options.agent.archiveThread(request.params.threadId)
       if (thread === undefined) throw notFound()
+      threadListChanged()
 
       return toThread(thread)
     },
@@ -855,6 +864,7 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     async (request) => {
       const thread = await options.agent.restoreThread(request.params.threadId)
       if (thread === undefined) throw notFound()
+      threadListChanged()
 
       return toThread(thread)
     },
@@ -866,6 +876,7 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     async (request) => {
       const thread = await options.agent.renameThread(request.params.threadId, request.body.title)
       if (thread === undefined) throw notFound()
+      threadListChanged()
 
       return toThread(thread)
     },
@@ -888,6 +899,8 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     async (request) => {
       const switched = await options.agent.switchThreadAgent(request.params.threadId, request.body.agentId)
       if (switched === undefined) throw notFound()
+      // The list files a conversation under the agent that answers it, so a switch is a move.
+      threadListChanged()
 
       return { ...toThread(switched.thread), clearedOverrides: switched.clearedOverrides }
     },

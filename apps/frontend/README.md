@@ -117,6 +117,15 @@ is no workspace selector any more — the conversation names its workspace, so t
 heading is a label and a fold, never a filter — and adding, renaming or archiving
 a workspace happens in the workspace manager (account menu → Workspaces).
 
+Both lists are live. `src/lib/live-lists.ts` keeps one `EventSource` per tab on
+the backend's `GET /events`, whose frames are invalidations rather than rows: a
+`threads` frame means the conversation list is out of date, a `workspaces` frame
+the workspace list, and the shell re-reads that list with the loader it already
+has. A burst is debounced to one refetch per list, a dropped stream is reopened
+with a backoff (and a re-open re-reads both, since the events of the gap are
+gone), and the tab becoming visible or the network returning re-reads both — a
+phone that slept through a change holds a socket that died without an error.
+
 ## Settings
 
 `src/components/settings/settings-page.tsx` is a screen, not a pane: opening it
@@ -311,6 +320,7 @@ src/lib/insights-api.ts           the Insights tab's payload and its one read
 src/lib/insights-format.ts        how that payload prints: tokens, money, durations, shares
 src/lib/terminal-api.ts           terminal sessions and the socket protocol
 src/lib/update-api.ts             the update notice
+src/lib/live-lists.ts             the invalidation stream, its debounce and its wake-ups
 src/lib/chat-store.ts             thread snapshots, streams, paging, optimistic sends
 src/lib/snapshots-api.ts          a conversation's stored turns, one turn's diff, restoring and reverting
 src/lib/use-turn-changes.ts       which turn changed files behind which answer line

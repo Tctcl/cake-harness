@@ -21,6 +21,7 @@ import type { ChatAgent, ChatThread, CurrentUser, WorkspaceSummary } from './lib
 import { createThread, getMe, listAgents, listThreads, listWorkspaces, reorderWorkspaces } from './lib/chat-api.ts'
 import { KEY_PROBLEMS, subscribeToTitles } from './lib/chat-store.ts'
 import { HttpError } from './lib/http.ts'
+import { connectLiveLists } from './lib/live-lists.ts'
 import type { PanelChrome, PanelKind, PanelNode } from './lib/panel-layout.ts'
 import {
   PANEL_WIDTH,
@@ -139,6 +140,13 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     loadWorkspaces()
     loadThreads()
   }, [loadWorkspaces, loadThreads])
+
+  // Both lists belong to the server, and another client may change them: the stream says which is old, the tab waking up
+  // says the socket may have missed it, and either way the shells above do the reading.
+  useEffect(
+    () => connectLiveLists({ threads: loadThreads, workspaces: loadWorkspaces }),
+    [loadThreads, loadWorkspaces],
+  )
 
   useEffect(() => {
     writeCollapsed(
