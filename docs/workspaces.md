@@ -276,11 +276,12 @@ message, so editing either steers new conversations only — see
 into context rows in the transcript, so readers can expand the exact prompt
 sections and see tools added or removed for each context change.
 
-Which models an agent may offer is decided by the workspace, not by the agent: a
-workspace allows a subset of the credential store, and the agent picks inside that
-subset. See [`docs/providers.md`](./providers.md) — that document also fixes how
-spend is attributed, which is the same machinery as `model` (a credential, a
-model, a price) seen from the other end.
+Which accounts may pay for an agent's calls is not decided by the workspace: one
+install-wide list of models is served by every connected account, and each model's
+route says which of them pays. An agent names a model of that list, and the workspace
+keeps only its spend cap. See [`docs/providers.md`](./providers.md) — that document
+also fixes how spend is attributed, which is the same machinery as `model` (an
+account, a model, a price) seen from the other end.
 
 Keeping the capability selection per agent is what makes **plan mode** and
 **build mode** the same feature as any other agent: an agent whose selection is
@@ -451,8 +452,8 @@ fingerprint is only ever a display hint.
    read at harness open, `discard()` on change.
 5. Conversations: `agent_id` becomes the active agent, the switch route, the
    marker entry, per-request prompt assembly.
-6. Credentials and spend: `workspace_credentials`, usage rows, the three meters
-   (see [`docs/providers.md`](./providers.md)).
+6. Accounts and spend: `provider_accounts`, the merged model list with its routes,
+   usage rows and the plan meters (see [`docs/providers.md`](./providers.md)).
 7. Devices: the table, the naming step, the settings screen, session revocation.
 8. Events: `GET /events` and a broadcast on every mutation another client cares
    about. The client that consumes it is the owner's change, not this one.
