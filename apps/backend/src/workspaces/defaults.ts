@@ -33,6 +33,9 @@ export const DEFAULT_AGENT_PROMPTED_DESCRIPTION =
 export const WORKSPACE_AGENT_NAME = 'Build'
 export const WORKSPACE_AGENT_DESCRIPTION = 'Builds and changes things: every tool in this workspace.'
 
+/** The global Build agent, seeded once per owner; it reaches every tool wherever it runs. */
+export const GLOBAL_BUILD_DESCRIPTION = 'Builds and changes things: every tool available.'
+
 export const PLAN_AGENT_NAME = 'Plan'
 export const PLAN_AGENT_DESCRIPTION = 'Read-only: explores and plans, never edits.'
 export const PLAN_AGENT_INSTRUCTIONS = `You are in plan mode. Investigate with read, grep, find, ls, git, and web_fetch, and ask clarifying questions when requirements are unclear. Then produce a concrete, step-by-step implementation plan, naming the files and changes involved. Never claim to have changed files: you cannot write or edit files, and git is restricted to read-only commands.`

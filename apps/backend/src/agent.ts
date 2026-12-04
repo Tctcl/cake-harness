@@ -38,6 +38,8 @@ import { createFrameLimiter, stableFrameKey } from './frames.js'
 import type { LiveActivity } from './live-activity.js'
 import { AgentRepository } from './agents/agent-repository.js'
 import type { AgentInput, AgentPatch, AgentProfile } from './agents/agent-repository.js'
+import { agentInScope, effectiveGrants, isGlobalAgent } from './agents/agent-scope.js'
+import { seedGlobalAgents } from './agents/global-defaults.js'
 import { createCapabilityApi } from './capabilities/api.js'
 import type { CapabilityApi } from './capabilities/api.js'
 import { createCredentialApi } from './credentials/api.js'
@@ -470,15 +472,22 @@ export interface Agent {
   restoreWorkspace(id: string): Promise<Workspace | undefined>
   deleteWorkspace(id: string): Promise<boolean>
   readonly projects: ProjectApi
-  /** The agents of one workspace, by name. */
+  /** The agents a workspace sees: its own plus every global one, by name. */
   agents(workspaceId: string, query?: ArchiveQuery): Promise<AgentProfile[]>
+  /** The owner's global agents, independent of any workspace: what Settings → Agents & prompts edits. */
+  globalAgents(query?: ArchiveQuery): Promise<AgentProfile[]>
+  /** Create a profile filed in one workspace. */
   createAgent(workspaceId: string, input: AgentInput): Promise<AgentProfile>
+  /** Create a global profile; the owner is this install's local user. */
+  createGlobalAgent(input: AgentInput): Promise<AgentProfile>
   updateAgent(id: string, patch: AgentPatch): Promise<AgentProfile | undefined>
   archiveAgent(id: string): Promise<AgentProfile | undefined>
   restoreAgent(id: string): Promise<AgentProfile | undefined>
   deleteAgent(id: string): Promise<boolean>
   subagents(workspaceId: string, query?: ArchiveQuery): Promise<SubagentProfile[]>
+  globalSubagents(query?: ArchiveQuery): Promise<SubagentProfile[]>
   createSubagent(workspaceId: string, input: SubagentInput): Promise<SubagentProfile>
+  createGlobalSubagent(input: SubagentInput): Promise<SubagentProfile>
   updateSubagent(id: string, patch: SubagentPatch): Promise<SubagentProfile | undefined>
   archiveSubagent(id: string): Promise<SubagentProfile | undefined>
   restoreSubagent(id: string): Promise<SubagentProfile | undefined>
@@ -1211,7 +1220,7 @@ export const resolveThreadTarget = async (
   if (agent === undefined || agent.kind !== 'agent') {
     throw new AppError('the agent does not exist', { statusCode: 404, code: 'AGENT_NOT_FOUND' })
   }
-  if (agent.workspaceId !== workspace.id) {
+  if (!agentInScope(agent, workspace.id)) {
     throw new AppError('the agent belongs to another workspace', {
       statusCode: 400,
       code: 'AGENT_WORKSPACE_MISMATCH',
@@ -1495,9 +1504,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
   // The catalog is maintained automatically: agent grants and Plan's seeded grants must never need a manual sync.
   await syncToolCatalog(tools, ownerId, registry.snapshot())
-  // Every workspace except the default one runs in a container. The image is configuration, so the row is written here
-  // rather than by a migration; on an install that already satisfies the rule this writes nothing.
-  await workspaces.ensureDefaultAgents(ownerId)
+  // Build, Plan and Explore exist once per owner, not once per workspace. The seed is keyed on the name and guarded by
+  // NOT EXISTS, so booting again adds nothing and never overwrites an edit to a seeded profile.
+  await seedGlobalAgents(database.pool, database.schema)
 
   const containers = new DockerContainers(config.docker)
   const sshKeyRepository = new SshKeyRepository(database.pool, database.schema)
@@ -1674,9 +1683,16 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
    * The skills an agent is granted, read live: their names ride in the reminder and their bodies are behind the `skill`
    * tool, which is built from these same rows so the grant is the only thing that decides what can be read.
    */
-  const grantedSkillsOf = async (agentId: string): Promise<TextEntry[]> => {
-    const [grants, catalog] = await Promise.all([links.readAgent(agentId), skills.list(ownerId)])
-    const granted = new Set(grants.skills)
+  const grantedSkillsOf = async (profile: AgentProfile, runWorkspace: string | undefined): Promise<TextEntry[]> => {
+    const workspaceId = profile.workspaceId ?? runWorkspace
+    const [grants, catalog, workspaceSkills] = await Promise.all([
+      links.readAgent(profile.id),
+      skills.list(ownerId),
+      // A global profile's skills are intersected with what this workspace links; a workspace-owned one was bounded
+      // when its grants were written, so its stored set is what it reaches.
+      isGlobalAgent(profile) && workspaceId !== undefined ? links.readWorkspace(workspaceId) : Promise.resolve({ skills: [] }),
+    ])
+    const granted = new Set(effectiveGrants(profile, grants.skills, workspaceSkills.skills))
 
     return catalog.filter((skill) => granted.has(skill.id))
   }
@@ -1700,6 +1716,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
    */
   const turnOfferOf = async (
     profile: AgentProfile,
+    /** The workspace the run happens in; a global profile has none of its own. */
+    runWorkspace: string | undefined,
     /** The conversation whose container and pinned state the reminder describes; absent before one exists. */
     conversationId?: number,
     /** The thread whose delegations point at items of this conversation's list; absent before one exists. */
@@ -1710,7 +1728,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
      */
     pendingPlace?: ThreadPlace | undefined,
   ): Promise<{ selection: ToolSelection; reminder: string | undefined; basis: string; snapshotBase?: string }> => {
-    const callable = profile.kind === 'agent' ? await subagents.callableBy(profile.id) : []
+    const callable = profile.kind === 'agent'
+      ? await subagents.callableBy(profile.id, profile.workspaceId ?? runWorkspace)
+      : []
     const previous = conversationId === undefined
       ? undefined
       : await previousTurnOf(conversationId).catch(() => undefined)
@@ -1719,7 +1739,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       : await threads.find(threadId).then(async (thread) => thread === undefined ? undefined : placeOf(thread)))
     const [selection, grantedSkills, environment, state, report, todoItems, repoCheckFacts, mcpExtensions, repositoryInstructions] = await Promise.all([
       toolSelectionOf(profile, callable, place),
-      grantedSkillsOf(profile.id),
+      grantedSkillsOf(profile, runWorkspace),
       // A manifest that cannot be read is not the user's problem: the turn goes ahead without the environment section.
       conversationId === undefined
         ? undefined
@@ -1740,7 +1760,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         ? undefined
         : repoChecks.of(idFromNumber<ConversationId>(conversationId), CONTEXT).catch(() => undefined),
       // The agent's MCP servers, dialled for this turn: their tools are the ones the turn can actually call.
-      mcpSessions.extensionsFor({ profile, conversationId }),
+      mcpSessions.extensionsFor({ profile, workspaceId: profile.workspaceId ?? runWorkspace, conversationId }),
       // The repository's own rules. They belong to the stable half, so an unchanged file set costs one line through the
       // basis digest and a compaction re-sends them; a read that fails drops the section rather than the turn.
       conversationId === undefined
@@ -1936,10 +1956,20 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       return agents.list(workspaceId, { archived: query?.archived })
     },
 
+    globalAgents(query) {
+      return agents.listGlobal(ownerId, 'agent', { archived: query?.archived })
+    },
+
     async createAgent(workspaceId, input) {
       validateRunSettings(input, await modelCatalog())
 
       return agents.create(workspaceId, input)
+    },
+
+    async createGlobalAgent(input) {
+      validateRunSettings(input, await modelCatalog())
+
+      return agents.createGlobal(ownerId, input)
     },
 
     async updateAgent(id, patch) {
@@ -1975,6 +2005,10 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       return subagents.list(workspaceId, { archived: query?.archived })
     },
 
+    globalSubagents(query) {
+      return subagents.listGlobal(ownerId, { archived: query?.archived })
+    },
+
     async createSubagent(workspaceId, input) {
       await validateSubagentSettings({
         credentialId: input.credentialId ?? null,
@@ -1983,6 +2017,16 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       })
 
       return subagents.create(workspaceId, input)
+    },
+
+    async createGlobalSubagent(input) {
+      await validateSubagentSettings({
+        credentialId: input.credentialId ?? null,
+        modelId: input.modelId,
+        allowedModels: input.allowedModels,
+      })
+
+      return subagents.createGlobal(ownerId, input)
     },
 
     async updateSubagent(id, patch) {
@@ -2089,7 +2133,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         // Resolved before anything is created: a conversation that could never run is refused with what to fix.
         const [settings, offer] = await Promise.all([
           runSettingsOf(profile),
-          turnOfferOf(profile, undefined, undefined, place),
+          turnOfferOf(profile, target.workspaceId, undefined, undefined, place),
         ])
         const harness = await supervisor.harness()
         // Ownerless: a thread is a top-level transcript, not work a parent task owns. Forks get a task owner instead.
@@ -2429,11 +2473,12 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       if (profile === undefined) throw new AppError('the agent does not exist', { statusCode: 404, code: 'AGENT_NOT_FOUND' })
       // Before the turn is admitted, and never against one already running: a started run is left to finish, because
       // stopping it would still pay for what it used and lose the work that bought.
-      await admitTurn(usage, profile.workspaceId, submitOptions?.budgetOverride === true)
+      // A global agent spends against the workspace the conversation runs in, not a workspace of its own.
+      await admitTurn(usage, thread.workspaceId, submitOptions?.budgetOverride === true)
       // Outside the try: a missing key is the user's to fix, so it answers 409 with the fix rather than 503.
       const [settings, offer] = await Promise.all([
         runSettingsOf(profile, thread.overrides),
-        turnOfferOf(profile, thread.durableConversationId, thread.id),
+        turnOfferOf(profile, thread.workspaceId, thread.durableConversationId, thread.id),
       ])
 
       try {

@@ -8,13 +8,6 @@ import { AppError } from '../errors.js'
 import type { Value } from '../storage/postgres/db.js'
 import { rowsOf, withClient, withTransaction } from '../storage/postgres/db.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
-import {
-  PLAN_AGENT_DESCRIPTION,
-  PLAN_AGENT_INSTRUCTIONS,
-  PLAN_AGENT_NAME,
-  WORKSPACE_AGENT_DESCRIPTION,
-  WORKSPACE_AGENT_NAME,
-} from './defaults.js'
 
 /**
  * A workspace: the scope conversations and agents live in. It no longer owns a container — a place to run is an
@@ -105,10 +98,6 @@ export class WorkspaceRepository {
     readonly deleteWorkspace: string
     readonly reposition: string
     readonly insertOnTop: string
-    readonly insertDefaultAgent: string
-    readonly insertPlanAgent: string
-    readonly ensurePlanTools: string
-    readonly grantPlanTools: string
   }
 
   constructor(pool: Pool, schema: PostgresSchema) {
@@ -134,22 +123,6 @@ export class WorkspaceRepository {
         INSERT INTO ${tables.workspaces}
           (id, owner_id, name, description, allow_all, position)
         VALUES ($1, $2, $3, $4, $5, 0) RETURNING ${COLUMNS}`,
-      // Every workspace starts with an agent, so a conversation can start there before anyone opens the Agents tab.
-      insertDefaultAgent: `INSERT INTO ${tables.agents}
-          (id, workspace_id, name, description, is_default, allow_all)
-        VALUES ($1, $2, '${WORKSPACE_AGENT_NAME}', '${WORKSPACE_AGENT_DESCRIPTION}', true, true)`,
-      insertPlanAgent: `INSERT INTO ${tables.agents}
-          (id, workspace_id, name, description, is_default, allow_all, instructions)
-        VALUES ($1, $2, '${PLAN_AGENT_NAME}', '${PLAN_AGENT_DESCRIPTION}', false, false, $3)`,
-      // Creation also works without a prior startup sync, so Plan's catalog rows are resolved in this transaction.
-      ensurePlanTools: `INSERT INTO ${tables.tools} (id, owner_id, name)
-        VALUES ($1, $2, 'read'), ($3, $2, 'grep'), ($4, $2, 'find'), ($5, $2, 'ls'),
-          ($6, $2, 'git'), ($7, $2, 'web_fetch'), ($8, $2, 'ask_user'), ($9, $2, 'todo_update'),
-          ($10, $2, 'project_read'), ($11, $2, 'project_item_add'), ($12, $2, 'project_link')
-        ON CONFLICT (owner_id, name) DO UPDATE SET archived_at = NULL, updated_at = now()`,
-      grantPlanTools: `INSERT INTO ${tables.agentTools} (agent_id, tool_id)
-        SELECT $1, id FROM ${tables.tools} WHERE owner_id = $2 AND name = ANY($3)
-        ON CONFLICT DO NOTHING`,
     }
   }
 
@@ -178,9 +151,10 @@ export class WorkspaceRepository {
   }
 
   /**
-   * Create a workspace with its two seeded agents, in a single transaction: a workspace whose agents were half written
-   * could not start a conversation. A place to run is not part of it any more — that is an environment, created in
-   * settings and named by a project or a conversation.
+   * Create a workspace, in a single transaction with its first row: a workspace is the scope conversations and agents
+   * live in. Neither a place to run nor a profile is part of it any more — a place is an environment, created in
+   * settings and named by a project or a conversation, and every workspace answers with the owner's global Build, Plan
+   * and Explore, so those exist once instead of once per workspace.
    */
   async create(ownerId: string, input: WorkspaceInput): Promise<Workspace> {
     const id = randomUUID()
@@ -193,44 +167,6 @@ export class WorkspaceRepository {
         input.description ?? '',
         input.allowAll ?? false,
       ])
-      await client.query(this.#sql.insertDefaultAgent, [randomUUID(), id])
-      const planId = randomUUID()
-      await client.query(this.#sql.insertPlanAgent, [planId, id, PLAN_AGENT_INSTRUCTIONS])
-      await client.query(this.#sql.ensurePlanTools, [
-        randomUUID(),
-        ownerId,
-        randomUUID(),
-        randomUUID(),
-        randomUUID(),
-        randomUUID(),
-        randomUUID(),
-        randomUUID(),
-        randomUUID(),
-        randomUUID(),
-        randomUUID(),
-        randomUUID(),
-      ])
-      // Plan writes the list it is planning, but never completes an item: `todo_complete` runs the container's checks,
-      // and plan mode has no container. A grant the profile does not hold is a tool it cannot reach.
-      await client.query(this.#sql.grantPlanTools, [
-        planId,
-        ownerId,
-        [
-          'read',
-          'grep',
-          'find',
-          'ls',
-          'git',
-          'web_fetch',
-          'ask_user',
-          'todo_update',
-          // It plans against a project, so it reads one and writes the items its plan becomes; `project_item_update`
-          // would let it close work it never did.
-          'project_read',
-          'project_item_add',
-          'project_link',
-        ],
-      ])
 
       return inserted
     })
@@ -238,31 +174,6 @@ export class WorkspaceRepository {
     if (row === undefined) throw new Error('The workspace insert returned no row')
 
     return toWorkspace(row)
-  }
-
-  /**
-   * Give every live workspace of `ownerId` that has no default agent one, and answer how many were created. Workspaces
-   * made before every workspace got an agent could not start a conversation at all; this repairs them at startup and
-   * does nothing on the next boot.
-   */
-  async ensureDefaultAgents(ownerId: string): Promise<number> {
-    const { workspaces, agents } = this.#schema.tables
-    const missing = await withClient(this.#pool, (client) =>
-      rowsOf<{ readonly id: string }>(
-        client,
-        `SELECT w.id FROM ${workspaces} w
-          WHERE w.owner_id = $1 AND w.archived_at IS NULL
-            AND NOT EXISTS (SELECT 1 FROM ${agents} a WHERE a.workspace_id = w.id AND a.is_default)`,
-        [ownerId],
-      ),
-    )
-    if (missing.length === 0) return 0
-
-    await withTransaction(this.#pool, async (client) => {
-      for (const row of missing) await client.query(this.#sql.insertDefaultAgent, [randomUUID(), row.id])
-    })
-
-    return missing.length
   }
 
   /**

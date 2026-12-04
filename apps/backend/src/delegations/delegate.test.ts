@@ -47,11 +47,13 @@ const callable: CallableSubagent = {
 const subagentProfile = (instructions = ''): AgentProfile => ({
   id: SUBAGENT_ID,
   kind: 'subagent',
+  ownerId: 'user-1',
   workspaceId: WORKSPACE_ID,
   name: callable.name,
   description: callable.description,
   isDefault: false,
   allowAll: false,
+  callableByAll: false,
   systemPromptAppend: '',
   instructions,
   credentialId: null,
@@ -199,7 +201,10 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
     updatedAt: new Date(0),
   })
   const options: DelegateExtensionOptions = {
-    threads: { findByConversation: async (id) => id === parentConversationId ? thread() : undefined },
+    threads: {
+      find: async () => undefined,
+      findByConversation: async (id) => id === parentConversationId ? thread() : undefined,
+    },
     agents: { find: async (id) => id === SUBAGENT_ID ? profile : undefined },
     subagents: {
       callableBy: async (agentId) => agentId === PARENT_AGENT_ID ? [callable] : [],

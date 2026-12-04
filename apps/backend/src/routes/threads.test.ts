@@ -214,8 +214,8 @@ if (url === undefined) {
       LOCAL_USER_ID,
       { name: 'Elsewhere', description: '', allowAll: false },
     )
-    const stranger = await agents.default(elsewhere.id)
-    if (stranger === undefined) throw new Error('the second workspace was created without its default agent')
+    // Explicitly this workspace's own agent: `default()` answers with the global Build, shared by every workspace.
+    const stranger = await agents.create(elsewhere.id, { name: 'Stranger' })
 
     const key = await accounts.create(LOCAL_USER_ID, {
       provider: 'opencode-go',

@@ -4,6 +4,7 @@ import type { JsonValue } from '@earendil-works/chord/json'
 import type { AgentProfile, AgentRepository } from '../agents/agent-repository.js'
 import type { ModelCatalog, RunSettingsOverrideKey } from '../agents/run-settings.js'
 import { unusableOverrides } from '../agents/run-settings.js'
+import { agentInScope } from '../agents/agent-scope.js'
 import { AppError } from '../errors.js'
 import type { ChatThread, ThreadRepository } from './thread-repository.js'
 
@@ -64,7 +65,8 @@ export const switchThreadAgent = async (
   const agent = await stores.agents.find(agentId)
   // A sub agent answers a parent agent, never a person: it cannot own a conversation.
   if (agent === undefined || agent.kind !== 'agent') throw agentNotFound()
-  if (agent.workspaceId !== thread.workspaceId) {
+  // The conversation's workspace or a global definition: the same boundary a new thread is filed under.
+  if (!agentInScope(agent, thread.workspaceId)) {
     throw new AppError('the agent belongs to another workspace', {
       statusCode: 400,
       code: 'AGENT_WORKSPACE_MISMATCH',

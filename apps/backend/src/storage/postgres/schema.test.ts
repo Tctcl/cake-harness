@@ -15,6 +15,9 @@ import {
   DEFAULT_WORKSPACE_DESCRIPTION,
   DEFAULT_WORKSPACE_ID,
   LEGACY_DEFAULT_WORKSPACE_DESCRIPTION,
+  PLAN_AGENT_DESCRIPTION,
+  PLAN_AGENT_INSTRUCTIONS,
+  WORKSPACE_AGENT_DESCRIPTION,
 } from '../../workspaces/defaults.js'
 
 const url = process.env['DATABASE_URL']
@@ -33,11 +36,11 @@ if (url === undefined) {
       const schema = createSchema(prefix)
       created.push(...Object.values(schema.tables))
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBe(43)
+        expect(CURRENT_SCHEMA_VERSION).toBe(44)
         const versions = await database.pool.query<{ version: number }>(
           `SELECT version FROM ${schema.tables.migrations} ORDER BY version`,
         )
-        expect(versions.rows.at(-1)?.version).toBe(43)
+        expect(versions.rows.at(-1)?.version).toBe(44)
 
         // Cake is single-user: the role tables arrive with migration 11 and are dropped again by 40.
         const retired = [schema.tables.roles, schema.tables.rolePermissions, schema.tables.userPermissionOverrides]
@@ -345,6 +348,257 @@ if (url === undefined) {
       }
     })
   })
+
+    it('converts the untouched per-workspace Build and Plan into the global pair and keeps edited ones', async () => {
+      const prefix = `migration_${Math.random().toString(36).slice(2, 8)}_`
+      const schema = createSchema(prefix)
+      const { tables } = schema
+      created.push(...Object.values(tables))
+      const client = new Client({ connectionString: url })
+      await client.connect()
+      try {
+        // The shape a released Cake has just before this migration: agents belong to a workspace and carry no owner.
+        await client.query(`CREATE TABLE ${tables.users} (id uuid PRIMARY KEY, display_name text NOT NULL DEFAULT '')`)
+        await client.query(`CREATE TABLE ${tables.workspaces} (
+          id uuid PRIMARY KEY, owner_id uuid NOT NULL, is_default boolean NOT NULL DEFAULT false)`)
+        await client.query(`CREATE TABLE ${tables.agents} (
+          id uuid PRIMARY KEY,
+          workspace_id uuid NOT NULL,
+          kind text NOT NULL DEFAULT 'agent',
+          name text NOT NULL,
+          description text NOT NULL DEFAULT '',
+          is_default boolean NOT NULL DEFAULT false,
+          allow_all boolean NOT NULL DEFAULT false,
+          system_prompt_append text NOT NULL DEFAULT '',
+          instructions text NOT NULL DEFAULT '',
+          model_id text,
+          allowed_models text[],
+          thinking_level text NOT NULL DEFAULT 'low',
+          archived_at timestamptz,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now())`)
+        await client.query(`CREATE TABLE ${tables.tools} (
+          id uuid PRIMARY KEY, owner_id uuid NOT NULL, name text NOT NULL, archived_at timestamptz,
+          updated_at timestamptz NOT NULL DEFAULT now())`)
+        await client.query(`CREATE TABLE ${tables.agentTools} (agent_id uuid NOT NULL, tool_id uuid NOT NULL)`)
+        await client.query(`CREATE TABLE ${tables.agentSkills} (agent_id uuid NOT NULL, skill_id uuid NOT NULL)`)
+        await client.query(`CREATE TABLE ${tables.agentMcpServers} (agent_id uuid NOT NULL)`)
+        await client.query(`CREATE TABLE ${tables.chatThreads} (id uuid PRIMARY KEY, agent_id uuid)`)
+        await client.query(`CREATE TABLE ${tables.subagentCallers} (
+          subagent_id uuid NOT NULL, agent_id uuid NOT NULL, PRIMARY KEY (subagent_id, agent_id))`)
+        await client.query(`CREATE TABLE ${tables.projectItems} (id uuid PRIMARY KEY, created_by_agent_id uuid)`)
+        await client.query(`CREATE TABLE ${tables.usageCalls} (id bigserial PRIMARY KEY, agent_id uuid)`)
+        // A database that has applied everything below this version: the migration under test is the pending one.
+        await client.query(`CREATE TABLE ${tables.migrations} (
+          version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`)
+        await client.query(`INSERT INTO ${tables.migrations} (version) SELECT unnest($1::int[])`, [
+          MIGRATIONS.filter((migration) => migration.version < 44).map((migration) => migration.version),
+        ])
+
+        const owner = '11111111-1111-4111-8111-111111111111'
+        const general = '22222222-2222-4222-8222-222222222222'
+        const platform = '33333333-3333-4333-8333-333333333333'
+        const editedWorkspace = '44444444-4444-4444-8444-444444444444'
+        await client.query(`INSERT INTO ${tables.users} (id) VALUES ($1)`, [owner])
+        await client.query(
+          `INSERT INTO ${tables.workspaces} (id, owner_id, is_default) VALUES
+            ($1, $4, true), ($2, $4, false), ($3, $4, false)`,
+          [general, platform, editedWorkspace, owner],
+        )
+
+        const toolId = (index: number): string =>
+          `00000000-0000-4000-9000-${String(index + 1).padStart(12, '0')}`
+        const planNames = [
+          'read',
+          'grep',
+          'find',
+          'ls',
+          'git',
+          'web_fetch',
+          'ask_user',
+          'todo_update',
+          'project_read',
+          'project_item_add',
+          'project_link',
+        ]
+        // One extra tool exists so an edited Plan can carry a grant the seed never wrote.
+        const allNames = [...planNames, 'todo_complete']
+        for (const [index, name] of allNames.entries()) {
+          await client.query(`INSERT INTO ${tables.tools} (id, owner_id, name) VALUES ($1, $2, $3)`, [
+            toolId(index),
+            owner,
+            name,
+          ])
+        }
+
+        const agent = async (input: {
+          id: string
+          workspaceId: string
+          name: string
+          description: string
+          isDefault: boolean
+          allowAll: boolean
+          instructions?: string
+        }): Promise<void> => {
+          await client.query(
+            `INSERT INTO ${tables.agents} (id, workspace_id, name, description, is_default, allow_all, instructions)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [
+              input.id,
+              input.workspaceId,
+              input.name,
+              input.description,
+              input.isDefault,
+              input.allowAll,
+              input.instructions ?? '',
+            ],
+          )
+        }
+        const grant = async (agentId: string, names: readonly string[]): Promise<void> => {
+          for (const name of names) {
+            await client.query(`INSERT INTO ${tables.agentTools} (agent_id, tool_id) VALUES ($1, $2)`, [
+              agentId,
+              toolId(allNames.indexOf(name)),
+            ])
+          }
+        }
+
+        const build = '55555555-5555-4555-8555-555555555555'
+        const plan = '66666666-6666-4666-8666-666666666666'
+        const editedBuild = '77777777-7777-4777-8777-777777777777'
+        const editedPlan = '88888888-8888-4888-8888-888888888888'
+        const generalAgent = '99999999-9999-4999-8999-999999999999'
+        // The untouched pair, exactly as `WorkspaceRepository.create` wrote it.
+        await agent({
+          id: build,
+          workspaceId: platform,
+          name: 'Build',
+          description: WORKSPACE_AGENT_DESCRIPTION,
+          isDefault: true,
+          allowAll: true,
+        })
+        await agent({
+          id: plan,
+          workspaceId: platform,
+          name: 'Plan',
+          description: PLAN_AGENT_DESCRIPTION,
+          isDefault: false,
+          allowAll: false,
+          instructions: PLAN_AGENT_INSTRUCTIONS,
+        })
+        await grant(plan, planNames)
+        // A Build and a Plan someone edited stay this workspace's own.
+        await agent({
+          id: editedBuild,
+          workspaceId: editedWorkspace,
+          name: 'Build',
+          description: 'Our own builder',
+          isDefault: true,
+          allowAll: true,
+        })
+        await agent({
+          id: editedPlan,
+          workspaceId: editedWorkspace,
+          name: 'Plan',
+          description: PLAN_AGENT_DESCRIPTION,
+          isDefault: false,
+          allowAll: false,
+          instructions: PLAN_AGENT_INSTRUCTIONS,
+        })
+        await grant(editedPlan, [...planNames, 'todo_complete'])
+        // General keeps its own default.
+        await agent({
+          id: generalAgent,
+          workspaceId: general,
+          name: 'General',
+          description: '',
+          isDefault: true,
+          allowAll: true,
+        })
+
+        const threadIds = [
+          'aaaaaaaa-0000-4000-8000-000000000001',
+          'aaaaaaaa-0000-4000-8000-000000000002',
+          'aaaaaaaa-0000-4000-8000-000000000003',
+          'aaaaaaaa-0000-4000-8000-000000000004',
+          'aaaaaaaa-0000-4000-8000-000000000005',
+        ]
+        const threadAgents = [build, plan, editedBuild, editedPlan, generalAgent]
+        for (const [index, threadId] of threadIds.entries()) {
+          await client.query(`INSERT INTO ${tables.chatThreads} (id, agent_id) VALUES ($1, $2)`, [
+            threadId,
+            threadAgents[index],
+          ])
+        }
+        await client.query(`INSERT INTO ${tables.subagentCallers} (subagent_id, agent_id) VALUES ($1, $2)`, [
+          'bbbbbbbb-0000-4000-8000-000000000001',
+          build,
+        ])
+        await client.query(`INSERT INTO ${tables.projectItems} (id, created_by_agent_id) VALUES ($1, $2)`, [
+          'cccccccc-0000-4000-8000-000000000001',
+          plan,
+        ])
+        await client.query(`INSERT INTO ${tables.usageCalls} (agent_id) VALUES ($1)`, [build])
+
+        const migration = MIGRATIONS.find(({ version }) => version === 44)
+        if (migration === undefined) throw new Error('Migration 44 is missing')
+        for (const statement of migration.statements(schema)) await client.query(statement)
+
+        const globals = await client.query<{
+          id: string
+          name: string
+          kind: string
+          is_default: boolean
+          callable_by_all: boolean
+        }>(
+          `SELECT id, name, kind, is_default, callable_by_all FROM ${tables.agents}
+            WHERE workspace_id IS NULL ORDER BY name`,
+        )
+        expect(globals.rows.map((row) => row.name)).toEqual(['Build', 'Explore', 'Plan'])
+        const globalBuild = globals.rows.find((row) => row.name === 'Build')
+        const globalPlan = globals.rows.find((row) => row.name === 'Plan')
+        expect(globalBuild).toMatchObject({ is_default: true, kind: 'agent' })
+        expect(globalPlan).toMatchObject({ is_default: false, kind: 'agent' })
+        expect(globals.rows.find((row) => row.name === 'Explore')).toMatchObject({
+          callable_by_all: true,
+          kind: 'subagent',
+        })
+
+        // The untouched pair is gone; the edited one and General's own agent are not.
+        const remaining = await client.query<{ id: string }>(
+          `SELECT id FROM ${tables.agents} WHERE workspace_id IS NOT NULL ORDER BY id`,
+        )
+        expect(remaining.rows.map((row) => row.id).sort()).toEqual([editedBuild, editedPlan, generalAgent].sort())
+
+        const threads = await client.query<{ agent_id: string }>(
+          `SELECT agent_id FROM ${tables.chatThreads} ORDER BY id`,
+        )
+        expect(threads.rows.map((row) => row.agent_id)).toEqual([
+          globalBuild?.id,
+          globalPlan?.id,
+          editedBuild,
+          editedPlan,
+          generalAgent,
+        ])
+        // Attribution and history move with the profile rather than being nulled by the delete.
+        const items = await client.query<{ id: string }>(
+          `SELECT created_by_agent_id AS id FROM ${tables.projectItems}`,
+        )
+        expect(items.rows).toEqual([{ id: globalPlan?.id }])
+        const calls = await client.query<{ id: string }>(`SELECT agent_id AS id FROM ${tables.usageCalls}`)
+        expect(calls.rows).toEqual([{ id: globalBuild?.id }])
+        const callers = await client.query<{ id: string }>(`SELECT agent_id AS id FROM ${tables.subagentCallers}`)
+        expect(callers.rows).toEqual([{ id: globalBuild?.id }])
+        // Every row now has an owner, taken from the workspace it came from.
+        const owners = await client.query<{ count: string }>(
+          `SELECT count(*) FROM ${tables.agents} WHERE owner_id = $1`,
+          [owner],
+        )
+        expect(owners.rows[0]?.count).toBe('6')
+      } finally {
+        await client.end()
+      }
+    })
 
   afterAll(async () => {
     const client = new Client({ connectionString: url })

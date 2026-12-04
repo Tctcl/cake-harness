@@ -24,11 +24,13 @@ const KEY_ID = '7f6f5182-9dae-4f30-9b4c-5d6e7f809102'
 const profile = (overrides: Partial<AgentProfile>): AgentProfile => ({
   id: BUILD_ID,
   kind: 'agent',
+  ownerId: 'user-1',
   workspaceId: WORKSPACE_ID,
   name: 'Build',
   description: '',
   isDefault: true,
   allowAll: true,
+  callableByAll: false,
   systemPromptAppend: '',
   instructions: '',
   credentialId: null,

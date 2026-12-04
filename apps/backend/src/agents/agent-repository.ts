@@ -14,18 +14,24 @@ export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhig
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number]
 
 /**
- * One profile inside a workspace: the text that steers a conversation and whether it reaches every available tool.
- * Which tools, skills and MCP servers it selected lives in the link tables, because
- * those are references to catalog rows rather than names a profile could carry as text.
+ * One profile: the text that steers a conversation and whether it reaches every available tool. Which tools, skills and
+ * MCP servers it selected lives in the link tables, because those are references to catalog rows rather than names a
+ * profile could carry as text.
+ *
+ * `workspaceId === null` is a global definition: seeded once per owner, visible in every workspace. `ownerId` is what a
+ * global row belongs to once no workspace names it.
  */
 export interface AgentProfile {
   readonly id: string
   readonly kind: 'agent' | 'subagent'
-  readonly workspaceId: string
+  readonly ownerId: string
+  readonly workspaceId: string | null
   readonly name: string
   readonly description: string
   readonly isDefault: boolean
   readonly allowAll: boolean
+  /** Sub agents only: callable from every workspace that can see this sub agent, without a caller row per pair. */
+  readonly callableByAll: boolean
   readonly systemPromptAppend: string
   readonly instructions: string
   /** The stored key the agent runs with, or `null` to use the one its workspace links. */
@@ -57,11 +63,13 @@ export type AgentPatch = Partial<AgentInput>
 interface AgentRow {
   readonly id: string
   readonly kind: 'agent' | 'subagent'
-  readonly workspace_id: string
+  readonly owner_id: string
+  readonly workspace_id: string | null
   readonly name: string
   readonly description: string
   readonly is_default: boolean
   readonly allow_all: boolean
+  readonly callable_by_all: boolean
   readonly system_prompt_append: string
   readonly instructions: string
   readonly credential_id: string | null
@@ -80,11 +88,13 @@ interface WorkspaceRow {
 const toAgent = (row: AgentRow): AgentProfile => ({
   id: row.id,
   kind: row.kind,
+  ownerId: row.owner_id,
   workspaceId: row.workspace_id,
   name: row.name,
   description: row.description,
   isDefault: row.is_default,
   allowAll: row.allow_all,
+  callableByAll: row.callable_by_all,
   systemPromptAppend: row.system_prompt_append,
   instructions: row.instructions,
   credentialId: row.credential_id,
@@ -96,9 +106,31 @@ const toAgent = (row: AgentRow): AgentProfile => ({
   updatedAt: row.updated_at,
 })
 
-const COLUMNS = `id, kind, workspace_id, name, description, is_default, allow_all,
-  system_prompt_append, instructions, credential_id, model_id, thinking_level, approval_policy, archived_at,
-  created_at, updated_at`
+const AGENT_COLUMNS = [
+  'id',
+  'kind',
+  'owner_id',
+  'workspace_id',
+  'name',
+  'description',
+  'is_default',
+  'allow_all',
+  'callable_by_all',
+  'system_prompt_append',
+  'instructions',
+  'credential_id',
+  'model_id',
+  'thinking_level',
+  'approval_policy',
+  'archived_at',
+  'created_at',
+  'updated_at',
+] as const
+
+const COLUMNS = AGENT_COLUMNS.join(', ')
+
+/** The same columns under a table alias, for a query that joins to reach the workspace's owner. */
+const columnsOf = (alias: string): string => AGENT_COLUMNS.map((column) => `${alias}.${column}`).join(', ')
 
 const immutable = (): AppError =>
   new AppError('the default agent cannot be archived or deleted', {
@@ -144,22 +176,49 @@ export class AgentRepository {
     }
   }
 
-  /** The agents of one workspace: the live ones, or the archived ones when asked for. */
+  /**
+   * The agents a workspace sees: its own live ones plus every global definition of the same owner, by name. Archiving
+   * hides a row on the side it belongs to; a global row is listed for the workspaces that can still reach it.
+   */
   async list(
     workspaceId: string,
     options: { archived?: boolean | undefined } = {},
   ): Promise<AgentProfile[]> {
-    const visible = options.archived === true ? 'archived_at IS NOT NULL' : 'archived_at IS NULL'
-    const text = `SELECT ${COLUMNS} FROM ${this.#schema.tables.agents}
-      WHERE workspace_id = $1 AND kind = 'agent' AND ${visible} ORDER BY name`
+    const visible = options.archived === true ? 'a.archived_at IS NOT NULL' : 'a.archived_at IS NULL'
+    const text = `SELECT ${columnsOf('a')} FROM ${this.#schema.tables.agents} a
+      WHERE a.kind = 'agent' AND ${visible}
+        AND (a.workspace_id = $1
+          OR (a.workspace_id IS NULL
+            AND a.owner_id = (SELECT w.owner_id FROM ${this.#schema.tables.workspaces} w WHERE w.id = $1)))
+      ORDER BY a.name`
 
     return (await this.#select(text, [workspaceId])).map(toAgent)
   }
 
-  /** The agent a new thread gets when it names none. Seeded with the workspace, so it exists whenever the one does. */
+  /** An owner's global profiles of one kind: the Settings lists, independent of any workspace. */
+  async listGlobal(
+    ownerId: string,
+    kind: 'agent' | 'subagent',
+    options: { archived?: boolean | undefined } = {},
+  ): Promise<AgentProfile[]> {
+    const visible = options.archived === true ? 'archived_at IS NOT NULL' : 'archived_at IS NULL'
+    const text = `SELECT ${COLUMNS} FROM ${this.#schema.tables.agents}
+      WHERE owner_id = $1 AND workspace_id IS NULL AND kind = $2 AND ${visible} ORDER BY name`
+
+    return (await this.#select(text, [ownerId, kind])).map(toAgent)
+  }
+
+  /**
+   * The agent a new thread gets when it names none: the workspace's own default when it has one, the owner's global
+   * default otherwise. A workspace created after global agents exist has no agent of its own and answers with Build.
+   */
   async default(workspaceId: string): Promise<AgentProfile | undefined> {
     const text = `SELECT ${COLUMNS} FROM ${this.#schema.tables.agents}
-      WHERE workspace_id = $1 AND kind = 'agent' AND is_default AND archived_at IS NULL`
+      WHERE kind = 'agent' AND is_default AND archived_at IS NULL
+        AND (workspace_id = $1
+          OR (workspace_id IS NULL
+            AND owner_id = (SELECT w.owner_id FROM ${this.#schema.tables.workspaces} w WHERE w.id = $1)))
+      ORDER BY workspace_id NULLS LAST LIMIT 1`
 
     return this.#one(text, [workspaceId])
   }
@@ -168,15 +227,27 @@ export class AgentRepository {
     return this.#one(`SELECT ${COLUMNS} FROM ${this.#schema.tables.agents} WHERE id = $1`, [id])
   }
 
+  /** Create a profile filed in one workspace, under that workspace's owner. */
   async create(workspaceId: string, input: AgentInput): Promise<AgentProfile> {
     await this.#assertWorkspaceOpen(workspaceId)
+    const ownerId = await this.#ownerOf(workspaceId)
 
+    return await this.#insert(ownerId, workspaceId, input)
+  }
+
+  /** Create a global profile: the owner's, visible in every one of their workspaces, filed under no workspace. */
+  async createGlobal(ownerId: string, input: AgentInput): Promise<AgentProfile> {
+    return await this.#insert(ownerId, null, input)
+  }
+
+  async #insert(ownerId: string, workspaceId: string | null, input: AgentInput): Promise<AgentProfile> {
     const text = `INSERT INTO ${this.#schema.tables.agents}
-      (id, workspace_id, name, description, allow_all, system_prompt_append, instructions, credential_id, model_id,
-       thinking_level, approval_policy)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb) RETURNING ${COLUMNS}`
+      (id, owner_id, workspace_id, name, description, allow_all, system_prompt_append, instructions, credential_id,
+       model_id, thinking_level, approval_policy)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb) RETURNING ${COLUMNS}`
     const rows = await this.#select(text, [
       randomUUID(),
+      ownerId,
       workspaceId,
       input.name,
       input.description ?? '',
@@ -202,8 +273,9 @@ export class AgentRepository {
   async update(id: string, patch: AgentPatch): Promise<AgentProfile | undefined> {
     const existing = await this.find(id)
     if (existing === undefined) return undefined
-    // An archived workspace files its agents with it, so an edit now would land somewhere nobody is looking.
-    await this.#assertWorkspaceOpen(existing.workspaceId)
+    // An archived workspace files its agents with it, so an edit now would land somewhere nobody is looking. A global
+    // profile has no workspace to close, and every workspace only ever reads it.
+    if (existing.workspaceId !== null) await this.#assertWorkspaceOpen(existing.workspaceId)
 
     const assignments: string[] = []
     const values: Value[] = []
@@ -288,6 +360,20 @@ export class AgentRepository {
     })
 
     return true
+  }
+
+  /** The owner a workspace's profiles belong to: a workspace row is where a new agent's owner is read from. */
+  async #ownerOf(workspaceId: string): Promise<string> {
+    const rows = await this.#select<{ owner_id: string }>(
+      `SELECT owner_id FROM ${this.#schema.tables.workspaces} WHERE id = $1`,
+      [workspaceId],
+    )
+    const row = rows[0]
+    if (row === undefined) {
+      throw new AppError('the workspace does not exist', { statusCode: 404, code: 'WORKSPACE_NOT_FOUND' })
+    }
+
+    return row.owner_id
   }
 
   /** A workspace that is missing or archived cannot take a new agent; `CapabilityLinks` owns what it may reach. */

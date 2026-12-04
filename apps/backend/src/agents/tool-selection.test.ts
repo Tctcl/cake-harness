@@ -40,7 +40,7 @@ const registry = createToolRegistry({
   artifacts: { send: unused },
   runs,
   delegate: {
-    threads: { findByConversation: unused },
+    threads: { find: unused, findByConversation: unused },
     agents: { find: unused },
     subagents: { callableBy: unused, find: unused },
     todos: { read: unused },

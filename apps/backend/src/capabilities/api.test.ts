@@ -103,6 +103,25 @@ if (url === undefined) {
       })
     })
 
+    it('leaves a global profile’s grants alone: its workspace ceiling is applied per run, not at edit time', async () => {
+      await withApi(async ({ api, workspaces, agents, ownerId }) => {
+        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
+        const skill = await api.skills.create({ name: 'deploy', description: 'How to deploy', body: 'Run it.' })
+        const own = await agents.create(workspace.id, { name: 'Own' })
+        const global = await agents.createGlobal(ownerId, { name: 'Global' })
+        await api.setWorkspaceGrants(workspace.id, { skills: [] })
+
+        // A workspace-owned profile is still bounded when its grant is written.
+        await expect(api.setAgentGrants(own.id, { tools: [], skills: [skill.id] })).rejects.toMatchObject({
+          code: 'CAPABILITY_NOT_ALLOWED',
+        })
+        // A global one has no workspace to check against: the link is stored and intersected when a run happens.
+        await expect(api.setAgentGrants(global.id, { tools: [], skills: [skill.id] })).resolves.toMatchObject({
+          skills: [skill.id],
+        })
+      })
+    })
+
     it('lets a workspace that allows everything grant without a list', async () => {
       await withApi(async ({ api, tools, workspaces, agents, ownerId }) => {
         const workspace = await workspaces.create(ownerId, { name: 'General', allowAll: true })
