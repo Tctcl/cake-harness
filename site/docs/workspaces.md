@@ -53,6 +53,14 @@ The tool catalog syncs from the harness registry automatically at startup. On th
 
 A new workspace is not seeded with a pair of its own, so a conversation there answers with the global **Build** until someone creates a profile for that workspace. Global profiles are edited in **Settings → Agents & prompts**, which is the one place they live; the workspace's tabs list them read-only and name the grants this workspace does not link. You can rename and reconfigure a workspace's own profiles or add others, such as a **Review** agent with only `read`. Tools that need a container are marked unavailable where the conversation runs nowhere. See [Agents](../agents/) for the profile fields and planning instructions.
 
+## What a project hides
+
+A project is a lens on the shared catalogue, not a copy of it. Its page has **Overview**, **Agents**, **Skills**, **MCP** and **Settings** tabs; the three catalog tabs list the shared rows with a toggle, so a project starts with everything and may hide what it does not want. There is no adoption step: a hidden item is an exclusion, and one click brings it back. A project never narrows a tool grant — it only decides whether a skill or a server is offered there at all.
+
+A project can also own rows of its own. **New agent** on its Agents tab files a profile under the project, where the shared profile editor manages it; the same applies to a skill or an MCP server you create there, and `Use auth` picks which of a shared server's auth methods this project's conversations use. An agent that was granted a skill or server the project later hides keeps its grant and is told the item is unavailable rather than losing it, so unhiding restores it with no write.
+
+A conversation filed under no project sees the shared rows and nothing else.
+
 ## Models and the workspace budget
 
 Which account pays for a call is not a workspace setting. Accounts and their models are install-wide: one list of models is served by every connected account, and each model's route decides which of them pays. An agent names a model of that list. **Settings → Providers** is the page — an **Accounts** tab and a **Models** tab. A workspace still carries its own spend cap.

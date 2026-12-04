@@ -53,6 +53,14 @@ Jeder neue Workspace startet nicht mit einem eigenen Paar:
 
 Diese drei werden einmal pro Installation angelegt, und jeder Workspace sieht sie. Du kannst die eigenen Profile eines Workspace umbenennen und neu konfigurieren oder weitere hinzufügen, etwa einen Agent **Review**, der nur `read` hat. Globale Profile bearbeitest du unter **Settings → Agents & prompts**; der Tab des Workspace listet sie nur lesend und nennt die Grants, die dieser Workspace nicht verknüpft. Tools, die einen Container brauchen, sind dort als nicht verfügbar markiert, wo die Unterhaltung nirgends läuft. Die Felder eines Profils und die Anweisungen zum Planen stehen unter [Agents](../agents/).
 
+## Was ein Projekt ausblendet
+
+Ein Projekt ist eine Linse auf den geteilten Katalog, keine Kopie davon. Seine Seite hat die Tabs **Overview**, **Agents**, **Skills**, **MCP** und **Settings**; die drei Katalog-Tabs listen die geteilten Einträge mit einem Schalter, sodass ein Projekt mit allem beginnt und ausblenden kann, was es nicht braucht. Einen Übernahmeschritt gibt es nicht: ein ausgeblendeter Eintrag ist ein Ausschluss, und ein Klick holt ihn zurück. Ein Projekt verengt nie einen Tool-Grant — es entscheidet nur, ob ein Skill oder ein Server dort überhaupt angeboten wird.
+
+Ein Projekt kann außerdem eigene Einträge besitzen. **New agent** im Tab Agents legt ein Profil unter dem Projekt an, das der geteilte Profil-Editor verwaltet; dasselbe gilt für einen Skill oder einen MCP-Server, den du dort erstellst, und `Use auth` wählt, welche Auth-Methode eines geteilten Servers die Unterhaltungen dieses Projekts nutzen. Einem Agent, dem ein später ausgeblendeter Skill oder Server gewährt wurde, bleibt der Grant erhalten; ihm wird der Eintrag als nicht verfügbar gemeldet, statt ihn zu verlieren — das Zurückholen stellt ihn ohne Schreibzugriff wieder her.
+
+Eine Unterhaltung, die unter keinem Projekt läuft, sieht die geteilten Einträge und sonst nichts.
+
 ## Modelle und das Workspace-Budget
 
 Welches Konto einen Aufruf bezahlt, ist keine Einstellung des Workspace. Konten und ihre Modelle gelten für die ganze Installation: eine Modellliste wird von allen verbundenen Konten bedient, und die Route jedes Modells entscheidet, welches davon zahlt. Ein Agent nennt ein Modell aus dieser Liste. Die Seite ist **Settings → Providers** — ein Tab **Accounts** und einer **Models**. Ein Workspace führt weiterhin sein eigenes Ausgabenlimit.

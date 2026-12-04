@@ -132,6 +132,36 @@ An allow-all agent (Build) receives all five. The seeded Plan agent receives `pr
 would let it close work it never did. Writes are attributed by `created_by_agent_id` and shown
 in the overview. A conversation in no project answers a plain refusal, not a failure to retry.
 
+## What a project offers
+
+Agents, skills and MCP servers are shared, and a project is a lens on them, not a copy: it
+starts with everything and may **hide** some of it. There is no adoption step and no
+project-scoped grant — a project never narrows what a tool grant allows, only whether the
+thing is offered at all. The four tables at migration 45 carry that:
+
+| table | what it holds |
+|---|---|
+| `project_agent_exclusions` | a shared agent this project hides |
+| `project_skill_exclusions` | a shared skill this project hides |
+| `project_mcp_exclusions` | a shared MCP server this project hides |
+| `project_mcp_auths` | which auth of a shared MCP server this project's runs prefer |
+
+`skills`, `mcp_servers` and `agents` each gained a nullable `project_id`: one owner writes the
+shared rows (`project_id IS NULL`), and a row filed under a project belongs to it alone. A
+row is global only when `workspace_id IS NULL AND project_id IS NULL` for agents, and
+`project_id IS NULL` for skills and servers.
+
+What a turn sees is the shared rows the project did not exclude, plus the project's own
+(`availableInProject` in `apps/backend/src/projects/overrides.ts`). A conversation filed under
+no project sees the shared rows and nothing else, because no project's opinion applies to it.
+Hiding is never a silent revocation: an agent that was granted a hidden skill or server keeps
+the grant, and the editor shows it as unavailable (#151) rather than dropping it — a project
+that stops hiding it gets the capability back with no write.
+
+`project_mcp_auths` answers only the question the agent left open. An `agent_mcp_servers`
+row that names an auth still wins: that is the per-agent credential, and the project's choice
+is only the default for the agents that name none.
+
 ## The overview
 
 `GET /projects/:projectId/overview` is one read, no live infrastructure: the project's meta and
@@ -141,8 +171,20 @@ items. In the frontend, **Workspace settings → Projects** lists the projects o
 creates them and shows the selected project's page; the conversation list groups by project
 inside each workspace, with project-less conversations directly under the workspace as before.
 
+## The project page
+
+`GET /projects/:projectId/capabilities` is the one read behind the page's tabs, and every
+row carries `excluded` and `owned` so a hidden row stays visible with its toggle off.
+
+The page has five tabs. **Overview** is the section above. **Agents** lists the shared
+profiles with an exclusion toggle and the project's own with the shared profile editor
+(`New agent` files one under the project). **Skills** and **MCP** do the same for their
+catalogs, and an MCP row carries a `Use auth` select that writes `project_mcp_auths`.
+**Settings** shows the name, folder, repository and default branch, picks the environment,
+and archives the project. On a narrow screen the tabs become the dropdown the settings
+window uses for its sections.
+
 ## What this phase does not do
 
-- No global agents (`agents.workspace_id` is still required) and no triggers.
 - No per-project conversation list route: the sidebar groups `GET /threads` client-side.
 - No agent-created triggers, so nothing writes `project_items` except the tools and the routes.
