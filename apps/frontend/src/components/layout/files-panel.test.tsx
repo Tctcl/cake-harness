@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { DirectoryPage, FilePreview } from '../../lib/files-api.ts'
 import { FilesPanel } from './files-panel.tsx'
 
 const ENVIRONMENT_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
+/** Not the default `/home/dev/workspace`, so a copy built from the wrong root is visible in the assertion. */
+const ENVIRONMENT_FOLDER = '/srv/work'
 const ROOT = '.'
 
 const entry = (name: string, kind: 'file' | 'directory' | 'symlink', size = 12) => ({
@@ -63,6 +65,9 @@ const stubBackend = (overrides: { readonly failList?: string } = {}) => {
     const path = url.searchParams.get('path') ?? ROOT
     asked.push(url.pathname + url.search)
 
+    if (url.pathname === `/environments/${ENVIRONMENT_ID}`) {
+      return json({ id: ENVIRONMENT_ID, name: 'Test', folder: ENVIRONMENT_FOLDER })
+    }
     if (url.pathname.endsWith('/git-status')) return json({ statuses: { 'src/app.ts': 'M', 'README.md': '?' } })
     if (url.pathname.endsWith('/content')) {
       const preview = previews[path]
@@ -156,5 +161,20 @@ describe('FilesPanel', () => {
     renderPanel()
 
     expect(await screen.findByRole('alert')).toHaveTextContent('the daemon is gone')
+  })
+
+  it('copies the absolute path of a file under the environment folder it browsed', async () => {
+    const { stub } = stubBackend()
+    const writeText = vi.fn(() => Promise.resolve())
+    vi.stubGlobal('fetch', stub)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    renderPanel()
+
+    fireEvent.click(await screen.findByRole('treeitem', { name: /README\.md/ }))
+    // The folder is the panel's own read; a copy before it lands would name the default root instead.
+    await act(async () => undefined)
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy path' }))
+
+    expect(writeText).toHaveBeenCalledWith(`${ENVIRONMENT_FOLDER}/README.md`)
   })
 })

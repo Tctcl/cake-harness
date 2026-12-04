@@ -57,4 +57,11 @@ describe('parseAppLink', () => {
     expect(absoluteWorkspacePath('.')).toBe('/home/dev/workspace')
     expect(absoluteWorkspacePath('./README.md')).toBe('/home/dev/workspace/README.md')
   })
+
+  it('names the copy under the environment folder it is given, not the default one', () => {
+    expect(absoluteWorkspacePath('src/app.ts', '/srv/work')).toBe('/srv/work/src/app.ts')
+    expect(absoluteWorkspacePath('.', '/srv/work')).toBe('/srv/work')
+    expect(absoluteWorkspacePath('README.md', '/srv/work/')).toBe('/srv/work/README.md')
+    expect(absoluteWorkspacePath('etc/hosts', '/')).toBe('/etc/hosts')
+  })
 })

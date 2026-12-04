@@ -22,7 +22,8 @@ import {
 import type { DirectoryPage, FileEntry, FilePreview } from '../../lib/files-api.ts'
 import type { MenuEntry } from '../../lib/context-menu.ts'
 import { fileMenu } from '../../lib/context-menu.ts'
-import { absoluteWorkspacePath } from '../../lib/app-links.ts'
+import { absoluteWorkspacePath, WORKSPACE_ROOT } from '../../lib/app-links.ts'
+import { useEnvironmentFolder } from '../../lib/use-environment-folder.ts'
 import { useNarrowScreen } from '../../lib/use-narrow-screen.ts'
 import { Button } from '../ui/button.tsx'
 import { ContextArea } from '../ui/context-area.tsx'
@@ -96,6 +97,8 @@ const iconOf = (entry: FileEntry, expanded: boolean): ComponentType<{ className?
  * shape, and the whole point of the tab there is that it covers the chat.
  */
 export function FilesPanel({ environmentId, target }: { environmentId: string; target?: FileTarget | null | undefined }) {
+  // A copied path has to be absolute inside this environment's own folder, not inside the default one.
+  const folder = useEnvironmentFolder(environmentId) ?? WORKSPACE_ROOT
   const narrow = useNarrowScreen()
   const [pages, setPages] = useState<Readonly<Record<string, readonly FileEntry[]>>>({})
   const [truncated, setTruncated] = useState<ReadonlySet<string>>(new Set())
@@ -311,7 +314,7 @@ export function FilesPanel({ environmentId, target }: { environmentId: string; t
           saveFile(entry.path, entry.size)
         },
         copyPath: () => {
-          copy(absoluteWorkspacePath(entry.path))
+          copy(absoluteWorkspacePath(entry.path, folder))
         },
         copyRelativePath: () => {
           copy(entry.path)
@@ -561,7 +564,7 @@ export function FilesPanel({ environmentId, target }: { environmentId: string; t
         variant="ghost"
         size="sm"
         onClick={() => {
-          copy(absoluteWorkspacePath(selected.path))
+          copy(absoluteWorkspacePath(selected.path, folder))
         }}
       >
         Copy path
