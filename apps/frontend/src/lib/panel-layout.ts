@@ -41,10 +41,10 @@ export interface PanelTab {
   readonly id: string
   readonly kind: PanelKind
   /**
-   * The workspace a terminal was opened for. `null` follows whichever conversation is open, which is what a terminal
-   * opened from the tab bar wants; one opened from a workspace's Environment tab pins that workspace instead.
+   * The environment a terminal or files tab was opened for. `null` follows whichever conversation is open, which is what
+   * a tab opened from the launcher wants; one opened from Settings → Environments pins that environment instead.
    */
-  readonly workspaceId: string | null
+  readonly environmentId: string | null
 }
 
 export interface PanelGroup {
@@ -100,10 +100,10 @@ const uniqueId = (prefix: string): string => `${prefix}-${crypto.randomUUID()}`
 
 export const newGroupId = (): string => uniqueId('group')
 
-export const makeTab = (kind: PanelKind, workspaceId: string | null = null): PanelTab => ({
+export const makeTab = (kind: PanelKind, environmentId: string | null = null): PanelTab => ({
   id: uniqueId('tab'),
   kind,
-  workspaceId,
+  environmentId,
 })
 
 export const makeGroup = (tab: PanelTab | null = null): PanelGroup => ({
@@ -394,12 +394,12 @@ const isKind = (value: unknown): value is PanelKind =>
 function sanitizeTab(raw: unknown, seen: Set<string>): PanelTab | null {
   if (!isRecord(raw)) return null
 
-  const { id, kind, workspaceId } = raw
+  const { id, kind, environmentId } = raw
   if (typeof id !== 'string' || id === '' || !isKind(kind)) return null
   if (seen.has(id)) return null
   seen.add(id)
 
-  return { id, kind, workspaceId: typeof workspaceId === 'string' ? workspaceId : null }
+  return { id, kind, environmentId: typeof environmentId === 'string' ? environmentId : null }
 }
 
 /**

@@ -42,6 +42,7 @@ describe('SettingsSectionMenu', () => {
       'Providers',
       'Keys',
       'MCP',
+      'Environments',
       'SSH',
       'Agents & prompts',
       'Appearance',

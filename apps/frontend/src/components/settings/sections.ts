@@ -1,5 +1,6 @@
 import {
   BlocksIcon,
+  BoxesIcon,
   FingerprintIcon,
   KeyRoundIcon,
   LinkIcon,
@@ -16,6 +17,7 @@ export type SectionId =
   | 'providers'
   | 'credentials'
   | 'mcp'
+  | 'environments'
   | 'ssh'
   | 'agents'
   | 'appearance'
@@ -65,6 +67,14 @@ export const SECTIONS = [
     title: 'MCP',
     description:
       'Model Context Protocol servers, how each one authenticates, and which workspaces and agents may use it.',
+  },
+  {
+    id: 'environments',
+    label: 'Environments',
+    icon: BoxesIcon,
+    title: 'Environments',
+    description:
+      'The containers a conversation runs in, and the folder each one works from. A project names one; a conversation with no project picks one when it starts.',
   },
   {
     id: 'ssh',

@@ -296,6 +296,8 @@ export interface ChatThread {
   /** The project the conversation is about, and the area of it it works in; both null for a project-less one. */
   readonly projectId: string | null
   readonly areaId: string | null
+  /** Where a project-less conversation runs; a conversation in a project reads the project's environment instead. */
+  readonly environmentId: string | null
   readonly overrides: RunSettingsOverrides
 }
 
@@ -464,11 +466,14 @@ export const createThread = async (
   agentId?: string,
   /** The project the new conversation is about, so its tools start in that folder. */
   projectId?: string | null,
+  /** Where a conversation with no project runs; a project decides for its own conversations. */
+  environmentId?: string | null,
 ): Promise<ChatThread> =>
   await request<ChatThread>('/threads', send({
     workspaceId,
     ...(agentId === undefined ? {} : { agentId }),
     ...(projectId === undefined || projectId === null ? {} : { projectId }),
+    ...(environmentId === undefined || environmentId === null ? {} : { environmentId }),
   }))
 
 /** One page of transcript, newest page first. `cursor` is the `nextCursor` of the page below this one. */

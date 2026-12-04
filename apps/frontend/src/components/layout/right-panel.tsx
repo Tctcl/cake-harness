@@ -45,6 +45,8 @@ interface ViewProps {
   onChange: (layout: PanelNode) => void
   thread: ChatThread | null
   workspace: WorkspaceSummary | null
+  /** Where the open conversation runs, resolved by the shell; a tab may pin its own instead. */
+  environmentId: string | null
   onRenamed: (thread: ChatThread) => void
   agentRun: string | null
   onSelectAgentRun: (runId: string) => void
@@ -207,6 +209,7 @@ function GroupView({ group, layout, onChange, dragging, onDragChange, ...rest }:
             tab={active}
             thread={rest.thread}
             workspace={rest.workspace}
+            environmentId={rest.environmentId}
             onRenamed={rest.onRenamed}
             agentRun={rest.agentRun}
             onSelectAgentRun={rest.onSelectAgentRun}
@@ -312,6 +315,7 @@ export function RightPanel({
   onChange,
   thread,
   workspace,
+  environmentId,
   onRenamed,
   fileTarget,
   onHide,
@@ -323,6 +327,8 @@ export function RightPanel({
   onChange: (layout: PanelNode) => void
   thread: ChatThread | null
   workspace: WorkspaceSummary | null
+  /** Where the open conversation runs: its project's environment, or the one it named for itself. */
+  environmentId: string | null
   onRenamed: (thread: ChatThread) => void
   /** What the last file link asked the files tab to reveal, when one did. */
   fileTarget?: FileTarget | null | undefined
@@ -357,6 +363,7 @@ export function RightPanel({
           onChange={onChange}
           thread={thread}
           workspace={workspace}
+          environmentId={environmentId}
           onRenamed={onRenamed}
           agentRun={agentRun}
           onSelectAgentRun={onSelectAgentRun}

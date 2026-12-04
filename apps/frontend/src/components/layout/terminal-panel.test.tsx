@@ -3,11 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { TerminalPanel } from './terminal-panel.tsx'
 
-const WORKSPACE_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
 const ENVIRONMENT_ID = '7d3a2b44-8c1e-4f60-9a05-3b2c1d4e5f60'
 const TERMINAL_ID = 'c4a9d0e2-1b3f-4a55-8e77-9f00aa11bb22'
 
-const ROOT = `/workspaces/${WORKSPACE_ID}/environments/${ENVIRONMENT_ID}/terminals`
+const ROOT = `/environments/${ENVIRONMENT_ID}/terminals`
 
 const terminal = {
   id: TERMINAL_ID,
@@ -58,13 +57,26 @@ class FakeSocket {
   close(): void {}
 }
 
-function backend(options: { environment?: unknown; terminals?: unknown[] } = {}) {
-  const environment = options.environment === undefined ? { id: ENVIRONMENT_ID } : options.environment
+function backend(options: { containerId?: string | null; terminals?: unknown[] } = {}) {
+  const containerId = options.containerId === undefined ? 'container-one' : options.containerId
   const terminals = options.terminals ?? []
 
   return vi.fn((path: string) => {
-    if (path === `/workspaces/${WORKSPACE_ID}/environments`) {
-      return json({ environments: environment === null ? [] : [environment] })
+    if (path === `/environments/${ENVIRONMENT_ID}`) {
+      return json({
+        id: ENVIRONMENT_ID,
+        name: 'Node',
+        kind: 'docker-container',
+        folder: '/home/dev/workspace',
+        image: 'cake-harness/dev-env:dev',
+        tooling: [],
+        containerId,
+        sshPort: 22_000,
+        status: containerId === null ? 'stopped' : 'running',
+        projects: [],
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      })
     }
     if (path === ROOT) return json({ terminals })
 
@@ -72,7 +84,7 @@ function backend(options: { environment?: unknown; terminals?: unknown[] } = {})
   })
 }
 
-const renderPanel = () => render(<TerminalPanel workspaceId={WORKSPACE_ID} />)
+const renderPanel = () => render(<TerminalPanel environmentId={ENVIRONMENT_ID} />)
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -90,13 +102,13 @@ describe('TerminalPanel', () => {
     expect(screen.queryByText('No terminal session yet.')).toBeNull()
   })
 
-  it('says so when the workspace has no environment', async () => {
+  it('says a stopped environment needs starting before a shell can open', async () => {
     vi.stubGlobal('WebSocket', FakeSocket)
-    vi.stubGlobal('fetch', backend({ environment: null }))
+    vi.stubGlobal('fetch', backend({ containerId: null }))
 
     renderPanel()
 
-    expect(await screen.findByText('This workspace has no environment attached.')).toBeInTheDocument()
+    expect(await screen.findByText(/start this environment before opening a terminal/)).toBeInTheDocument()
   })
 
   it('opens a session with the backend and makes it the active tab', async () => {

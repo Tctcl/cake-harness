@@ -4,7 +4,6 @@ import type { WorkspaceSummary } from '../../lib/chat-api.ts'
 import { Badge } from '../ui/badge.tsx'
 import { WorkspaceAgents } from './workspace-agents.tsx'
 import { WorkspaceCapabilities } from './workspace-capabilities.tsx'
-import { WorkspaceEnvironmentPanel } from './workspace-environment.tsx'
 import { WorkspaceOverview } from './workspace-overview.tsx'
 import { WorkspaceProjects } from './workspace-projects.tsx'
 import { WorkspaceSubagents } from './workspace-subagents.tsx'
@@ -16,7 +15,6 @@ const TABS = [
   { id: 'agents', label: 'Agents' },
   { id: 'subagents', label: 'Sub agents' },
   { id: 'usage', label: 'Usage' },
-  { id: 'environment', label: 'Environment' },
   { id: 'skills', label: 'Skills' },
 ] as const
 
@@ -34,8 +32,6 @@ export function WorkspaceDetail({
   workspace,
   onChanged,
   onOpenCredentials,
-  onOpenSshKeys,
-  onOpenTerminal,
   onOpenThread,
   initialTab = 'overview',
 }: {
@@ -44,10 +40,6 @@ export function WorkspaceDetail({
   onChanged: () => void
   /** Leave for Settings → Credentials, where keys are added. */
   onOpenCredentials: () => void
-  /** Leave for Settings → SSH keys, where SSH access is authorized. */
-  onOpenSshKeys: () => void
-  /** Close this window and show the selected workspace's terminal in the shell. */
-  onOpenTerminal: (workspaceId: string) => void
   /** Close this window and open one conversation in the shell, from a project's page. */
   onOpenThread: (threadId: string) => void
   /** The tab to open on, so a "set up a key" link can land on Providers. */
@@ -110,15 +102,6 @@ export function WorkspaceDetail({
           </p>
         ) : null}
         {tab === 'overview' ? <WorkspaceOverview workspace={workspace} onChanged={onChanged} /> : null}
-        {tab === 'environment' ? (
-          <WorkspaceEnvironmentPanel
-            workspaceId={workspace.id}
-            workspaceName={workspace.name}
-            isDefault={workspace.isDefault}
-            onOpenSshKeys={onOpenSshKeys}
-            onOpenTerminal={onOpenTerminal}
-          />
-        ) : null}
         {tab === 'skills' ? <WorkspaceCapabilities workspaceId={workspace.id} /> : null}
         {tab === 'projects' ? <WorkspaceProjects workspace={workspace} onOpenThread={onOpenThread} /> : null}
         {tab === 'agents' ? (

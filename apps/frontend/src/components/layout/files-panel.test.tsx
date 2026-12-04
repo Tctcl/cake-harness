@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DirectoryPage, FilePreview } from '../../lib/files-api.ts'
 import { FilesPanel } from './files-panel.tsx'
 
-const WORKSPACE_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
+const ENVIRONMENT_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
 const ROOT = '.'
 
 const entry = (name: string, kind: 'file' | 'directory' | 'symlink', size = 12) => ({
@@ -78,7 +78,7 @@ const stubBackend = (overrides: { readonly failList?: string } = {}) => {
 }
 
 const renderPanel = (target?: { path: string; line?: number; nonce: number }) =>
-  render(<FilesPanel workspaceId={WORKSPACE_ID} target={target ?? null} />)
+  render(<FilesPanel environmentId={ENVIRONMENT_ID} target={target ?? null} />)
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -123,7 +123,7 @@ describe('FilesPanel', () => {
     const image = await screen.findByRole('img', { name: 'shot.png' })
     expect(image).toHaveAttribute(
       'src',
-      `/workspaces/${WORKSPACE_ID}/files/raw?path=shot.png`,
+      `/environments/${ENVIRONMENT_ID}/files/raw?path=shot.png`,
     )
   })
 

@@ -18,15 +18,11 @@ import { useNarrowScreen } from '../../lib/use-narrow-screen.ts'
  */
 export function WorkspacesPage({
   onOpenCredentials,
-  onOpenSshKeys = () => {},
-  onOpenTerminal,
   onOpenThread = () => {},
   initialWorkspaceId = null,
   initialTab = 'overview',
 }: {
   onOpenCredentials: () => void
-  onOpenSshKeys?: () => void
-  onOpenTerminal: (workspaceId: string) => void
   /** Open one conversation in the shell, which closes this window: a project page links to what it lists. */
   onOpenThread?: (threadId: string) => void
   /** The workspace to open on, and its tab; another screen uses this to send the user to a specific fix. */
@@ -177,8 +173,6 @@ export function WorkspacesPage({
               workspace={selected}
               onChanged={reload}
               onOpenCredentials={onOpenCredentials}
-              onOpenSshKeys={onOpenSshKeys}
-              onOpenTerminal={onOpenTerminal}
               onOpenThread={onOpenThread}
               initialTab={selected.id === initialWorkspaceId ? initialTab : 'overview'}
             />

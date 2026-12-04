@@ -13,7 +13,12 @@ import type { SectionId } from './sections.ts'
 function Harness({ initial }: { initial: SectionId }) {
   const [section, setSection] = useState<SectionId>(initial)
 
-  return <SettingsPage section={section} onSectionChange={setSection} />
+  return <SettingsPage
+      section={section}
+      onSectionChange={setSection}
+      onOpenSshKeys={() => {}}
+      onOpenTerminal={() => {}}
+    />
 }
 
 /** The theme control inside Application settings is a tooltip trigger, so the columns render under a provider. */
@@ -98,6 +103,7 @@ describe('SettingsPage', () => {
       'Providers',
       'Keys',
       'MCP',
+      'Environments',
       'SSH',
       'Agents & prompts',
       'Appearance',
@@ -107,7 +113,7 @@ describe('SettingsPage', () => {
       expect(screen.getByRole('button', { name: label })).toBeDefined()
     }
     // What belongs to one workspace is edited in the workspace manager, not here.
-    for (const label of ['Tools', 'Skills', 'Workspaces', 'Environments']) {
+    for (const label of ['Tools', 'Skills', 'Workspaces']) {
       expect(screen.queryByRole('button', { name: label })).toBeNull()
     }
     expect(screen.getByText('Theme')).toBeDefined()
@@ -171,7 +177,12 @@ describe('SettingsPage', () => {
           title={<SettingsSectionMenu section={section} onSelect={setSection} />}
           onClose={() => {}}
         >
-          <SettingsPage section={section} onSectionChange={setSection} />
+          <SettingsPage
+      section={section}
+      onSectionChange={setSection}
+      onOpenSshKeys={() => {}}
+      onOpenTerminal={() => {}}
+    />
         </OverlayWindow>
       )
     }

@@ -1,6 +1,7 @@
 /**
- * The containers a workspace and an agent work in. An environment is its own row with an image and a container; a
- * workspace is attached to the ones it may use, and an agent holds at most one of them.
+ * The places a conversation runs in. An environment is its own row: a kind, a working folder, the container Cake
+ * provisions from an image, and the projects that name it. A conversation inherits one from its project, or names one
+ * for itself when it has no project.
  */
 
 import { request } from './http.ts'
@@ -29,9 +30,20 @@ export interface ReportedEnvironmentState {
   readonly state: { readonly tools: readonly ToolReport[] } | null
 }
 
+/** The kinds of place there are. Only the container Cake provisions exists yet; registered hosts are #124. */
+export type EnvironmentKind = 'docker-container'
+
+export interface EnvironmentProject {
+  readonly id: string
+  readonly name: string
+}
+
 export interface DevEnvironment {
   readonly id: string
   readonly name: string
+  readonly kind: EnvironmentKind
+  /** The working root on that place; a project's folder and a conversation's cwd are resolved inside it. */
+  readonly folder: string
   /** The image the container is created from, e.g. `node:26`. */
   readonly image: string
   readonly tooling: readonly DesiredTool[]
@@ -78,21 +90,26 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-/** The environments the workspace is attached to — what its agents may be given. */
-export const listWorkspaceEnvironments = async (workspaceId: string): Promise<DevEnvironment[]> =>
-  (await request<{ environments: DevEnvironment[] }>(`/workspaces/${workspaceId}/environments`)).environments
+/** One environment in the list, with the projects that name it: the settings list shows both. */
+export interface EnvironmentListing extends DevEnvironment {
+  readonly projects: readonly EnvironmentProject[]
+}
 
-/**
- * The environment a workspace runs in. A workspace is attached to a list, not to one container, so this is the first of
- * that list: the workspace manager shows one container, and choosing among several is not a control it offers yet.
- */
-export const getWorkspaceEnvironment = async (workspaceId: string): Promise<DevEnvironment | null> =>
-  (await listWorkspaceEnvironments(workspaceId))[0] ?? null
+/** Every environment of this install, most recently changed first. */
+export const listEnvironments = async (): Promise<EnvironmentListing[]> =>
+  (await request<{ environments: EnvironmentListing[] }>('/environments')).environments
 
-/**
- * Changing the image applies to the next start; a container already running keeps the image it was created from. Throws
- * when the workspace is attached to nothing, because there is no row to change.
- */
+/** A new place starts stopped: its container is created by the first start, not by the row. */
+export const createEnvironment = async (
+  input: { readonly name: string; readonly folder?: string },
+): Promise<DevEnvironment> => await request<DevEnvironment>('/environments', json('POST', input))
+
+/** Refused while a project names it, which is the `ENVIRONMENT_IN_USE` conflict. */
+export const deleteEnvironment = async (environmentId: string): Promise<void> => {
+  await request<void>(`/environments/${environmentId}`, { method: 'DELETE' })
+}
+
+/** The detail read answers what Docker says now, which the row alone cannot. */
 export const getEnvironment = async (environmentId: string): Promise<EnvironmentDetail> =>
   await request<EnvironmentDetail>(`/environments/${environmentId}`)
 
@@ -122,35 +139,9 @@ export const environmentLogsPath = (environmentId: string): string => `/environm
 export const getEnvironmentPorts = async (environmentId: string): Promise<ListeningPort[]> =>
   (await request<{ ports: ListeningPort[] }>(`/environments/${environmentId}/ports`)).ports
 
-export const setWorkspaceImage = async (workspaceId: string, image: string): Promise<DevEnvironment> => {
-  const environment = await getWorkspaceEnvironment(workspaceId)
-  if (environment === null) throw new Error('this workspace is attached to no environment')
-
-  return await request<DevEnvironment>(`/environments/${environment.id}`, json('PATCH', { image }))
-}
-
-/** `null` is "no environment", which is a state of the agent rather than a missing resource. */
-export const getAgentEnvironment = async (
-  workspaceId: string,
-  agentId: string,
-): Promise<DevEnvironment | null> =>
-  (await request<{ environment: DevEnvironment | null }>(`/workspaces/${workspaceId}/agents/${agentId}/environment`))
-    .environment
-
-export const connectAgentEnvironment = async (
-  workspaceId: string,
-  agentId: string,
-  environmentId: string,
-): Promise<DevEnvironment> =>
-  (
-    await request<{ environment: DevEnvironment }>(
-      `/workspaces/${workspaceId}/agents/${agentId}/environment`,
-      json('PUT', { environmentId }),
-    )
-  ).environment
-
-export const disconnectAgentEnvironment = async (workspaceId: string, agentId: string): Promise<void> =>
-  await request<void>(`/workspaces/${workspaceId}/agents/${agentId}/environment`, { method: 'DELETE' })
+/** The image applies to the next container this environment creates; a running one keeps the image it started from. */
+export const setEnvironmentImage = async (environmentId: string, image: string): Promise<DevEnvironment> =>
+  await request<DevEnvironment>(`/environments/${environmentId}`, json('PATCH', { image }))
 
 /** What a running container is using right now. `null` until the container has been sampled at least once. */
 export interface EnvironmentStats {

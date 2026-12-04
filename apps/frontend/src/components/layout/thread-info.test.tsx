@@ -46,6 +46,7 @@ const thread: ChatThread = {
   agentId: 'agent-1',
   projectId: null,
   areaId: null,
+  environmentId: null,
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
 }
 
@@ -100,9 +101,7 @@ beforeEach(() => {
           },
         ],
       }
-    } else if (url.endsWith('/environments')) result = { environments: [] }
-    else if (url.endsWith('/environment')) result = { environment: null }
-    else if (url.endsWith('/grants')) result = { tools: [], skills: [] }
+    } else if (url.endsWith('/grants')) result = { tools: [], skills: [] }
     else if (url.endsWith('/mcp')) result = { servers: [] }
     else if (url === '/threads/thread-1' && init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as { title: string | null }
@@ -121,7 +120,7 @@ afterEach(() => {
 describe('ThreadInfoSidebar', () => {
   it('leaves the context and the spend to the Insights tab', async () => {
     openThread(thread.id)
-    render(<ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={() => {}} />)
+    render(<ThreadInfoSidebar thread={thread} workspace={workspace} environmentId={null} onRenamed={() => {}} />)
     await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
 
     FakeStream.opened[0]?.emit(
@@ -140,7 +139,7 @@ describe('ThreadInfoSidebar', () => {
 
   it('counts the sub agents that are running', async () => {
     openThread(thread.id)
-    render(<ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={() => {}} />)
+    render(<ThreadInfoSidebar thread={thread} workspace={workspace} environmentId={null} onRenamed={() => {}} />)
     await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
 
     FakeStream.opened[0]?.emit(
@@ -152,7 +151,7 @@ describe('ThreadInfoSidebar', () => {
 
   it('says the model is unknown before the conversation has answered', async () => {
     openThread(thread.id)
-    render(<ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={() => {}} />)
+    render(<ThreadInfoSidebar thread={thread} workspace={workspace} environmentId={null} onRenamed={() => {}} />)
     await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
 
     FakeStream.opened[0]?.emit(frame({ run: null, context: null }))
@@ -163,7 +162,7 @@ describe('ThreadInfoSidebar', () => {
   it('renames the conversation from the panel, since nothing sits above the chat to do it', async () => {
     const onRenamed = vi.fn()
     openThread(thread.id)
-    render(<ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={onRenamed} />)
+    render(<ThreadInfoSidebar thread={thread} workspace={workspace} environmentId={null} onRenamed={onRenamed} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Rename conversation' }))
     const input = screen.getByRole('textbox', { name: 'Conversation title' })
@@ -180,19 +179,21 @@ describe('ThreadInfoSidebar', () => {
       let body: unknown = {}
       if (url.endsWith('/snapshots')) {
         body = { snapshots: [{ sha: 'abc123', turn: 3, at: '2026-12-02T10:20:00+00:00', diff: { changed: 2, added: 0, deleted: 1 } }] }
-      } else if (url.endsWith('/environment')) {
+      } else if (url.endsWith('/environments/environment-1')) {
         body = {
-          environment: {
-            id: 'environment-1',
-            name: 'Node',
-            image: 'ghcr.io/tctcl/cake-harness/workspace:1.0.0',
-            tooling: [],
-            // A stopped container samples nothing, so the card asks for no metrics in this test.
-            containerId: null,
-            sshPort: 22_000,
-            createdAt: '2026-12-01T00:00:00.000Z',
-            updatedAt: '2026-12-01T00:00:00.000Z',
-          },
+          id: 'environment-1',
+          name: 'Node',
+          kind: 'docker-container',
+          folder: '/home/dev/workspace',
+          image: 'ghcr.io/tctcl/cake-harness/workspace:1.0.0',
+          tooling: [],
+          // A stopped container samples nothing, so the card asks for no metrics in this test.
+          containerId: null,
+          sshPort: 22_000,
+          status: 'stopped',
+          projects: [],
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
         }
       } else if (url.endsWith('/agents')) {
         body = {
@@ -213,7 +214,6 @@ describe('ThreadInfoSidebar', () => {
       } else if (url.endsWith('/grants')) body = { tools: [], skills: [] }
       else if (url.endsWith('/mcp')) body = { servers: [] }
       else if (url.endsWith('/ssh')) body = null
-      else if (url.endsWith('/environments')) body = { environments: [] }
       else if (url.includes('/messages')) body = { messages: [], nextCursor: null }
 
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) })
@@ -223,7 +223,7 @@ describe('ThreadInfoSidebar', () => {
   it('offers the turns the workspace store holds', async () => {
     withContainer()
     openThread(thread.id)
-    render(<ThreadInfoSidebar thread={thread} workspace={workspace} onRenamed={() => {}} />)
+    render(<ThreadInfoSidebar thread={thread} workspace={workspace} environmentId="environment-1" onRenamed={() => {}} />)
 
     fireEvent.click(await screen.findByRole('button', { name: /snapshots/iu }))
 
@@ -231,12 +231,13 @@ describe('ThreadInfoSidebar', () => {
     expect(screen.getByText('2 changed, 1 deleted')).toBeInTheDocument()
   })
 
-  it('offers no snapshots in General, which runs no shell and has no work tree', async () => {
+  it('offers no snapshots for a conversation that runs nowhere', async () => {
     withContainer()
     openThread(thread.id)
     render(<ThreadInfoSidebar
       thread={thread}
       workspace={{ ...workspace, id: 'general', name: 'General', isDefault: true }}
+      environmentId={null}
       onRenamed={() => {}}
     />)
 
