@@ -131,13 +131,15 @@ phone that slept through a change holds a socket that died without an error.
 `src/components/settings/settings-page.tsx` is a screen, not a pane: opening it
 from the account menu at the foot of the left sidebar replaces all three columns,
 and the one control at the top of its section list brings them back untouched.
-Sections run down the left — Application settings and User admin — and both have
-something to show: the theme, and the single local user.
+Sections run down the left — Account, Providers, Keys, MCP, SSH, Agents &
+prompts, Appearance, Application and Shared links — and each one has an address
+(`/settings/mcp`, `lib/settings-history.ts`), so a reload, the back button and an
+MCP sign-in callback all land where they came from.
 
-Everything that belongs to a workspace is *not* here. An MCP server, a skill, a
-prompt, a tool, an environment and a provider login only mean anything inside the
-workspace whose container runs them, so the sections that listed them globally
-are gone and the workspace manager owns them instead.
+What belongs to one workspace is *not* here: a skill, a tool, an environment, the
+agents and the projects are edited in the workspace manager. MCP servers and
+provider accounts are install-wide — described once, with a per-workspace enable
+list on the server — so they have sections of their own.
 
 ## Workspace manager
 
@@ -197,7 +199,7 @@ top-right corner (`right-panel.tsx`). Both columns' open state, the right column
 width and the shape of its panels are stored in this browser
 (`lib/panel-layout.ts`), so nothing about the shell's geometry is the server's.
 
-The theme switcher lives in Settings → Application settings
+The theme switcher lives in Settings → Appearance
 (`src/components/settings/theme-picker.tsx`), which is the only place it appears.
 The conversation's name is in the info panel, where it can be renamed; the panel
 is also where the running sub agent count is reported.

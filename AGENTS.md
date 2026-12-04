@@ -20,12 +20,12 @@ It is MIT licensed and intended to be developed in public.
 
 **Current state:** early, and every API here is expected to change. `apps/agent`
 holds the workspace development image and its bootstrap
-(`docs/remote-development.md`). `apps/backend` serves the slice: sign-in and roles
-(`docs/auth.md`), workspaces, agents and their capability grants
-(`docs/workspaces.md`), the containers those agents run in, the workspace's files
-(`docs/files.md`), terminals attached to one (`docs/terminals.md`), the LLM
-provider accounts and the one routed model list (`docs/providers.md`), and the
-durable chat (`docs/durable.md`).
+(`docs/remote-development.md`). `apps/backend` serves the slice: sign-in to a
+single-user install (`docs/auth.md`), workspaces, agents and their capability
+grants (`docs/workspaces.md`), the containers those agents run in, the workspace's
+files (`docs/files.md`), terminals attached to one (`docs/terminals.md`), the MCP
+catalog (`docs/mcp.md`), the LLM provider accounts and the one routed model list
+(`docs/providers.md`), and the durable chat (`docs/durable.md`).
 `apps/frontend` renders the chat, the workspace settings and the terminal over
 those routes. `deploy/` holds the two documented stacks — `compose.yaml` for a
 Docker host, `coolify/compose.yaml` for a Coolify resource — and the installer
