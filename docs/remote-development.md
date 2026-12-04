@@ -17,9 +17,11 @@ platform. The same environment is used by AI agents and by human developers.
 The goal is isolated, persistent, fully functional development workspaces that the
 backend provisions on demand.
 
-### 1. Workspace concept
+### 1. Environment concept
 
-Each application workspace can request its own development environment.
+An environment is its own row, created in Settings → Environments and named by a
+project (or by a conversation with no project). It is not a property of a
+workspace, and it is not a property of an agent.
 
 - Each environment runs in its own Docker container.
 - Environments are isolated from one another.
@@ -27,8 +29,8 @@ Each application workspace can request its own development environment.
 - Environments persist independently of agent sessions.
 - Agents and developers can connect, disconnect and reconnect without losing
   their work.
-- Multiple agents or users may work in the same workspace environment, subject to
-  workspace permissions.
+- Several projects, and any number of conversations, may run in one environment:
+  what they share is the container, not the folder.
 
 The environment must not be tied to a particular project, programming language or
 agent.
@@ -232,7 +234,7 @@ The owner's newest GitHub-token credential takes precedence over a store-wide
 Two halves meet here. The backend serves an environment's manifest at
 `GET /environments/:id/manifest` — the tooling floor plus whatever credentials the
 secrets store will hand over — and records what a container reports at
-`PUT /environments/:id/state`, straight onto `dev_environments.reported_state`.
+`PUT /environments/:id/state`, straight onto `environments.reported_state`.
 The container boots from that manifest (`DEV_ENV_MANIFEST_URL`), reads
 `/home/dev/.local/share/cake/installed.json` to tell an installed tool from an
 image one, installs the desired packages, materialises credentials as `0600` files

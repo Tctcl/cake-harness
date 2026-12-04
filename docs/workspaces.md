@@ -13,16 +13,36 @@ reconciler and device sections remain proposals.
 
 ## Tool execution now
 
-The harness stays in the backend. In a non-default workspace with an environment,
-granted `read`, `write`, `edit` and `bash` tools operate through a pi-env daemon in
-that workspace's container, as `dev` in `/home/dev/workspace`. The first run starts
-a stopped container through `EnvironmentApi.start()` and deploys the versioned
+The harness stays in the backend. **Environments are their own rows**, created in
+Settings → Environments: a name, a `kind` (only `docker-container` so far), a
+working `folder` (`/home/dev/workspace` by default), the image Cake provisions and
+the container id Docker answers with. A project names one
+(`projects.environment_id`, and a delete is refused while a project still names it)
+and a conversation with no project may name one for itself
+(`chat_threads.environment_id`). Nothing links an environment to a workspace, and
+an agent never names one: an agent is a profile, not a place.
+
+One resolver answers where a conversation runs
+(`apps/backend/src/environments/thread-environment.ts`):
+
+| conversation | runs in | cwd |
+| --- | --- | --- |
+| in a project that names an environment | that environment | `environment.folder` + project folder + area path |
+| in a project that names none | nowhere | — |
+| no project, an environment named for the chat | that environment | `environment.folder` |
+| no project, none named | nowhere | — |
+
+"Nowhere" is a working state, not an error: the conversation reads and writes its
+items, and only environment-free tools are offered (see below).
+
+Granted `read`, `write`, `edit` and `bash` tools operate through a pi-env daemon in
+that environment's container, as `dev` in its folder. The first run starts a
+stopped container through `EnvironmentApi.start()` and deploys the versioned
 daemon if needed. See [`docs/durable.md`](./durable.md) for the stdio bridge,
 handshake and connection lifecycle.
 
-The default General workspace has a container for skills, MCP servers and the
-user's terminal, but its agent never receives environment-backed shell or file
-tools. `web_fetch` and `web_search` are env-free and can be granted in every
+A conversation that runs nowhere gets no environment-backed shell or file tools:
+there is no container to open, so the tool is not offered rather than failing. `web_fetch` and `web_search` are env-free and can be granted in every
 workspace; both run in the backend, `web_fetch` with public-address and redirect
 checks and `web_search` against the backend chosen in Settings — it is offered
 only while one is configured. Tool
@@ -185,7 +205,7 @@ A verify delegation (`docs/durable.md`, #98) may **list** the store and may not 
 allowlist keeps `snapshots` and the child's selection wraps the tool so `restore` answers a refusal.
 Reading is exactly what a verification wants; writing the work tree is what its mode forbids.
 
-General has a container but no agent environment, so it snapshots nothing and the reminder has no
+A conversation that runs nowhere has no work tree, so it snapshots nothing and the reminder has no
 line. A delegation that runs in a worktree under `/home/dev/workspace/.cake/worktrees` is not
 snapshotted either: that path is excluded, so a child's work reaches the store once it is merged into
 the tree the parent shares.
@@ -229,13 +249,16 @@ the `snapshots` tool, so the window and the agent cannot disagree about what the
 
 ## Why
 
-Three things are coupled today that do not need to be. A workspace and a dev
-container are separate entities (`workspaces.container` is a leftover column,
-`dev_environments` is a table), an agent is a row a conversation points at and
-never leaves, and a browser tab is the only client anyone thought about. Each
-coupling costs a branch somewhere: a container that may or may not belong to a
-session, a conversation that cannot change its mind, a UI that assumes it is the
-only one looking.
+Three things are coupled today that do not need to be. A workspace and a container
+used to be one entity (the container belonged to the workspace, and to the agent
+that worked in it), an agent is a row a conversation points at and never leaves,
+and a browser tab is the only client anyone thought about. Each coupling costs a
+branch somewhere: a container that may or may not belong to a session, a
+conversation that cannot change its mind, a UI that assumes it is the only one
+looking.
+
+The first of those is settled: environments are rows of their own, named by a
+project or by a conversation. What remains below is the rest of the target.
 
 The target is closer to how a coding harness is usually shaped: a workspace is
 the machine and the ceilings, an agent is one way of working inside it, and a
@@ -245,19 +268,18 @@ conversation is a thread of work that may pass through more than one agent.
 
 | entity | belongs to | notes |
 | --- | --- | --- |
-| workspace | owner | owns **exactly one** container, the workspace's **skills** ceiling and its MCP enable list |
-| container | workspace | one per workspace, created with it, no separate lifecycle API |
+| workspace | owner | the scope conversations and agents live in; holds the **skills** ceiling and the MCP enable list |
+| environment | owner | a place to run: kind, folder, image, container. Named by projects and by conversations, never by a workspace |
 | agent | workspace | a profile: name, prompt, instructions, capability selection, **model**, **thinking level** |
 | conversation | workspace | carries the id of the agent **currently** running it, which may change |
 
 Two invariants worth stating because they drive the code:
 
-1. A workspace without a container is a broken workspace, not a valid state. If
-   the container is gone, the workspace says so — it does not quietly run agents
-   without one.
-2. An agent never "needs" a container. Every agent has the workspace's container,
-   because the workspace has one. `agents` and `dev_environments` stop having any
-   relationship to decide.
+1. A conversation that runs nowhere is a valid state, and the one a fresh chat
+   starts in. The tools it is missing are not offered, so a call never fails for a
+   container the user did not name.
+2. An agent never "needs" a container, and never names one. `agents` and
+   `environments` have no relationship to decide.
 
 ## Agents
 
@@ -431,20 +453,13 @@ fingerprint is only ever a display hint.
 ## Order of work
 
 1. This document.
-2. Migration and entity change: `dev_environments` folds into the workspace
-   (container id, image, reported state) and the environment routes move under
-   `/workspaces/:id/container`. Container creation moves out of its own route into
-   workspace create, which now only writes the row.
-
-   *Landed ahead of the fold (2026-08):* creation moved into workspace create. A
-   workspace now comes with exactly one environment in the same transaction, a
-   unique index on `workspace_environments.workspace_id` holds it to one, and the
-   routes refuse a second attach (`409 ENVIRONMENT_ALREADY_ATTACHED`), a detach
-   (`409 ENVIRONMENT_REQUIRED`) and the deletion of an environment a workspace
-   runs in (`409 ENVIRONMENT_IN_USE`). General now has the same single environment;
-   its agent still uses only env-free tools by explicit selection. The fold itself — one table, one
-   id — is still ahead, so `dev_environments` remains a separate table reached by
-   `environment_id`.
+2. Migration and entity change: **done, the other way round.** `dev_environments`
+   became `environments` with a `kind` and a working `folder`, `workspace_environments`
+   and `agent_environments` were dropped, and the routes moved under `/environments/:id`.
+   A project names its environment (`projects.environment_id`, refused on delete) and
+   a conversation with no project names one for itself (`chat_threads.environment_id`).
+   A workspace no longer creates one with itself, and an agent never names one: see
+   "Tool execution now" above and [`docs/terminals.md`](./terminals.md).
 3. Lazy boot and state streaming: the container starts on the first run that
    resolves its execution environment or on an explicit start. Idle stopping and
    broadcasting state are still ahead.
@@ -463,12 +478,12 @@ mechanical once the shape is agreed, though 6 is the one with external API risk.
 
 ## What this deletes
 
-- `dev_environments` and its repository, routes, schemas and tests; the manifest
-  and state endpoints move to a workspace id.
 - `workspaces.container` as a nullable jsonb holding a container *reference* —
-  it becomes the workspace's container or nothing.
-- The environment picker in the frontend, and the "which environment is this
-  session in" question in the API.
+  gone since migration 9, which gave environments rows of their own.
+- `workspace_environments` and `agent_environments`, and the "which environment is
+  this workspace/agent attached to" questions they answered. The frontend's agent
+  environment picker went with them; a conversation's place is read from its
+  project or from the environment it named, never from its agent.
 - `MODEL` as a module constant in `apps/backend/src/agent.ts`, and `createModels`
   opening the provider from a process-wide key: which credential pays becomes a
   per-workspace question.

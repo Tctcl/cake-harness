@@ -25,7 +25,7 @@ resetting the row and running `bootstrap-admin.js` again, which is why the
 installer keeps the file root-only.
 
 Ownership is a column, not a permission: `workspaces`, `chat_threads`, `agents`,
-`dev_environments`, `user_credentials` and the rest carry an `owner_id`. The
+`environments`, `user_credentials` and the rest carry an `owner_id`. The
 column stays even though there is one owner, because it is cheap and it keeps
 every row attributable.
 
