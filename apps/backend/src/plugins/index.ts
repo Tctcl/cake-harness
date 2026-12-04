@@ -17,6 +17,7 @@ import { capabilityRoutes } from '../routes/capabilities.js'
 import { credentialRoutes } from '../routes/credentials.js'
 import { providerRoutes } from '../routes/providers.js'
 import { environmentRoutes } from '../routes/environments.js'
+import { fileRoutes } from '../routes/files.js'
 import { terminalRoutes } from '../routes/terminals.js'
 import { registerStatic } from '../static.js'
 import { threadRoutes } from '../routes/threads.js'
@@ -75,6 +76,7 @@ export async function registerPlugins(
   await server.register(threadRoutes, { agent: options.agent })
   await server.register(agentRunRoutes, { agent: options.agent })
   await server.register(workspaceRoutes, { agent: options.agent })
+  await server.register(fileRoutes, { agent: options.agent })
   await server.register(capabilityRoutes, { agent: options.agent })
   await server.register(credentialRoutes, { agent: options.agent })
   await server.register(providerRoutes, { agent: options.agent })

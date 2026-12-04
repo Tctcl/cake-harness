@@ -232,6 +232,8 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     }),
     workspaces: async () => [],
     workspace: async () => undefined,
+    // The file routes are the only caller; a test that reads files stubs this to answer an environment.
+    openWorkspaceEnv: async () => undefined,
     createWorkspace: async (input) => workspaceOf({ name: input.name, isDefault: false }),
     reorderWorkspaces: async () => [],
     updateWorkspace: async () => undefined,

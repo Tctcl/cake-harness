@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import type { ChatToolCall } from '../../lib/chat-api.ts'
 import { readToolCallDetails } from '../../lib/chat-api.ts'
 import type { ChatToolCallDetails } from '../../lib/chat-api.ts'
+import { toolCallMenu } from '../../lib/context-menu.ts'
+import { ContextArea } from '../ui/context-area.tsx'
 import {
   Trace,
   TraceCollapsible,
@@ -155,6 +157,12 @@ function ToolCallItem({
   )
 }
 
+const copyText = (text: string): void => {
+  void navigator.clipboard?.writeText(text).catch(() => {
+    // Without a clipboard permission there is nothing to show; the arguments stay on screen either way.
+  })
+}
+
 /** One settled or unresolved tool row, placed at the call's position in its turn. */
 export function ToolCallRow({
   call,
@@ -167,10 +175,28 @@ export function ToolCallRow({
   threadId: string
   subagentNames?: ReadonlyMap<string, string>
 }) {
+  const title = presentationOf(call, subagentNames).title
+
   return (
-    <Trace aria-label={`Tool call: ${presentationOf(call, subagentNames).title}`}>
-      <ToolCallItem call={call} active={active} threadId={threadId} subagentNames={subagentNames} />
-    </Trace>
+    <ContextArea
+      label={`tool call ${title}`}
+      items={toolCallMenu(
+        {
+          copyArguments: () => {
+            copyText(call.arguments ?? '')
+          },
+          copyResult: () => {
+            copyText(call.result ?? '')
+          },
+        },
+        call,
+      )}
+    >
+      {/* Both ids are on the row so a `cake://tool/<id>` link in a reply can find what it names. */}
+      <Trace aria-label={`Tool call: ${title}`} data-call-id={call.id} data-entry-id={String(call.entryId)}>
+        <ToolCallItem call={call} active={active} threadId={threadId} subagentNames={subagentNames} />
+      </Trace>
+    </ContextArea>
   )
 }
 

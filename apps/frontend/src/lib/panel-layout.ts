@@ -9,12 +9,13 @@
  * - tab and group ids are unique, and a group's `activeId` names one of its own tabs.
  */
 
-export const PANEL_KINDS = ['agent-shell', 'info', 'insights', 'subagents', 'todos', 'terminal', 'usage'] as const
+export const PANEL_KINDS = ['agent-shell', 'files', 'info', 'insights', 'subagents', 'todos', 'terminal', 'usage'] as const
 export type PanelKind = (typeof PANEL_KINDS)[number]
 
 /** What the kind is called when there is room for it: the menu that opens a tab, and a close button's label. */
 export const PANEL_KIND_LABEL: Readonly<Record<PanelKind, string>> = {
   'agent-shell': 'Agent shell',
+  files: 'Files',
   info: 'Conversation info',
   insights: 'Insights',
   subagents: 'Sub agents',
@@ -26,6 +27,7 @@ export const PANEL_KIND_LABEL: Readonly<Record<PanelKind, string>> = {
 /** What the kind is called in a tab bar, where two words already cost a third of the width. */
 export const PANEL_KIND_TITLE: Readonly<Record<PanelKind, string>> = {
   'agent-shell': 'Agent',
+  files: 'Files',
   info: 'Info',
   insights: 'Insights',
   subagents: 'Sub agents',

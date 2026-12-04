@@ -3,6 +3,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { AgentPicker } from './components/chat/agent-picker.tsx'
 import { ChatPane } from './components/chat/chat-pane.tsx'
 import { RightPanel } from './components/layout/right-panel.tsx'
+import { PanelIntentContext } from './components/layout/panel-intent.tsx'
+import type { PanelIntent } from './components/layout/panel-intent.tsx'
+import type { FileTarget } from './components/layout/files-panel.tsx'
 import { OverlayWindow } from './components/layout/overlay-window.tsx'
 import { SessionList } from './components/layout/session-list.tsx'
 import { ResizeHandle, Sidebar, SidebarToggle, type SidebarWidths } from './components/layout/sidebar.tsx'
@@ -101,6 +104,8 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   const [picking, setPicking] = useState<{ readonly workspace: WorkspaceSummary; readonly agents: ChatAgent[] } | null>(
     null,
   )
+  // A link in a reply names a file: the files tab consumes this once, and the nonce makes a second click reveal it again.
+  const [fileTarget, setFileTarget] = useState<FileTarget | null>(null)
 
   const loadWorkspaces = useCallback(() => {
     void listWorkspaces().then(
@@ -205,6 +210,15 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     })
     showRight(true)
   }
+
+  /** Open a file in the files tab, or reveal it in the one that is already open. */
+  const openFile = (input: { readonly path: string; readonly line?: number | undefined }): void => {
+    setFileTarget((current) => ({ path: input.path, line: input.line, nonce: (current?.nonce ?? 0) + 1 }))
+    addTab('files')
+  }
+
+  // The two verbs a reply's links and the Todos button need, in one place: what opens a panel is the shell's business.
+  const intent: PanelIntent = { openPanel: (kind) => addTab(kind), openFile }
 
   const openTerminal = (workspaceId: string): void => {
     // Opened from a workspace's Environment tab, so it pins that workspace rather than following the open conversation.
@@ -378,6 +392,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       thread={selectedThread}
       workspace={selectedWorkspace}
       onRenamed={renameInList}
+      fileTarget={fileTarget}
       onHide={() => showRight(false)}
       agentRun={agentRun}
       onSelectAgentRun={setAgentRun}
@@ -427,7 +442,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
         <ChatPane
           threadId={threadId}
           onSetUpKeys={() => setUpKeys(selectedWorkspace?.id ?? null)}
-          onOpenTodos={() => addTab('todos')}
+          onOpenTodos={() => intent.openPanel('todos')}
           onWatchRun={watchRun}
           agentShellOpen={agentShellOpen}
         />
@@ -437,6 +452,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
 
   if (narrow) {
     return (
+      <PanelIntentContext.Provider value={intent}>
       <TooltipProvider>
         <div className="flex h-full min-h-0 flex-col overflow-hidden">
           {chat}
@@ -466,12 +482,14 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
           {overlay}
         </div>
       </TooltipProvider>
+      </PanelIntentContext.Provider>
     )
   }
 
   const leftSpace = chrome.leftOpen ? leftWidth : 0
 
   return (
+    <PanelIntentContext.Provider value={intent}>
     <TooltipProvider>
       <div className="flex h-full min-h-0 overflow-hidden">
         {chrome.leftOpen ? (
@@ -519,6 +537,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
         {overlay}
       </div>
     </TooltipProvider>
+    </PanelIntentContext.Provider>
   )
 }
 
