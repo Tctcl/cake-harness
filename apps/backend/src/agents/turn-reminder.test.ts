@@ -349,6 +349,39 @@ describe('a reminder that has not changed', () => {
   })
 })
 
+describe('the repository instruction files', () => {
+  const section =
+    'Repository instructions, read from the project folder:\n\n--- /home/dev/workspace/x/AGENTS.md\nUse pnpm.'
+  const offer = { ...plain, tools: [READ], repositoryInstructions: section }
+
+  it('belongs to the stable half, so it is sent once and not again on the next turn', () => {
+    const reminder = renderReminder(offer)
+
+    expect(reminder).toContain('Use pnpm.')
+    // The digest the next turn is built from carries it, which is what makes an unchanged file set cost one line.
+    expect(reminderBasis(offer)).toContain('Use pnpm.')
+    // A turn with nothing of its own to say is left with no reminder at all, which is the last line of the digest.
+    expect(renderUnchangedReminder(offer) ?? '').not.toContain('Use pnpm.')
+  })
+
+  it('re-sends when the file changed, and survives a compaction because the basis no longer matches', () => {
+    const edited = { ...offer, repositoryInstructions: `${section}\nPrefer small commits.` }
+    const previous = { lastUserAt: NOW, basis: reminderBasis(offer), accountGone: false }
+
+    // Nothing changed: one line, and the text stays in the turn that carried it.
+    expect(offerReminder(offer, previous).reminder ?? '').not.toContain('Use pnpm.')
+    // The file gained a rule: the full reminder, because the offer is not the one that turn was given.
+    expect(offerReminder(edited, previous).reminder).toContain('Prefer small commits.')
+    // A compaction removed the turn that carried it, so it goes out again even though the file did not change.
+    expect(offerReminder(offer, { ...previous, accountGone: true }).reminder).toContain('Use pnpm.')
+  })
+
+  it('says nothing at all when the repository has no instruction files', () => {
+    expect(renderReminder(plain) ?? '').not.toContain('Repository instructions')
+    expect(renderReminder({ ...plain, repositoryInstructions: '   ' }) ?? '').not.toContain('Repository instructions')
+  })
+})
+
 describe('restoredSince', () => {
   it('answers only when both the boot and the message are known, and only for a boot after it', () => {
     expect(restoredSince(NOW, NOW - 1_000)).toBe(true)

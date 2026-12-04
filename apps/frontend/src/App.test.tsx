@@ -45,8 +45,8 @@ const agents = [
 ]
 
 const threads = [
-  { id: 'a1', title: 'General chat', workspaceId: GENERAL_ID, agentId: 'ag1' },
-  { id: 'b1', title: 'Platform chat', workspaceId: OTHER_ID, agentId: 'ag2' },
+  { id: 'a1', title: 'General chat', workspaceId: GENERAL_ID, agentId: 'ag1', projectId: null, areaId: null },
+  { id: 'b1', title: 'Platform chat', workspaceId: OTHER_ID, agentId: 'ag2', projectId: null, areaId: null },
 ]
 
 const reply = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) })
@@ -65,6 +65,8 @@ function stubBackend() {
         })),
       })
     }
+    // The conversation list groups by project, so the shell reads them for every workspace.
+    if (path.endsWith('/projects')) return reply({ projects: [] })
     // The sidebar asks which environment the agent works in; this workspace offers none, which is a valid state.
     if (path.endsWith('/environments')) return reply({ environments: [] })
     if (path.endsWith('/environment')) return reply({ environment: null })
@@ -96,7 +98,14 @@ function stubBackend() {
     if (init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as { title: string | null }
 
-      return reply({ id: 'a1', title: body.title, workspaceId: GENERAL_ID, agentId: 'ag1' })
+      return reply({
+        id: 'a1',
+        title: body.title,
+        workspaceId: GENERAL_ID,
+        agentId: 'ag1',
+        projectId: null,
+        areaId: null,
+      })
     }
 
     return reply({ threads })

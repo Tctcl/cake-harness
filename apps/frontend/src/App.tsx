@@ -20,6 +20,8 @@ import { WorkspacesPage } from './components/workspaces/workspaces-page.tsx'
 import type { ChatAgent, ChatThread, CurrentUser, WorkspaceSummary } from './lib/chat-api.ts'
 import { createThread, getMe, listAgents, listThreads, listWorkspaces, reorderWorkspaces } from './lib/chat-api.ts'
 import { KEY_PROBLEMS, subscribeToTitles } from './lib/chat-store.ts'
+import type { Project } from './lib/project-api.ts'
+import { listProjects } from './lib/project-api.ts'
 import { HttpError } from './lib/http.ts'
 import { connectLiveLists } from './lib/live-lists.ts'
 import type { PanelChrome, PanelKind, PanelNode } from './lib/panel-layout.ts'
@@ -87,6 +89,8 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   const [loadingMe, setLoadingMe] = useState(true)
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([])
   const [threads, setThreads] = useState<ChatThread[]>([])
+  // The projects of every workspace: the conversation list groups by them, and a group is a folder with a name.
+  const [projects, setProjects] = useState<Project[]>([])
   const [threadId, setThreadId] = useState<string | null>(null)
   const [loadingWorkspaces, setLoadingWorkspaces] = useState(true)
   const [loadingThreads, setLoadingThreads] = useState(true)
@@ -113,6 +117,10 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       (loaded) => {
         setWorkspaces(loaded)
         setLoadingWorkspaces(false)
+        // One read per workspace, in parallel: there is no cross-workspace project route, and the list wants them all.
+        void Promise.all(loaded.map((workspace) => listProjects(workspace.id).catch(() => []))).then((sets) =>
+          setProjects(sets.flat()),
+        )
       },
       (failure: unknown) => {
         setError(problemOf(failure, 'workspaces failed to load'))
@@ -255,7 +263,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   const setUpKeys = (workspaceId: string | null): void => openWorkspaces({ workspaceId, tab: 'providers' })
 
   /** The "+" of a workspace: straight in when it has one agent, otherwise ask which one answers. */
-  async function newConversation(workspaceId: string) {
+  async function newConversation(workspaceId: string, projectId?: string) {
     const workspace = workspaces.find((candidate) => candidate.id === workspaceId)
     try {
       const agents = await listAgents(workspaceId)
@@ -268,13 +276,13 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       setError(problemOf(failure, 'the agents failed to load'))
       return
     }
-    await startThread(workspaceId)
+    await startThread(workspaceId, undefined, projectId)
   }
 
-  async function startThread(workspaceId: string, agentId?: string) {
+  async function startThread(workspaceId: string, agentId?: string, projectId?: string) {
     setPicking(null)
     try {
-      const created = await createThread(workspaceId, agentId)
+      const created = await createThread(workspaceId, agentId, projectId)
       setThreads((current) => [created, ...current])
       setThreadId(created.id)
       // The + that started it may have been in a folded group; opening it is how the new conversation is reachable.
@@ -359,6 +367,11 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
             onOpenCredentials={() => openSettings('credentials')}
             onOpenSshKeys={() => openSettings('ssh-keys')}
             onOpenTerminal={openTerminal}
+            onOpenThread={(id) => {
+              setThreadId(id)
+              setError(null)
+              setView('chat')
+            }}
           />
         )}
       </OverlayWindow>
@@ -380,12 +393,13 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   const sessionList = (
     <SessionList
       workspaces={workspaces}
+      projects={projects}
       threads={threads}
       selectedId={threadId}
       loading={loadingWorkspaces || loadingThreads}
       collapsed={collapsed}
       onToggle={toggleWorkspace}
-      onCreate={(workspaceId) => void newConversation(workspaceId)}
+      onCreate={(workspaceId, projectId) => void newConversation(workspaceId, projectId)}
       onSelect={setThreadId}
       onReorder={(ids) => void reorder(ids)}
     />

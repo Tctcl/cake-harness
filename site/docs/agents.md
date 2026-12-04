@@ -30,7 +30,7 @@ This profile inspects code and public documentation, then returns a plan. Its gr
 
 ### 1. Create the profile and select its tools
 
-New container-backed workspaces already include a **Plan** profile with exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, and `todo_update`. To make your own, open **Agents**, select **New agent**, and name it **Plan**. Turn off **All tools available here**, then grant only those eight tools. Do not grant `write`, `edit`, `bash`, or `codemode`.
+New container-backed workspaces already include a **Plan** profile with exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add`, and `project_link`. To make your own, open **Agents**, select **New agent**, and name it **Plan**. Turn off **All tools available here**, then grant only those eleven tools. Do not grant `write`, `edit`, `bash`, `codemode`, or the other `project_*` writes: a plan writes the list it plans, it does not close work it never did.
 
 The registry's tool catalog is synchronized at startup, so there is no manual sync step. Other agents in the same workspace can independently keep editing and shell tools.
 

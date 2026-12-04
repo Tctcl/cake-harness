@@ -37,7 +37,8 @@ registry taken at startup.
 
 The registry syncs into the tool catalog at startup. Every new non-default
 workspace starts with **Build**, its default allow-all agent, and **Plan**, which
-is granted `read`, `web_fetch` and `todo_update` — it may write the list it is
+is granted `read`, `web_fetch`, `todo_update` and the read-and-add half of the project tools
+(`project_read`, `project_item_add`, `project_link`) — it may write the list it is
 planning, but not `todo_complete`, which runs the container's checks and would need
 a container plan mode does not get. The two todo tools are grants like any other:
 an allow-all agent receives both, a restricted one receives the ones it was given.
@@ -94,6 +95,22 @@ anything.
 agent cannot opt out that way. An agent's shell also sees `core.hooksPath` as the shim directory in `git config`, since
 that is the value it is running under. Snapshot commits are made with the variable absent, so they are Cake's own
 bookkeeping and carry no co-author line — and turning the setting off removes the trailer from the next commit on.
+
+## Projects
+
+A workspace holds conversations; a **project** says what one of them is about. A project is one
+git repository inside the workspace's container — cloned with the owner's GitHub credential,
+initialised empty, or adopted from a folder already there — and a conversation filed under it
+starts its tools in that folder and reads its `AGENTS.md` every turn.
+
+See [`docs/projects.md`](./projects.md) for the tables, the folder seam, the instruction files,
+the `project_*` tools and the overview page. Two consequences belong here:
+
+- **A conversation's default directory is its project's folder**, falling back to
+  `/home/dev/workspace` when it has none. The seam is `createExecutionEnvironment`, so the
+  snapshot store and the todo checks follow the same directory.
+- **A worktree delegation branches from the project's repository** and puts the worktree in the
+  `.cake` beside it, not inside it.
 
 ## Workspace snapshots
 

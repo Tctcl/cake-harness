@@ -12,6 +12,8 @@ import { createRenderExtension } from '../capabilities/render.js'
 import { createResultLimitsExtension } from '../capabilities/result-limits.js'
 import { createSnapshotVerifyExtension } from '../capabilities/snapshots.js'
 import { createStateExtension } from '../capabilities/state.js'
+import { createProjectToolsExtension } from '../capabilities/project-tools.js'
+import type { ProjectToolsPort } from '../capabilities/project-tools.js'
 import { createTodosExtension } from '../capabilities/todos.js'
 import { createWebExtension } from '../capabilities/web.js'
 import { createDelegateExtension } from '../delegations/delegate.js'
@@ -38,6 +40,8 @@ export interface ToolRegistryOptions {
   readonly delegate: DelegateExtensionOptions
   /** The co-author trailer a run's `bash` carries, read per call; undefined when the install adds none. */
   readonly coAuthor: () => Promise<string | undefined>
+  /** What a conversation's project tracks: the `project_*` tools read and write those rows and nothing else. */
+  readonly projects: ProjectToolsPort
 }
 
 /**
@@ -74,6 +78,8 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   // The list the agent writes and the harness verifies: selecting it by grant, not with the prompt section, is what keeps
   // a restricted agent from gaining write access to a list it does not own.
   registry.install(createTodosExtension({ todos: options.todos }))
+  // The project's own record: no environment, so General can hold these too, exactly like the todo tools.
+  registry.install(createProjectToolsExtension({ projects: options.projects }))
   // The store, the `snapshots` tool and the per-turn snapshot: installed here so the catalog carries the tool, and
   // selected by every conversation, because the snapshot is Cake's job and not a grant the agent has to ask for.
   registry.install(createSnapshotsExtension())

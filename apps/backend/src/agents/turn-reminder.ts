@@ -44,6 +44,12 @@ export interface TurnReminderInput {
   readonly todos?: readonly TodoItem[] | undefined
   /** The checks the repository declares in `.cake/checks.json`, which an item may reference by name. */
   readonly repoChecks?: RepoChecks | undefined
+  /**
+   * The repository's own instruction files, as `projects/instructions.ts` renders them. It belongs to the stable half:
+   * an unchanged file set costs one line through the basis digest, an edited one re-sends, and a compaction — which
+   * drops the turn that carried the text — sends the full reminder again. Absent when there is nothing to read.
+   */
+  readonly repositoryInstructions?: string | undefined
   /** How far each linked sub agent got, by parent item id: counts only, never the child's items. */
   readonly todoLinks?: ReadonlyMap<number, readonly TodoLinkSummary[]> | undefined
   /** The clock relative facts are rendered with; the wall clock of the turn when the caller has none of its own. */
@@ -174,6 +180,8 @@ const stableSections = (input: TurnReminderInput): string[] => {
   // changes the offer the same way a changed tool grant does.
   const repoChecks = input.repoChecks === undefined ? undefined : repoChecksLine(input.repoChecks)
   if (repoChecks !== undefined) sections.push(repoChecks)
+  const repository = input.repositoryInstructions?.trim() ?? ''
+  if (repository !== '') sections.push(repository)
 
   return sections
 }

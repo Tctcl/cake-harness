@@ -253,6 +253,9 @@ export interface ChatThread {
   readonly titleSource: 'user' | 'auto'
   readonly workspaceId: string
   readonly agentId: string
+  /** The project the conversation is about, and the area of it it works in; both null for a project-less one. */
+  readonly projectId: string | null
+  readonly areaId: string | null
   readonly overrides: RunSettingsOverrides
 }
 
@@ -407,8 +410,17 @@ export const switchThreadAgent = async (id: string, agentId: string): Promise<Ag
 }
 
 /** Without an agent the workspace's default agent answers. */
-export const createThread = async (workspaceId: string, agentId?: string): Promise<ChatThread> =>
-  await request<ChatThread>('/threads', send(agentId === undefined ? { workspaceId } : { workspaceId, agentId }))
+export const createThread = async (
+  workspaceId: string,
+  agentId?: string,
+  /** The project the new conversation is about, so its tools start in that folder. */
+  projectId?: string | null,
+): Promise<ChatThread> =>
+  await request<ChatThread>('/threads', send({
+    workspaceId,
+    ...(agentId === undefined ? {} : { agentId }),
+    ...(projectId === undefined || projectId === null ? {} : { projectId }),
+  }))
 
 /** One page of transcript, newest page first. `cursor` is the `nextCursor` of the page below this one. */
 export const readMessages = async (threadId: string, cursor?: string): Promise<TranscriptPage> => {

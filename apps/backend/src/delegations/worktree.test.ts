@@ -27,6 +27,14 @@ describe('worktreePlan', () => {
     })
   })
 
+  it('keeps a nested project worktrees beside its own folder, never inside the repository', () => {
+    const plan = worktreePlan(DELEGATION_ID, '/home/dev/workspace/mono/apps/api', undefined)
+
+    // The repo itself is untouched: a `.cake` inside it would appear in every `git status` the agent runs.
+    expect(plan.path).toBe(`/home/dev/workspace/mono/apps/.cake/worktrees/${DELEGATION_ID}`)
+    expect(plan.repoPath).toBe('/home/dev/workspace/mono/apps/api')
+  })
+
   it('keeps repoPath relative to the workspace and rejects absolute or escaping paths', () => {
     expect(worktreePlan(DELEGATION_ID, undefined, 'service/api').repoPath).toBe('/home/dev/workspace/service/api')
     expect(() => worktreePlan(DELEGATION_ID, undefined, '/etc')).toThrow(/relative/)

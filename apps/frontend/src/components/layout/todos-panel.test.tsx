@@ -34,6 +34,8 @@ const thread: ChatThread = {
   titleSource: 'user',
   workspaceId: 'workspace-1',
   agentId: 'agent-1',
+  projectId: null,
+  areaId: null,
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
 }
 

@@ -7,11 +7,13 @@ import { WorkspaceCapabilities } from './workspace-capabilities.tsx'
 import { WorkspaceEnvironmentPanel } from './workspace-environment.tsx'
 import { WorkspaceMcp } from './workspace-mcp.tsx'
 import { WorkspaceOverview } from './workspace-overview.tsx'
+import { WorkspaceProjects } from './workspace-projects.tsx'
 import { WorkspaceProviders } from './workspace-providers.tsx'
 import { WorkspaceSubagents } from './workspace-subagents.tsx'
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
+  { id: 'projects', label: 'Projects' },
   { id: 'agents', label: 'Agents' },
   { id: 'subagents', label: 'Sub agents' },
   { id: 'providers', label: 'Providers' },
@@ -36,6 +38,7 @@ export function WorkspaceDetail({
   onOpenCredentials,
   onOpenSshKeys,
   onOpenTerminal,
+  onOpenThread,
   initialTab = 'overview',
 }: {
   workspace: WorkspaceSummary
@@ -47,6 +50,8 @@ export function WorkspaceDetail({
   onOpenSshKeys: () => void
   /** Close this window and show the selected workspace's terminal in the shell. */
   onOpenTerminal: (workspaceId: string) => void
+  /** Close this window and open one conversation in the shell, from a project's page. */
+  onOpenThread: (threadId: string) => void
   /** The tab to open on, so a "set up a key" link can land on Providers. */
   initialTab?: TabId
 }) {
@@ -118,6 +123,7 @@ export function WorkspaceDetail({
         ) : null}
         {tab === 'mcp' ? <WorkspaceMcp workspaceId={workspace.id} /> : null}
         {tab === 'skills' ? <WorkspaceCapabilities workspaceId={workspace.id} /> : null}
+        {tab === 'projects' ? <WorkspaceProjects workspace={workspace} onOpenThread={onOpenThread} /> : null}
         {tab === 'agents' ? (
           <WorkspaceAgents workspace={workspace} onOpenProviders={() => setTab('providers')} />
         ) : null}

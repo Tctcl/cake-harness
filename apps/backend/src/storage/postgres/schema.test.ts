@@ -24,11 +24,11 @@ if (url === undefined) {
       const schema = createSchema(prefix)
       created.push(...Object.values(schema.tables))
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBe(32)
+        expect(CURRENT_SCHEMA_VERSION).toBe(33)
         const versions = await database.pool.query<{ version: number }>(
           `SELECT version FROM ${schema.tables.migrations} ORDER BY version`,
         )
-        expect(versions.rows.at(-1)?.version).toBe(32)
+        expect(versions.rows.at(-1)?.version).toBe(33)
 
         for (const table of [schema.tables.prompts, schema.tables.workspacePrompts, schema.tables.agentPrompts]) {
           const result = await database.pool.query<{ table_name: string | null }>(
@@ -78,6 +78,18 @@ if (url === undefined) {
           [schema.tables.delegations.replaceAll('"', '')],
         )
         expect(todoColumn.rows.map((row) => row.column_name)).toEqual(['todo_item_id'])
+        // Projects arrive with migration 33, after the stop reasons, and a conversation may name the project it is about.
+        const projectTable = await database.pool.query<{ table_name: string | null }>(
+          'SELECT to_regclass($1) AS table_name',
+          [schema.tables.projects],
+        )
+        expect(projectTable.rows[0]?.table_name).not.toBeNull()
+        const projectColumn = await database.pool.query<{ column_name: string }>(
+          `SELECT column_name FROM information_schema.columns
+            WHERE table_name = $1 AND column_name IN ('project_id', 'area_id') ORDER BY column_name`,
+          [schema.tables.chatThreads.replaceAll('"', '')],
+        )
+        expect(projectColumn.rows.map((row) => row.column_name)).toEqual(['area_id', 'project_id'])
       } finally {
         await database.close()
       }

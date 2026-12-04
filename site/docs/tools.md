@@ -28,6 +28,11 @@ Each agent either receives every tool available in its workspace or exactly its 
 | `snapshots` | Lists the per-turn snapshots and restores one turn, whole or by path | Unavailable |
 | `render` | Turns an image, an SVG or a PDF page from the workspace into something the model can look at | Unavailable |
 | `state` | Pins a short block of decisions, open questions and dead ends that is restated every turn | Available as the environment-free tool |
+| `project_read` | Reads the project this conversation is filed under: its areas and its tracked items | Available; a conversation in no project is told so |
+| `project_item_add` | Adds a goal, backlog item, idea, note, release or test row to that project | Available as the environment-free tool |
+| `project_item_update` | Changes one tracked item's status, title, body or link | Available as the environment-free tool |
+| `project_link` | Points an item at the conversation that did the work | Available as the environment-free tool |
+| `project_record` | Records a shipped release, or the latest result of a test suite | Available as the environment-free tool |
 | `delegate` | Hands one self-contained task to a sub agent of the workspace and waits for its answer | Available; the child has only what its own workspace offers |
 | `skill` | Reads the full instructions of a skill this agent was granted, by name | Available; a skill is text, not a container operation |
 

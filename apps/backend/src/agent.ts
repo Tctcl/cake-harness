@@ -90,6 +90,10 @@ import { reminderTools, withCapabilityExtensions } from './agents/capability-ext
 import { createSkillsExtension } from './capabilities/skills.js'
 import { createMcpSessions } from './mcp/sessions.js'
 import { connectionOf } from './mcp/daemon.js'
+import { conversationLocation, createProjectApi, projectBinding } from './projects/api.js'
+import type { ProjectApi } from './projects/api.js'
+import { ProjectItemRepository } from './projects/item-repository.js'
+import { ProjectRepository } from './projects/project-repository.js'
 import type { PreviousTurn } from './agents/turn-reminder.js'
 import type { TurnReminderInput } from './agents/turn-reminder.js'
 import { offerReminder, reminderOf } from './agents/turn-reminder.js'
@@ -360,6 +364,9 @@ export interface CreateThreadInput {
   readonly title: string | null
   readonly workspaceId?: string | undefined
   readonly agentId?: string | undefined
+  /** The project this conversation is about, and the area of it it works in. */
+  readonly projectId?: string | undefined
+  readonly areaId?: string | undefined
 }
 
 /** A listing is the live rows unless the caller asks for the archived ones. */
@@ -400,6 +407,7 @@ export interface Agent {
   archiveWorkspace(id: string): Promise<Workspace | undefined>
   restoreWorkspace(id: string): Promise<Workspace | undefined>
   deleteWorkspace(id: string): Promise<boolean>
+  readonly projects: ProjectApi
   /** The agents of one workspace, by name. */
   agents(workspaceId: string, query?: ArchiveQuery): Promise<AgentProfile[]>
   createAgent(workspaceId: string, input: AgentInput): Promise<AgentProfile>
@@ -1231,6 +1239,31 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const todos = new PostgresConversationTodos(database.pool, database.schema)
   // Why Cake itself ended a run: a restart it could not pick up, and a session that died under the pane.
   const stopReasons = new PostgresStopReasons(database.pool, database.schema)
+  // What a conversation is about. Built here, before the registry, because the catalogue has to carry the project tools;
+  // the two readers that need the environment (provisioning, instruction files) reach it through the closures below.
+  const projectRepository = new ProjectRepository(database.pool, database.schema)
+  const projects = createProjectApi({
+    ownerId,
+    projects: projectRepository,
+    items: new ProjectItemRepository(database.pool, database.schema),
+    threads,
+    threadsOfProject: (projectId) => threads.listForProject(projectId),
+    agentName: async (id) => (await agents.find(id))?.name,
+    activityOf: async (conversationId) => {
+      const harness = await supervisor.harness()
+
+      return liveActivity(
+        await harness.snapshot(LiveDoc, idFromNumber<ConversationId>(conversationId), CONTEXT),
+      )
+    },
+    todosOf: (conversationId) => todos.read(conversationId),
+    delegationsOf: (threadId) => delegations.listForThread(threadId),
+    openForWorkspace: (workspaceId, context) => executionEnvironment.openWorkspace(workspaceId, context),
+    openForConversation: (conversationId, cwd, context) =>
+      executionEnvironment.open({ conversationId: idFromNumber<ConversationId>(conversationId), cwd }, context),
+    githubToken: () => credentialRepository.readGithubToken(ownerId),
+    context: CONTEXT,
+  })
   const registry = createToolRegistry({
     systemPrompt: (conversationId) =>
       prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).systemPrompt),
@@ -1254,6 +1287,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     },
     // Read per call, not per container: turning the setting on or editing the address applies to the next command.
     coAuthor: async () => coAuthorTrailer(await auth.currentSettings()),
+    projects: projects.tools,
   })
 
 
@@ -1308,6 +1342,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     delegations,
     environments,
     installer: new DockerDaemonInstaller(config.docker),
+    // The cwd seam: a conversation filed under a project starts its tools in that folder.
+    projects: { locationOf: (thread) => conversationLocation(projectRepository, thread) },
   })
   // The same provider the tools run through, so a manifest describes the container the turn will actually use.
   const manifests = createCapabilityManifests({ open: (target, context) => executionEnvironment.open(target, context) })
@@ -1452,7 +1488,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     const previous = conversationId === undefined
       ? undefined
       : await previousTurnOf(conversationId).catch(() => undefined)
-    const [selection, grantedSkills, environment, state, report, todoItems, repoCheckFacts, mcpExtensions] = await Promise.all([
+    const [selection, grantedSkills, environment, state, report, todoItems, repoCheckFacts, mcpExtensions, repositoryInstructions] = await Promise.all([
       toolSelectionOf(profile, callable),
       grantedSkillsOf(profile.id),
       // A manifest that cannot be read is not the user's problem: the turn goes ahead without the environment section.
@@ -1476,6 +1512,11 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         : repoChecks.of(idFromNumber<ConversationId>(conversationId), CONTEXT).catch(() => undefined),
       // The agent's MCP servers, dialled for this turn: their tools are the ones the turn can actually call.
       mcpSessions.extensionsFor({ profile, conversationId }),
+      // The repository's own rules. They belong to the stable half, so an unchanged file set costs one line through the
+      // basis digest and a compaction re-sends them; a read that fails drops the section rather than the turn.
+      conversationId === undefined
+        ? undefined
+        : projects.instructionsFor(conversationId, threadId).catch(() => undefined),
     ])
     const snapshot = report === undefined ? undefined : snapshotSummary(report)
     const todoLinks = threadId === undefined || todoItems === undefined
@@ -1498,6 +1539,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       ...(todoItems === undefined ? {} : { todos: todoItems }),
       ...(repoCheckFacts === undefined ? {} : { repoChecks: repoCheckFacts }),
       ...(todoLinks === undefined ? {} : { todoLinks }),
+      ...(repositoryInstructions === undefined ? {} : { repositoryInstructions }),
     }
 
     return {
@@ -1608,6 +1650,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   return {
     auth,
     capabilities,
+    projects,
     environments,
     openWorkspaceEnv: (workspaceId, context) => executionEnvironment.openWorkspace(workspaceId, context),
     credentials: userCredentials,
@@ -1798,6 +1841,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
           ownerId,
           input,
         )
+        // What the conversation is about: a project of this workspace, and an area of that project when one is named.
+        const binding = await projectBinding(projectRepository, target, input)
         // Resolved before anything is created: a conversation that could never run is refused with what to fix.
         const [settings, offer] = await Promise.all([runSettingsOf(profile), turnOfferOf(profile)])
         const harness = await supervisor.harness()
@@ -1816,7 +1861,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
           CONTEXT,
         )
 
-        return await threads.create(ownerId, conversation.id, target, input.title)
+        return await threads.create(ownerId, conversation.id, binding, input.title)
       } catch (error) {
         if (error instanceof SessionFailed) supervisor.discard(undefined, error)
 

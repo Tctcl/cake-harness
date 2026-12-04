@@ -21,6 +21,9 @@ export interface ChatThread {
   readonly autoTitleEntryId: number | null
   readonly workspaceId: string
   readonly agentId: string
+  /** The project this conversation is about, and the area of it it works in; both null for a project-less one. */
+  readonly projectId: string | null
+  readonly areaId: string | null
   readonly durableConversationId: number
   readonly overrides: RunSettingsOverrides
   readonly archivedAt: Date | null
@@ -41,6 +44,8 @@ interface ThreadRow {
   readonly auto_title_entry_id: string | null
   readonly workspace_id: string
   readonly agent_id: string
+  readonly project_id: string | null
+  readonly area_id: string | null
   readonly durable_conversation_id: string
   readonly credential_id: string | null
   readonly model_id: string | null
@@ -59,6 +64,8 @@ const toThread = (row: ThreadRow): ChatThread => ({
   autoTitleEntryId: row.auto_title_entry_id === null ? null : Number(row.auto_title_entry_id),
   workspaceId: row.workspace_id,
   agentId: row.agent_id,
+  projectId: row.project_id,
+  areaId: row.area_id,
   durableConversationId: Number(row.durable_conversation_id),
   overrides: {
     credentialId: row.credential_id,
@@ -70,8 +77,8 @@ const toThread = (row: ThreadRow): ChatThread => ({
   updatedAt: row.updated_at,
 })
 
-const COLUMNS = `id, title, title_source, auto_title_entry_id, workspace_id, agent_id, durable_conversation_id,
-  credential_id, model_id, thinking_level, archived_at, created_at, updated_at`
+const COLUMNS = `id, title, title_source, auto_title_entry_id, workspace_id, agent_id, project_id, area_id,
+  durable_conversation_id, credential_id, model_id, thinking_level, archived_at, created_at, updated_at`
 
 const notArchived = (): AppError =>
   new AppError('archive the thread before deleting it', {
@@ -79,10 +86,12 @@ const notArchived = (): AppError =>
     code: 'THREAD_NOT_ARCHIVED',
   })
 
-/** The workspace and agent a new thread belongs to; both rows must already exist. */
+/** The workspace, agent and project a new thread belongs to; the rows a named id points at must already exist. */
 export interface ThreadTarget {
   readonly workspaceId: string
   readonly agentId: string
+  readonly projectId?: string | null | undefined
+  readonly areaId?: string | null | undefined
 }
 
 /** Reads and writes `chat_threads` over the pool Cake's tables share. */
@@ -119,6 +128,14 @@ export class ThreadRepository {
     return rows[0] === undefined ? undefined : toThread(rows[0])
   }
 
+  /** Every live conversation of one project, newest activity first: the overview's left column. */
+  async listForProject(projectId: string): Promise<ChatThread[]> {
+    const text = `SELECT ${COLUMNS} FROM ${this.#schema.tables.chatThreads}
+      WHERE project_id = $1 AND archived_at IS NULL ORDER BY updated_at DESC`
+
+    return (await this.#select(text, [projectId])).map(toThread)
+  }
+
   /** Reverse the durable id stored on a thread when the harness asks for that conversation's environment. */
   async findByConversation(durableConversationId: number): Promise<ChatThread | undefined> {
     const text = `SELECT ${COLUMNS} FROM ${this.#schema.tables.chatThreads} WHERE durable_conversation_id = $1`
@@ -138,13 +155,15 @@ export class ThreadRepository {
     title: string | null = null,
   ): Promise<ChatThread> {
     const text = `INSERT INTO ${this.#schema.tables.chatThreads}
-      (id, owner_id, workspace_id, agent_id, title, title_source, durable_conversation_id)
-      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${COLUMNS}`
+      (id, owner_id, workspace_id, agent_id, project_id, area_id, title, title_source, durable_conversation_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${COLUMNS}`
     const rows = await this.#select(text, [
       randomUUID(),
       ownerId,
       target.workspaceId,
       target.agentId,
+      target.projectId ?? null,
+      target.areaId ?? null,
       title,
       title === null ? 'auto' : 'user',
       durableConversationId,
