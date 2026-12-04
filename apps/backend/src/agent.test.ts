@@ -55,6 +55,7 @@ describe('resolveThreadTarget', () => {
       id: 'global',
       kind: 'agent',
       workspaceId: null,
+      projectId: null,
       archivedAt: null,
     }
     await expect(resolveThreadTarget(
@@ -71,7 +72,7 @@ describe('resolveThreadTarget', () => {
   it('still refuses an agent of another workspace', async () => {
     await expect(resolveThreadTarget(
       workspaces,
-      { find: async () => ({ id: 'other', kind: 'agent', workspaceId: 'elsewhere', archivedAt: null }) } as never,
+      { find: async () => ({ id: 'other', kind: 'agent', workspaceId: 'elsewhere', projectId: null, archivedAt: null }) } as never,
       'owner',
       { title: null, workspaceId: 'workspace', agentId: 'other' },
     )).rejects.toMatchObject({ code: 'AGENT_WORKSPACE_MISMATCH', statusCode: 400 })
@@ -85,6 +86,7 @@ describe('resolveThreadTarget', () => {
           id: 'global',
           kind: 'agent',
           workspaceId: null,
+          projectId: null,
           archivedAt: new Date(0),
         }),
       } as never,

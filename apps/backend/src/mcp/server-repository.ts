@@ -16,6 +16,8 @@ import type { McpTransport } from './auth-resolution.js'
  */
 export interface McpServer {
   readonly id: string
+  /** The project that owns it; `null` is the owner-wide catalogue every project starts from. */
+  readonly projectId: string | null
   readonly name: string
   readonly description: string
   /** An emoji or two, shown in the list. `null` while the name is all there is. */
@@ -76,6 +78,7 @@ export interface McpServerUsage {
 
 interface McpServerRow {
   readonly id: string
+  readonly project_id: string | null
   readonly name: string
   readonly description: string
   readonly icon: string | null
@@ -91,7 +94,7 @@ interface McpServerRow {
 }
 
 const COLUMNS =
-  'id, name, description, icon, transport, command, args, cwd, url, env, archived_at, created_at, updated_at'
+  'id, project_id, name, description, icon, transport, command, args, cwd, url, env, archived_at, created_at, updated_at'
 
 /** A jsonb column read back into a string map: anything else in the column was not written by this module. */
 const toMapping = (value: unknown): Readonly<Record<string, string>> => {
@@ -104,6 +107,7 @@ const toMapping = (value: unknown): Readonly<Record<string, string>> => {
 
 const toServer = (row: McpServerRow): McpServer => ({
   id: row.id,
+  projectId: row.project_id,
   name: row.name,
   description: row.description,
   icon: row.icon,
@@ -151,11 +155,28 @@ export class McpServerRepository {
     this.#schema = schema
   }
 
-  async list(ownerId: string, options: { archived?: boolean | undefined } = {}): Promise<McpServer[]> {
+  /**
+   * The owner-wide servers by name, unless a project is named: then everything that project may reach, minus `excluded`.
+   * A project page and a turn ask the same question of this one method.
+   */
+  async list(
+    ownerId: string,
+    options: {
+      archived?: boolean | undefined
+      projectId?: string | undefined
+      excluded?: ReadonlySet<string> | undefined
+    } = {},
+  ): Promise<McpServer[]> {
+    const scope = options.projectId === undefined
+      ? 'project_id IS NULL'
+      : '(project_id IS NULL OR project_id = $2)'
     const text = `SELECT ${COLUMNS} FROM ${this.#schema.tables.mcpServers}
-      WHERE owner_id = $1 AND ${visibleClause(options.archived)} ORDER BY name`
+      WHERE owner_id = $1 AND ${scope} AND ${visibleClause(options.archived)} ORDER BY name`
+    const values = options.projectId === undefined ? [ownerId] : [ownerId, options.projectId]
+    const rows = (await this.#pool.query<McpServerRow>(text, values)).rows.map(toServer)
+    const excluded = options.excluded ?? new Set<string>()
 
-    return (await this.#pool.query<McpServerRow>(text, [ownerId])).rows.map(toServer)
+    return rows.filter((row) => row.projectId !== null || !excluded.has(row.id))
   }
 
   async find(ownerId: string, id: string): Promise<McpServer | undefined> {
@@ -164,13 +185,14 @@ export class McpServerRepository {
     return (await this.#pool.query<McpServerRow>(text, [id, ownerId])).rows.map(toServer)[0]
   }
 
-  async create(ownerId: string, input: McpServerInput): Promise<McpServer> {
+  async create(ownerId: string, input: McpServerInput, projectId: string | null = null): Promise<McpServer> {
     const text = `INSERT INTO ${this.#schema.tables.mcpServers}
-      (id, owner_id, name, description, icon, transport, command, args, cwd, url, env)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING ${COLUMNS}`
+      (id, owner_id, project_id, name, description, icon, transport, command, args, cwd, url, env)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING ${COLUMNS}`
     const values: Value[] = [
       randomUUID(),
       ownerId,
+      projectId,
       input.name,
       input.description ?? '',
       input.icon ?? null,

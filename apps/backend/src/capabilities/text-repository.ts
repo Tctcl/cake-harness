@@ -9,6 +9,8 @@ import type { PostgresSchema } from '../storage/postgres/schema.js'
 /** A skill is a name, one line about it, and the text an agent is given. */
 export interface TextEntry {
   readonly id: string
+  /** The project that owns it; `null` is the owner-wide catalog every project starts from. */
+  readonly projectId: string | null
   readonly name: string
   readonly description: string
   readonly body: string
@@ -35,6 +37,7 @@ export interface TextTable {
 
 interface TextRow {
   readonly id: string
+  readonly project_id: string | null
   readonly name: string
   readonly description: string
   readonly body: string
@@ -43,10 +46,11 @@ interface TextRow {
   readonly updated_at: Date
 }
 
-const COLUMNS = 'id, name, description, body, archived_at, created_at, updated_at'
+const COLUMNS = 'id, project_id, name, description, body, archived_at, created_at, updated_at'
 
 const toEntry = (row: TextRow): TextEntry => ({
   id: row.id,
+  projectId: row.project_id,
   name: row.name,
   description: row.description,
   body: row.body,
@@ -64,6 +68,7 @@ export class TextRepository {
   readonly #store: TextTable
   readonly #sql: {
     readonly list: string
+    readonly listForProject: string
     readonly find: string
     readonly insert: string
     readonly archive: string
@@ -78,10 +83,14 @@ export class TextRepository {
 
     const stamp = 'archived_at = now(), updated_at = now()'
     this.#sql = {
-      list: `SELECT ${COLUMNS} FROM ${store.table} WHERE owner_id = $1 AND {visible} ORDER BY name`,
+      list: `SELECT ${COLUMNS} FROM ${store.table} WHERE owner_id = $1 AND project_id IS NULL AND {visible} ORDER BY name`,
+      // A project sees the owner-wide rows and its own; what it excluded is removed in memory, by the one predicate in
+      // `projects/overrides.ts`.
+      listForProject: `SELECT ${COLUMNS} FROM ${store.table}
+        WHERE owner_id = $1 AND (project_id IS NULL OR project_id = $2) AND {visible} ORDER BY name`,
       find: `SELECT ${COLUMNS} FROM ${store.table} WHERE id = $1`,
-      insert: `INSERT INTO ${store.table} (id, owner_id, name, description, body)
-        VALUES ($1, $2, $3, $4, $5) RETURNING ${COLUMNS}`,
+      insert: `INSERT INTO ${store.table} (id, owner_id, project_id, name, description, body)
+        VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${COLUMNS}`,
       archive: `UPDATE ${store.table} SET ${stamp} WHERE id = $1 RETURNING ${COLUMNS}`,
       restore: `UPDATE ${store.table} SET archived_at = NULL, updated_at = now() WHERE id = $1 RETURNING ${COLUMNS}`,
       linked: `SELECT 1 FROM ${store.linkTable} WHERE ${store.linkColumn} = $1 LIMIT 1`,
@@ -91,12 +100,30 @@ export class TextRepository {
     }
   }
 
-  /** The owner's entries by name, live ones by default: the archived ones only when asked for. */
-  async list(ownerId: string, options: { archived?: boolean | undefined } = {}): Promise<TextEntry[]> {
+  /**
+   * The owner's entries by name, live ones by default: the archived ones only when asked for.
+   *
+   * With no `projectId` this is the owner-wide catalog, which is what a workspace's Skills page shows. With one it is
+   * everything that project may reach, minus `excluded` — the same table the resolver filters a turn's grants through.
+   */
+  async list(
+    ownerId: string,
+    options: {
+      archived?: boolean | undefined
+      projectId?: string | undefined
+      excluded?: ReadonlySet<string> | undefined
+    } = {},
+  ): Promise<TextEntry[]> {
     const visible = options.archived === true ? 'archived_at IS NOT NULL' : 'archived_at IS NULL'
-    const text = this.#sql.list.replace('{visible}', visible)
+    const projectId = options.projectId
+    const text = projectId === undefined
+      ? this.#sql.list.replace('{visible}', visible)
+      : this.#sql.listForProject.replace('{visible}', visible)
+    const values = projectId === undefined ? [ownerId] : [ownerId, projectId]
+    const rows = (await this.#pool.query<TextRow>(text, values)).rows.map(toEntry)
+    const excluded = options.excluded ?? new Set<string>()
 
-    return (await this.#pool.query<TextRow>(text, [ownerId])).rows.map(toEntry)
+    return rows.filter((row) => row.projectId !== null || !excluded.has(row.id))
   }
 
   async find(id: string): Promise<TextEntry | undefined> {
@@ -109,8 +136,8 @@ export class TextRepository {
     return (await this.#pool.query<TextRow>(text, [ownerId, name])).rows.map(toEntry)[0]
   }
 
-  async create(ownerId: string, input: TextInput): Promise<TextEntry> {
-    const values: Value[] = [randomUUID(), ownerId, input.name, input.description ?? '', input.body ?? '']
+  async create(ownerId: string, input: TextInput, projectId: string | null = null): Promise<TextEntry> {
+    const values: Value[] = [randomUUID(), ownerId, projectId, input.name, input.description ?? '', input.body ?? '']
 
     try {
       const { rows } = await this.#pool.query<TextRow>(this.#sql.insert, values)

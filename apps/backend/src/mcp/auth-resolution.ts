@@ -12,9 +12,9 @@ import { AppError } from '../errors.js'
  * | `env`    | refused — a variable is not a header | `<env_name>=<…>`                 |
  * | `oauth`  | `Authorization: Bearer <access>` | refused — an OAuth grant is an http one |
  *
- * Which auth a run uses, first hit wins: the agent's own choice, then the workspace's default for that server, then the
- * server's only auth, then `none`. Several auths with neither of the first two answered is ambiguous, and refusing names
- * the server rather than guessing who pays.
+ * Which auth a run uses, first hit wins: the agent's own choice, then the project's choice for that server, then the
+ * workspace's default, then the server's only auth, then `none`. Several auths with none of the first three answered is
+ * ambiguous, and refusing names the server rather than guessing who pays.
  */
 
 export const MCP_AUTH_KINDS = ['none', 'key', 'bearer', 'oauth', 'env'] as const
@@ -92,15 +92,20 @@ export interface AuthCandidate {
 }
 
 /**
- * Which of a server's auth methods a run uses. `agentAuthId` is the agent's own choice, `workspaceDefaultAuthId` the
- * workspace's default for this server; `undefined` for either means the link did not name one.
+ * Which of a server's auth methods a run uses. `agentAuthId` is the agent's own choice — per-agent credential still wins
+ * over everything — `projectAuthId` the project the thread is filed under, `workspaceDefaultAuthId` the workspace's
+ * default for this server; `undefined` for any of them means that link did not name one.
  */
 export const chooseAuth = (
   serverName: string,
   auths: readonly AuthCandidate[],
-  options: { readonly agentAuthId?: string | undefined; readonly workspaceDefaultAuthId?: string | undefined },
+  options: {
+    readonly agentAuthId?: string | undefined
+    readonly projectAuthId?: string | undefined
+    readonly workspaceDefaultAuthId?: string | undefined
+  },
 ): AuthCandidate | null => {
-  const named = [options.agentAuthId, options.workspaceDefaultAuthId].filter(
+  const named = [options.agentAuthId, options.projectAuthId, options.workspaceDefaultAuthId].filter(
     (id): id is string => id !== undefined && id !== null,
   )
   for (const id of named) {

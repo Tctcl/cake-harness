@@ -18,14 +18,16 @@ export type ThinkingLevel = (typeof THINKING_LEVELS)[number]
  * MCP servers it selected lives in the link tables, because those are references to catalog rows rather than names a
  * profile could carry as text.
  *
- * `workspaceId === null` is a global definition: seeded once per owner, visible in every workspace. `ownerId` is what a
- * global row belongs to once no workspace names it.
+ * `workspaceId === null` and `projectId === null` is a global definition: seeded once per owner, visible in every
+ * workspace. `ownerId` is what a global row belongs to once no workspace names it. A profile a project owns names it in
+ * `projectId` and keeps the workspace that files it until workspaces go away.
  */
 export interface AgentProfile {
   readonly id: string
   readonly kind: 'agent' | 'subagent'
   readonly ownerId: string
   readonly workspaceId: string | null
+  readonly projectId: string | null
   readonly name: string
   readonly description: string
   readonly isDefault: boolean
@@ -65,6 +67,7 @@ interface AgentRow {
   readonly kind: 'agent' | 'subagent'
   readonly owner_id: string
   readonly workspace_id: string | null
+  readonly project_id: string | null
   readonly name: string
   readonly description: string
   readonly is_default: boolean
@@ -90,6 +93,7 @@ const toAgent = (row: AgentRow): AgentProfile => ({
   kind: row.kind,
   ownerId: row.owner_id,
   workspaceId: row.workspace_id,
+  projectId: row.project_id,
   name: row.name,
   description: row.description,
   isDefault: row.is_default,
@@ -111,6 +115,7 @@ const AGENT_COLUMNS = [
   'kind',
   'owner_id',
   'workspace_id',
+  'project_id',
   'name',
   'description',
   'is_default',
@@ -186,7 +191,7 @@ export class AgentRepository {
   ): Promise<AgentProfile[]> {
     const visible = options.archived === true ? 'a.archived_at IS NOT NULL' : 'a.archived_at IS NULL'
     const text = `SELECT ${columnsOf('a')} FROM ${this.#schema.tables.agents} a
-      WHERE a.kind = 'agent' AND ${visible}
+      WHERE a.kind = 'agent' AND ${visible} AND a.project_id IS NULL
         AND (a.workspace_id = $1
           OR (a.workspace_id IS NULL
             AND a.owner_id = (SELECT w.owner_id FROM ${this.#schema.tables.workspaces} w WHERE w.id = $1)))
@@ -203,7 +208,7 @@ export class AgentRepository {
   ): Promise<AgentProfile[]> {
     const visible = options.archived === true ? 'archived_at IS NOT NULL' : 'archived_at IS NULL'
     const text = `SELECT ${COLUMNS} FROM ${this.#schema.tables.agents}
-      WHERE owner_id = $1 AND workspace_id IS NULL AND kind = $2 AND ${visible} ORDER BY name`
+      WHERE owner_id = $1 AND workspace_id IS NULL AND project_id IS NULL AND kind = $2 AND ${visible} ORDER BY name`
 
     return (await this.#select(text, [ownerId, kind])).map(toAgent)
   }
@@ -214,7 +219,7 @@ export class AgentRepository {
    */
   async default(workspaceId: string): Promise<AgentProfile | undefined> {
     const text = `SELECT ${COLUMNS} FROM ${this.#schema.tables.agents}
-      WHERE kind = 'agent' AND is_default AND archived_at IS NULL
+      WHERE kind = 'agent' AND is_default AND archived_at IS NULL AND project_id IS NULL
         AND (workspace_id = $1
           OR (workspace_id IS NULL
             AND owner_id = (SELECT w.owner_id FROM ${this.#schema.tables.workspaces} w WHERE w.id = $1)))
@@ -232,23 +237,42 @@ export class AgentRepository {
     await this.#assertWorkspaceOpen(workspaceId)
     const ownerId = await this.#ownerOf(workspaceId)
 
-    return await this.#insert(ownerId, workspaceId, input)
+    return await this.#insert(ownerId, workspaceId, null, input)
+  }
+
+  /** Create a project-owned profile: filed under the project's workspace, but reachable only from that project. */
+  async createForProject(projectId: string, input: AgentInput): Promise<AgentProfile> {
+    const text = `SELECT workspace_id FROM ${this.#schema.tables.projects} WHERE id = $1 AND archived_at IS NULL`
+    const project = (await this.#pool.query<{ workspace_id: string }>(text, [projectId])).rows[0]
+    if (project === undefined) {
+      throw new AppError('the project does not exist', { statusCode: 404, code: 'PROJECT_NOT_FOUND' })
+    }
+    await this.#assertWorkspaceOpen(project.workspace_id)
+    const ownerId = await this.#ownerOf(project.workspace_id)
+
+    return await this.#insert(ownerId, project.workspace_id, projectId, input)
   }
 
   /** Create a global profile: the owner's, visible in every one of their workspaces, filed under no workspace. */
   async createGlobal(ownerId: string, input: AgentInput): Promise<AgentProfile> {
-    return await this.#insert(ownerId, null, input)
+    return await this.#insert(ownerId, null, null, input)
   }
 
-  async #insert(ownerId: string, workspaceId: string | null, input: AgentInput): Promise<AgentProfile> {
+  async #insert(
+    ownerId: string,
+    workspaceId: string | null,
+    projectId: string | null,
+    input: AgentInput,
+  ): Promise<AgentProfile> {
     const text = `INSERT INTO ${this.#schema.tables.agents}
-      (id, owner_id, workspace_id, name, description, allow_all, system_prompt_append, instructions, credential_id,
-       model_id, thinking_level, approval_policy)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb) RETURNING ${COLUMNS}`
+      (id, owner_id, workspace_id, project_id, name, description, allow_all, system_prompt_append, instructions,
+       credential_id, model_id, thinking_level, approval_policy)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb) RETURNING ${COLUMNS}`
     const rows = await this.#select(text, [
       randomUUID(),
       ownerId,
       workspaceId,
+      projectId,
       input.name,
       input.description ?? '',
       // An agent is created with everything enabled and the user narrows it, so a profile left alone is general-purpose.

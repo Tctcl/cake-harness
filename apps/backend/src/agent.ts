@@ -110,7 +110,11 @@ import { createProjectApi, projectBinding } from './projects/api.js'
 import type { ThreadPlace } from './environments/thread-environment.js'
 import { environmentBinding, threadPlaceOf } from './environments/thread-environment.js'
 import type { ProjectApi } from './projects/api.js'
+import type { ProjectOverridesApi } from './projects/overrides-api.js'
 import { ProjectItemRepository } from './projects/item-repository.js'
+import { NO_EXCLUSIONS, availableInProject } from './projects/overrides.js'
+import { createProjectOverridesApi } from './projects/overrides-api.js'
+import { ProjectOverridesRepository } from './projects/overrides-repository.js'
 import { ProjectRepository } from './projects/project-repository.js'
 import { probeBraveKey, resolveWebSearchBackend } from './capabilities/web-search.js'
 import type { WebSearchBackend } from './capabilities/web-search.js'
@@ -472,6 +476,8 @@ export interface Agent {
   restoreWorkspace(id: string): Promise<Workspace | undefined>
   deleteWorkspace(id: string): Promise<boolean>
   readonly projects: ProjectApi
+  /** One project's own choices inside the shared catalogue: the exclusions, its own rows, and its MCP auths. */
+  readonly projectOverrides: ProjectOverridesApi
   /** The agents a workspace sees: its own plus every global one, by name. */
   agents(workspaceId: string, query?: ArchiveQuery): Promise<AgentProfile[]>
   /** The owner's global agents, independent of any workspace: what Settings → Agents & prompts edits. */
@@ -1220,7 +1226,7 @@ export const resolveThreadTarget = async (
   if (agent === undefined || agent.kind !== 'agent') {
     throw new AppError('the agent does not exist', { statusCode: 404, code: 'AGENT_NOT_FOUND' })
   }
-  if (!agentInScope(agent, workspace.id)) {
+  if (!agentInScope(agent, { workspaceId: workspace.id, projectId: input.projectId })) {
     throw new AppError('the agent belongs to another workspace', {
       statusCode: 400,
       code: 'AGENT_WORKSPACE_MISMATCH',
@@ -1273,6 +1279,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const mcpServers = new McpServerRepository(database.pool, database.schema)
   const mcpAuths = new McpServerAuthRepository(database.pool, database.schema, config.secrets)
   const links = new CapabilityLinks(database.pool, database.schema)
+  // What each project took away from the shared catalogue, and which auth it chose for what it kept.
+  const overrides = new ProjectOverridesRepository(database.pool, database.schema)
   const ownerId = await ensureLocalUser(database.pool, database.schema)
   // MCP servers belong to the owner, their auth methods are rows beside them, and the two link tables say who reaches
   // which. The catalog composes them so "which auth does this run use" has one answer.
@@ -1565,6 +1573,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const mcpSessions = createMcpSessions({
     ownerId,
     catalog: mcpCatalog,
+    overrides,
     registry,
     log,
     openConnection: async (conversationId) =>
@@ -1683,18 +1692,27 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
    * The skills an agent is granted, read live: their names ride in the reminder and their bodies are behind the `skill`
    * tool, which is built from these same rows so the grant is the only thing that decides what can be read.
    */
-  const grantedSkillsOf = async (profile: AgentProfile, runWorkspace: string | undefined): Promise<TextEntry[]> => {
+  const grantedSkillsOf = async (
+    profile: AgentProfile,
+    runWorkspace: string | undefined,
+    /** Where the conversation runs, so the project that files it can exclude what it does not want. */
+    place?: ThreadPlace | undefined,
+  ): Promise<TextEntry[]> => {
     const workspaceId = profile.workspaceId ?? runWorkspace
-    const [grants, catalog, workspaceSkills] = await Promise.all([
+    const projectId = place?.project?.id
+    const [grants, catalog, workspaceSkills, excluded] = await Promise.all([
       links.readAgent(profile.id),
       skills.list(ownerId),
       // A global profile's skills are intersected with what this workspace links; a workspace-owned one was bounded
       // when its grants were written, so its stored set is what it reaches.
       isGlobalAgent(profile) && workspaceId !== undefined ? links.readWorkspace(workspaceId) : Promise.resolve({ skills: [] }),
+      // A project only ever takes things away: the grant still names the skill, the place it runs in does not offer it.
+      projectId === undefined ? Promise.resolve(undefined) : overrides.exclusions(projectId),
     ])
     const granted = new Set(effectiveGrants(profile, grants.skills, workspaceSkills.skills))
+    const excludedSkills = excluded?.skills ?? NO_EXCLUSIONS.skills
 
-    return catalog.filter((skill) => granted.has(skill.id))
+    return catalog.filter((skill) => granted.has(skill.id) && availableInProject(skill, projectId ?? null, excludedSkills))
   }
 
   /**
@@ -1739,7 +1757,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       : await threads.find(threadId).then(async (thread) => thread === undefined ? undefined : placeOf(thread)))
     const [selection, grantedSkills, environment, state, report, todoItems, repoCheckFacts, mcpExtensions, repositoryInstructions] = await Promise.all([
       toolSelectionOf(profile, callable, place),
-      grantedSkillsOf(profile, runWorkspace),
+      grantedSkillsOf(profile, runWorkspace, place),
       // A manifest that cannot be read is not the user's problem: the turn goes ahead without the environment section.
       conversationId === undefined
         ? undefined
@@ -1760,7 +1778,12 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         ? undefined
         : repoChecks.of(idFromNumber<ConversationId>(conversationId), CONTEXT).catch(() => undefined),
       // The agent's MCP servers, dialled for this turn: their tools are the ones the turn can actually call.
-      mcpSessions.extensionsFor({ profile, workspaceId: profile.workspaceId ?? runWorkspace, conversationId }),
+      mcpSessions.extensionsFor({
+        profile,
+        workspaceId: profile.workspaceId ?? runWorkspace,
+        projectId: place?.project?.id,
+        conversationId,
+      }),
       // The repository's own rules. They belong to the stable half, so an unchanged file set costs one line through the
       // basis digest and a compaction re-sends them; a read that fails drops the section rather than the turn.
       conversationId === undefined
@@ -1895,10 +1918,31 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     },
   })
 
+  // One project's view of the shared catalogue: the exclusions, its own rows, and the auth it chose per server.
+  const projectOverrides = createProjectOverridesApi({
+    ownerId,
+    readProject: async (id) => {
+      const project = await projectRepository.find(id)
+
+      return project === undefined ? undefined : { workspaceId: project.workspaceId }
+    },
+    overrides,
+    readAgent: (id) => agents.find(id),
+    listAgents: (workspaceId) => agents.list(workspaceId),
+    createAgentInProject: (projectId, input) => agents.createForProject(projectId, input),
+    listSkills: (query) => skills.list(ownerId, { projectId: query.projectId }),
+    createSkill: (input, projectId) => skills.create(ownerId, input, projectId),
+    listServers: (query) => mcpCatalog.servers.list({ projectId: query.projectId }),
+    createServer: (input, projectId) => mcpCatalog.servers.create(input, projectId),
+    enabledServers: async (workspaceId) =>
+      (await mcpCatalog.workspaceServers(workspaceId)).map((link) => link.serverId),
+  })
+
   // The owner id is resolved after the repositories are built, so the catalog takes it here rather than in its options.
   return {
     auth,
     mcp: mcpCatalog,
+    projectOverrides,
     mcpOauth,
     capabilities,
     projects,

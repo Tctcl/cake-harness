@@ -392,7 +392,7 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
  */
 const refusalReason = async (
   subagentId: string,
-  thread: Pick<ChatThread, 'agentId' | 'workspaceId'>,
+  thread: Pick<ChatThread, 'agentId' | 'workspaceId' | 'projectId'>,
   available: readonly CallableSubagent[],
   options: DelegateExtensionOptions,
 ): Promise<string> => {
@@ -402,7 +402,10 @@ const refusalReason = async (
   const found = uuidPattern.test(subagentId) ? await options.subagents.find(subagentId) : undefined
   // A sub agent of another workspace that is not global is one this agent can never call, and naming it would confirm
   // that an id the model guessed exists somewhere in the installation. It reads as an id nobody has.
-  const known = found !== undefined && agentInScope(found, thread.workspaceId) ? found : undefined
+  const known = found !== undefined && agentInScope(found, {
+    workspaceId: thread.workspaceId,
+    projectId: thread.projectId ?? undefined,
+  }) ? found : undefined
   const why = known === undefined
     ? `no sub agent has the id ${subagentId}`
     : known.archivedAt !== null

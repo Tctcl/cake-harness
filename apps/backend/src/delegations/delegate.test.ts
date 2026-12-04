@@ -49,6 +49,7 @@ const subagentProfile = (instructions = ''): AgentProfile => ({
   kind: 'subagent',
   ownerId: 'user-1',
   workspaceId: WORKSPACE_ID,
+  projectId: null,
   name: callable.name,
   description: callable.description,
   isDefault: false,

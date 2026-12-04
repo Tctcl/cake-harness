@@ -3,6 +3,7 @@ import type { Connection } from '@earendil-works/pi-env'
 
 import type { AgentProfile } from '../agents/agent-repository.js'
 import type { Logger } from '../logger.js'
+import type { ProjectExclusions } from '../projects/overrides.js'
 import type { McpAuthLaunch } from './auth-resolution.js'
 import { authEnv, authHeaders } from './auth-resolution.js'
 import type { McpCatalog } from './catalog.js'
@@ -31,6 +32,11 @@ export interface McpSessionsOptions {
   readonly ownerId: string
   /** The catalog answers both questions a turn has: what this agent was granted, and which auth that grant uses. */
   readonly catalog: Pick<McpCatalog, 'agentServers' | 'resolve'>
+  /** What the thread's project took away from the shared catalogue, and which auth it chose for what it kept. */
+  readonly overrides: {
+    exclusions(projectId: string): Promise<ProjectExclusions>
+    mcpAuths(projectId: string): Promise<ReadonlyMap<string, string>>
+  }
   /** The process registry, because durable stores extension *names*: one that is not installed cannot be selected. */
   readonly registry: Pick<Registry, 'install'>
   /** The converse of `connectionOf`: the daemon behind a conversation's workspace, when it has one. */
@@ -44,6 +50,8 @@ export interface McpTurnTarget {
   readonly profile: AgentProfile
   /** The workspace the run happens in: a global profile carries none, and its servers resolve against this one. */
   readonly workspaceId?: string | undefined
+  /** The project the thread is filed under; absent for a thread filed under none, which sees the shared catalogue. */
+  readonly projectId?: string | undefined
   /** The conversation whose container a stdio server runs in; absent while a thread is still being created. */
   readonly conversationId?: number | undefined
 }
@@ -122,11 +130,25 @@ export const createMcpSessions = (options: McpSessionsOptions): McpSessions => {
       // A global profile needs the thread's workspace to know what is enabled there; without one there is nothing to ask.
       if (workspaceId === undefined) return []
 
+      const projectId = target.projectId
+      // The project's own opinions, read once for the turn: what it excluded, and which auth it chose for each server it
+      // kept. Read before the dials, because both halves of `resolve` need them.
+      const [exclusions, projectAuths] = projectId === undefined
+        ? [undefined, undefined]
+        : await Promise.all([options.overrides.exclusions(projectId), options.overrides.mcpAuths(projectId)])
+      const scope = projectId === undefined
+        ? undefined
+        : (serverId: string) => ({
+          projectId,
+          excluded: exclusions?.mcp.has(serverId) ?? false,
+          mcpAuthId: projectAuths?.get(serverId) ?? null,
+        })
+
       // Resolved together: one slow read must not delay the others, and a turn waits for all of them anyway.
       const resolved = await Promise.all(
         grants.map(async (grant) => {
           try {
-            return await options.catalog.resolve(workspaceId, grant.serverId, grant.authId)
+            return await options.catalog.resolve(workspaceId, grant.serverId, grant.authId, scope?.(grant.serverId))
           } catch (error) {
             // A server whose auth is ambiguous or unusable is reported once here rather than failing the turn.
             options.log.warn(
