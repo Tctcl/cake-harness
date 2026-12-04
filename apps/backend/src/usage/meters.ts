@@ -46,8 +46,10 @@ export const createMeterReader = (options: MeterReaderOptions): MeterReader => {
 
   return {
     async of(): Promise<MeterReport> {
-      // Every account is usable everywhere (#133): there is no per-workspace narrowing left to read.
-      const all = await accounts.list(ownerId)
+      // Every account is usable everywhere (#133): there is no per-workspace narrowing left to read. Only OpenCode Go
+      // publishes an allowance endpoint, so only its accounts are asked — a metered key has no window to report, and
+      // asking would spend somebody else's rate limit on an answer that is always empty.
+      const all = (await accounts.list(ownerId)).filter((account) => account.provider === 'opencode-go')
       const read = await Promise.all(all.map(async (account): Promise<ReadResult & { readonly label: string; readonly loginId: string }> => {
         const secrets = await accounts.secrets(account.id)
         if (secrets === undefined) return { ok: false, label: account.label, loginId: account.id }

@@ -98,4 +98,20 @@ describe('createMeterReader', () => {
 
     await expect(reader.of()).resolves.toEqual({ credentials: [], unread: 0 })
   })
+
+  it('asks only the provider that publishes meters, and leaves a metered key unasked', async () => {
+    const { reader, asked } = readerOf({
+      accounts: [
+        accountOf('key-1', 'Go'),
+        { ...accountOf('key-2', 'Anthropic'), provider: 'anthropic', billing: 'metered' },
+      ],
+      secrets: { 'key-1': 'sk-go', 'key-2': 'sk-ant' },
+    })
+
+    const report = await reader.of()
+
+    expect(report.credentials.map((entry) => entry.loginId)).toEqual(['key-1'])
+    // One request, for the plan that reports windows: a metered key has none to report.
+    expect(asked).toEqual(['sk-go'])
+  })
 })
