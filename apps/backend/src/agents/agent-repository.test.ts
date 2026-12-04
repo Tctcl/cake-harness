@@ -1,3 +1,4 @@
+import type { Pool } from 'pg'
 import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
@@ -10,6 +11,7 @@ import { DEFAULT_AGENT_ID, DEFAULT_WORKSPACE_ID, PLAN_AGENT_INSTRUCTIONS } from 
 import type { Workspace } from '../workspaces/workspace-repository.js'
 import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
 import { AgentRepository } from './agent-repository.js'
+import { GLOBAL_PLAN_TOOL_NAMES, seedGlobalAgents } from './global-defaults.js'
 
 /**
  * Runs against a real server like the other repository suites: `DATABASE_URL` must point at a disposable database, and
@@ -35,6 +37,9 @@ if (url === undefined) {
     readonly links: CapabilityLinks
     readonly tools: ToolRepository
     readonly ownerId: string
+    /** The open pool and its schema, for the invariants Postgres itself enforces. */
+    readonly pool: Pool
+    readonly schema: ReturnType<typeof createSchema>
   }
 
   const withAgents = async (use: (repos: Repos) => Promise<void>): Promise<void> => {
@@ -51,6 +56,8 @@ if (url === undefined) {
         links: new CapabilityLinks(database.pool, schema),
         tools: new ToolRepository(database.pool, schema),
         ownerId,
+        pool: database.pool,
+        schema,
       })
     } finally {
       await database.close()
@@ -61,47 +68,53 @@ if (url === undefined) {
     workspaces.create(ownerId, { name: 'Platform' })
 
   describe('AgentRepository', () => {
-    it('lists the seeded default agent with everything enabled and no duplicated base prompt', async () => {
+    it('lists a workspace’s own agent and the global Build and Plan beside it', async () => {
       await withAgents(async ({ agents }) => {
         const all = await agents.list(DEFAULT_WORKSPACE_ID)
 
-        expect(all).toHaveLength(1)
-        expect(all[0]).toMatchObject({
-          id: DEFAULT_AGENT_ID,
+        // By name: Build and Plan are global; General is General's own default.
+        expect(all.map((agent) => agent.name)).toEqual(['Build', 'General', 'Plan'])
+        expect(all.find((agent) => agent.id === DEFAULT_AGENT_ID)).toMatchObject({
           workspaceId: DEFAULT_WORKSPACE_ID,
           isDefault: true,
           allowAll: true,
           systemPromptAppend: '',
           instructions: '',
         })
+        // The workspace's own default outranks the global one.
         await expect(agents.default(DEFAULT_WORKSPACE_ID)).resolves.toMatchObject({
           id: DEFAULT_AGENT_ID,
         })
       })
     })
 
-    it('gives a new workspace Build and a read-only Plan', async () => {
-      await withAgents(async ({ agents, workspaces, links, tools, ownerId }) => {
+    it('gives a new workspace no agent of its own and answers with the global Build and Plan', async () => {
+      await withAgents(async ({ agents, workspaces, links, tools, ownerId, pool, schema }) => {
+        // A boot syncs the registry before the seed; here the catalog is written first in the same order.
+        await tools.sync(ownerId, [...GLOBAL_PLAN_TOOL_NAMES].map((name) => ({ name })))
+        await seedGlobalAgents(pool, schema)
         const workspace = await otherWorkspace(workspaces, ownerId)
         const all = await agents.list(workspace.id)
         const build = all.find((agent) => agent.name === 'Build')
         const plan = all.find((agent) => agent.name === 'Plan')
 
+        // Only the two globals: a new workspace is not seeded with a pair of its own any more.
         expect(all).toHaveLength(2)
         expect(build).toMatchObject({
+          workspaceId: null,
           isDefault: true,
           allowAll: true,
-          description: 'Builds and changes things: every tool in this workspace.',
           systemPromptAppend: '',
         })
         expect(plan).toMatchObject({
+          workspaceId: null,
           isDefault: false,
           allowAll: false,
           description: 'Read-only: explores and plans, never edits.',
           systemPromptAppend: '',
           instructions: PLAN_AGENT_INSTRUCTIONS,
         })
-        await expect(agents.default(workspace.id)).resolves.toMatchObject({ name: 'Build' })
+        await expect(agents.default(workspace.id)).resolves.toMatchObject({ name: 'Build', workspaceId: null })
         if (plan === undefined) throw new Error('Plan was not seeded')
         const granted = await links.readAgent(plan.id)
         const catalog = await tools.list(ownerId)
@@ -121,6 +134,23 @@ if (url === undefined) {
         // Plan may write the list it is planning, but never complete an item: that runs the container's checks.
         expect(granted.tools.map((id) => catalog.find((tool) => tool.id === id)?.name)).not.toContain('todo_complete')
         expect(granted.skills).toEqual([])
+      })
+    })
+
+    it('creates a global profile once per owner and keeps exactly one global default', async () => {
+      await withAgents(async ({ agents, ownerId, pool, schema }) => {
+        const global = await agents.createGlobal(ownerId, { name: 'Global reviewer' })
+        expect(global).toMatchObject({ ownerId, workspaceId: null, isDefault: false })
+
+        const globals = await agents.listGlobal(ownerId, 'agent')
+        expect(globals.map((agent) => agent.name)).toEqual(['Build', 'Global reviewer', 'Plan'])
+        // Another kind is not in this list; sub agents have their own.
+        await expect(agents.listGlobal(ownerId, 'subagent')).resolves.toMatchObject([{ name: 'Explore' }])
+
+        // The database holds one default per owner: a second global default is refused, not resolved by luck.
+        await expect(
+          pool.query(`UPDATE ${schema.tables.agents} SET is_default = true WHERE id = $1`, [global.id]),
+        ).rejects.toThrow(/agents_one_global_default/)
       })
     })
 

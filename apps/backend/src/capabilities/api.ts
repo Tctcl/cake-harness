@@ -45,7 +45,9 @@ export interface CapabilityApiOptions {
   readonly skills: SkillRepository
   readonly links: CapabilityLinks
   readonly readWorkspace: (id: string) => Promise<{ readonly allowAll: boolean; readonly archivedAt: Date | null } | undefined>
-  readonly readAgent: (id: string) => Promise<{ readonly workspaceId: string; readonly archivedAt: Date | null } | undefined>
+  readonly readAgent: (
+    id: string,
+  ) => Promise<{ readonly workspaceId: string | null; readonly archivedAt: Date | null } | undefined>
 }
 
 const unknown = (what: string): AppError =>
@@ -109,11 +111,16 @@ export const createCapabilityApi = (options: CapabilityApiOptions): CapabilityAp
     async setAgentGrants(agentId, grants) {
       const agent = await options.readAgent(agentId)
       if (agent === undefined) throw unknown('agent')
-      const workspace = await options.readWorkspace(agent.workspaceId)
-      if (workspace === undefined) throw unknown('workspace')
 
-      // Skills retain their workspace ceiling. Tools are agent grants and need no workspace intersection.
-      assertWithinCeiling({ allowAll: workspace.allowAll, ...(await links.readWorkspace(agent.workspaceId)) }, grants)
+      // A global profile has no workspace to check against, and a workspace may link something another does not: its
+      // effective grant is decided per workspace at run time instead. Skills stay in the editor to be granted anyway.
+      if (agent.workspaceId !== null) {
+        const workspace = await options.readWorkspace(agent.workspaceId)
+        if (workspace === undefined) throw unknown('workspace')
+
+        // Skills retain their workspace ceiling. Tools are agent grants and need no workspace intersection.
+        assertWithinCeiling({ allowAll: workspace.allowAll, ...(await links.readWorkspace(agent.workspaceId)) }, grants)
+      }
 
       await links.replaceAgent(agentId, grants)
 

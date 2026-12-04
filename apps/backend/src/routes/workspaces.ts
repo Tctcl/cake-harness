@@ -158,9 +158,10 @@ const reorderWorkspacesBody = {
   additionalProperties: false,
 } as const
 
-const agentProperties = {
+export const agentProperties = {
   id: { type: 'string' },
-  workspaceId: { type: 'string' },
+  // `null` is a global definition: seeded once per owner and visible in every workspace.
+  workspaceId: { type: ['string', 'null'] },
   name: { type: 'string' },
   description: { type: 'string' },
   isDefault: { type: 'boolean' },
@@ -176,7 +177,7 @@ const agentProperties = {
   updatedAt: { type: 'string' },
 } as const
 
-const agentSchema = {
+export const agentSchema = {
   type: 'object',
   properties: agentProperties,
   required: [
@@ -198,7 +199,7 @@ const agentSchema = {
   ],
 } as const
 
-const agentListSchema = {
+export const agentListSchema = {
   type: 'object',
   properties: { agents: { type: 'array', items: agentSchema } },
   required: ['agents'],
@@ -211,7 +212,7 @@ const runSettingsProperties = {
   thinkingLevel: { type: 'string', enum: [...THINKING_LEVELS] },
 } as const
 
-const createAgentBody = {
+export const createAgentBody = {
   type: 'object',
   properties: {
     name: { type: 'string', minLength: 1 },
@@ -226,7 +227,7 @@ const createAgentBody = {
   additionalProperties: false,
 } as const
 
-const updateAgentBody = {
+export const updateAgentBody = {
   type: 'object',
   properties: {
     name: { type: 'string', minLength: 1 },
@@ -254,7 +255,7 @@ interface SubagentIdParams {
   subagentId: string
 }
 
-interface ArchivedQuery {
+export interface ArchivedQuery {
   archived?: 'true' | 'false'
 }
 
@@ -276,7 +277,7 @@ const notFound = (message: string, code: string): AppError =>
   new AppError(message, { statusCode: 404, code })
 
 /** A body that carries a policy gets it validated once, here, so no repository ever stores an unreadable one. */
-const withPolicy = <T extends { readonly approvalPolicy?: unknown }>(
+export const withPolicy = <T extends { readonly approvalPolicy?: unknown }>(
   body: T,
 ): Omit<T, 'approvalPolicy'> & { approvalPolicy?: ReturnType<typeof checkedPolicy> } => {
   const { approvalPolicy, ...rest } = body
@@ -292,19 +293,21 @@ const toWorkspace = (workspace: Workspace) => ({
   updatedAt: workspace.updatedAt.toISOString(),
 })
 
-const toAgent = (agent: AgentProfile) => ({
+export const toAgent = (agent: AgentProfile) => ({
   ...agent,
   archivedAt: agent.archivedAt === null ? null : agent.archivedAt.toISOString(),
   createdAt: agent.createdAt.toISOString(),
   updatedAt: agent.updatedAt.toISOString(),
 })
 
-const subagentProperties = {
+export const subagentProperties = {
   id: { type: 'string' },
-  workspaceId: { type: 'string' },
+  workspaceId: { type: ['string', 'null'] },
   name: { type: 'string' },
   description: { type: 'string' },
   allowAll: { type: 'boolean' },
+  // Callable from every workspace that can see it, without a caller row per parent.
+  callableByAll: { type: 'boolean' },
   systemPromptAppend: { type: 'string' },
   instructions: { type: 'string' },
   credentialId: { anyOf: [{ type: 'string', pattern: uuid }, { type: 'null' }] },
@@ -322,7 +325,7 @@ const subagentProperties = {
   updatedAt: { type: 'string' },
 } as const
 
-const subagentSchema = {
+export const subagentSchema = {
   type: 'object',
   properties: subagentProperties,
   required: [
@@ -331,6 +334,7 @@ const subagentSchema = {
     'name',
     'description',
     'allowAll',
+    'callableByAll',
     'systemPromptAppend',
     'instructions',
     'credentialId',
@@ -344,18 +348,19 @@ const subagentSchema = {
   ],
 } as const
 
-const subagentListSchema = {
+export const subagentListSchema = {
   type: 'object',
   properties: { subagents: { type: 'array', items: subagentSchema } },
   required: ['subagents'],
 } as const
 
-const createSubagentBody = {
+export const createSubagentBody = {
   type: 'object',
   properties: {
     name: { type: 'string', minLength: 1 },
     description: subagentProperties.description,
     allowAll: subagentProperties.allowAll,
+    callableByAll: subagentProperties.callableByAll,
     systemPromptAppend: subagentProperties.systemPromptAppend,
     instructions: subagentProperties.instructions,
     credentialId: subagentProperties.credentialId,
@@ -368,9 +373,9 @@ const createSubagentBody = {
   additionalProperties: false,
 } as const
 
-const updateSubagentBody = { ...createSubagentBody, required: [] } as const
+export const updateSubagentBody = { ...createSubagentBody, required: [] } as const
 
-const toSubagent = (subagent: SubagentProfile) => ({
+export const toSubagent = (subagent: SubagentProfile) => ({
   ...subagent,
   archivedAt: subagent.archivedAt === null ? null : subagent.archivedAt.toISOString(),
   createdAt: subagent.createdAt.toISOString(),

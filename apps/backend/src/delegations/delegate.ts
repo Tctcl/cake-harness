@@ -25,6 +25,7 @@ import type { RunSettings } from '../agents/run-settings.js'
 import type { ToolSelection } from '../agents/tool-selection.js'
 import { composeSystemAppend } from '../agents/base-prompt.js'
 import { renderReminder, turnSubmission } from '../agents/turn-reminder.js'
+import { agentInScope } from '../agents/agent-scope.js'
 import type { ChatThread, ThreadRepository } from '../threads/thread-repository.js'
 import type { ConversationTodosRepository } from '../threads/conversation-todos.js'
 import { idFromNumber } from '../storage/postgres/ids.js'
@@ -88,13 +89,17 @@ export interface DelegationResult {
 }
 
 export interface DelegateExtensionOptions {
-  readonly threads: Pick<ThreadRepository, 'findByConversation'>
+  readonly threads: Pick<ThreadRepository, 'find' | 'findByConversation'>
   readonly agents: Pick<AgentRepository, 'find'>
   readonly subagents: Pick<SubagentRepository, 'callableBy' | 'find'>
   /** The calling conversation's todo list, used to refuse a link to an item that does not exist. */
   readonly todos: Pick<ConversationTodosRepository, 'read'>
   readonly delegations: Pick<DelegationRepository, 'start' | 'finish'>
-  readonly toolSelection: (profile: NonNullable<Awaited<ReturnType<AgentRepository['find']>>>) => Promise<ToolSelection>
+  /** Resolves the sub agent's tools in the workspace the run happens in, which a global sub agent does not carry. */
+  readonly toolSelection: (
+    profile: NonNullable<Awaited<ReturnType<AgentRepository['find']>>>,
+    workspaceId: string | undefined,
+  ) => Promise<ToolSelection>
   readonly runSettings: (
     profile: NonNullable<Awaited<ReturnType<AgentRepository['find']>>>,
     modelId: string,
@@ -221,10 +226,11 @@ export const createDelegationTask = (options: DelegateExtensionOptions) =>
         try {
           // Register before setup so a bad repo, archived profile or missing key still leaves a visible failed row.
           await options.delegations.start(registration(task.input, checkpoint))
-          const [profile, parent, child] = await Promise.all([
+          const [profile, parent, child, parentThread] = await Promise.all([
             options.agents.find(task.input.subagentId),
             runtime.agent(context),
             runtime.conversation(conversationId, context),
+            options.threads.find(task.input.parentThreadId),
           ])
           if (profile?.kind !== 'subagent' || profile.archivedAt !== null) {
             throw new Error('the sub agent is no longer available')
@@ -248,7 +254,7 @@ export const createDelegationTask = (options: DelegateExtensionOptions) =>
           }
 
           const [granted, settings] = await Promise.all([
-            options.toolSelection(profile),
+            options.toolSelection(profile, parentThread?.workspaceId),
             options.runSettings(profile, task.input.modelId, task.input.thinkingLevel),
           ])
           const selection = task.input.mode === 'verify' ? readOnlySelection(granted) : granted
@@ -394,9 +400,9 @@ const refusalReason = async (
     ? 'this agent has no sub agents assigned to it'
     : `callable now: ${available.map((candidate) => `${candidate.name} (${candidate.id})`).join(', ')}`
   const found = uuidPattern.test(subagentId) ? await options.subagents.find(subagentId) : undefined
-  // A sub agent of another workspace is one this agent can never call, and naming it would confirm that an id the model
-  // guessed exists somewhere in the installation. It reads as an id nobody has.
-  const known = found !== undefined && found.workspaceId === thread.workspaceId ? found : undefined
+  // A sub agent of another workspace that is not global is one this agent can never call, and naming it would confirm
+  // that an id the model guessed exists somewhere in the installation. It reads as an id nobody has.
+  const known = found !== undefined && agentInScope(found, thread.workspaceId) ? found : undefined
   const why = known === undefined
     ? `no sub agent has the id ${subagentId}`
     : known.archivedAt !== null
@@ -418,7 +424,7 @@ export const executeDelegate = async (
 ): Promise<ToolExecutionResult | ToolPark> => {
   const thread = await options.threads.findByConversation(Number(api.conversationId))
   if (thread === undefined) return failedResult('the parent conversation is not a chat thread')
-  const available = await options.subagents.callableBy(thread.agentId)
+  const available = await options.subagents.callableBy(thread.agentId, thread.workspaceId)
   const subagent = available.find((candidate) => candidate.id === args.subagentId)
   if (subagent === undefined) return failedResult(await refusalReason(args.subagentId, thread, available, options))
   if (args.task.trim() === '') return failedResult('task must not be empty')

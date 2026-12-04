@@ -39,13 +39,58 @@ const assistant = (
 const user = (content: string): Message => ({ role: 'user', content, timestamp: 0 })
 
 describe('resolveThreadTarget', () => {
+  const workspaces = { find: async () => ({ id: 'workspace', archivedAt: null }) } as never
+
   it('does not allow a subagent to own a user-facing chat thread', async () => {
     await expect(resolveThreadTarget(
-      { find: async () => ({ id: 'workspace', archivedAt: null }) } as never,
+      workspaces,
       { find: async () => ({ id: 'subagent', kind: 'subagent', workspaceId: 'workspace', archivedAt: null }) } as never,
       'owner',
       { title: null, workspaceId: 'workspace', agentId: 'subagent' },
     )).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND', statusCode: 404 })
+  })
+
+  it('files a thread under a global agent, whose workspace comes from the thread', async () => {
+    const global = {
+      id: 'global',
+      kind: 'agent',
+      workspaceId: null,
+      archivedAt: null,
+    }
+    await expect(resolveThreadTarget(
+      workspaces,
+      { find: async () => global } as never,
+      'owner',
+      { title: null, workspaceId: 'workspace', agentId: 'global' },
+    )).resolves.toMatchObject({
+      target: { workspaceId: 'workspace', agentId: 'global' },
+      agent: { workspaceId: null },
+    })
+  })
+
+  it('still refuses an agent of another workspace', async () => {
+    await expect(resolveThreadTarget(
+      workspaces,
+      { find: async () => ({ id: 'other', kind: 'agent', workspaceId: 'elsewhere', archivedAt: null }) } as never,
+      'owner',
+      { title: null, workspaceId: 'workspace', agentId: 'other' },
+    )).rejects.toMatchObject({ code: 'AGENT_WORKSPACE_MISMATCH', statusCode: 400 })
+  })
+
+  it('refuses an archived global agent', async () => {
+    await expect(resolveThreadTarget(
+      workspaces,
+      {
+        find: async () => ({
+          id: 'global',
+          kind: 'agent',
+          workspaceId: null,
+          archivedAt: new Date(0),
+        }),
+      } as never,
+      'owner',
+      { title: null, workspaceId: 'workspace', agentId: 'global' },
+    )).rejects.toMatchObject({ code: 'AGENT_ARCHIVED', statusCode: 409 })
   })
 })
 

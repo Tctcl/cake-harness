@@ -48,8 +48,7 @@ if (url === undefined) {
     it('creates, lists and edits a profile with model choices and callable parents', async () => {
       await withSubagents(async ({ subagents, agents, workspaces, ownerId }) => {
         const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-        const parent = await agents.default(workspace.id)
-        if (parent === undefined) throw new Error('the seeded parent is missing')
+        const parent = await agents.create(workspace.id, { name: 'Parent' })
         const created = await subagents.create(workspace.id, {
           name: 'Reviewer',
           description: 'Reviews a narrow change',
@@ -70,16 +69,28 @@ if (url === undefined) {
           allowedModels: ['deepseek-v4.1-flash', 'kimi-k3'],
           callableBy: [parent.id],
         })
-        await expect(subagents.list(workspace.id)).resolves.toMatchObject([{ id: created.id }])
-        await expect(agents.list(workspace.id)).resolves.toHaveLength(2)
-        await expect(subagents.callableBy(parent.id)).resolves.toEqual([{
-          id: created.id,
-          name: 'Reviewer',
-          description: 'Reviews a narrow change',
-          modelId: 'deepseek-v4.1-flash',
-          thinkingLevel: 'medium',
-          allowedModels: ['deepseek-v4.1-flash', 'kimi-k3'],
-        }])
+        // Its own plus the global Explore: a workspace sees every global sub agent beside its own.
+        expect((await subagents.list(workspace.id)).map((subagent) => subagent.name)).toEqual(['Explore', 'Reviewer'])
+        // The workspace's own agent plus the global Build and Plan.
+        await expect(agents.list(workspace.id)).resolves.toHaveLength(3)
+        await expect(subagents.callableBy(parent.id, workspace.id)).resolves.toEqual([
+          {
+            id: expect.any(String),
+            name: 'Explore',
+            description: expect.any(String),
+            modelId: 'deepseek:deepseek-v4.1-flash',
+            thinkingLevel: 'low',
+            allowedModels: ['deepseek:deepseek-v4.1-flash'],
+          },
+          {
+            id: created.id,
+            name: 'Reviewer',
+            description: 'Reviews a narrow change',
+            modelId: 'deepseek-v4.1-flash',
+            thinkingLevel: 'medium',
+            allowedModels: ['deepseek-v4.1-flash', 'kimi-k3'],
+          },
+        ])
 
         const updated = await subagents.update(created.id, {
           modelId: 'kimi-k3',
@@ -87,7 +98,7 @@ if (url === undefined) {
           callableBy: [],
         })
         expect(updated).toMatchObject({ modelId: 'kimi-k3', thinkingLevel: 'high', callableBy: [] })
-        await expect(subagents.callableBy(parent.id)).resolves.toEqual([])
+        await expect(subagents.callableBy(parent.id, workspace.id)).resolves.toMatchObject([{ name: 'Explore' }])
       })
     })
 
@@ -95,9 +106,8 @@ if (url === undefined) {
       await withSubagents(async ({ subagents, agents, workspaces, ownerId }) => {
         const first = await workspaces.create(ownerId, { name: 'First' })
         const second = await workspaces.create(ownerId, { name: 'Second' })
-        const parent = await agents.default(first.id)
-        const otherParent = await agents.default(second.id)
-        if (parent === undefined || otherParent === undefined) throw new Error('seeded parents are missing')
+        const parent = await agents.create(first.id, { name: 'First parent' })
+        const otherParent = await agents.create(second.id, { name: 'Second parent' })
         const subagent = await subagents.create(first.id, {
           name: 'Explorer',
           modelId: 'deepseek-v4.1-flash',
@@ -119,14 +129,54 @@ if (url === undefined) {
         })).rejects.toMatchObject({ code: 'SUBAGENT_CALLER_INVALID' })
 
         await subagents.archive(subagent.id)
-        await expect(subagents.callableBy(parent.id)).resolves.toEqual([])
-        await expect(subagents.list(first.id)).resolves.toEqual([])
+        // Explore is global and still callable; only the archived Explorer drops out.
+        await expect(subagents.callableBy(parent.id, first.id)).resolves.toMatchObject([{ name: 'Explore' }])
+        await expect(subagents.list(first.id)).resolves.toMatchObject([{ name: 'Explore' }])
         await expect(subagents.list(first.id, { archived: true })).resolves.toMatchObject([{ id: subagent.id }])
         await subagents.restore(subagent.id)
-        await expect(subagents.callableBy(parent.id)).resolves.toHaveLength(1)
+        await expect(subagents.callableBy(parent.id, first.id)).resolves.toHaveLength(2)
         await subagents.archive(subagent.id)
         await expect(subagents.remove(subagent.id)).resolves.toBe(true)
         await expect(subagents.find(subagent.id)).resolves.toBeUndefined()
+      })
+    })
+
+    it('lets a global sub agent name callers from any workspace, and a workspace sub agent name a global caller', async () => {
+      await withSubagents(async ({ subagents, agents, workspaces, ownerId }) => {
+        const first = await workspaces.create(ownerId, { name: 'First' })
+        const second = await workspaces.create(ownerId, { name: 'Second' })
+        const here = await agents.create(first.id, { name: 'Here' })
+        const there = await agents.create(second.id, { name: 'There' })
+        const globalAgent = await agents.createGlobal(ownerId, { name: 'Global reviewer' })
+
+        // A global sub agent sees callers of every workspace, because it is visible in every workspace.
+        const global = await subagents.createGlobal(ownerId, {
+          name: 'Everywhere',
+          modelId: 'deepseek-v4.1-flash',
+          allowedModels: ['deepseek-v4.1-flash'],
+          callableBy: [there.id, globalAgent.id],
+        })
+        await expect(subagents.find(global.id)).resolves.toMatchObject({
+          workspaceId: null,
+          callableBy: [globalAgent.id, there.id].sort(),
+        })
+
+        // A workspace sub agent may be callable by all inside its workspace, which a global caller reaches there only.
+        await expect(subagents.create(first.id, {
+          name: 'Local',
+          modelId: 'deepseek-v4.1-flash',
+          allowedModels: ['deepseek-v4.1-flash'],
+          callableByAll: true,
+        })).resolves.toMatchObject({ workspaceId: first.id, callableByAll: true, callableBy: [] })
+
+        // Explicit caller rows hold everywhere; `callable_by_all` only inside reach. Local is filed in `first`, so a
+        // global caller sees it there and not in `second`; Everywhere names that caller explicitly, so it is offered in
+        // both. Explore rides along for being global and `callable_by_all` — the point of seeding it.
+        expect((await subagents.callableBy(globalAgent.id, first.id)).map((subagent) => subagent.name))
+          .toEqual(['Everywhere', 'Explore', 'Local'])
+        expect((await subagents.callableBy(globalAgent.id, second.id)).map((subagent) => subagent.name))
+          .toEqual(['Everywhere', 'Explore'])
+        void here
       })
     })
 

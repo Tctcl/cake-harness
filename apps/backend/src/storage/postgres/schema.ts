@@ -10,7 +10,13 @@ import {
   LEGACY_DEFAULT_WORKSPACE_DESCRIPTION,
   DEFAULT_WORKSPACE_ID,
   DEFAULT_WORKSPACE_NAME,
+  PLAN_AGENT_DESCRIPTION,
+  PLAN_AGENT_INSTRUCTIONS,
+  PLAN_AGENT_NAME,
+  WORKSPACE_AGENT_DESCRIPTION,
+  WORKSPACE_AGENT_NAME,
 } from '../../workspaces/defaults.js'
+import { globalAgentSeedStatements, GLOBAL_PLAN_TOOL_NAMES } from '../../agents/global-defaults.js'
 import type { Queryable } from './db.js'
 import { withTransaction } from './db.js'
 
@@ -111,6 +117,7 @@ export type PostgresSchema = {
     readonly oneDefaultWorkspace: string
     readonly agentsByWorkspace: string
     readonly oneDefaultAgent: string
+    readonly oneGlobalDefaultAgent: string
     readonly subagentCallersByAgent: string
     readonly delegationsByThread: string
     readonly delegationsByStatus: string
@@ -224,6 +231,8 @@ const PLATFORM_INDEX_NAMES = {
   oneDefaultWorkspace: 'workspaces_one_default',
   agentsByWorkspace: 'agents_by_workspace',
   oneDefaultAgent: 'agents_one_default',
+  // One global default per owner: the profile a workspace with no default of its own answers with.
+  oneGlobalDefaultAgent: 'agents_one_global_default',
   subagentCallersByAgent: 'subagent_callers_by_agent',
   delegationsByThread: 'delegations_by_thread',
   delegationsByStatus: 'delegations_by_status',
@@ -1792,6 +1801,78 @@ const environmentsMigration = (schema: PostgresSchema): readonly string[] => {
   ]
 }
 
+/**
+ * Global agents: a profile with no workspace of its own, visible to every workspace of its owner.
+ *
+ * `workspace_id` becomes nullable and `NULL` is what says "global"; `owner_id` is copied from the workspace so a global
+ * row has an owner once the workspace is gone. `callable_by_all` lets a seeded sub agent be called from any workspace
+ * without a `subagent_callers` row per pair. The seeded Build/Plan/Explore rows come from `agents/global-defaults.ts`, the
+ * same statements boot runs, so the two can never disagree.
+ *
+ * The conversion at the end deletes the per-workspace seeds a released Cake wrote: a Build or Plan that still matches
+ * its seed exactly is removed, and its threads, its callers, the items it created and the spend attributed to it are
+ * repointed at the owner's global equivalent. A row someone edited — a renamed profile, an added grant, a changed
+ * instruction — stays workspace-owned.
+ */
+const globalAgentsMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables, indexes } = schema
+  const conversion = `cake_global_agents_conversion`
+  const planTools = `ARRAY[${GLOBAL_PLAN_TOOL_NAMES.map(literal).join(', ')}]`
+  // A Build is the seed only while it is the workspace's untouched default: no granted tool, skill or server of its
+  // own, and the exact description and instructions the seed wrote. There is no environment clause: 43 dropped
+  // `agent_environments`, so an agent no longer names a place to differ by.
+  const untouchedBuild = `a.name = ${literal(WORKSPACE_AGENT_NAME)} AND a.kind = 'agent' AND a.is_default
+      AND a.allow_all AND a.instructions = ''
+      AND a.description = ${literal(WORKSPACE_AGENT_DESCRIPTION)}
+      AND NOT EXISTS (SELECT 1 FROM ${tables.agentTools} t WHERE t.agent_id = a.id)
+      AND NOT EXISTS (SELECT 1 FROM ${tables.agentSkills} s WHERE s.agent_id = a.id)
+      AND NOT EXISTS (SELECT 1 FROM ${tables.agentMcpServers} m WHERE m.agent_id = a.id)`
+  // A Plan is the seed only while it carries exactly the seeded grants: one added tool makes it a person's agent.
+  const untouchedPlan = `a.name = ${literal(PLAN_AGENT_NAME)} AND a.kind = 'agent' AND NOT a.is_default
+      AND NOT a.allow_all AND a.instructions = ${literal(PLAN_AGENT_INSTRUCTIONS)}
+      AND a.description = ${literal(PLAN_AGENT_DESCRIPTION)}
+      AND (SELECT count(*) FROM ${tables.agentTools} t WHERE t.agent_id = a.id) = ${GLOBAL_PLAN_TOOL_NAMES.length}
+      AND NOT EXISTS (
+        SELECT 1 FROM ${tables.agentTools} t JOIN ${tables.tools} tool ON tool.id = t.tool_id
+        WHERE t.agent_id = a.id AND (tool.owner_id <> a.owner_id OR NOT (tool.name = ANY(${planTools})))
+      )`
+
+  return [
+    `ALTER TABLE ${tables.agents} ALTER COLUMN workspace_id DROP NOT NULL`,
+    `ALTER TABLE ${tables.agents} ADD COLUMN owner_id uuid REFERENCES ${tables.users} (id)`,
+    // Every row predates global agents, so every row has a workspace to copy the owner from.
+    `UPDATE ${tables.agents} a SET owner_id = w.owner_id
+      FROM ${tables.workspaces} w WHERE a.workspace_id = w.id`,
+    `ALTER TABLE ${tables.agents} ALTER COLUMN owner_id SET NOT NULL`,
+    `ALTER TABLE ${tables.agents} ADD COLUMN callable_by_all boolean NOT NULL DEFAULT false`,
+    `CREATE UNIQUE INDEX ${indexes.oneGlobalDefaultAgent} ON ${tables.agents} (owner_id)
+      WHERE is_default AND workspace_id IS NULL`,
+    // The global rows must exist before the conversion has somewhere to point.
+    ...globalAgentSeedStatements(schema),
+    `DROP TABLE IF EXISTS ${conversion}`,
+    `CREATE TEMPORARY TABLE ${conversion} AS
+      SELECT a.id AS old_id, g.id AS global_id
+      FROM ${tables.agents} a
+      JOIN ${tables.workspaces} w ON w.id = a.workspace_id AND NOT w.is_default
+      JOIN ${tables.agents} g ON g.owner_id = a.owner_id AND g.workspace_id IS NULL
+        AND g.kind = 'agent' AND g.name = a.name
+      WHERE (${untouchedBuild}) OR (${untouchedPlan})`,
+    `UPDATE ${tables.chatThreads} t SET agent_id = c.global_id
+      FROM ${conversion} c WHERE t.agent_id = c.old_id`,
+    `INSERT INTO ${tables.subagentCallers} (subagent_id, agent_id)
+      SELECT caller.subagent_id, c.global_id FROM ${tables.subagentCallers} caller
+      JOIN ${conversion} c ON c.old_id = caller.agent_id
+      ON CONFLICT DO NOTHING`,
+    `DELETE FROM ${tables.subagentCallers} caller USING ${conversion} c WHERE caller.agent_id = c.old_id`,
+    `UPDATE ${tables.projectItems} item SET created_by_agent_id = c.global_id
+      FROM ${conversion} c WHERE item.created_by_agent_id = c.old_id`,
+    `UPDATE ${tables.usageCalls} call SET agent_id = c.global_id
+      FROM ${conversion} c WHERE call.agent_id = c.old_id`,
+    `DELETE FROM ${tables.agents} a USING ${conversion} c WHERE a.id = c.old_id`,
+    `DROP TABLE ${conversion}`,
+  ]
+}
+
 /** Ordered schema history: a released version is never edited, a change appends one. */
 export const MIGRATIONS: readonly { version: number; statements: (schema: PostgresSchema) => readonly string[] }[] = [
   // Versions 1, 3 and 8 created and repaired the durable log's tables, which no longer exist. They are gone from the list
@@ -1843,6 +1924,9 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 41, statements: mcpServerCatalogMigration },
   { version: 42, statements: providerAccountsMigration },
   { version: 43, statements: environmentsMigration },
+  // 44 comes after 43 because the two features merged in that order: a database that applied one must not read the
+  // other's version as already applied.
+  { version: 44, statements: globalAgentsMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

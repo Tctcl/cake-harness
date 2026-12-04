@@ -28,7 +28,7 @@ export interface McpCatalogOptions {
   ) => Promise<{ readonly name: string; readonly archivedAt: Date | null } | undefined>
   readonly readAgent: (
     id: string,
-  ) => Promise<{ readonly name: string; readonly workspaceId: string; readonly archivedAt: Date | null } | undefined>
+  ) => Promise<{ readonly name: string; readonly workspaceId: string | null; readonly archivedAt: Date | null } | undefined>
 }
 
 /** The fields a kind owns; anything a kind does not own is written as `null`, so switching kind cannot leave a stale one. */
@@ -164,10 +164,14 @@ export const createMcpCatalog = (options: McpCatalogOptions): McpCatalog => {
   const setAgentServers: McpCatalog['setAgentServers'] = async (agentId, links) => {
     const agent = await options.readAgent(agentId)
     if (agent === undefined) throw notFound('agent')
-    const enabled = new Set((await workspaceServers(agent.workspaceId)).map((link) => link.serverId))
+    // A global profile has no workspace of its own: what it may use is resolved against whichever workspace the run is
+    // in, and a server that workspace does not enable is simply not offered to that turn.
+    const enabled = agent.workspaceId === null
+      ? undefined
+      : new Set((await workspaceServers(agent.workspaceId)).map((link) => link.serverId))
     for (const link of links) {
       const server = await serverOr404(link.serverId)
-      if (!enabled.has(server.id)) {
+      if (enabled !== undefined && !enabled.has(server.id)) {
         throw new AppError(`the workspace does not enable: ${server.name}`, {
           statusCode: 400,
           code: 'CAPABILITY_NOT_ALLOWED',

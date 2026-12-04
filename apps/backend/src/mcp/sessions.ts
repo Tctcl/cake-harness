@@ -42,6 +42,8 @@ export interface McpSessionsOptions {
 
 export interface McpTurnTarget {
   readonly profile: AgentProfile
+  /** The workspace the run happens in: a global profile carries none, and its servers resolve against this one. */
+  readonly workspaceId?: string | undefined
   /** The conversation whose container a stdio server runs in; absent while a thread is still being created. */
   readonly conversationId?: number | undefined
 }
@@ -116,18 +118,21 @@ export const createMcpSessions = (options: McpSessionsOptions): McpSessions => {
       if (closed) return []
       const grants = await options.catalog.agentServers(target.profile.id)
       if (grants.length === 0) return []
+      const workspaceId = target.profile.workspaceId ?? target.workspaceId
+      // A global profile needs the thread's workspace to know what is enabled there; without one there is nothing to ask.
+      if (workspaceId === undefined) return []
 
       // Resolved together: one slow read must not delay the others, and a turn waits for all of them anyway.
       const resolved = await Promise.all(
         grants.map(async (grant) => {
           try {
-            return await options.catalog.resolve(target.profile.workspaceId, grant.serverId, grant.authId)
+            return await options.catalog.resolve(workspaceId, grant.serverId, grant.authId)
           } catch (error) {
             // A server whose auth is ambiguous or unusable is reported once here rather than failing the turn.
             options.log.warn(
               {
                 serverId: grant.serverId,
-                workspaceId: target.profile.workspaceId,
+                workspaceId,
                 reason: error instanceof Error ? error.message : String(error),
               },
               'an MCP server could not be resolved',
@@ -154,7 +159,7 @@ export const createMcpSessions = (options: McpSessionsOptions): McpSessions => {
               options.log.warn(
                 {
                   server: server.name,
-                  workspaceId: target.profile.workspaceId,
+                  workspaceId,
                   reason: error instanceof Error ? error.message : String(error),
                 },
                 'an MCP server could not be reached',

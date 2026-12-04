@@ -19,11 +19,13 @@ import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 const agent = (overrides: Partial<AgentProfile> = {}): AgentProfile => ({
   id: 'agent-1',
   kind: 'agent',
+  ownerId: 'user-1',
   workspaceId: 'ws-1',
   name: 'Coder',
   description: '',
   isDefault: false,
   allowAll: true,
+  callableByAll: false,
   systemPromptAppend: '',
   instructions: '',
   credentialId: null,

@@ -42,11 +42,12 @@ if (url === undefined) {
       const workspaces = new WorkspaceRepository(database.pool, schema)
       const threads = new ThreadRepository(database.pool, schema)
       const workspace = await workspaces.create(ownerId, { name: 'Platform' })
+      // A new workspace has no agent of its own; the seeded global Build is the one a conversation answers with.
       const agents = await database.pool.query<{ id: string }>(
-        `SELECT id FROM ${schema.tables.agents} WHERE workspace_id = $1`,
-        [workspace.id],
+        `SELECT id FROM ${schema.tables.agents} WHERE workspace_id IS NULL AND is_default`,
       )
       const agentId = agents.rows[0]?.id ?? ''
+      if (agentId === '') throw new Error('the global default agent is missing')
       const thread = await threads.create(ownerId, 1, { workspaceId: workspace.id, agentId }, 'First')
       const usage = new UsageRepository(database.pool, schema)
       const api = createUsageApi({ ownerId, usage, now: () => new Date('2026-05-20T10:00:00.000Z') })

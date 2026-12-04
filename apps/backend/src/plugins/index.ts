@@ -8,6 +8,7 @@ import { accountRoutes } from '../routes/account.js'
 import { artifactRoutes } from '../routes/artifacts.js'
 import { publicShareRoutes } from '../routes/public-share.js'
 import { shareRoutes } from '../routes/shares.js'
+import { agentRoutes } from '../routes/agents.js'
 import { agentRunRoutes } from '../routes/agent-runs.js'
 import { authRoutes } from '../routes/auth.js'
 import { settingsRoutes } from '../routes/settings.js'
@@ -83,6 +84,7 @@ export async function registerPlugins(
   await server.register(threadRoutes, { agent: options.agent })
   await server.register(agentRunRoutes, { agent: options.agent })
   await server.register(workspaceRoutes, { agent: options.agent })
+  await server.register(agentRoutes, { agent: options.agent })
   await server.register(fileRoutes, { agent: options.agent })
   await server.register(capabilityRoutes, { agent: options.agent })
   await server.register(mcpRoutes, { agent: options.agent })
