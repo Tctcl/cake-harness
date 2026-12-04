@@ -1,29 +1,31 @@
 # Files
 
-The workspace's files are readable from the app: a **Files** tab in the right panel, links in a
+The environment's files are readable from the app: a **Files** tab in the right panel, links in a
 reply that open them, and the container's own file system underneath. This document is the contract
 for the routes, the limits, the link syntax and the menus. It is read-only — nothing here writes,
 renames, moves or deletes (see [`docs/deferred.md`](./deferred.md)).
 
 ## Where the bytes come from
 
-A workspace's container, not the backend's disk. `ExecutionEnvironmentProvider.openWorkspace()`
+An environment's container, not the backend's disk. `ExecutionEnvironmentProvider.openEnvironment()`
 (`apps/backend/src/environments/execution-env.ts`) reuses the daemon connection the agent's tools
-already use and returns an `ExecutionEnv` whose filesystem is the container's, rooted at
-`/home/dev/workspace`. It answers `undefined` for a workspace with no environment, which is General
-and any workspace whose container was never created: those have nothing to browse, exactly as they
-have no terminal.
+already use and returns an `ExecutionEnv` whose filesystem is the container's, rooted at the
+environment's `folder` (`/home/dev/workspace` by default). An unknown environment is a `404`,
+`ENVIRONMENT_NOT_FOUND`; one whose container is gone is a `409`, `FILE_NO_ENVIRONMENT`.
 
-Access is the existing rule and nothing was added for it: a signed-in user who can see a workspace
-can read its files, which is what owning the workspace already means. The workspace comes from the
-agent (`workspaces()`, owner-scoped), so an id the owner cannot see is a `404`, not an empty tree.
-No new permission, no new table, no schema change.
+A conversation that runs nowhere — no project environment and none named for the chat — has nothing
+to browse, and the tab says so instead of asking. Which environment a conversation runs in comes from
+one resolver (`environments/thread-environment.ts`), so the panel and the agent's tools cannot
+disagree about the tree.
+
+Access is the ownership rule and nothing was added for it: an environment is an owner-scoped row, so
+an id the owner cannot see is a `404`, not an empty tree. No new permission, no new table.
 
 ## Routes
 
-All of them are mounted under `/workspaces/:workspaceId/files` and registered in
-`apps/backend/src/plugins/index.ts`. `path` is workspace-relative (`src/app.ts`, `.` for the root);
-a leading `/` is accepted and resolved the same way.
+All of them are mounted under `/environments/:environmentId/files` and registered in
+`apps/backend/src/plugins/index.ts`. `path` is relative to the environment's folder (`src/app.ts`,
+`.` for the root); a leading `/` is accepted and resolved the same way.
 
 | Route | Query | Answer |
 | --- | --- | --- |
