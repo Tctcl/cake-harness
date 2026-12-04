@@ -1,7 +1,7 @@
-import { FingerprintIcon, KeyRoundIcon, SettingsIcon, UserIcon } from 'lucide-react'
+import { FingerprintIcon, KeyRoundIcon, LinkIcon, SettingsIcon, UserIcon } from 'lucide-react'
 import type { ComponentType } from 'react'
 
-export type SectionId = 'application' | 'credentials' | 'ssh-keys' | 'user'
+export type SectionId = 'application' | 'credentials' | 'ssh-keys' | 'shared-links' | 'user'
 
 export interface Section {
   readonly id: SectionId
@@ -37,6 +37,14 @@ export const SECTIONS = [
     icon: FingerprintIcon,
     title: 'SSH keys',
     description: 'Public keys authorize SSH access to your workspace containers.',
+  },
+  {
+    id: 'shared-links',
+    label: 'Shared links',
+    icon: LinkIcon,
+    title: 'Shared links',
+    description:
+      'Links you handed out. Each one opens exactly what it was created for, without a session, until it expires or you revoke it.',
   },
   {
     id: 'user',

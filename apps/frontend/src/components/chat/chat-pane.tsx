@@ -39,6 +39,8 @@ import {
 } from '../ui/message-scroller.tsx'
 import { Spinner } from '../ui/spinner.tsx'
 import { runningBashRuns, useAgentShellAutoOpen } from '../../lib/agent-shell-tabs.ts'
+import { ArtifactOrToolCall, ArtifactProvider } from './artifact-context.tsx'
+import { ConversationShare, SelectableLine } from './conversation-share.tsx'
 import { Markdown } from './markdown.tsx'
 import { BudgetBanner } from './budget-banner.tsx'
 import { PromptInput } from './prompt-input.tsx'
@@ -47,7 +49,7 @@ import { TurnSpend } from './turn-spend.tsx'
 import { LiveRun } from './live-run.tsx'
 import { RunControls } from './run-controls.tsx'
 import { ThinkingBlock } from './thinking-block.tsx'
-import { ToolCallRow, ToolTrace } from './tool-trace.tsx'
+import { ToolTrace } from './tool-trace.tsx'
 import { TurnChanges } from './turn-changes.tsx'
 
 interface RunControlState {
@@ -172,19 +174,24 @@ export function ChatPane({
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 py-4">
       <MessageScrollerProvider>
-        <MessageScroller>
-          {/* Keyed: a new conversation starts at its newest line rather than inheriting where the last one was read. */}
-          <Transcript
-            key={threadId}
-            threadId={threadId}
-            state={state}
-            streaming={streaming}
-            turnChanges={turnChanges}
-            subagentNames={visibleRunControls?.subagentNames ?? EMPTY_SUBAGENT_NAMES}
-            onWatchRun={onWatchRun}
-          />
-        </MessageScroller>
+        <ArtifactProvider threadId={threadId} sentCalls={artifactSends(state)}>
+          <MessageScroller>
+            {/* Keyed: a new conversation starts at its newest line rather than inheriting where the last one was read. */}
+            <Transcript
+              key={threadId}
+              threadId={threadId}
+              state={state}
+              streaming={streaming}
+              turnChanges={turnChanges}
+              subagentNames={visibleRunControls?.subagentNames ?? EMPTY_SUBAGENT_NAMES}
+              onWatchRun={onWatchRun}
+            />
+          </MessageScroller>
+        </ArtifactProvider>
       </MessageScrollerProvider>
+
+      {/* Sharing is a conversation-level act, so it sits above the composer rather than in a panel beside the chat. */}
+      <ConversationShare threadId={threadId} messages={state.messages} />
 
       {chatError === null ? null : (
         <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-destructive">
@@ -370,15 +377,17 @@ function Transcript({
           {inReceivedOrder(state.messages).map((message) => (
             <Fragment key={message.id}>
               <MessageScrollerItem messageId={String(message.id)}>
-                <Line
-                  message={message}
-                  tools={toolsById}
-                  streaming={streaming}
-                  firstContext={message.id === firstContextId}
-                  threadId={threadId}
-                  turnChanges={turnChanges}
-                  subagentNames={subagentNames}
-                />
+                <SelectableLine threadId={threadId} entryId={message.id}>
+                  <Line
+                    message={message}
+                    tools={toolsById}
+                    streaming={streaming}
+                    firstContext={message.id === firstContextId}
+                    threadId={threadId}
+                    turnChanges={turnChanges}
+                    subagentNames={subagentNames}
+                  />
+                </SelectableLine>
               </MessageScrollerItem>
 
               {state.pending
@@ -439,6 +448,11 @@ function Transcript({
       )}
     </>
   )
+}
+
+/** How many calls in this conversation sent an artifact: the number the artifact list is read again for. */
+function artifactSends(state: ThreadSnapshot): number {
+  return state.tools.filter((call) => call.name === 'artifact_send').length
 }
 
 /** Everything that makes the transcript taller, in one comparable value: new lines, and the live turn growing. */function transcriptSize(state: ThreadSnapshot): string {
@@ -692,7 +706,7 @@ function Line({
               : { ...settled, arguments: block.arguments }
 
           return (
-            <ToolCallRow
+            <ArtifactOrToolCall
               key={block.callId}
               call={call}
               active={streaming}

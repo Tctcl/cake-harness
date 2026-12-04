@@ -35,6 +35,12 @@ export default defineConfig({
       '/settings': { target: 'http://127.0.0.1:8080' },
       '/auth': { target: 'http://127.0.0.1:8080' },
       '/health': { target: 'http://127.0.0.1:8080' },
+      '/artifacts': { target: 'http://127.0.0.1:8080' },
+      '/shares': { target: 'http://127.0.0.1:8080' },
+      // The share page and its API share a prefix, and they are served by different things: `/s/:token` is this
+      // server's SPA fallback (it is the page a visitor opens), while the two paths under it are the backend's. A key
+      // beginning with `^` is a regular expression, so only the API paths are forwarded.
+      '^/s/[^/]+/(data|content)$': { target: 'http://127.0.0.1:8080' },
     },
   },
 })
