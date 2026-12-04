@@ -85,7 +85,7 @@ type SnapshotFailure = { readonly status: 'failed'; readonly reason: string }
  */
 export const takeSnapshot = async (
   env: SnapshotEnvironment,
-  input: { readonly conversationId: number; readonly at: number },
+  input: { readonly conversationId: number; readonly at: number; readonly answer?: number | null | undefined },
   context: Context,
 ): Promise<SnapshotOutcome> => {
   try {

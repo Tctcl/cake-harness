@@ -146,11 +146,11 @@ describe('parseSnapshotReport', () => {
 describe('parseSnapshotList', () => {
   it('reads one entry per commit, with its own counts', () => {
     const stdout = [
-      'cake-commit\tb6f0\t2026-12-02T10:21:00+00:00\tturn 2 · 12 · 2026-12-02T10:21:00.000Z',
+      'cake-commit\tb6f0\t2026-12-02T10:21:00+00:00\tturn 2 · 12 · 2026-12-02T10:21:00.000Z · answer 45',
       '',
       'M\tplacement.kicad_pcb',
       'A\tgerbers.zip',
-      'cake-commit\ta1b2\t2026-12-02T10:20:00+00:00\tturn 1 · 12 · 2026-12-02T10:20:00.000Z',
+      'cake-commit\ta1b2\t2026-12-02T10:20:00+00:00\tturn 1 · 12 · 2026-12-02T10:20:00.000Z · answer 41',
       '',
       'A\tplacement.kicad_pcb',
       'cake-list: end',
@@ -161,15 +161,28 @@ describe('parseSnapshotList', () => {
         sha: 'b6f0',
         at: '2026-12-02T10:21:00+00:00',
         turn: 2,
+        answer: 45,
         diff: { changed: 1, added: 1, deleted: 0 },
       },
       {
         sha: 'a1b2',
         at: '2026-12-02T10:20:00+00:00',
         turn: 1,
+        answer: 41,
         diff: { changed: 0, added: 1, deleted: 0 },
       },
     ])
+  })
+
+  it('leaves the answer out of a snapshot Cake took of its own accord', () => {
+    const stdout = [
+      'cake-commit\t7c7c\t2026-12-02T10:22:00+00:00\tturn 3 · 12 · 2026-12-02T10:22:00.000Z',
+      '',
+      'M\tplacement.kicad_pcb',
+      'cake-list: end',
+    ].join('\n')
+
+    expect(parseSnapshotList(stdout)[0]?.answer).toBeNull()
   })
 
   it('answers nothing for a store that does not exist yet', () => {
@@ -183,6 +196,7 @@ describe('snapshotLine', () => {
       sha: 'b6f0',
       at: '2026-12-02T10:21:00+00:00',
       turn: 2,
+      answer: 45,
       diff: { changed: 1, added: 1, deleted: 0 },
     })).toBe('turn 2 · 2026-12-02T10:21:00+00:00 · 1 file changed, 1 added')
   })

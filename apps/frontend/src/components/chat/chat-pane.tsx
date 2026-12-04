@@ -7,6 +7,8 @@ import { getWorkspace, listAgents, readThread } from '../../lib/chat-api.ts'
 import { getWorkspaceProviders, listProviderLogins, listProviderModels } from '../../lib/provider-api.ts'
 import { listWorkspaceSubagents } from '../../lib/subagent-api.ts'
 import { useThreadSnapshot } from '../../lib/use-thread-snapshot.ts'
+import type { TurnChangeMap } from '../../lib/use-turn-changes.ts'
+import { useTurnChanges } from '../../lib/use-turn-changes.ts'
 import { TodoProgress } from './todo-progress.tsx'
 import { useNow } from '../../lib/use-now.ts'
 import { choicesOf } from '../../lib/workspace-choices.ts'
@@ -41,6 +43,7 @@ import { LiveRun } from './live-run.tsx'
 import { RunControls } from './run-controls.tsx'
 import { ThinkingBlock } from './thinking-block.tsx'
 import { ToolCallRow, ToolTrace } from './tool-trace.tsx'
+import { TurnChanges } from './turn-changes.tsx'
 
 interface RunControlState {
   readonly thread: ChatThread
@@ -84,6 +87,8 @@ export function ChatPane({
   agentShellOpen?: boolean
 }) {
   const state = useThreadSnapshot(threadId)
+  // Which turn changed files behind which line, so a turn that did can say so under its own answer.
+  const turnChanges = useTurnChanges(threadId)
   const [runControls, setRunControls] = useState<RunControlState | null>(null)
   const [runSettingsFailure, setRunSettingsFailure] = useState<{
     readonly threadId: string
@@ -165,6 +170,7 @@ export function ChatPane({
             threadId={threadId}
             state={state}
             streaming={streaming}
+            turnChanges={turnChanges}
             subagentNames={visibleRunControls?.subagentNames ?? EMPTY_SUBAGENT_NAMES}
             onWatchRun={onWatchRun}
           />
@@ -260,12 +266,14 @@ function Transcript({
   threadId,
   state,
   streaming,
+  turnChanges,
   subagentNames,
   onWatchRun,
 }: {
   threadId: string
   state: ThreadSnapshot
   streaming: boolean
+  turnChanges: TurnChangeMap
   subagentNames: ReadonlyMap<string, string>
   onWatchRun: ((runId: string) => void) | undefined
 }) {
@@ -346,6 +354,7 @@ function Transcript({
                   streaming={streaming}
                   firstContext={message.id === firstContextId}
                   threadId={threadId}
+                  turnChanges={turnChanges}
                   subagentNames={subagentNames}
                 />
               </MessageScrollerItem>
@@ -449,6 +458,7 @@ function Line({
   streaming,
   firstContext,
   threadId,
+  turnChanges,
   subagentNames,
 }: {
   message: ChatMessage
@@ -456,6 +466,7 @@ function Line({
   streaming: boolean
   firstContext: boolean
   threadId: string
+  turnChanges: TurnChangeMap
   subagentNames: ReadonlyMap<string, string>
 }) {
   if (message.role === 'user') {
@@ -584,6 +595,8 @@ function Line({
     )
   }
 
+  const turn = turnChanges.get(message.id)
+
   return (
     <Message>
       <MessageContent>
@@ -631,6 +644,9 @@ function Line({
             />
           )
         })}
+
+        {/* The turn's changes sit under its answer, where the person reads what happened, not only what was said. */}
+        {turn === undefined ? null : <TurnChanges threadId={threadId} snapshot={turn} />}
       </MessageContent>
     </Message>
   )

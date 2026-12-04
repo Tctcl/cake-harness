@@ -205,6 +205,49 @@ describe('ChatPane', () => {
     expect(await screen.findByText('a question')).toBeInTheDocument()
   })
 
+  it('says what a turn changed under the answer that made it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input)
+        // Two turns are stored; only the one whose answer is on screen gets a chip.
+        if (url.endsWith('/snapshots')) {
+          return reply({
+            snapshots: [
+              {
+                sha: 'abc123',
+                turn: 2,
+                at: '2026-12-02T10:21:00+00:00',
+                answer: 4,
+                diff: { changed: 2, added: 1, deleted: 0 },
+              },
+              {
+                sha: 'def456',
+                turn: 1,
+                at: '2026-12-02T10:20:00+00:00',
+                answer: 99,
+                diff: { changed: 1, added: 0, deleted: 0 },
+              },
+            ],
+          })
+        }
+
+        return reply({
+          messages: [chatMessage(4, 'assistant', 'earlier answer'), chatMessage(5, 'user', 'a question')],
+          nextCursor: null,
+        })
+      }),
+    )
+
+    render(<ChatPane threadId={THREAD_ID} />)
+
+    expect(await screen.findByText('earlier answer')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Review the 3 files turn 2 changed/ })).toHaveTextContent(
+      '3 files changed',
+    )
+    expect(screen.getAllByRole('button', { name: /Review the .* turn / })).toHaveLength(1)
+  })
+
   it('says the transcript may be out of date while the stream is down', async () => {
     vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
 

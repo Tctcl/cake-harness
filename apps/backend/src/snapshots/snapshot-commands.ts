@@ -54,7 +54,7 @@ export const SNAPSHOT_EXCLUDES: readonly string[] = [
 ]
 
 /** One shell word, quoted for `sh`: a path with a space or an apostrophe must survive unchanged. */
-const quoted = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`
+export const quoted = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`
 
 /**
  * Git reads the exclude file as shell globs, so a path holding `*`, `?`, `[` or a backslash has to be escaped: a
@@ -67,7 +67,7 @@ const ESCAPE_GLOB = 's|[][*?\\\\]|\\\\\\\\&|g'
  * The settings every command shares. The identity is pinned rather than read from the container's gitconfig: the
  * shadow repository belongs to Cake, not to the person, and a snapshot must not fail because a name is unset.
  */
-const PREAMBLE = [
+export const SNAPSHOT_PREAMBLE = [
   `export GIT_DIR=${quoted(SNAPSHOT_GIT_DIR)}`,
   `export GIT_WORK_TREE=${quoted(SNAPSHOT_WORK_TREE)}`,
   'export GIT_TERMINAL_PROMPT=0',
@@ -122,9 +122,19 @@ const writeExcludes = (): string => [
   'fi',
 ].join('\n')
 
-/** The subject of a snapshot commit: `turn 4 · 12 · 2026-12-02T10:20:00.000Z`. */
-export const snapshotSubject = (turn: number, conversationId: number, at: number): string =>
-  `turn ${String(turn)} · ${String(conversationId)} · ${new Date(at).toISOString()}`
+/**
+ * The subject of a snapshot commit: `turn 4 · 12 · 2026-12-02T10:20:00.000Z`, and `· answer 45` when the answer the turn
+ * ended with is known. That entry id is what puts the turn's diff under the right line of the transcript: turn numbers
+ * count commits, so an unchanged turn has none, and only the answer names the line a person sees. A snapshot Cake takes
+ * of its own accord — the undo point before a restore — has no answer and says so by leaving it out.
+ */
+export const snapshotSubject = (
+  turn: number,
+  conversationId: number,
+  at: number,
+  answer: number | null = null,
+): string => `turn ${String(turn)} · ${String(conversationId)} · ${new Date(at).toISOString()}`
+  + (answer === null ? '' : ` · answer ${String(answer)}`)
 
 /** The part of every subject of one conversation that identifies it, so a store can be searched for it. */
 export const snapshotConversationMark = (conversationId: number): string => ` · ${String(conversationId)} · `
@@ -134,6 +144,8 @@ export interface SnapshotInput {
   readonly conversationId: number
   /** When the turn ended, as epoch milliseconds. */
   readonly at: number
+  /** The answer entry the turn ended with, so the turn's diff can be shown under that line; absent for an undo point. */
+  readonly answer?: number | null | undefined
 }
 
 /**
@@ -143,11 +155,14 @@ export interface SnapshotInput {
 export const snapshotCommand = (input: SnapshotInput): string => {
   // Double quotes, because the turn is counted in the container once the change is known; the rest is a number and an
   // ISO timestamp, neither of which needs quoting for the shell.
-  const subject = `"turn $turn · ${String(input.conversationId)} · ${new Date(input.at).toISOString()}"`
+  const answer = typeof input.answer === 'number' && Number.isFinite(input.answer)
+    ? ` · answer ${String(input.answer)}`
+    : ''
+  const subject = `"turn $turn · ${String(input.conversationId)} · ${new Date(input.at).toISOString()}${answer}"`
   const conversation = quoted(snapshotConversationMark(input.conversationId))
 
   return [
-    PREAMBLE,
+    SNAPSHOT_PREAMBLE,
     INIT,
     'fail() {',
     '  printf \'%s\\n\' "$1" > "$cake/failure" 2>/dev/null',
@@ -191,7 +206,7 @@ export const snapshotCommand = (input: SnapshotInput): string => {
  * no reminder cannot consume the change the next turn has to see.
  */
 export const reportCommand = (base: string | null): string => [
-  PREAMBLE,
+  SNAPSHOT_PREAMBLE,
   'if [ ! -f "$GIT_DIR/HEAD" ]; then',
   '  echo "cake-report: none"',
   '  exit 0',
@@ -216,7 +231,7 @@ export const reportCommand = (base: string | null): string => [
 
 /** The conversation's snapshots, newest first, each with its own change counts. */
 export const listCommand = (conversationId: number, limit: number = SNAPSHOT_LIST_LIMIT): string => [
-  PREAMBLE,
+  SNAPSHOT_PREAMBLE,
   'if [ ! -f "$GIT_DIR/HEAD" ]; then',
   '  echo "cake-list: none"',
   '  exit 0',
@@ -254,7 +269,7 @@ export const restoreCommand = (
   const selected = checkedSnapshotPaths(paths)
 
   return [
-    PREAMBLE,
+    SNAPSHOT_PREAMBLE,
     'fail() {',
     '  echo "cake-restore: failed $1"',
     '  exit 0',

@@ -298,7 +298,8 @@ src/components/settings/          settings-page.tsx: the full-screen settings se
 src/components/workspaces/        workspaces-page.tsx (list + detail screen), workspace-detail.tsx (tabs),
                                   workspace-overview.tsx, workspace-environment.tsx,
                                   workspace-capabilities.tsx, workspace-mcp.tsx, workspace-providers.tsx
-src/components/chat/              chat-pane.tsx, prompt-input.tsx, markdown.tsx, tool-trace.tsx
+src/components/chat/              chat-pane.tsx, prompt-input.tsx, markdown.tsx, tool-trace.tsx,
+                                  turn-changes.tsx (a turn's diff and its per-hunk revert)
 src/components/ui/                shadcn/ui + AI Elements primitives (see docs/ai-elements.md)
 src/lib/http.ts                   one fetch helper: status before body, HttpError, the signed-out event
 src/lib/auth-api.ts               session, sign-in, sign-out, second factor, initial password
@@ -311,6 +312,8 @@ src/lib/insights-format.ts        how that payload prints: tokens, money, durati
 src/lib/terminal-api.ts           terminal sessions and the socket protocol
 src/lib/update-api.ts             the update notice
 src/lib/chat-store.ts             thread snapshots, streams, paging, optimistic sends
+src/lib/snapshots-api.ts          a conversation's stored turns, one turn's diff, restoring and reverting
+src/lib/use-turn-changes.ts       which turn changed files behind which answer line
 src/lib/theme.ts                  light/dark/system palette, stored and mirrored onto <html>
 src/lib/workspace-groups.ts       which workspace groups are folded, stored per browser
 src/lib/utils.ts                  `cn()` — clsx + tailwind-merge

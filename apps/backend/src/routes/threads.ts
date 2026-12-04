@@ -53,13 +53,14 @@ const snapshotEntrySchema = {
     sha: { type: 'string' },
     turn: { type: 'integer' },
     at: { type: 'string' },
+    answer: { type: ['integer', 'null'] },
     diff: {
       type: 'object',
       properties: { changed: { type: 'integer' }, added: { type: 'integer' }, deleted: { type: 'integer' } },
       required: ['changed', 'added', 'deleted'],
     },
   },
-  required: ['sha', 'turn', 'at', 'diff'],
+  required: ['sha', 'turn', 'at', 'answer', 'diff'],
 } as const
 
 const snapshotListSchema = {
@@ -82,6 +83,60 @@ const restoreResultSchema = {
     undo: { type: ['integer', 'null'] },
   },
   required: ['files', 'sha', 'undo'],
+} as const
+
+const snapshotDiffSchema = {
+  type: 'object',
+  properties: {
+    turn: { type: 'integer' },
+    sha: { type: 'string' },
+    base: { type: ['string', 'null'] },
+    truncated: { type: 'boolean' },
+    files: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          status: { type: 'string', enum: ['added', 'deleted', 'modified'] },
+          added: { type: 'integer' },
+          deleted: { type: 'integer' },
+          binary: { type: 'boolean' },
+          hunks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { header: { type: 'string' }, lines: { type: 'array', items: { type: 'string' } } },
+              required: ['header', 'lines'],
+            },
+          },
+        },
+        required: ['path', 'status', 'added', 'deleted', 'binary', 'hunks'],
+      },
+    },
+  },
+  required: ['turn', 'sha', 'base', 'truncated', 'files'],
+} as const
+
+// One path, or one hunk of it: the patch itself is rebuilt from the store, so nothing a client sends is applied.
+const revertBody = {
+  type: 'object',
+  properties: {
+    path: { type: 'string', minLength: 1, maxLength: 1024 },
+    hunk: { type: 'integer', minimum: 0 },
+  },
+  required: ['path'],
+  additionalProperties: false,
+} as const
+
+const revertResultSchema = {
+  type: 'object',
+  properties: {
+    path: { type: 'string' },
+    hunk: { type: ['integer', 'null'] },
+    undo: { type: ['integer', 'null'] },
+  },
+  required: ['path', 'hunk', 'undo'],
 } as const
 
 const overrideProperties = {
@@ -556,6 +611,12 @@ interface RestoreSnapshotBody {
   paths?: readonly string[]
 }
 
+interface RevertSnapshotBody {
+  path: string
+  /** The hunk to put back, by its order in the file's diff; omitted puts the whole path back. */
+  hunk?: number
+}
+
 interface SendMessageBody {
   message: string
 }
@@ -906,6 +967,25 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
 
       return await options.agent.restoreSnapshot(request.params.threadId, turn, request.body?.paths)
     },
+  )
+
+  // What one of those turns changed, and the way back for a single path or a single hunk of one. The diff is read from
+  // the same store the snapshot and restore commands write, so the view and the agent cannot disagree about it.
+  server.get<{ Params: SnapshotParams }>(
+    '/threads/:threadId/snapshots/:turn/diff',
+    { schema: { params: snapshotParams, response: { 200: snapshotDiffSchema } } },
+    async (request) => await options.agent.snapshotDiff(request.params.threadId, Number.parseInt(request.params.turn, 10)),
+  )
+
+  server.post<{ Params: SnapshotParams; Body: RevertSnapshotBody }>(
+    '/threads/:threadId/snapshots/:turn/revert',
+    { schema: { params: snapshotParams, body: revertBody, response: { 200: revertResultSchema } } },
+    async (request) => await options.agent.revertSnapshotPath(
+      request.params.threadId,
+      Number.parseInt(request.params.turn, 10),
+      request.body.path,
+      request.body.hunk ?? null,
+    ),
   )
 
   // The stream is the transcript: it opens with the current window and then follows every commit, including the answer

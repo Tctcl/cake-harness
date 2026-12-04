@@ -40,6 +40,11 @@ export interface SnapshotEntry {
   /** ISO 8601, from git's own commit time. */
   readonly at: string
   readonly diff: DiffCounts
+  /**
+   * The answer entry the turn ended with, when the subject names one: the transcript line this turn's diff belongs under.
+   * Null for a snapshot Cake took of its own accord, such as the undo point before a restore.
+   */
+  readonly answer: number | null
 }
 
 /** The outcome of writing one snapshot. */
@@ -172,14 +177,21 @@ const snapshotTurnOf = (subject: string): number => {
   return match?.[1] === undefined ? 0 : Number.parseInt(match[1], 10)
 }
 
+/** The answer entry a snapshot subject names, or null for one taken without an answer to hang it under. */
+const snapshotAnswerOf = (subject: string): number | null => {
+  const match = / · answer (\d+)$/.exec(subject)
+
+  return match?.[1] === undefined ? null : Number.parseInt(match[1], 10)
+}
+
 /** The snapshots one conversation has in the store, newest first, with `cake-list: end` dropped. */
 export const parseSnapshotList = (stdout: string): readonly SnapshotEntry[] => {
-  const entries: { sha: string; at: string; turn: number; status: string[] }[] = []
+  const entries: { sha: string; at: string; subject: string; status: string[] }[] = []
 
   for (const line of stdout.split('\n')) {
     if (line.startsWith('cake-commit\t')) {
       const [, sha = '', at = '', subject = ''] = line.split('\t')
-      entries.push({ sha, at, turn: snapshotTurnOf(subject), status: [] })
+      entries.push({ sha, at, subject, status: [] })
       continue
     }
     const current = entries.at(-1)
@@ -190,7 +202,8 @@ export const parseSnapshotList = (stdout: string): readonly SnapshotEntry[] => {
   return entries.map((entry) => ({
     sha: entry.sha,
     at: entry.at,
-    turn: entry.turn,
+    turn: snapshotTurnOf(entry.subject),
+    answer: snapshotAnswerOf(entry.subject),
     diff: summariseDiff('', entry.status.join('\n')),
   }))
 }

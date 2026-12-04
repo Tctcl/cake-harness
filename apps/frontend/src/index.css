@@ -24,6 +24,8 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  /* What a turn added to the workspace. The other half of a diff is `destructive`, which already means "taken away". */
+  --color-added: var(--added);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -77,6 +79,7 @@
   --accent-foreground: #1f1e1d;
   --destructive: #b42318;
   --destructive-foreground: #ffffff;
+  --added: #15803d;
   --border: #e3e0d6;
   --input: #d8d5c9;
   --ring: #b7b3a6;
@@ -121,6 +124,7 @@
   --accent-foreground: #e6e8eb;
   --destructive: #f0736c;
   --destructive-foreground: #0e1117;
+  --added: #7dd3a8;
   --border: #292d35;
   --input: #292d35;
   --ring: #4c5566;
