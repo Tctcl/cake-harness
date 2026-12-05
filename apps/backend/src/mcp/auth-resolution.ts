@@ -28,6 +28,7 @@ export const MCP_CREDENTIAL_ENV = 'MCP_CREDENTIAL'
 
 /** What a launch needs of an auth row: no sealed value, because the caller has already opened the one it needs. */
 export interface McpAuthLaunch {
+  readonly id: string
   readonly kind: McpAuthKind
   readonly headerName: string | null
   readonly envName: string | null

@@ -62,12 +62,21 @@ export const createMcpOauthService = (options: McpOauthServiceOptions): McpOauth
       if (auth.kind !== 'oauth') throw invalid('that auth method is not a sign-in')
 
       const discovery = await discoverAuthorizationServer(deps, server.url)
-      const registered = await registerClient(deps, discovery, `Cake (${server.name})`)
-      if (registered === null) {
-        throw new AppError(
-          'the MCP server does not offer dynamic client registration, so Cake cannot sign in to it yet',
-          { statusCode: 502, code: 'MCP_OAUTH_NO_REGISTRATION' },
-        )
+      // A client configured by hand — the only route into a server that offers no dynamic registration — is reused as
+      // it stands; only a server with neither a stored nor a registered client asks for one.
+      const stored = await options.auths.oauthMaterial(options.ownerId, serverId, authId)
+      let clientId = auth.oauth.clientId
+      let clientSecret = stored.clientSecret
+      if (clientId === null) {
+        const registered = await registerClient(deps, discovery, `Cake (${server.name})`)
+        if (registered === null) {
+          throw new AppError(
+            'the MCP server does not offer dynamic client registration, so Cake needs a client id and secret for it',
+            { statusCode: 502, code: 'MCP_OAUTH_NO_REGISTRATION' },
+          )
+        }
+        clientId = registered.clientId
+        clientSecret = registered.clientSecret
       }
 
       const redirectUri = redirectUriOf(deps)
@@ -75,8 +84,8 @@ export const createMcpOauthService = (options: McpOauthServiceOptions): McpOauth
         authorizationEndpoint: discovery.authorizationEndpoint,
         tokenEndpoint: discovery.tokenEndpoint,
         registrationEndpoint: discovery.registrationEndpoint,
-        clientId: registered.clientId,
-        clientSecret: registered.clientSecret,
+        clientId,
+        clientSecret,
         resource: discovery.resource,
         scopes: discovery.scopes,
       })
@@ -96,7 +105,7 @@ export const createMcpOauthService = (options: McpOauthServiceOptions): McpOauth
         redirectUri,
         authorizationUrl: authorizationUrl({
           discovery,
-          clientId: registered.clientId,
+          clientId,
           redirectUri,
           state,
           challenge: pkce.challenge,

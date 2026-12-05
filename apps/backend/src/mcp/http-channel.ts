@@ -10,6 +10,11 @@ export interface HttpChannelOptions {
   readonly url: string
   /** Headers every request carries: credentials, and anything the server asked for beyond the session id. */
   readonly headers?: Readonly<Record<string, string>> | undefined
+  /**
+   * Called once when the server answers 401: the credential is spent and the caller may replace it. Answering headers
+   * retries the request once with them; answering `null` lets the 401 through as a failure.
+   */
+  readonly reauthorize?: (() => Promise<Record<string, string> | null>) | undefined
   /** Ceiling for one POST, however slowly its stream runs. */
   readonly timeoutMs: number
   readonly fetch?: typeof fetch | undefined
@@ -42,6 +47,7 @@ export const createHttpChannel = (options: HttpChannelOptions): McpChannel => {
   const request = options.fetch ?? fetch
   const controllers = new Set<AbortController>()
   let sessionId: string | undefined
+  let credentials: Record<string, string> = { ...options.headers }
   let failure: Error | undefined
   let messageHandler: ((message: unknown) => void) | undefined
   let failureHandler: ((error: Error) => void) | undefined
@@ -55,7 +61,7 @@ export const createHttpChannel = (options: HttpChannelOptions): McpChannel => {
   const headersFor = (): Record<string, string> => ({
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
-    ...options.headers,
+    ...credentials,
     ...(sessionId === undefined ? {} : { [SESSION_HEADER]: sessionId }),
   })
 
@@ -107,12 +113,24 @@ export const createHttpChannel = (options: HttpChannelOptions): McpChannel => {
     }, options.timeoutMs)
     timer.unref?.()
     try {
-      const response = await request(options.url, {
-        method: 'POST',
-        headers: headersFor(),
-        body: JSON.stringify(message),
-        signal: controller.signal,
-      })
+      const exchange = async (): Promise<Response> =>
+        await request(options.url, {
+          method: 'POST',
+          headers: headersFor(),
+          body: JSON.stringify(message),
+          signal: controller.signal,
+        })
+      let response = await exchange()
+      if (response.status === 401 && options.reauthorize !== undefined) {
+        // One retry, and only after a new credential actually arrived: a server that keeps refusing must not become a
+        // loop, and a refresh that failed has already marked the auth as unusable.
+        await response.body?.cancel()
+        const renewed = await options.reauthorize()
+        if (renewed !== null) {
+          credentials = renewed
+          response = await exchange()
+        }
+      }
       const assigned = response.headers.get(SESSION_HEADER)
       if (assigned !== null && assigned !== '') sessionId = assigned
       if (response.status === 202 || response.status === 204) {

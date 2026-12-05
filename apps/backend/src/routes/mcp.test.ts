@@ -74,6 +74,7 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
       ownerId: LOCAL_USER_ID,
       servers: new McpServerRepository(pool, schema),
       auths: new McpServerAuthRepository(pool, schema, config.secrets),
+      tokenKeeper: { ensure: async () => {}, reauthorize: async () => false },
       readAgent: async (id) => {
         const agent = await agents.find(id)
 
@@ -108,7 +109,7 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
     } as unknown as Agent
     const server = buildServer(config, { agent })
 
-    return { server: signedIn(server, await install(server, auth)), project, reviewer }
+    return { server: signedIn(server, await install(server, auth)), project, reviewer, pool, schema }
   }
 
   describe('MCP routes', () => {
@@ -188,6 +189,64 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
         const removed = await server.inject({ method: 'DELETE', url: `/mcp/servers/${serverId}` })
         expect(removed.statusCode).toBe(409)
         expect((removed.json() as { error: { code: string } }).error.code).toBe('CAPABILITY_IN_USE')
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('keeps a client registered by hand for an OAuth server that has no dynamic registration, sealed', async () => {
+      const { server, pool, schema } = await serve()
+      try {
+        const created = await server.inject({
+          method: 'POST',
+          url: '/mcp/servers',
+          payload: { name: 'internal', transport: 'http', url: 'https://sso.example.test/mcp' },
+        })
+        const serverId = (created.json() as { id: string }).id
+
+        const auth = await server.inject({
+          method: 'POST',
+          url: `/mcp/servers/${serverId}/auths`,
+          payload: { label: 'sso', kind: 'oauth', clientId: 'cake-client', clientSecret: 'client_s3cret' },
+        })
+        expect(auth.statusCode).toBe(201)
+        // The id is what a sign-in needs and is served; the secret is write-only, reported as present and no more.
+        expect(auth.body).not.toContain('client_s3cret')
+        expect(auth.json()).toMatchObject({
+          kind: 'oauth',
+          oauth: { clientId: 'cake-client', hasClientSecret: true },
+        })
+        const authId = (auth.json() as { id: string }).id
+
+        // Sealed at rest, like every other secret this install holds.
+        const stored = await pool.query<{ oauth_client_secret: string | null }>(
+          `SELECT oauth_client_secret FROM ${schema.tables.mcpServerAuths} WHERE id = $1`,
+          [authId],
+        )
+        expect(stored.rows[0]?.oauth_client_secret).not.toContain('client_s3cret')
+
+        // A patch that names only the client id leaves the stored secret alone: it cannot be read back to resend it.
+        const patched = await server.inject({
+          method: 'PATCH',
+          url: `/mcp/servers/${serverId}/auths/${authId}`,
+          payload: { clientId: 'replacement-client' },
+        })
+        expect(patched.statusCode).toBe(200)
+        expect(patched.json()).toMatchObject({ oauth: { clientId: 'replacement-client', hasClientSecret: true } })
+
+        // And a route that names only a password-style secret keeps that one sealed too.
+        const withSecret = await server.inject({
+          method: 'PATCH',
+          url: `/mcp/servers/${serverId}/auths/${authId}`,
+          payload: { clientSecret: 'rotated_s3cret' },
+        })
+        expect(withSecret.statusCode).toBe(200)
+        expect(withSecret.body).not.toContain('rotated_s3cret')
+        const rotated = await pool.query<{ oauth_client_secret: string | null }>(
+          `SELECT oauth_client_secret FROM ${schema.tables.mcpServerAuths} WHERE id = $1`,
+          [authId],
+        )
+        expect(rotated.rows[0]?.oauth_client_secret).not.toContain('rotated_s3cret')
       } finally {
         await server.close()
       }

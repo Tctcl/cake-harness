@@ -4,6 +4,7 @@ import type { McpAuthLaunch } from './auth-resolution.ts'
 import { authEnv, authHeaders, authProblem, chooseAuth, MCP_CREDENTIAL_ENV } from './auth-resolution.js'
 
 const launch = (overrides: Partial<McpAuthLaunch> = {}): McpAuthLaunch => ({
+  id: 'auth-1',
   kind: 'bearer',
   headerName: null,
   envName: null,

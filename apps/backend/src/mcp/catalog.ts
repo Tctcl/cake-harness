@@ -1,6 +1,7 @@
 import { AppError } from '../errors.js'
 import type { McpServerAuth, McpServerAuthInput, McpServerAuthPatch } from './auth-repository.js'
 import type { McpServerAuthRepository } from './auth-repository.js'
+import type { McpTokenKeeper } from './oauth-refresh.js'
 import type { AuthCandidate, McpAuthKind, McpAuthLaunch, McpTransport } from './auth-resolution.js'
 import { authProblem, chooseAuth } from './auth-resolution.js'
 import type {
@@ -32,6 +33,8 @@ export interface McpCatalogOptions {
   readonly ownerId: string
   readonly servers: McpServerRepository
   readonly auths: McpServerAuthRepository
+  /** Refreshes an OAuth grant that expired or that the server refused, before anything calls it unusable. */
+  readonly tokenKeeper: McpTokenKeeper
   readonly readAgent: (
     id: string,
   ) => Promise<{ readonly name: string; readonly archivedAt: Date | null } | undefined>
@@ -131,13 +134,18 @@ export interface McpCatalog {
   /**
    * The server and the auth a run uses, resolved the one documented way. A shared server is reachable from every project
    * that did not exclude it; a project-owned one only from the project that owns it. An archived server is `undefined`,
-   * which is what a turn treats as gone.
+   * which is what a turn treats as gone. An `oauth` auth whose token is past its expiry is refreshed first.
    */
   resolve(
     serverId: string,
     agentAuthId?: string | null,
     scope?: McpResolveScope,
   ): Promise<ResolvedMcpServer | undefined>
+  /**
+   * The server answered 401: refresh the grant and answer the auth to spend now, or `null` when it has to be signed in to
+   * again. Two concurrent callers share one refresh, so a rotating refresh token is not spent twice.
+   */
+  reauthorize(serverId: string, authId: string): Promise<McpAuthLaunch | null>
 }
 
 const notFound = (what: string): AppError =>
@@ -194,6 +202,10 @@ export const createMcpCatalog = (options: McpCatalogOptions): McpCatalog => {
       projectAuthId: scope?.mcpAuthId ?? undefined,
     })
     if (chosen === null) return { server, auth: null }
+
+    // A grant past its expiry is refreshed before it is judged unusable; a refresh that fails leaves the row marked, and
+    // `authProblem` then says so, which is the same answer an expired token got before there was a refresh token to spend.
+    await options.tokenKeeper.ensure(serverId, chosen.id)
 
     const launch = await options.auths.launch(ownerId, serverId, chosen.id)
     if (launch === undefined) throw new AppError('its auth method no longer exists', { statusCode: 409, code: 'MCP_AUTH_MISSING' })
@@ -274,5 +286,13 @@ export const createMcpCatalog = (options: McpCatalogOptions): McpCatalog => {
     agentServers,
     setAgentServers,
     resolve,
+
+    async reauthorize(serverId, authId) {
+      if (!(await options.tokenKeeper.reauthorize(serverId, authId))) return null
+      const refreshed = await options.auths.launch(ownerId, serverId, authId)
+      if (refreshed === undefined || refreshed.status !== 'ok') return null
+
+      return refreshed
+    },
   }
 }

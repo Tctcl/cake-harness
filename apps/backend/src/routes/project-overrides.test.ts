@@ -79,6 +79,7 @@ if (url === undefined) {
         ownerId: LOCAL_USER_ID,
         servers,
         auths,
+        tokenKeeper: { ensure: async () => {}, reauthorize: async () => false },
         readAgent: async (id) => {
           const agent = await agents.find(id)
 
