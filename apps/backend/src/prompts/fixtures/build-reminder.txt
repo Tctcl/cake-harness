@@ -1,0 +1,14 @@
+Cake appends this to every message you answer. The user did not write it.
+
+Tools: read (The read tool, in one sentence.), write (The write tool, in one sentence.), edit (The edit tool, in one sentence.), bash (The bash tool, in one sentence.), grep (The grep tool, in one sentence.), find (The find tool, in one sentence.), ls (The ls tool, in one sentence.), git (The git tool, in one sentence.), render (The render tool, in one sentence.)
+
+Sub agents for delegate (id as subagentId; omit the model unless another is genuinely better):
+Explore (5f0b4c62-2c4a-4f7e-9d31-9c1f4f2b7a10): Reads and reports: explores a codebase and answers, never edits or runs a change.
+  default model default; allowed models default
+
+Skills: pdf (Extract text and tables from PDF files)
+
+Environment: Debian GNU/Linux 12 (bookworm), bash shell, network reachable, sudo without password, up 1h 30m
+Installed: git, node, pnpm, ripgrep, python3, docker, jq, kicad and 2 more
+Not installed: rustc, go
+Persistence: /home/dev survives a container recreate; packages installed in /usr do not.
