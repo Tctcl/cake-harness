@@ -332,7 +332,9 @@ Environment containers join the stack's own network, `cake-workspaces`, not Cool
    | `CAKE_STATE_DIR` | only if the store is not under `/data/cake` |
 
    Do not set `SERVICE_FQDN_APP_8080` or `SERVICE_URL_APP_8080` by hand: Coolify writes
-   them when you assign the domain, and overwrites them on every deploy.
+   them when you assign the domain, and overwrites them on every deploy. `PUBLIC_URL` is
+   left unset too: the stack takes it from the domain you assign in step 6. Set it only when
+   people reach Cake at an address other than that domain.
 
 6. **Assign the domain.** Open the resource, find the `app` service, and set its domain
    for port `8080` (the service `expose`s it, which is what makes the port selectable).
