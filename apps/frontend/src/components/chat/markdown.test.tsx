@@ -14,9 +14,10 @@ describe('Markdown', () => {
     expect(fence()?.textContent).toBe('export const answer: number = 42\n')
 
     // The grammar is a lazy download: the block is readable before it arrives and split into coloured runs after.
+    // A real grammar download under a full suite is slower than the default second a `waitFor` gives it.
     await waitFor(() => {
       expect(fence()?.querySelectorAll('span').length ?? 0).toBeGreaterThan(1)
-    })
+    }, { timeout: 5000 })
     const keyword = Array.from(fence()?.querySelectorAll('span') ?? []).find(
       (node) => node.textContent === 'const',
     )

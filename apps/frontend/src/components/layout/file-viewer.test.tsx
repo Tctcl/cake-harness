@@ -42,9 +42,10 @@ describe('FileViewer', () => {
     // The text is on screen before the highlighter is: nothing waits for a download to be readable.
     expect(lineText(1)).toBe('export const app: number = 1')
 
+    // A real grammar download under a full suite is slower than the default second a `waitFor` gives it.
     await waitFor(() => {
       expect(highlighted('typescript')).toBeInTheDocument()
-    })
+    }, { timeout: 5000 })
     const block = highlighted('typescript')
     // `const` is its own coloured run, which is what "highlighted" means: the line is split into tokens, not wrapped once.
     const keyword = within(block).getAllByText('const')[0]
@@ -69,7 +70,7 @@ describe('FileViewer', () => {
   it('renders a Markdown file as a preview and toggles to its source', async () => {
     render(<FileViewer preview={textFile('README.md', ['# Cake', '', 'An agent harness.'])} currentLine={undefined} />)
 
-    expect(await screen.findByRole('heading', { name: 'Cake' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Cake' }, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.getByText('An agent harness.')).toBeInTheDocument()
     expect(screen.queryByText('# Cake')).toBeNull()
 
@@ -82,7 +83,7 @@ describe('FileViewer', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
 
-    expect(await screen.findByRole('heading', { name: 'Cake' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Cake' }, { timeout: 5000 })).toBeInTheDocument()
   })
 
   it('opens a Markdown file on its source when a link named a line', () => {

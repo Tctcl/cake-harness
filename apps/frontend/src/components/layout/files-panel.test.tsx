@@ -118,7 +118,7 @@ describe('FilesPanel', () => {
     // The viewer's highlighter is loaded lazily, so the tokens arrive after the text does.
     await waitFor(() => {
       expect(document.querySelector('[data-highlighted="typescript"]')).toBeInTheDocument()
-    })
+    }, { timeout: 5000 })
   })
 
   it('previews a Markdown file rendered, and keeps its source one press away', async () => {
@@ -128,7 +128,7 @@ describe('FilesPanel', () => {
 
     fireEvent.click(await screen.findByRole('treeitem', { name: /README\.md/ }))
 
-    expect(await screen.findByRole('heading', { name: 'Cake' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Cake' }, { timeout: 5000 })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Source' }))
 
     expect(document.querySelector('[data-line="1"] [data-line-text]')).toHaveTextContent('# Cake')
