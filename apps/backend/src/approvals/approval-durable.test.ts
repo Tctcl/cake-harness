@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest'
 
 import { APPROVAL_DECISION, approvalOf, approvalSummary, decideApproval, gateTool } from './approval-gate.js'
 import { ApprovedToolsDoc } from './approval-gate.js'
+import type { PermissionMode } from './permission-mode.js'
 import { DEFAULT_APPROVAL_POLICY } from './policy.js'
 import type { ApprovalPolicy } from './policy.js'
 
@@ -60,7 +61,10 @@ const survivesClose = (memory: MemoryStorage): Storage =>
 
 const sleep = async (ms: number): Promise<void> => await new Promise((resolve) => setTimeout(resolve, ms))
 
-const setup = async (policy: ApprovalPolicy = DEFAULT_APPROVAL_POLICY) => {
+const setup = async (
+  policy: ApprovalPolicy = DEFAULT_APPROVAL_POLICY,
+  mode: PermissionMode = 'ask',
+) => {
   const faux = fauxProvider({ provider: 'faux', models: [{ id: 'cake' }] })
   const models = createModels()
   models.setProvider(faux.provider)
@@ -69,7 +73,7 @@ const setup = async (policy: ApprovalPolicy = DEFAULT_APPROVAL_POLICY) => {
   // The gate the registry builds: the same `gateTool` pass `createToolRegistry` makes over every installed tool.
   const extension = defineExtension({
     name: 'gated-tools',
-    tools: [gateTool(gatedBash(ran), { policy: async () => policy })],
+    tools: [gateTool(gatedBash(ran), { decisions: async () => ({ policy, mode }) })],
   })
   registry.install(extension)
   const storage = survivesClose(new MemoryStorage())

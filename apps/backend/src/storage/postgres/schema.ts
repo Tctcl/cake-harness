@@ -2017,6 +2017,16 @@ const triggersMigration = (schema: PostgresSchema): readonly string[] => {
   ]
 }
 
+/**
+ * How much a conversation asks before a tool call runs: `ask` (the default) obeys the approval policy, `yolo` runs
+ * every call that would need an approval without asking. It is a column rather than a document because the gate reads
+ * it for each call, and a sub agent has no row of its own: it inherits its parent thread's mode through the delegation.
+ */
+const permissionModeMigration = (schema: PostgresSchema): readonly string[] => [
+  `ALTER TABLE ${schema.tables.chatThreads} ADD COLUMN permission_mode text NOT NULL DEFAULT 'ask'
+    CONSTRAINT ${schema.prefix}chat_threads_permission_mode CHECK (permission_mode IN ('ask', 'yolo'))`,
+]
+
 /** Ordered schema history: a released version is never edited, a change appends one. */
 export const MIGRATIONS: readonly { version: number; statements: (schema: PostgresSchema) => readonly string[] }[] = [
   // Versions 1, 3 and 8 created and repaired the durable log's tables, which no longer exist. They are gone from the list
@@ -2078,6 +2088,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   // 49 and 51 went unused when features were merged in parallel; the runner applies whatever is missing, gaps included.
   { version: 50, statements: libraryMigration },
   { version: 52, statements: shareScopeMigration },
+  { version: 53, statements: permissionModeMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

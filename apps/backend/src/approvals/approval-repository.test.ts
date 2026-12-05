@@ -143,6 +143,43 @@ if (url === undefined) {
       })
     })
 
+    it('reads a sub agent conversation mode from its parent thread, which is how YOLO is inherited', async () => {
+      await withRepos(async ({ approvals, agents, projects, threads, subagents, delegations, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        const parentAgent = await agents.createForProject(project.id, { name: 'Build' })
+        const subagent = await subagents.createForProject(project.id, {
+          name: 'Reviewer',
+          modelId: 'default',
+          allowedModels: ['default'],
+          callableBy: [parentAgent.id],
+        })
+        const thread = await threads.create(ownerId, 4812, { projectId: project.id, agentId: parentAgent.id })
+        await delegations.start({
+          id: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
+          parentThreadId: thread.id,
+          parentConversationId: 4812,
+          parentTaskId: 9,
+          parentCallId: 'call-1',
+          subagentId: subagent.id,
+          childConversationId: 4813,
+          worktreePath: null,
+          worktreeBranch: null,
+          todoItemId: null,
+        })
+
+        // A conversation a person starts asks, and a thread a trigger fires starts the same way.
+        expect(thread.permissionMode).toBe('ask')
+        await expect(approvals.decisionsFor(4812)).resolves.toMatchObject({ mode: 'ask' })
+        await expect(approvals.decisionsFor(4813)).resolves.toMatchObject({ mode: 'ask' })
+
+        await threads.setPermissionMode(thread.id, 'yolo')
+        // The sub agent has no row of its own: the delegation's parent thread is what the gate reads for its calls.
+        await expect(approvals.decisionsFor(4813)).resolves.toMatchObject({ mode: 'yolo' })
+        // A conversation nothing names answers with the built-in policy and the default mode.
+        await expect(approvals.decisionsFor(999_998)).resolves.toMatchObject({ mode: 'ask' })
+      })
+    })
+
     it('finds the same layers for a delegation child through its parent thread', async () => {
       await withRepos(async ({ approvals, agents, projects, threads, subagents, delegations, ownerId }) => {
         const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })

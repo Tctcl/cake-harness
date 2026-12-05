@@ -37,6 +37,7 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   areaId: null,
   environmentId: null,
   durableConversationId: 1,
+  permissionMode: 'ask',
   overrides: { modelId: null, thinkingLevel: null },
   archivedAt: null,
   createdAt: new Date(0),
