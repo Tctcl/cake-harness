@@ -101,10 +101,41 @@ line again.
 
 Inside it: a lazily loaded tree (a folder lists on first expand, memoised per path), a filter over
 what is loaded, git markers from `git-status`, and a preview that reuses the app's own renderers —
-monospace lines with a `#L` deep link highlighted, the chat's `Markdown` pipeline for nothing (a
-code file is shown as lines, not re-highlighted), an `<img>` for an image, an `<iframe>` for a PDF.
-On a narrow screen the tab is two screens, the tree and then the preview with a back button, because
-the panel covers the chat there and side-by-side is not a phone shape.
+`components/layout/file-viewer.tsx` for text, an `<img>` for an image, an `<iframe>` for a PDF. On a
+narrow screen the tab is two screens, the tree and then the preview with a back button, because the
+panel covers the chat there and side-by-side is not a phone shape.
+
+### Code files
+
+A text file is highlighted by its name: `languageOfPath` (`lib/highlight.ts`) maps an extension, or a
+whole file name (`Dockerfile`, `Makefile`, `go.mod`), to a Shiki grammar, and anything it does not
+know is plain text. The gutter keeps the numbers the preview was asked from, so a `#L42` link still
+scrolls to the line it named and marks it.
+
+The theme is the app's, not the file's: light or dark, read off the `dark` class on `html`, with both
+`github-light-default` and `github-dark-default` loaded together so switching never waits for a
+download. A fenced block in a reply is highlighted by the same module, so a `ts` snippet in the chat
+and the same file here are the same colours.
+
+None of the highlighter is in the main bundle. `lib/highlight.ts` reaches Shiki through `shiki/core`
+with the JavaScript regex engine — no WASM asset to fetch — and one chunk per grammar; the first code
+file a session opens downloads core, engine and one grammar (66 kB gzipped for TypeScript), and a
+grammar that fails to load leaves the text unhighlighted instead of blank.
+
+| Limit | Value | What the tab does |
+| --- | --- | --- |
+| Highlighted file | 500 KiB or 10,000 lines | plain text, with a note naming the size |
+| Long line | — | scrolls horizontally inside the pane; the panel never widens |
+
+Plain text — an unknown extension, or a file over the limit — wraps instead, because a log line has
+no gutter to keep straight.
+
+### Markdown
+
+A `.md`, `.mdx`, `.markdown` or `.mdc` file opens rendered, through the chat's `Markdown` component,
+with a **Preview** / **Source** toggle above it; Source is the same highlighted view as any code file.
+A link that names a line (`[doc.md](doc.md#L10)`) opens on Source at that line, because that is what
+the link asked for.
 
 ## Links in a reply
 
