@@ -10,6 +10,10 @@ const item = (overrides: Partial<TodoItem> & Pick<TodoItem, 'id' | 'title' | 'st
   results: {},
   verifiedEntry: null,
   verifiedAt: null,
+  delegationId: null,
+  startedAt: null,
+  finishedAt: null,
+  outcome: '',
   ...overrides,
 })
 

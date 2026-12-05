@@ -185,7 +185,8 @@ import { createRepoChecks } from './capabilities/repo-checks.js'
 import { PostgresConversationState } from './threads/conversation-state.js'
 import { PostgresConversationTodos } from './threads/conversation-todos.js'
 import type { ConversationTodosRepository, TodoItem } from './threads/conversation-todos.js'
-import { todoViewOf } from './threads/todo-view.js'
+import { assigningDelegations } from './delegations/assign-todo.js'
+import { assigneesOf, todoViewOf } from './threads/todo-view.js'
 import type { TodoView } from './threads/todo-view.js'
 import type { TodoLinkSummary } from './threads/todo-render.js'
 import { ASK_USER_ANSWER } from './capabilities/ask-user.js'
@@ -1542,13 +1543,20 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).subagentSystemPrompt),
     states,
     todos,
+    delegations,
     sandbox: codemodeSandbox,
     runs: shellRuns,
     delegate: {
       threads,
       agents,
       subagents,
-      delegations,
+      // The item a delegation was started for follows the child: in progress while it runs, blocked with the reason if it
+      // fails. Wrapped here rather than in `delegate`, which should not have to know that a todo list exists.
+      delegations: assigningDelegations({
+        delegations,
+        todos,
+        report: (error) => log.warn({ error }, 'a todo item could not follow its delegation'),
+      }),
       todos,
       // A sub agent cannot delegate, so its own selection is resolved with no callable list. A delegated conversation
       // runs in its parent's place, which the cwd seam resolves for it rather than here.
@@ -2408,8 +2416,12 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     async todos(threadId) {
       const thread = await threads.find(threadId)
       if (thread === undefined) throw threadNotFound()
+      const [items, records] = await Promise.all([
+        todos.read(Number(thread.durableConversationId)),
+        delegations.listForThread(threadId),
+      ])
 
-      return todoViewOf(await todos.read(Number(thread.durableConversationId)), { outputs: true, commands: true })
+      return todoViewOf(items, { outputs: true, commands: true, assignees: assigneesOf(records) })
     },
 
     async agentRuns(threadId) {
@@ -2445,8 +2457,10 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       if (thread === undefined) throw threadNotFound()
       const items = await todos.read(Number(thread.durableConversationId))
       const found = items.find((item) => item.id === itemId)
+      if (found === undefined) return undefined
+      const assignees = assigneesOf(await delegations.listForThread(threadId))
 
-      return found === undefined ? undefined : todoViewOf([found], { outputs: true, commands: true }).items[0]
+      return todoViewOf([found], { outputs: true, commands: true, assignees }).items[0]
     },
 
     async restoreSnapshot(threadId, turn, paths) {
@@ -2793,7 +2807,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
             ),
             live: activity,
             delegations: children,
-            todos: todoViewOf(todoItems, { outputs: false, commands: false }),
+            todos: todoViewOf(todoItems, { outputs: false, commands: false, assignees: assigneesOf(records) }),
             stop: stopReasonOf({ live, todos: todoItems, recorded }),
           }
           last = update

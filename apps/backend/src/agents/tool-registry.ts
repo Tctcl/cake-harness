@@ -23,6 +23,7 @@ import { createTriggerCreateExtension } from '../capabilities/trigger-create.js'
 import type { TriggerCreatePort } from '../capabilities/trigger-create.js'
 import { createWebExtension } from '../capabilities/web.js'
 import type { WebSearchResolver } from '../capabilities/web.js'
+import type { DelegationRepository } from '../delegations/delegation-repository.js'
 import { createDelegateExtension } from '../delegations/delegate.js'
 import type { DelegateExtensionOptions } from '../delegations/delegate.js'
 import { createJobExtension } from '../jobs/job-task.js'
@@ -40,6 +41,11 @@ export interface ToolRegistryOptions {
   readonly states: Pick<ConversationStateRepository, 'write'>
   /** The task list the `todo_update` and `todo_complete` tools own. */
   readonly todos: Pick<ConversationTodosRepository, 'read' | 'replace' | 'record'>
+  /**
+   * The conversation's delegations by id, so `todo_update` can put an item under the sub agent that owns it. Absent
+   * where nothing can delegate, and then `todo_update` refuses an assignment rather than storing a link to nothing.
+   */
+  readonly delegations?: Pick<DelegationRepository, 'find'> | undefined
   /** The sandbox `codemode` runs a script in, shared by every conversation of the process. */
   readonly sandbox: CodemodeSandbox
   /** The shell runs of the process, which the agent terminal tab watches. */
@@ -95,7 +101,7 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   registry.install(createStateExtension({ states: options.states }))
   // The list the agent writes and the harness verifies: selecting it by grant, not with the prompt section, is what keeps
   // a restricted agent from gaining write access to a list it does not own.
-  registry.install(createTodosExtension({ todos: options.todos }))
+  registry.install(createTodosExtension({ todos: options.todos, delegations: options.delegations }))
   // The project's own record: no environment, so General can hold these too, exactly like the todo tools.
   registry.install(createProjectToolsExtension({ projects: options.projects }))
   // Work that outlives the run: the tool is installed here and gated like every other, and an install's default policy

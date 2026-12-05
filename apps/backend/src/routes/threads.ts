@@ -841,6 +841,21 @@ const todoResultSchema = {
   additionalProperties: false,
 } as const
 
+const todoAssigneeSchema = {
+  type: 'object',
+  properties: {
+    delegationId: { type: 'string' },
+    subagentId: { type: 'string' },
+    name: { type: 'string' },
+    status: { type: 'string', enum: ['running', 'done', 'failed'] },
+    startedAt: { type: 'integer' },
+    finishedAt: { type: ['integer', 'null'] },
+    summary: { type: ['string', 'null'] },
+  },
+  required: ['delegationId', 'subagentId', 'name', 'status', 'startedAt', 'finishedAt', 'summary'],
+  additionalProperties: false,
+} as const
+
 const todoItemSchema = {
   type: 'object',
   properties: {
@@ -852,8 +867,15 @@ const todoItemSchema = {
     checks: { type: 'array', items: todoCheckSchema },
     results: { type: 'object', additionalProperties: todoResultSchema },
     verifiedAt: { type: ['integer', 'null'] },
+    assignee: { anyOf: [todoAssigneeSchema, { type: 'null' }] },
+    startedAt: { type: ['integer', 'null'] },
+    finishedAt: { type: ['integer', 'null'] },
+    outcome: { type: 'string' },
   },
-  required: ['id', 'position', 'title', 'detail', 'status', 'checks', 'results', 'verifiedAt'],
+  required: [
+    'id', 'position', 'title', 'detail', 'status', 'checks', 'results', 'verifiedAt', 'assignee', 'startedAt',
+    'finishedAt', 'outcome',
+  ],
   additionalProperties: false,
 } as const
 

@@ -548,6 +548,10 @@ describe('delegate with real in-memory pi-durable storage', () => {
       results: {},
       verifiedEntry: null,
       verifiedAt: null,
+      delegationId: null,
+      startedAt: null,
+      finishedAt: null,
+      outcome: '',
     }
     const fixture = await setup({ todos: { read: async () => [todo] } })
     try {

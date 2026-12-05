@@ -45,6 +45,10 @@ const todoOf = (id: number, status: TodoItem['status']): TodoItem => ({
   results: {},
   verifiedEntry: null,
   verifiedAt: null,
+  delegationId: null,
+  startedAt: null,
+  finishedAt: null,
+  outcome: '',
 })
 
 const itemOf = (overrides: Partial<ProjectItem> = {}): ProjectItem => ({
