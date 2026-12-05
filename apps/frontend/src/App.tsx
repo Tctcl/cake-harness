@@ -487,6 +487,13 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
         projects={projects}
         initialProjectId={composing.projectId}
         onStart={(choice) => void startConversation(choice)}
+        onOpenProjectSettings={(id) => {
+          const project = projects.find((candidate) => candidate.id === id)
+          if (project === undefined) return
+          // The dialog asked where the conversation runs; its answer is on the project's own Settings tab.
+          setComposing(null)
+          openProject(project, 'settings')
+        }}
         onCancel={() => setComposing(null)}
       />
     )
