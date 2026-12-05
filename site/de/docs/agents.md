@@ -100,8 +100,11 @@ Was ein `delegate`-Aufruf tut:
 - Ein Sub Agent bekommt nie `ask_user` oder `delegate`: es kann dich nichts fragen und keine weiteren
   Kinder starten. Sein Prompt sagt ihm dasselbe.
 
-Das Panel **Sub agents** einer Unterhaltung listet ihre Kinder mit Modell, Status und bisheriger
-Ausgabe, direkt neben dem Transcript des Parents.
+Das Panel **Sub agents** einer Unterhaltung listet ihre Kinder direkt neben dem Transcript des
+Parents: eine Zeile pro Kind mit Name, Modell, Status und der Zeit, die es schon arbeitet. Ein
+laufendes Kind zählt seine Dauer im Panel hoch, und ein Kind, das auf deine Freigabe oder Antwort
+wartet, sagt `waiting`. Eine Zeile klappt den Chat des Kindes auf; fertige Kinder liegen eingeklappt
+im Abschnitt **Finished** ganz unten, damit oben bleibt, was noch läuft.
 
 Jeder Sub Agent ist ein eigener Modellaufruf, bezahlt von dem Konto, auf das sein Modell geroutet ist. Ein
 Verify-Sub-Agent auf einem günstigeren Modell ist der billige Weg zu einem zweiten Blick; es kostet,
