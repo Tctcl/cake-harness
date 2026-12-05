@@ -43,6 +43,12 @@ Der Key eines Modells ist `vendor:slug`, damit zwei Provider mit gleichnamigem M
 
 pi-ai kennt auch Abo-Anmeldungen — unter anderem Claude Pro/Max, ChatGPT, SuperGrok, GitHub Copilot, Kimi Code, OpenRouter und Radius. Cake startet die zwei Abläufe, die diese Provider brauchen: einen **Paste**-Ablauf (**Anthropic**, **OpenAI Codex**), bei dem die Seite die Authorize-URL zeigt und du den Code einfügst, den der Provider anzeigt, und einen **Device**-Ablauf (**GitHub Copilot**, **xAI**), bei dem die Seite einen Code für die Adresse des Providers zeigt und wartet, bis er antwortet. Ein Ablauf läuft nach fünfzehn Minuten ab und ist einmal verwendbar. Einen Token, den der Provider später nicht mehr akzeptiert, setzt das Konto auf **needs re-auth**; das Konto erneut hinzuzufügen räumt das auf.
 
+## Umbenennen und Ausgaben
+
+Der Name eines Kontos ist nur ein Name für dich: Der Stift auf seiner Zeile benennt es direkt um, und sonst ändert sich nichts — Key, Modelle und Route bleiben, wie sie sind.
+
+Jede Zeile zeigt außerdem, was das Konto in diesem Monat gekostet hat, gelesen aus dem Usage-Ledger: die Summe und für wie viele Aufrufe sie steht. Wo die Kosten eines Abos der äquivalente API-Preis statt einer Rechnung sind, nennt die Zeile zusätzlich, wie viel dieser Summe geschätzt ist — ein exakter Betrag und eine Schätzung werden also nie als dieselbe Zahl dargestellt.
+
 ## Was die Usage-Anzeige zeigt
 
 Die Usage-Anzeige listet eine Zeile pro Provider und Abrechnungsart. Zwei Keys auf einem Provider sind zwei Logins und teilen sich eine Zeile; ein Abo-Kontingent und ein Key pro Token teilen sich nie eine Zeile, denn die Dollar eines Plans und der Listenpreis eines Keys sind verschiedene Währungen. Die Zähler werden aus dem Usage-Ledger summiert, das einen Eintrag pro Modellaufruf festhält; bevor ein Projekt etwas ausgegeben hat, stehen sie auf null, und eine Null heißt „nicht erfasst“, nie „kostenlos“.
