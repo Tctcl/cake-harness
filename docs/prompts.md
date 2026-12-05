@@ -11,7 +11,7 @@ per-turn reminder and 21 tool descriptions.
 | sub agent prompt | same file | 553 characters |
 | Plan instructions | `agents/defaults.ts` | 350 characters |
 | Explore instructions | `agents/global-defaults.ts` | 287 characters |
-| Build instructions | — | **none** — the seed omits the `instructions` column entirely |
+| Build instructions | `agents/defaults.ts` | 1,304 characters, ≈326 tokens — the Builder charter |
 | turn reminder | `agents/turn-reminder.ts` | ≈2.5–3.2k characters for a fully granted agent |
 | tool descriptions | `capabilities/*.ts`, `delegations/delegate.ts` | 4,237 across 21 tools; four tools are one sentence each |
 

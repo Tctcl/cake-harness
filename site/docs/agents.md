@@ -24,6 +24,8 @@ Which account pays for a call is not a profile setting. Accounts are install-wid
 
 The base prompt is followed by the agent's system prompt append and instructions. New agents start with an empty append. Changing a profile does not rewrite earlier transcript messages; for a one-chat change, use the conversation's model and thinking-level controls instead.
 
+The global profiles ship with their role paragraph already in **Instructions**: **Build** carries the Builder charter (read before you write, change only what was asked, prove it with the check the project declares, treat the branch as shared, report what you could not verify), **Plan** the planning charter, and **Explore** the read-only one. Every one of them is editable under **Settings → Agents & prompts**, and an edit reaches the next turn of every chat that agent runs, because the instructions are read live rather than from the conversation's prompt snapshot.
+
 A global profile's grants are resolved per project at run time: `grant ∩ what the project links ∩ what the registry offers`. That is what lets **Build** work everywhere while a skill or MCP server one project never linked is simply dropped for that run. The project's tabs show such a profile read-only and name what is unavailable there.
 
 ## Example: a Plan agent

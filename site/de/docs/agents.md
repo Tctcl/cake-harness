@@ -24,6 +24,8 @@ Welches Konto einen Aufruf bezahlt, ist keine Einstellung des Profils. Konten ge
 
 Nach dem Basis-Prompt folgen der System prompt append und die Instructions des Agent. Neue Agents starten mit einem leeren Anhang. Eine Änderung am Profil schreibt frühere Nachrichten im Transcript nicht um; für eine Änderung in einem einzelnen Chat nutzt du die Steuerelemente der Unterhaltung für Modell und Thinking-Level.
 
+Die globalen Profile bringen ihren Rollen-Absatz schon in den **Instructions** mit: **Build** trägt die Builder-Charter (erst lesen, dann schreiben; nur das Gefragte ändern; es mit dem Check beweisen, den das Projekt deklariert; den Branch als geteilt behandeln; berichten, was nicht geprüft werden konnte), **Plan** die Planungs-Charter und **Explore** die rein lesende. Jede davon ist unter **Settings → Agents & prompts** editierbar, und eine Änderung erreicht den nächsten Turn jedes Chats, den dieser Agent führt, weil die Instructions live gelesen werden und nicht aus dem Prompt-Snapshot der Unterhaltung.
+
 Die Grants eines globalen Profils werden zur Laufzeit pro Projekt aufgelöst: `Grant ∩ was das Projekt verknüpft ∩ was die Registry anbietet`. Das lässt **Build** überall arbeiten, während ein Skill oder MCP-Server, den ein Projekt nie verknüpft hat, für diesen Lauf einfach entfällt. Der Tab des Projekts zeigt ein solches Profil nur lesend und nennt, was dort nicht verfügbar ist.
 
 ## Beispiel: ein Plan-Agent

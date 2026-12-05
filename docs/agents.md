@@ -86,6 +86,31 @@ is **global**, and every project may use the global profiles plus its own. Three
   every agent in reach when `callable_by_all` is set: global, or filed in the same project the
   run happens in.
 
+Every one of them is seeded with its charter in `agents.instructions`, the one prose field a role
+has of its own. It rides the stable half of the per-turn reminder (see
+[`docs/prompts.md`](./prompts.md), layer L1) and is read from the row on every turn, so editing it
+reaches the next turn instead of waiting for a new conversation the way the snapshotted system
+prompt does:
+
+- **Build** carries `BUILD_AGENT_INSTRUCTIONS`, the Builder charter: read before you write, follow
+  the conventions in the file, change only the behaviour that was asked for, prove it with the
+  check the repository declares in `.cake/checks.json` (or the test, typecheck or build it
+  provides), treat the branch as shared — no force-push, no amending a pushed commit — and report
+  what changed and what could not be verified. 1,307 characters, ≈327 tokens, inside the 60–330
+  token charter budget.
+- **Plan** carries `PLAN_AGENT_INSTRUCTIONS`: investigate read-only, ask only when the answer
+  changes the plan, and produce ordered steps naming the files, never claiming to have written
+  one.
+- **Explore** carries `GLOBAL_EXPLORE_INSTRUCTIONS`: read and report, name the file and line
+  behind each finding, and say what could not be determined.
+
+The seed only ever inserts a profile that does not exist yet (`NOT EXISTS` on the name), which is
+what makes it safe on every boot and also what would leave an existing Build without a charter.
+Migration 55 is the one statement that closes that gap: it writes the Builder charter on the global
+Build **only where `instructions` is still empty**, so a Build whose charter someone edited keeps
+that text. The other charters (Planner, Investigator, Verifier, Reviewer, Operator) arrive with
+the roles themselves — see [`docs/agent-model.md`](./agent-model.md).
+
 A global profile's grants are resolved per run: `grant ∩ what that project enables ∩ what the
 registry offers`. A tool, skill or MCP server the project does not enable is dropped silently
 for that run, and a project's Agents and Sub agents tabs show global rows read-only, naming what
