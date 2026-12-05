@@ -164,15 +164,19 @@ that reason.
 
 ## Context menus
 
-One mechanism, three surfaces:
+One mechanism, four surfaces:
 
 - `components/ui/context-menu.tsx` — the shadcn-shaped wrapper over `radix-ui`'s `ContextMenu`. No new
   dependency: `radix-ui` was already installed for the dropdowns.
 - `components/ui/context-area.tsx` — `<ContextArea items={…} label="…">` around any element. Radix
   handles arrow keys, Home/End, Escape and typeahead; the trigger is the element itself, so
   `Shift+F10` and the menu key open the same menu.
-- `lib/context-menu.ts` — the item arrays as data (`fileMenu`, `messageMenu`, `toolCallMenu`), which
-  is what makes them assertable without a DOM.
+- `lib/context-menu.ts` and `lib/conversation-menu.ts` — the item arrays as data (`fileMenu`,
+  `messageMenu`, `toolCallMenu`, `conversationMenu`), which is what makes them assertable without a
+  DOM.
+- `components/ui/menu-entries.tsx` — one array, two renderers. A conversation row shows the same
+  items on a right click (`ContextMenuEntries`) and from its `⋯` button (`DropdownMenuEntries`), so
+  the two cannot drift apart.
 
 The browser's own menu is kept — deliberately — in four cases: inside an `input`, a `textarea` or a
 `contenteditable`; when something is selected (copy-with-formatting, search, translate); on
@@ -180,4 +184,4 @@ The browser's own menu is kept — deliberately — in four cases: inside an `in
 capture phase, before Radix sees the event.
 
 Mobile has no right-click, so every file row also carries a `⋮` button that opens the same items in
-a dropdown.
+a dropdown; a conversation row does the same with `⋯`.
