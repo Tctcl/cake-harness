@@ -107,7 +107,8 @@ if (url === undefined) {
     const client = new Client({ connectionString: url })
     await client.connect()
     try {
-      for (const table of created) await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
+      // One statement: a drop per table took longer than the hook's 10 s on a busy CI database.
+      await client.query(`DROP TABLE IF EXISTS ${created.join(', ')} CASCADE`)
     } finally {
       await client.end()
     }
@@ -353,9 +354,8 @@ if (url === undefined) {
     const client = new Client({ connectionString: url })
     await client.connect()
     try {
-      for (const table of created.toReversed()) {
-        await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-      }
+      // One statement: a drop per table took longer than the hook's 10 s on a busy CI database.
+      await client.query(`DROP TABLE IF EXISTS ${created.join(', ')} CASCADE`)
     } finally {
       await client.end()
     }
