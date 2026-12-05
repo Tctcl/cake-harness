@@ -31,8 +31,11 @@ const readBody = async (request: IncomingMessage): Promise<string> => {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-/** The two calls a turn makes: the handshake, and the list whose tools become the extension. */
-const startFakeServer = async (): Promise<FakeServer> => {
+/**
+ * The two calls a turn makes: the handshake, and the list whose tools become the extension. `accepts` refuses a
+ * credential the way a server whose grant expired does.
+ */
+const startFakeServer = async (accepts: (authorization: string | undefined) => boolean = () => true): Promise<FakeServer> => {
   const seen: FakeServer['seen'] = []
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     void (async () => {
@@ -43,6 +46,11 @@ const startFakeServer = async (): Promise<FakeServer> => {
         authorization: request.headers.authorization === undefined ? undefined : String(request.headers.authorization),
       })
       const id = message['id']
+      if (id !== undefined && !accepts(request.headers.authorization === undefined ? undefined : String(request.headers.authorization))) {
+        response.writeHead(401, { 'content-type': 'application/json' }).end('{"error":"invalid_token"}')
+
+        return
+      }
       if (id === undefined) {
         response.writeHead(202).end()
 
@@ -110,8 +118,21 @@ const serverRow = (overrides: Partial<McpServer> = {}): McpServer => ({
   ...overrides,
 })
 
+/** An OAuth grant the server will refuse, which is what has to be renewed mid-turn. */
+const OAUTH: McpAuthLaunch = {
+  id: 'auth-1',
+  kind: 'oauth',
+  headerName: null,
+  envName: null,
+  secret: null,
+  accessToken: 'stale',
+  expiresAt: null,
+  status: 'ok',
+}
+
 /** The grant the turn reads, and the auth the catalog resolves for it: a bearer token, so the fake server sees one. */
 const BEARER: McpAuthLaunch = {
+  id: 'auth-1',
   kind: 'bearer',
   headerName: null,
   envName: null,
@@ -127,21 +148,33 @@ interface World {
   readonly sessions: ReturnType<typeof createMcpSessions>
 }
 
-const world = (servers: readonly McpServer[], granted: readonly string[]): World => {
+const world = (
+  servers: readonly McpServer[],
+  granted: readonly string[],
+  grants: { readonly auth?: McpAuthLaunch; readonly renewed?: McpAuthLaunch | null } = {},
+): World => {
   const installed: Extension[] = []
   const warnings: World['warnings'] = []
+  // What the catalog hands out: the stale grant until a reauthorization replaces it, which is what the real one does.
+  let current: McpAuthLaunch = grants.auth ?? BEARER
   const sessions = createMcpSessions({
     ownerId: OWNER,
     // No project's exclusions apply to this turn: the catalog as the owner wrote it is what reaches the extension.
     overrides: { exclusions: async () => NO_EXCLUSIONS, mcpAuths: async () => new Map() },
     catalog: {
       agentServers: async () => granted.map((serverId) => ({ agentId: 'agent-1', serverId, authId: null })),
+      reauthorize: async () => {
+        if (grants.renewed === undefined || grants.renewed === null) return null
+        current = grants.renewed
+
+        return current
+      },
       resolve: async (serverId) => {
         const server = servers.find((entry) => entry.id === serverId)
 
         return server === undefined || server.archivedAt !== null
           ? undefined
-          : { server, auth: server.transport === 'http' ? BEARER : null }
+          : { server, auth: server.transport === 'http' ? current : null }
       },
     },
     registry: {
@@ -244,6 +277,35 @@ describe('the MCP servers behind one turn', () => {
       'this project has no container to run it in; a stdio server needs one',
     )
     await withConversation.sessions.close()
+    await world1.sessions.close()
+  })
+
+  it('renews a credential the server refused and retries with it, without ending the turn', async () => {
+    running = await startFakeServer((authorization) => authorization !== 'Bearer stale')
+    const server = serverRow({ url: running.url })
+    const world1 = world([server], [server.id], {
+      auth: OAUTH,
+      renewed: { ...OAUTH, accessToken: 'fresh' },
+    })
+
+    const extensions = await world1.sessions.extensionsFor({ profile: PROFILE })
+
+    expect(extensions).toHaveLength(1)
+    // One refusal, then the same call again with the renewed grant: the stale credential is never asked twice.
+    expect(running.seen.filter((entry) => entry.authorization === 'Bearer stale')).toHaveLength(1)
+    expect(running.seen.filter((entry) => entry.authorization === 'Bearer fresh').length).toBeGreaterThan(1)
+    expect(world1.warnings).toEqual([])
+    await world1.sessions.close()
+  })
+
+  it('gives up on a server that keeps refusing the credential, rather than refreshing in a loop', async () => {
+    running = await startFakeServer(() => false)
+    const server = serverRow({ url: running.url })
+    const world1 = world([server], [server.id], { auth: OAUTH, renewed: { ...OAUTH, accessToken: 'fresh' } })
+
+    await expect(world1.sessions.extensionsFor({ profile: PROFILE })).resolves.toEqual([])
+    expect(running.seen.length).toBeLessThanOrEqual(4)
+    expect(world1.warnings).toHaveLength(1)
     await world1.sessions.close()
   })
 })

@@ -2,6 +2,7 @@ import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { createSecretBox } from '../auth/secret-box.js'
+import { silentLogger } from '../logger.js'
 import { AgentRepository } from '../agents/agent-repository.js'
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
@@ -9,6 +10,7 @@ import { ProjectRepository } from '../projects/project-repository.js'
 import { McpServerAuthRepository } from './auth-repository.js'
 import type { McpCatalog } from './catalog.js'
 import { createMcpCatalog } from './catalog.js'
+import { createMcpTokenKeeper } from './oauth-refresh.js'
 import { McpOauthFlowRepository } from './oauth-flow-repository.js'
 import { McpServerRepository } from './server-repository.js'
 
@@ -47,10 +49,18 @@ if (url === undefined) {
       const secrets = createSecretBox('a-test-secret-key-for-the-mcp-catalog')
       const servers = new McpServerRepository(database.pool, schema)
       const auths = new McpServerAuthRepository(database.pool, schema, secrets)
+      // Freshness is the keeper's own test; here it must simply never find anything to refresh.
+      const tokenKeeper = createMcpTokenKeeper({
+        ownerId,
+        store: auths,
+        fetch: globalThis.fetch,
+        log: silentLogger,
+      })
       const mcp = createMcpCatalog({
         ownerId,
         servers,
         auths,
+        tokenKeeper,
         readAgent: async (id) => {
           const agent = await agents.find(id)
 

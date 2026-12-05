@@ -106,6 +106,7 @@ import { createMcpCatalog } from './mcp/catalog.js'
 import { McpOauthFlowRepository } from './mcp/oauth-flow-repository.js'
 import type { McpOauthService } from './mcp/oauth-service.js'
 import { createMcpOauthService } from './mcp/oauth-service.js'
+import { createMcpTokenKeeper } from './mcp/oauth-refresh.js'
 import { McpServerRepository } from './mcp/server-repository.js'
 import { createMcpSessions } from './mcp/sessions.js'
 import { connectionOf } from './mcp/daemon.js'
@@ -1275,6 +1276,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     ownerId,
     servers: mcpServers,
     auths: mcpAuths,
+    // A grant the server refused or that ran out is refreshed once, before anything calls it unusable.
+    tokenKeeper: createMcpTokenKeeper({ ownerId, store: mcpAuths, fetch: globalThis.fetch, log }),
     readAgent: async (id) => {
       const agent = await agents.find(id)
 

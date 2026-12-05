@@ -246,6 +246,7 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
       },
       auths: { list: async () => [], create: unused, update: unused, remove: unused },
       usage: unused,
+      reauthorize: async () => null,
       agentServers: async () => [],
       setAgentServers: unused,
       resolve: async () => undefined,

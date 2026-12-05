@@ -57,7 +57,7 @@ const stringAt = (value: unknown, key: string): string | null => {
 const arrayAt = (value: unknown, key: string): readonly unknown[] =>
   isRecord(value) && Array.isArray(value[key]) ? (value[key] as readonly unknown[]) : []
 
-const jsonOf = async (response: Response): Promise<unknown> => {
+export const jsonOf = async (response: Response): Promise<unknown> => {
   try {
     return await response.json()
   } catch {
@@ -242,15 +242,25 @@ export const exchangeCode = async (deps: OAuthDeps, input: ExchangeInput): Promi
   }
   const response = await deps.fetch(input.tokenEndpoint, { method: 'POST', headers, body: form.toString() })
   if (!response.ok) throw unreachable('token endpoint', response)
-  const body = await jsonOf(response)
+
+  const tokens = tokensOf(await jsonOf(response))
+  if (tokens === null) throw unreachable('token endpoint', response)
+
+  return tokens
+}
+
+/**
+ * A token response, reduced to what is stored. `expires_in` is turned into an instant here, with a minute of slack: a
+ * token fetched at the edge of its life must not be handed to a run that will outlast it.
+ */
+export const tokensOf = (body: unknown): OAuthTokens | null => {
   const accessToken = stringAt(body, 'access_token')
-  if (accessToken === null) throw unreachable('token endpoint', response)
+  if (accessToken === null) return null
   const expiresIn = isRecord(body) && typeof body['expires_in'] === 'number' ? body['expires_in'] : null
 
   return {
     accessToken,
     refreshToken: stringAt(body, 'refresh_token'),
-    // A minute of slack, so a token fetched at the edge of its life is not handed to a run that will outlast it.
     expiresAt: expiresIn === null ? null : new Date(Date.now() + expiresIn * 1000 - 60_000),
   }
 }
