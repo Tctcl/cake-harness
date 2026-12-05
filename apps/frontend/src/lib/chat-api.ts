@@ -108,6 +108,19 @@ export interface ChatTodoResult {
   readonly output: string | null
 }
 
+/** The sub agent an item is assigned to, as the panel reads it: who, in what state, since when and how it ended. */
+export interface ChatTodoAssignee {
+  /** The delegation `delegate` returned; the id the Sub agents panel keys the same child by. */
+  readonly delegationId: string
+  readonly subagentId: string
+  readonly name: string
+  readonly status: 'running' | 'done' | 'failed'
+  readonly startedAt: number
+  readonly finishedAt: number | null
+  /** The child's own summary, clipped; null while it runs. */
+  readonly summary: string | null
+}
+
 export interface ChatTodoItem {
   readonly id: number
   readonly position: number
@@ -117,6 +130,14 @@ export interface ChatTodoItem {
   readonly checks: readonly ChatTodoCheck[]
   readonly results: Readonly<Record<string, ChatTodoResult>>
   readonly verifiedAt: number | null
+  /** The sub agent working on this item, or null when the agent works on it itself. */
+  readonly assignee: ChatTodoAssignee | null
+  /** When it first became in progress, or null while it has not started. */
+  readonly startedAt: number | null
+  /** When it became done, or null while it is not. */
+  readonly finishedAt: number | null
+  /** The note recorded on completion, or the reason a failed sub agent blocked it. Empty when there is none. */
+  readonly outcome: string
 }
 
 /** One line of the check run a `check` message reports. */
