@@ -245,6 +245,50 @@ if (url === undefined) {
         await server.close()
       }
     })
+
+    it('stores requireTwoFactor through the settings route, and refuses it unsigned', async () => {
+      const { server, auth, cookie } = await installed()
+      try {
+        expect((await server.inject({ method: 'GET', url: '/settings', headers: { cookie } })).json()).toMatchObject({
+          requireTwoFactor: false,
+        })
+
+        const saved = await server.inject({
+          method: 'PUT',
+          url: '/settings',
+          headers: { cookie },
+          payload: { requireTwoFactor: true },
+        })
+        expect(saved.statusCode).toBe(200)
+        expect(saved.json()).toMatchObject({ requireTwoFactor: true })
+
+        // The stored row is what a later sign-in reads, not only the answer the switch got.
+        expect((await auth.currentSettings()).requireTwoFactor).toBe(true)
+        expect((await server.inject({ method: 'GET', url: '/settings', headers: { cookie } })).json()).toMatchObject({
+          requireTwoFactor: true,
+        })
+
+        const off = await server.inject({
+          method: 'PUT',
+          url: '/settings',
+          headers: { cookie },
+          payload: { requireTwoFactor: false },
+        })
+        expect(off.json()).toMatchObject({ requireTwoFactor: false })
+        expect((await auth.currentSettings()).requireTwoFactor).toBe(false)
+
+        // Nothing about sign-in is a setting a signed-out caller may change.
+        const anonymous = await server.inject({
+          method: 'PUT',
+          url: '/settings',
+          payload: { requireTwoFactor: true },
+        })
+        expect(anonymous.statusCode).toBe(401)
+        expect((await auth.currentSettings()).requireTwoFactor).toBe(false)
+      } finally {
+        await server.close()
+      }
+    })
   })
 
   describe('bootstrapOwner', () => {
