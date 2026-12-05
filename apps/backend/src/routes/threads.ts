@@ -2,6 +2,8 @@ import type { FastifyPluginAsync } from 'fastify'
 
 import type { Agent, StopWatch, ThreadUpdate } from '../agent.js'
 import { THINKING_LEVELS } from '../agents/agent-repository.js'
+import { PERMISSION_MODES } from '../approvals/permission-mode.js'
+import type { PermissionMode } from '../approvals/permission-mode.js'
 import type { RunSettingsPatch } from '../agents/run-settings.js'
 import { AppError } from '../errors.js'
 import { cakeEvents } from '../events/bus.js'
@@ -160,6 +162,7 @@ const threadProperties = {
   projectId: { type: ['string', 'null'] },
   areaId: { type: ['string', 'null'] },
   environmentId: { type: ['string', 'null'] },
+  permissionMode: { type: 'string', enum: [...PERMISSION_MODES] },
   overrides: overridesSchema,
   archivedAt: { type: ['string', 'null'] },
   createdAt: { type: 'string' },
@@ -174,6 +177,7 @@ const threadRequired = [
   'projectId',
   'areaId',
   'environmentId',
+  'permissionMode',
   'overrides',
   'archivedAt',
   'createdAt',
@@ -237,6 +241,23 @@ const switchAgentBody = {
   additionalProperties: false,
 } as const
 
+const permissionModeBody = {
+  type: 'object',
+  properties: { mode: { type: 'string', enum: [...PERMISSION_MODES] } },
+  required: ['mode'],
+  additionalProperties: false,
+} as const
+
+// A switch answers the thread it changed plus what it let through, so the client can say so without guessing.
+const permissionModeSchema = {
+  type: 'object',
+  properties: {
+    ...threadProperties,
+    autoApproved: { type: 'integer' },
+  },
+  required: [...threadRequired, 'autoApproved'],
+} as const
+
 const textBlockSchema = {
   type: 'object',
   properties: { type: { type: 'string', const: 'text' }, text: { type: 'string' } },
@@ -278,7 +299,10 @@ const messageSchema = {
   type: 'object',
   properties: {
     id: { type: 'number' },
-    role: { type: 'string', enum: ['user', 'assistant', 'compaction', 'reset', 'context', 'switch', 'job', 'check'] },
+    role: {
+      type: 'string',
+      enum: ['user', 'assistant', 'compaction', 'reset', 'context', 'switch', 'job', 'check', 'approval', 'permission'],
+    },
     text: { type: 'string' },
     blocks: {
       type: 'array',
@@ -630,6 +654,10 @@ interface TodoItemParams extends ThreadIdParams {
   itemId: string
 }
 
+interface PermissionModeBody {
+  mode: PermissionMode
+}
+
 interface ThreadListQuery {
   /** `null` asks for the conversations filed under no project. */
   projectId?: string
@@ -712,6 +740,7 @@ const toThread = (thread: ChatThread) => ({
   projectId: thread.projectId,
   areaId: thread.areaId,
   environmentId: thread.environmentId,
+  permissionMode: thread.permissionMode,
   overrides: thread.overrides,
   archivedAt: thread.archivedAt === null ? null : thread.archivedAt.toISOString(),
   createdAt: thread.createdAt.toISOString(),
@@ -954,6 +983,18 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
       threadListChanged()
 
       return { ...toThread(switched.thread), clearedOverrides: switched.clearedOverrides }
+    },
+  )
+
+  // Ask, or do not ask: the switch under the composer. Read by the gate before every call, so it decides the next one.
+  server.patch<{ Params: ThreadIdParams; Body: PermissionModeBody }>(
+    '/threads/:threadId/permission-mode',
+    { schema: { params: threadIdParams, body: permissionModeBody, response: { 200: permissionModeSchema } } },
+    async (request) => {
+      const switched = await options.agent.setThreadPermissionMode(request.params.threadId, request.body.mode)
+      if (switched === undefined) throw notFound()
+
+      return { ...toThread(switched.thread), autoApproved: switched.autoApproved }
     },
   )
 

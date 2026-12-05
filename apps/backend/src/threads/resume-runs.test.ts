@@ -59,6 +59,7 @@ const thread = (conversationId: number): ChatThread => ({
   autoTitleEntryId: null,
   agentId: '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f',
   durableConversationId: conversationId,
+  permissionMode: 'ask',
   overrides: { modelId: null, thinkingLevel: null },
   projectId: null,
   areaId: null,

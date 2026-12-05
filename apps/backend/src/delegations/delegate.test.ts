@@ -192,6 +192,7 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
     areaId: null,
     environmentId: null,
     durableConversationId: parentConversationId,
+    permissionMode: 'ask',
     overrides: { modelId: null, thinkingLevel: null },
     archivedAt: null,
     createdAt: new Date(0),

@@ -15,6 +15,7 @@ import { createPool } from '../storage/postgres/db.js'
 import { CURRENT_SCHEMA_VERSION, createSchema, migrate } from '../storage/postgres/schema.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
 import { switchThreadAgent as switchAgent } from '../threads/agent-switch.js'
+import { switchPermissionMode } from '../approvals/permission-mode-switch.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import { updateThreadRunSettings } from '../threads/thread-run-settings.js'
 import { ProjectRepository } from '../projects/project-repository.js'
@@ -252,6 +253,8 @@ if (url === undefined) {
       modelCatalog: async () => modelCatalogOf(models),
     }
     const dividers: string[] = []
+    const modes: string[] = []
+    const approved = [1]
     const stopped: string[] = []
     const restores: { turn: number; paths: readonly string[] | undefined }[] = []
     const diffed: number[] = []
@@ -283,6 +286,20 @@ if (url === undefined) {
       },
       updateThreadRunSettings: (id: string, patch: Parameters<typeof updateThreadRunSettings>[2]) =>
         updateThreadRunSettings(stores, id, patch),
+      // The context line is a durable entry; this suite records that it was asked for instead, and the switch itself is
+      // the one the service uses, over the real thread row.
+      setThreadPermissionMode: (id: string, mode: Parameters<typeof switchPermissionMode>[2]) =>
+        switchPermissionMode(
+          {
+            threads,
+            record: async (_switched, next) => {
+              modes.push(next)
+            },
+            approvePending: async () => approved.length,
+          },
+          id,
+          mode,
+        ),
       // The divider's durable entry needs a harness; this suite records that it was asked for instead.
       switchThreadAgent: (id: string, agentId: string) =>
         switchAgent(
@@ -381,6 +398,7 @@ if (url === undefined) {
       reviewer,
       stranger,
       dividers,
+      modes,
       stopped,
       diffed,
       reverted,
@@ -486,6 +504,63 @@ if (url === undefined) {
         })
         await expect(threads.find(thread.id)).resolves.toMatchObject({ agentId: reviewer.id })
         expect(dividers).toEqual(['Reviewer'])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('switches a conversation’s permission mode, and answers how many calls it let through', async () => {
+      const { server, thread, threads, modes } = await serve()
+      try {
+        const switched = await server.inject({
+          method: 'PATCH',
+          url: `/threads/${thread.id}/permission-mode`,
+          payload: { mode: 'yolo' },
+        })
+
+        expect(switched.statusCode).toBe(200)
+        // The route carries the whole thread, so the composer's copy is the row, plus what the switch let through.
+        expect(switched.json()).toMatchObject({ id: thread.id, permissionMode: 'yolo', autoApproved: 1 })
+        await expect(threads.find(thread.id)).resolves.toMatchObject({ permissionMode: 'yolo' })
+        expect(modes).toEqual(['yolo'])
+
+        const back = await server.inject({
+          method: 'PATCH',
+          url: `/threads/${thread.id}/permission-mode`,
+          payload: { mode: 'ask' },
+        })
+        expect(back.json()).toMatchObject({ permissionMode: 'ask', autoApproved: 0 })
+        expect(modes).toEqual(['yolo', 'ask'])
+
+        // A repeat of the same switch writes no second line.
+        const again = await server.inject({
+          method: 'PATCH',
+          url: `/threads/${thread.id}/permission-mode`,
+          payload: { mode: 'ask' },
+        })
+        expect(again.statusCode).toBe(200)
+        expect(modes).toEqual(['yolo', 'ask'])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('refuses a permission mode this version does not know, and a thread it does not have', async () => {
+      const { server, thread } = await serve()
+      try {
+        const unknown = await server.inject({
+          method: 'PATCH',
+          url: `/threads/${thread.id}/permission-mode`,
+          payload: { mode: 'sometimes' },
+        })
+        expect(unknown.statusCode).toBe(400)
+
+        const missing = await server.inject({
+          method: 'PATCH',
+          url: '/threads/00000000-0000-4000-8000-000000000000/permission-mode',
+          payload: { mode: 'yolo' },
+        })
+        expect(missing.statusCode).toBe(404)
       } finally {
         await server.close()
       }

@@ -22,6 +22,7 @@ const thread: ChatThread = {
   autoTitleEntryId: null,
   agentId: AGENT_ID,
   durableConversationId: 7,
+  permissionMode: 'ask',
   overrides: { modelId: null, thinkingLevel: null },
   projectId: null,
   areaId: null,

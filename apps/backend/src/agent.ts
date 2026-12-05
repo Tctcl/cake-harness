@@ -130,8 +130,13 @@ import {
   approvalSummary,
   decideApproval,
 } from './approvals/approval-gate.js'
-import type { ApprovalAnswer } from './approvals/approval-gate.js'
+import type { ApprovalAnswer, ApprovalChoice } from './approvals/approval-gate.js'
 import { ApprovalRepository } from './approvals/approval-repository.js'
+import { PermissionModeEntry, permissionModeOf, permissionModeSummary } from './approvals/permission-mode.js'
+import type { PermissionMode } from './approvals/permission-mode.js'
+import { switchPermissionMode } from './approvals/permission-mode-switch.js'
+import type { PermissionModeSwitch } from './approvals/permission-mode-switch.js'
+import { autoApprovePending } from './approvals/pending-approvals.js'
 import { createArtifactApi } from './artifacts/api.js'
 import type { ArtifactApi, ArtifactThread } from './artifacts/api.js'
 import { ArtifactRepository } from './artifacts/artifact-repository.js'
@@ -256,9 +261,10 @@ export interface ChatMessage {
     | 'job'
     | 'check'
     | 'approval'
+    | 'permission'
   /**
-   * Concatenated text blocks, kept for callers that only render plain text; a switch line carries the agent's name and a
-   * job line the result Cake posted back.
+   * Concatenated text blocks, kept for callers that only render plain text; a switch line carries the agent's name, a
+   * permission line the mode a conversation moved to, and a job line the result Cake posted back.
    */
   readonly text: string
   readonly blocks: ChatBlock[]
@@ -283,11 +289,11 @@ export interface ChatMessage {
   readonly job?: { readonly id: number; readonly tool: string; readonly label: string; readonly failed: boolean } | undefined
   /** What a check line reports: the harness-run checks that decided an item's completion. */
   readonly check?: TodoCheckLine | undefined
-  /** What an approval line reports: one decision a person made at a tool call's gate. */
+  /** What an approval line reports: one decision made at a tool call's gate, by a person or by the mode. */
   readonly approval?:
     | {
         readonly tool: string
-        readonly decision: 'once' | 'conversation' | 'deny'
+        readonly decision: ApprovalChoice
         readonly reason: string | null
       }
     | undefined
@@ -611,6 +617,12 @@ export interface Agent {
    */
   switchThreadAgent(id: string, agentId: string): Promise<AgentSwitch | undefined>
   /**
+   * Ask more, or ask nothing: from the next call on, this conversation (and the sub agents it starts) either obeys its
+   * approval policy or runs every call that would need an approval without asking. Switching to `yolo` also answers the
+   * calls already waiting, and `autoApproved` says how many.
+   */
+  setThreadPermissionMode(id: string, mode: PermissionMode): Promise<PermissionModeSwitch | undefined>
+  /**
    * Admit one input and return at once: the answer arrives through `watch`. Refused with `BUDGET_EXCEEDED` when the
    * project's month has reached its cap, unless `budgetOverride` asks for this one turn anyway.
    */
@@ -804,6 +816,23 @@ export const chatMessages = (entries: readonly EntryRecord[]): ChatMessage[] =>
         errorMessage: null,
         reason: null,
         approval: { tool: record.tool, decision: record.decision, reason: record.reason ?? null },
+      }]
+    }
+
+    // A permission mode is a conversation setting, not a person's words: a divider like a switch, so the transcript
+    // always says from where calls ran unasked.
+    if (entry.kind === PermissionModeEntry.kind) {
+      const mode = permissionModeOf(entry.data)
+      if (mode === undefined) return []
+
+      return [{
+        id: entry.id,
+        role: 'permission',
+        text: permissionModeSummary(mode),
+        blocks: [],
+        stopReason: null,
+        errorMessage: null,
+        reason: null,
       }]
     }
 
@@ -1533,7 +1562,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     projects: projects.tools,
     webSearch: webSearchBackend,
     // Read per call as well, so an edited policy decides the next call rather than the next conversation.
-    approvals: { policy: (conversationId) => approvals.policyFor(conversationId) },
+    approvals: { decisions: (conversationId) => approvals.decisionsFor(conversationId) },
     artifacts: { send: (input) => artifacts.send(input) },
     triggers: {
       create: async (conversationId, args) => {
@@ -2167,6 +2196,48 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
           },
           id,
           agentId,
+        )
+      } catch (error) {
+        if (error instanceof SessionFailed) supervisor.discard(id, error)
+
+        throw error instanceof AppError ? error : unavailable(error)
+      }
+    },
+
+    async setThreadPermissionMode(id, mode) {
+      try {
+        return await switchPermissionMode(
+          {
+            threads,
+            record: async (thread, next) => {
+              const harness = await supervisor.harness()
+              await harness.commit(
+                (tx) => tx.appendEntry(
+                  PermissionModeEntry,
+                  idFromNumber<ConversationId>(thread.durableConversationId),
+                  { data: { mode: next } },
+                ),
+                CONTEXT,
+              )
+            },
+            // A call parked in this conversation or in one of its sub agents: leaving it waiting would be the prompt the
+            // mode just promised to skip, and each of them is recorded as auto-approved.
+            approvePending: async (thread) => {
+              const harness = await supervisor.harness()
+              const runs = await delegations.listForThread(thread.id)
+
+              return await autoApprovePending(
+                harness,
+                [
+                  idFromNumber<ConversationId>(thread.durableConversationId),
+                  ...runs.map((run) => idFromNumber<ConversationId>(run.childConversationId)),
+                ],
+                CONTEXT,
+              )
+            },
+          },
+          id,
+          mode,
         )
       } catch (error) {
         if (error instanceof SessionFailed) supervisor.discard(id, error)

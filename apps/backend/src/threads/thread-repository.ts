@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
 
 import type { RunSettingsOverrides, RunSettingsPatch } from '../agents/run-settings.js'
+import type { PermissionMode } from '../approvals/permission-mode.js'
 import type { ThinkingLevel } from '../agents/agent-repository.js'
 import { AppError } from '../errors.js'
 import type { Value } from '../storage/postgres/db.js'
@@ -34,6 +35,8 @@ export interface ChatThread {
    * person started, which is offered whatever its agent grants now.
    */
   readonly toolAllowlist?: readonly string[] | null
+  /** How much this conversation asks before a tool call runs; a sub agent inherits it from the thread that delegated. */
+  readonly permissionMode: PermissionMode
   readonly overrides: RunSettingsOverrides
   readonly archivedAt: Date | null
   readonly createdAt: Date
@@ -58,6 +61,7 @@ interface ThreadRow {
   readonly environment_id: string | null
   readonly durable_conversation_id: string
   readonly tool_allowlist: string[] | null
+  readonly permission_mode: PermissionMode
   readonly model_id: string | null
   readonly thinking_level: ThinkingLevel | null
   readonly archived_at: Date | null
@@ -78,6 +82,7 @@ const toThread = (row: ThreadRow): ChatThread => ({
   environmentId: row.environment_id,
   durableConversationId: Number(row.durable_conversation_id),
   toolAllowlist: row.tool_allowlist,
+  permissionMode: row.permission_mode,
   overrides: {
     modelId: row.model_id,
     thinkingLevel: row.thinking_level,
@@ -88,8 +93,8 @@ const toThread = (row: ThreadRow): ChatThread => ({
 })
 
 const COLUMNS = `id, title, title_source, auto_title_entry_id, agent_id, project_id, area_id,
-  environment_id, durable_conversation_id, tool_allowlist, model_id, thinking_level, archived_at,
-  created_at, updated_at`
+  environment_id, durable_conversation_id, tool_allowlist, permission_mode, model_id, thinking_level,
+  archived_at, created_at, updated_at`
 
 const notArchived = (): AppError =>
   new AppError('archive the thread before deleting it', {
@@ -232,6 +237,15 @@ export class ThreadRepository {
       `UPDATE ${this.#schema.tables.chatThreads} SET tool_allowlist = $2, updated_at = now() WHERE id = $1`,
       [id, tools === null ? null : [...tools]],
     )
+  }
+
+  /** Ask more, or ask nothing: the gate reads this column before every call, so the next call obeys it. */
+  async setPermissionMode(id: string, mode: PermissionMode): Promise<ChatThread | undefined> {
+    const text = `UPDATE ${this.#schema.tables.chatThreads} SET permission_mode = $2, updated_at = now()
+      WHERE id = $1 RETURNING ${COLUMNS}`
+    const rows = await this.#select(text, [id, mode])
+
+    return rows[0] === undefined ? undefined : toThread(rows[0])
   }
 
   /** Point the conversation at another agent; the next message resolves it, so a run in flight is untouched. */

@@ -24,6 +24,7 @@ const thread: ChatThread = {
   areaId: null,
   environmentId: 'environment-1',
   durableConversationId: 42,
+  permissionMode: 'ask',
   overrides: { modelId: null, thinkingLevel: null },
   archivedAt: null,
   createdAt: new Date(0),

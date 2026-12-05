@@ -35,8 +35,8 @@ const registry = createToolRegistry({
   coAuthor: async () => undefined,
   // No backend until a case configures one: the tool is installed, and withheld by `selectTools` without a backend.
   webSearch: async () => undefined,
-  // No run reaches a tool here; the gate would read the policy of a conversation this suite never creates.
-  approvals: { policy: unused },
+  // No run reaches a tool here; the gate would read the decisions of a conversation this suite never creates.
+  approvals: { decisions: unused },
   artifacts: { send: unused },
   triggers: { create: unused },
   runs,
