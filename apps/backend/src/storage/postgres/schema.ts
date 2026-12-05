@@ -127,6 +127,8 @@ export type PostgresSchema = {
     readonly triggerRuns: string
     /** An item installed from a pantry index: what it became, from where, at which version and trust. */
     readonly libraryInstalls: string
+    /** One row per thing the harness did, append-only and best-effort: the raw material of every harness metric. */
+    readonly harnessEvents: string
   }
   readonly indexes: {
     readonly chatThreadsByOwner: string
@@ -190,6 +192,9 @@ export type PostgresSchema = {
     readonly libraryInstallsBySourceName: string
     readonly libraryInstallsByKind: string
     readonly libraryInstallsByLocalId: string
+    /** One conversation's events in turn order, and the sweep that deletes everything older than 90 days. */
+    readonly harnessEventsConversation: string
+    readonly harnessEventsAt: string
   }
 }
 
@@ -265,6 +270,7 @@ const PLATFORM_TABLE_NAMES = {
   triggers: 'triggers',
   triggerRuns: 'trigger_runs',
   libraryInstalls: 'library_installs',
+  harnessEvents: 'harness_events',
 } as const
 
 const PLATFORM_INDEX_NAMES = {
@@ -334,6 +340,9 @@ const PLATFORM_INDEX_NAMES = {
   libraryInstallsBySourceName: 'library_installs_by_source_name',
   libraryInstallsByKind: 'library_installs_by_kind',
   libraryInstallsByLocalId: 'library_installs_by_local_id',
+  // The doc's own names (`docs/harness-telemetry.md`): reads walk one conversation's turns, and the 90-day sweep reads `at`.
+  harnessEventsConversation: 'harness_events_conversation',
+  harnessEventsAt: 'harness_events_at',
 } as const
 
 const PREFIX = /^[a-z0-9_]*$/
@@ -968,6 +977,39 @@ const todoAssignmentMigration = (schema: PostgresSchema): readonly string[] => [
     ADD COLUMN finished_at timestamptz,
     ADD COLUMN outcome_note text NOT NULL DEFAULT ''`,
 ]
+
+/**
+ * What the harness did, one row per thing, as `docs/harness-telemetry.md` specifies it: the event stream every harness
+ * metric is read from. A plain table — this is one person's traffic — with no foreign key on `conversation_id` or
+ * `project_id`, for the reason `usage_calls` has none: a conversation or a project may be deleted while the record of
+ * what happened stays useful. `payload` carries whatever the event's own shape needs; the columns are the fields the
+ * reads filter on. Raw rows expire after 90 days (see `telemetry/emitter.ts`); the rollups the doc describes do not.
+ */
+const harnessEventsMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables, indexes } = schema
+
+  return [
+    `CREATE TABLE ${tables.harnessEvents} (
+      id bigserial PRIMARY KEY,
+      at timestamptz NOT NULL DEFAULT now(),
+      project_id uuid,
+      conversation_id bigint,
+      agent_id uuid,
+      kind text NOT NULL,
+      turn integer,
+      step integer,
+      model text,
+      tool text,
+      outcome text,
+      duration_ms integer,
+      bytes_in integer,
+      bytes_out integer,
+      payload jsonb NOT NULL DEFAULT '{}'::jsonb
+    )`,
+    `CREATE INDEX ${indexes.harnessEventsConversation} ON ${tables.harnessEvents} (conversation_id, turn)`,
+    `CREATE INDEX ${indexes.harnessEventsAt} ON ${tables.harnessEvents} (at)`,
+  ]
+}
 
 /**
  * MCP servers become owner-level definitions with their auth methods beside them, and the two link tables become the
@@ -2106,6 +2148,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 53, statements: permissionModeMigration },
   { version: 54, statements: todoAssignmentMigration },
   { version: 55, statements: buildCharterMigration },
+  { version: 56, statements: harnessEventsMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0
