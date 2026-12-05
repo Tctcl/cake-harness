@@ -9,8 +9,8 @@ import { createMcpCatalog } from '../mcp/catalog.js'
 import { McpServerAuthRepository } from '../mcp/auth-repository.js'
 import { McpServerRepository } from '../mcp/server-repository.js'
 import { buildServer } from '../server.js'
-import { createPool } from '../storage/postgres/db.js'
-import { createSchema, migrate } from '../storage/postgres/schema.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
 import { ProjectRepository } from '../projects/project-repository.js'
 
@@ -53,20 +53,18 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
 
   return cookie
 }
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const pools: ReturnType<typeof createPool>[] = []
+  // One database per case, dropped when the file is done with it.
+  const databases: TestDatabase[] = []
 
   afterAll(async () => {
-    await Promise.all(pools.map((pool) => pool.end()))
+    await Promise.all(databases.map((database) => database.dispose()))
   })
 
   const serve = async () => {
-    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-    const pool = createPool(url, { max: 2 })
-    pools.push(pool)
-    const schema = createSchema(`mcpr${run}_${caseIndex++}_`)
-    await migrate(pool, schema)
+    const opened = await openTestDatabase({ max: 2 })
+    databases.push(opened)
+    const { pool, schema } = opened.database
+    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
     const auth = new AuthService({ pool, schema, secrets: config.secrets })
     const projects = new ProjectRepository(pool, schema)
     const agents = new AgentRepository(pool, schema)

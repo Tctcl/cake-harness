@@ -1,14 +1,14 @@
 import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { PostgresConversationState, STATE_LIMIT } from './conversation-state.js'
-import type { PostgresSchema } from '../storage/postgres/schema.js'
 
 /**
  * Runs against a real server like the other repository suites: `DATABASE_URL` must point at a disposable database, and
- * each case gets its own table prefix. Without the variable the file reports nothing instead of failing, because the
- * gates must pass on a machine with no Postgres.
+ * each case gets a database of its own, copied from the run's migrated template. Without the variable the file reports
+ * nothing instead of failing, because the gates must pass on a machine with no Postgres.
  */
 const url = process.env['DATABASE_URL']
 
@@ -17,31 +17,25 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   const withStates = async (
-    use: (states: PostgresConversationState, schema: PostgresSchema) => Promise<void>,
+    use: (states: PostgresConversationState, opened: TestDatabase) => Promise<void>,
   ): Promise<void> => {
-    const prefix = `t${run}_${caseIndex++}_`
-    // Opening the database applies the migrations, so the case needs no DDL of its own.
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(createSchema(prefix).tables))
+    // The template is already migrated, so the case needs no DDL of its own.
+    const opened = await openTestDatabase()
     try {
-      await use(new PostgresConversationState(database.pool, database.schema), database.schema)
+      await use(new PostgresConversationState(opened.database.pool, opened.database.schema), opened)
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
   /** The rows themselves, because "forgotten" has to mean no row rather than an empty one. */
-  const rowsOf = async (schema: PostgresSchema, conversationId: number): Promise<number> => {
-    const client = new Client({ connectionString: url })
+  const rowsOf = async (opened: TestDatabase, conversationId: number): Promise<number> => {
+    const client = new Client({ connectionString: opened.url })
     await client.connect()
     try {
       const result = await client.query<{ count: string }>(
-        `SELECT count(*) AS count FROM ${schema.tables.conversationState} WHERE conversation_id = $1`,
+        `SELECT count(*) AS count FROM ${opened.database.schema.tables.conversationState} WHERE conversation_id = $1`,
         [conversationId],
       )
 
@@ -67,13 +61,13 @@ if (url === undefined) {
     })
 
     it('forgets the block with an empty write, leaving no row behind', async () => {
-      await withStates(async (states, schema) => {
+      await withStates(async (states, opened) => {
         await states.write(3, 'Rail: 51 V.')
-        await expect(rowsOf(schema, 3)).resolves.toBe(1)
+        await expect(rowsOf(opened, 3)).resolves.toBe(1)
 
         await states.write(3, '')
         await expect(states.read(3)).resolves.toBeUndefined()
-        await expect(rowsOf(schema, 3)).resolves.toBe(0)
+        await expect(rowsOf(opened, 3)).resolves.toBe(0)
         // Forgetting what was never pinned is not an error.
         await expect(states.write(4, '')).resolves.toBeUndefined()
       })
@@ -87,19 +81,5 @@ if (url === undefined) {
         await expect(states.read(5)).resolves.toBe('x'.repeat(STATE_LIMIT))
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) {
-        const drop = `DROP TABLE IF EXISTS ${table} CASCADE`
-        await client.query(drop)
-      }
-    } finally {
-      await client.end()
-    }
   })
 }

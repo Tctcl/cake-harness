@@ -1,9 +1,8 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { AppError } from '../errors.js'
 import { ProjectRepository } from '../projects/project-repository.js'
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import type { UsageCall } from './accounting.js'
@@ -11,7 +10,10 @@ import { admitTurn } from './admission.js'
 import { createUsageApi } from './api.js'
 import { UsageRepository } from './usage-repository.js'
 
-/** Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets a prefix. */
+/**
+ * Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets one of its own,
+ * copied from the run's migrated template.
+ */
 const url = process.env['DATABASE_URL']
 
 if (url === undefined) {
@@ -19,11 +21,7 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
-  /** One disposable schema per case: a project with its default agent, and a thread whose conversation is 1. */
+  /** One disposable database per case: a project with its default agent, and a thread whose conversation is 1. */
   const withLedger = async (
     use: (world: {
       usage: UsageRepository
@@ -33,9 +31,8 @@ if (url === undefined) {
       conversationId: number
     }) => Promise<void>,
   ): Promise<void> => {
-    const prefix = `u${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
+    const database = opened.database
     try {
       const schema = database.schema
       const ownerId = await ensureLocalUser(database.pool, schema)
@@ -54,7 +51,7 @@ if (url === undefined) {
 
       await use({ usage, api, projectId: project.id, agentId, conversationId: thread.durableConversationId })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -152,18 +149,4 @@ if (url === undefined) {
       })
     })
   })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) {
-        const drop = `DROP TABLE IF EXISTS ${table} CASCADE`
-        await client.query(drop)
-      }
-    } finally {
-      await client.end()
-    }
-  }, 60_000)
 }

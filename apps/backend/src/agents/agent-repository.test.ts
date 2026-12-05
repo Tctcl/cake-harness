@@ -1,8 +1,8 @@
 import type { Pool } from 'pg'
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
+import type { PostgresSchema } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import { CapabilityLinks } from '../capabilities/capability-links.js'
@@ -15,7 +15,8 @@ import { GLOBAL_PLAN_TOOL_NAMES, seedGlobalAgents } from './global-defaults.js'
 
 /**
  * Runs against a real server like the other repository suites: `DATABASE_URL` must point at a disposable database, and
- * each case gets its own table prefix. Without the variable the file reports nothing instead of failing.
+ * each case gets a database of its own, copied from the run's migrated template. Without the variable the file reports
+ * nothing instead of failing.
  */
 /** The image a project records until its container is first started. */
 
@@ -26,10 +27,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   interface Repos {
     readonly agents: AgentRepository
     readonly projects: ProjectRepository
@@ -39,28 +36,26 @@ if (url === undefined) {
     readonly ownerId: string
     /** The open pool and its schema, for the invariants Postgres itself enforces. */
     readonly pool: Pool
-    readonly schema: ReturnType<typeof createSchema>
+    readonly schema: PostgresSchema
   }
 
   const withAgents = async (use: (repos: Repos) => Promise<void>): Promise<void> => {
-    const prefix = `a${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    const { schema } = database
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
+    const { schema } = opened.database
     try {
-      const ownerId = await ensureLocalUser(database.pool, schema)
+      const ownerId = await ensureLocalUser(opened.database.pool, schema)
       await use({
-        agents: new AgentRepository(database.pool, schema),
-        projects: new ProjectRepository(database.pool, schema),
-        threads: new ThreadRepository(database.pool, schema),
-        links: new CapabilityLinks(database.pool, schema),
-        tools: new ToolRepository(database.pool, schema),
+        agents: new AgentRepository(opened.database.pool, schema),
+        projects: new ProjectRepository(opened.database.pool, schema),
+        threads: new ThreadRepository(opened.database.pool, schema),
+        links: new CapabilityLinks(opened.database.pool, schema),
+        tools: new ToolRepository(opened.database.pool, schema),
         ownerId,
-        pool: database.pool,
+        pool: opened.database.pool,
         schema,
       })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -316,19 +311,5 @@ if (url === undefined) {
         await expect(agents.find(agent.id)).resolves.toBeUndefined()
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) {
-        const drop = `DROP TABLE IF EXISTS ${table} CASCADE`
-        await client.query(drop)
-      }
-    } finally {
-      await client.end()
-    }
   })
 }

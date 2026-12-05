@@ -1,8 +1,7 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { AgentRepository } from '../agents/agent-repository.js'
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ProjectRepository } from '../projects/project-repository.js'
 import { SubagentRepository } from './subagent-repository.js'
@@ -14,10 +13,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   const withSubagents = async (
     use: (repos: {
       readonly subagents: SubagentRepository
@@ -26,10 +21,9 @@ if (url === undefined) {
       readonly ownerId: string
     }) => Promise<void>,
   ): Promise<void> => {
-    const prefix = `sub${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
+    const opened = await openTestDatabase()
+    const database = opened.database
     const { schema } = database
-    created.push(...Object.values(createSchema(prefix).tables))
     try {
       const ownerId = await ensureLocalUser(database.pool, schema)
       const agents = new AgentRepository(database.pool, schema)
@@ -40,7 +34,7 @@ if (url === undefined) {
         ownerId,
       })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -191,16 +185,5 @@ if (url === undefined) {
         })).rejects.toThrow(/subagent_model_settings/)
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-    } finally {
-      await client.end()
-    }
   })
 }

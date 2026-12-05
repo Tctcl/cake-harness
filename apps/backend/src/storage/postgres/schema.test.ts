@@ -29,7 +29,9 @@ if (url === undefined) {
 } else {
   const created: string[] = []
 
-  describe('Postgres migrations', () => {
+  // Every case replays the whole history into a table prefix of its own, which is the thing it checks, so it pays the
+  // cost the template exists to spare the other suites. The budget covers that work rather than a slow setup.
+  describe('Postgres migrations', { timeout: 60_000 }, () => {
     it('applies every migration and drops the prompt catalog, grant tables and the old durable log', async () => {
       const prefix = `migration_${Math.random().toString(36).slice(2, 8)}_`
       const database = await openCakeDatabase(url, { prefix })
@@ -603,6 +605,8 @@ if (url === undefined) {
       }
     })
 
+  // One `DROP TABLE` per table this file created, which a server that another suite is also loading can take a while
+  // over. The budget covers that cleanup, not a slow setup.
   afterAll(async () => {
     const client = new Client({ connectionString: url })
     await client.connect()
@@ -611,5 +615,5 @@ if (url === undefined) {
     } finally {
       await client.end()
     }
-  })
+  }, 60_000)
 }

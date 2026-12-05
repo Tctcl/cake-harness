@@ -11,8 +11,8 @@ import { OAuthService } from '../providers/oauth.js'
 import { CallJournal, createProviderRouter } from '../providers/router-models.js'
 import { RoutingRepository } from '../providers/routing-repository.js'
 import { buildServer } from '../server.js'
-import { createPool } from '../storage/postgres/db.js'
-import { createSchema, migrate } from '../storage/postgres/schema.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
 
 /**
@@ -54,20 +54,18 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
 
   return cookie
 }
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const pools: ReturnType<typeof createPool>[] = []
+  // One database per case, dropped when the file is done with it.
+  const databases: TestDatabase[] = []
 
   afterAll(async () => {
-    await Promise.all(pools.map((pool) => pool.end()))
+    await Promise.all(databases.map((database) => database.dispose()))
   })
 
   const serve = async () => {
-    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-    const pool = createPool(url, { max: 2 })
-    pools.push(pool)
-    const schema = createSchema(`prov${run}_${caseIndex++}_`)
-    await migrate(pool, schema)
+    const opened = await openTestDatabase({ max: 2 })
+    databases.push(opened)
+    const { pool, schema } = opened.database
+    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
 
     const auth = new AuthService({ pool, schema, secrets: config.secrets })
     const accounts = new AccountRepository(pool, schema, config.secrets)
@@ -172,11 +170,10 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
     })
 
     it('refuses a key the provider rejects, and stores nothing', async () => {
-      const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-      const pool = createPool(url, { max: 2 })
-      pools.push(pool)
-      const schema = createSchema(`prov${run}_${caseIndex++}_`)
-      await migrate(pool, schema)
+      const opened = await openTestDatabase({ max: 2 })
+      databases.push(opened)
+      const { pool, schema } = opened.database
+      const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
       const auth = new AuthService({ pool, schema, secrets: config.secrets })
       const accounts = new AccountRepository(pool, schema, config.secrets)
       const routing = new RoutingRepository(pool, schema)

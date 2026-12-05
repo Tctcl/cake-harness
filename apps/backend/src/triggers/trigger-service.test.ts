@@ -1,14 +1,17 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { AgentRepository } from '../agents/agent-repository.js'
 import { createSecretBox } from '../auth/secret-box.js'
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import type { CakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { TriggerRepository } from './repository.js'
 import { DEFAULT_RATE_LIMITS, TriggerService } from './service.js'
 
-/** Live-server suite like its neighbours: every case gets its own table prefix. */
+/**
+ * Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets one of its own,
+ * copied from the run's migrated template.
+ */
 const url = process.env['DATABASE_URL']
 
 if (url === undefined) {
@@ -16,10 +19,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   interface Fixture {
     readonly repository: TriggerRepository
     readonly service: TriggerService
@@ -32,16 +31,15 @@ if (url === undefined) {
     readonly clock: () => number
     /** Everything a fire did: the conversations it opened and the messages it submitted. */
     readonly fired: { readonly threads: string[]; readonly messages: { thread: string; text: string }[] }
-    readonly database: Awaited<ReturnType<typeof openCakeDatabase>>
+    readonly database: CakeDatabase
   }
 
   const withService = async (
     use: (fixture: Fixture) => Promise<void>,
     options: { readonly limits?: typeof DEFAULT_RATE_LIMITS } = {},
   ): Promise<void> => {
-    const prefix = `g${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
+    const database = opened.database
     try {
       const ownerId = await ensureLocalUser(database.pool, database.schema)
       // A clock the case owns: a cron next-fire is a wall time, so a case that wants a fire moves the wall.
@@ -88,7 +86,7 @@ if (url === undefined) {
         clock: () => clockMs,
       })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -101,18 +99,6 @@ if (url === undefined) {
     enabled: false,
     ...overrides,
   })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      await client.query(`DROP TABLE IF EXISTS ${created.join(', ')} CASCADE`)
-    } finally {
-      await client.end()
-    }
-    // Every case's full schema (~150 tables each) goes in one drop, which outlasts the default 10 s hook budget.
-  }, 60_000)
 
   describe('TriggerService', () => {
     it('arms a schedule on enable and disarms it when it is turned off again', async () => {

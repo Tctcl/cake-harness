@@ -6,8 +6,8 @@ import { AgentRepository } from '../agents/agent-repository.js'
 import { AuthService } from '../auth/service.js'
 import { loadConfig } from '../config.js'
 import { buildServer } from '../server.js'
-import { createPool } from '../storage/postgres/db.js'
-import { createSchema, migrate } from '../storage/postgres/schema.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
 import { TriggerRepository } from '../triggers/repository.js'
 import { TriggerService } from '../triggers/service.js'
@@ -37,21 +37,19 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const pools: ReturnType<typeof createPool>[] = []
+  // One database per case, dropped when the file is done with it.
+  const databases: TestDatabase[] = []
 
   afterAll(async () => {
-    await Promise.all(pools.map((pool) => pool.end()))
+    await Promise.all(databases.map((database) => database.dispose()))
   })
 
   /** One signed-in server over an empty schema, with one global agent and a trigger service that fires nothing. */
   const serve = async () => {
-    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-    const pool = createPool(url, { max: 3 })
-    pools.push(pool)
-    const schema = createSchema(`triggers${run}_${caseIndex++}_`)
-    await migrate(pool, schema)
+    const opened = await openTestDatabase({ max: 3 })
+    databases.push(opened)
+    const { pool, schema } = opened.database
+    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
 
     const agents = new AgentRepository(pool, schema)
     const profile = await agents.createGlobal(LOCAL_USER_ID, { name: 'Builder', allowAll: true })

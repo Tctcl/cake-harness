@@ -1,9 +1,9 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { CapabilityLinks } from '../capabilities/capability-links.js'
 import { ToolRepository } from '../capabilities/tool-repository.js'
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
+import type { CakeDatabase } from '../storage/postgres/index.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { AgentRepository } from './agent-repository.js'
@@ -17,10 +17,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   interface World {
     readonly agents: AgentRepository
     readonly subagents: SubagentRepository
@@ -28,27 +24,25 @@ if (url === undefined) {
     readonly tools: ToolRepository
     readonly schema: PostgresSchema
     readonly ownerId: string
-    readonly pool: Awaited<ReturnType<typeof openCakeDatabase>>['pool']
+    readonly pool: CakeDatabase['pool']
   }
 
   const withWorld = async (use: (world: World) => Promise<void>): Promise<void> => {
-    const prefix = `g${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    const { schema } = database
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
+    const { schema } = opened.database
     try {
-      const ownerId = await ensureLocalUser(database.pool, schema)
+      const ownerId = await ensureLocalUser(opened.database.pool, schema)
       await use({
-        agents: new AgentRepository(database.pool, schema),
-        subagents: new SubagentRepository(database.pool, schema),
-        links: new CapabilityLinks(database.pool, schema),
-        tools: new ToolRepository(database.pool, schema),
+        agents: new AgentRepository(opened.database.pool, schema),
+        subagents: new SubagentRepository(opened.database.pool, schema),
+        links: new CapabilityLinks(opened.database.pool, schema),
+        tools: new ToolRepository(opened.database.pool, schema),
         schema,
         ownerId,
-        pool: database.pool,
+        pool: opened.database.pool,
       })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -104,16 +98,5 @@ if (url === undefined) {
         expect((await links.readAgent(plan.id)).tools).toEqual(kept)
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-    } finally {
-      await client.end()
-    }
   })
 }
