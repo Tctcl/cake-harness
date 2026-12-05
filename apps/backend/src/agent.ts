@@ -137,6 +137,7 @@ import type { ArtifactApi, ArtifactThread } from './artifacts/api.js'
 import { ArtifactRepository } from './artifacts/artifact-repository.js'
 import { createShareApi } from './sharing/api.js'
 import type { ShareApi } from './sharing/api.js'
+import { conversationShareSource } from './sharing/conversation-share.js'
 import { ShareLinkRepository } from './sharing/share-link-repository.js'
 import { sharedMessages } from './sharing/shared-message.js'
 import type { PreviousTurn } from './agents/turn-reminder.js'
@@ -1667,22 +1668,32 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     artifacts,
     threadOwner: (threadId) => threads.ownerOf(threadId),
     threadTitle: async (threadId) => (await threads.find(threadId))?.title,
-    // The reduction lives in `sharedMessages`: this only pages the log, and honours the entry ids a selected share names.
-    messages: async (threadId, entryIds) => {
+    // The reduction lives in `conversationShareSource`: this reads the log, the children and the conversation's files, and
+    // the link's scope decides what of it leaves.
+    conversation: async (threadId) => {
       const conversation = await conversationFor(supervisor, threads, threadId)
       const { entries, truncated } = await readWholeTranscript(conversation)
-      if (entryIds === null) {
-        return { messages: sharedMessages(chatMessages(entries)), truncated }
-      }
-      const selected = new Set(entryIds)
-      const found = new Set(entries.map((entry) => Number(entry.id)))
-      const chosen = entries.filter((entry) => selected.has(Number(entry.id)))
+      const records = await delegations.listForThread(threadId)
 
-      return {
-        messages: sharedMessages(chatMessages(chosen)),
-        // A selected entry that the page ceiling left unread is missing from the share, so it must say so.
-        truncated: entryIds.some((id) => !found.has(id)),
-      }
+      return await conversationShareSource({
+        messages: chatMessages(entries),
+        tools: toolCalls(entries),
+        truncated,
+        delegations: records,
+        artifacts: await artifacts.list(threadId),
+        childMessages: async (delegation) => {
+          const harness = await supervisor.harness()
+          const child = await harness.conversation(
+            idFromNumber<ConversationId>(delegation.childConversationId),
+            CONTEXT,
+          )
+          // A child whose log entry is gone leaves a sub agent with no transcript rather than a page that cannot open.
+          if (child === undefined) return []
+          const page = await readWholeTranscript(child)
+
+          return sharedMessages(chatMessages(page.entries))
+        },
+      })
     },
   })
   const autoTitles = new AutoTitles({

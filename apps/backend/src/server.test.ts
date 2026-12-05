@@ -272,8 +272,15 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     credentials: { list: async () => [], create: unused, remove: unused },
     sshKeys: { list: async () => [], upload: unused, generate: unused, remove: unused },
     // The artifact and share routes read these; a test that exercises them stubs the whole surface instead.
-    artifacts: { list: async () => [], find: unused, content: unused, send: unused },
-    shares: { create: unused, list: async () => [], revoke: unused, resolve: unused, artifactContent: unused },
+    artifacts: { list: async () => [], find: unused, findInThread: unused, content: unused, send: unused },
+    shares: {
+      create: unused,
+      list: async () => [],
+      edit: unused,
+      revoke: unused,
+      resolve: unused,
+      artifactContent: unused,
+    },
     triggers: {
       list: async () => [],
       find: async () => undefined,

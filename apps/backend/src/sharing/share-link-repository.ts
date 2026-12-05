@@ -5,6 +5,8 @@ import type { Pool, QueryResultRow } from 'pg'
 import type { Value } from '../storage/postgres/db.js'
 import { rowsOf, withClient } from '../storage/postgres/db.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
+import type { ShareScope } from './scope.js'
+import { DEFAULT_SHARE_SCOPE, scopeDocument, scopeOf } from './scope.js'
 import { mintShareToken } from './share-token.js'
 
 /** What a token opens: one artifact, or one conversation. */
@@ -16,8 +18,8 @@ export interface ShareLink {
   readonly token: string
   readonly kind: ShareKind
   readonly targetId: string
-  /** `null` shares the whole conversation; an array shares exactly those durable entry ids. */
-  readonly entryIds: readonly number[] | null
+  /** What the link may show besides the words. An artifact link has no use for it and keeps the default. */
+  readonly scope: ShareScope
   readonly createdBy: string
   readonly createdAt: Date
   readonly expiresAt: Date | null
@@ -33,8 +35,14 @@ export interface ShareLinkView extends ShareLink {
 export interface ShareLinkInput {
   readonly kind: ShareKind
   readonly targetId: string
-  readonly entryIds?: readonly number[] | null
+  readonly scope?: ShareScope | undefined
   readonly expiresAt: Date | null
+}
+
+/** A changed link: whatever is absent stays as it was. */
+export interface ShareLinkPatch {
+  readonly scope?: ShareScope | undefined
+  readonly expiresAt?: Date | null | undefined
 }
 
 interface ShareLinkRow {
@@ -42,7 +50,7 @@ interface ShareLinkRow {
   readonly token: string
   readonly kind: ShareKind
   readonly target_id: string
-  readonly entry_ids: readonly string[] | null
+  readonly scope: unknown
   readonly created_by: string
   readonly created_at: Date
   readonly expires_at: Date | null
@@ -53,18 +61,14 @@ interface ShareLinkViewRow extends ShareLinkRow {
   readonly target_name: string | null
 }
 
-/** `bigint[]` arrives as an array of strings, because a bigint may not survive a `number`. */
-const entryIdsOf = (column: readonly string[] | null): readonly number[] | null =>
-  column === null ? null : column.map(Number)
-
-const COLUMNS = 'id, token, kind, target_id, entry_ids, created_by, created_at, expires_at, revoked_at'
+const COLUMNS = 'id, token, kind, target_id, scope, created_by, created_at, expires_at, revoked_at'
 
 const toLink = (row: ShareLinkRow): ShareLink => ({
   id: row.id,
   token: row.token,
   kind: row.kind,
   targetId: row.target_id,
-  entryIds: entryIdsOf(row.entry_ids),
+  scope: scopeOf(row.scope),
   createdBy: row.created_by,
   createdAt: row.created_at,
   expiresAt: row.expires_at,
@@ -87,16 +91,15 @@ export class ShareLinkRepository {
   async create(createdBy: string, input: ShareLinkInput): Promise<ShareLink> {
     const rows = await this.#select<ShareLinkRow>(
       `INSERT INTO ${this.#schema.tables.shareLinks}
-        (id, token, kind, target_id, entry_ids, created_by, expires_at)
-        VALUES ($1, $2, $3, $4, $5::bigint[], $6, $7::timestamptz)
+        (id, token, kind, target_id, scope, created_by, expires_at)
+        VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::timestamptz)
         RETURNING ${COLUMNS}`,
       [
         randomUUID(),
         mintShareToken(),
         input.kind,
         input.targetId,
-        // Bound as text and cast by the column's own type: an empty selection never reaches here, the api refuses it.
-        input.entryIds === undefined || input.entryIds === null ? null : input.entryIds.map(String),
+        JSON.stringify(scopeDocument(input.scope ?? DEFAULT_SHARE_SCOPE)),
         createdBy,
         input.expiresAt === null ? null : input.expiresAt.toISOString(),
       ],
@@ -122,6 +125,42 @@ export class ShareLinkRepository {
     )
 
     return rows.map((row) => ({ ...toLink(row), targetName: row.target_name }))
+  }
+
+  /**
+   * Changes what a live link shows and when it dies; answers the row, or `undefined` when the link is unknown, another
+   * owner's or already revoked. A revoked link is not editable, because it is not readable either.
+   */
+  async update(createdBy: string, id: string, patch: ShareLinkPatch): Promise<ShareLink | undefined> {
+    const assignments: string[] = []
+    const values: Value[] = [id, createdBy]
+    if (patch.scope !== undefined) {
+      values.push(JSON.stringify(scopeDocument(patch.scope)))
+      assignments.push(`scope = $${String(values.length)}::jsonb`)
+    }
+    if (patch.expiresAt !== undefined) {
+      values.push(patch.expiresAt === null ? null : patch.expiresAt.toISOString())
+      assignments.push(`expires_at = $${String(values.length)}::timestamptz`)
+    }
+    if (assignments.length === 0) {
+      const rows = await this.#select<ShareLinkRow>(
+        `SELECT ${COLUMNS} FROM ${this.#schema.tables.shareLinks}
+          WHERE id = $1 AND created_by = $2 AND revoked_at IS NULL`,
+        [id, createdBy],
+      )
+      const row = rows[0]
+
+      return row === undefined ? undefined : toLink(row)
+    }
+    const rows = await this.#select<ShareLinkRow>(
+      `UPDATE ${this.#schema.tables.shareLinks} SET ${assignments.join(', ')}
+        WHERE id = $1 AND created_by = $2 AND revoked_at IS NULL
+        RETURNING ${COLUMNS}`,
+      values,
+    )
+    const row = rows[0]
+
+    return row === undefined ? undefined : toLink(row)
   }
 
   /** Revokes one of this person's live links; answers whether there was one to revoke. */

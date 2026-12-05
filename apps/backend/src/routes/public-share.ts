@@ -38,6 +38,17 @@ const tokenParams = {
   additionalProperties: false,
 } as const
 
+/**
+ * The file a conversation share carries. No pattern either: the view the route reads first names the files the link holds,
+ * so an id it did not list is the same 404 as a token that never existed.
+ */
+const artifactParams = {
+  type: 'object',
+  properties: { token: { type: 'string' }, artifactId: { type: 'string' } },
+  required: ['token', 'artifactId'],
+  additionalProperties: false,
+} as const
+
 const sharedMessageSchema = {
   type: 'object',
   properties: {
@@ -46,6 +57,47 @@ const sharedMessageSchema = {
     text: { type: 'string' },
   },
   required: ['id', 'role', 'text'],
+  additionalProperties: false,
+} as const
+
+/** One tool call, drawn under the entry whose message made it. */
+const sharedToolSchema = {
+  type: 'object',
+  properties: {
+    entryId: { type: 'integer' },
+    name: { type: 'string' },
+    arguments: { type: ['string', 'null'] },
+    result: { type: ['string', 'null'] },
+    status: { type: 'string', enum: ['running', 'ok', 'error'] },
+    truncated: { type: 'boolean' },
+  },
+  required: ['entryId', 'name', 'arguments', 'result', 'status', 'truncated'],
+  additionalProperties: false,
+} as const
+
+/** One sub agent, with its own transcript reduced to its words. */
+const sharedSubagentSchema = {
+  type: 'object',
+  properties: {
+    name: { type: 'string' },
+    status: { type: 'string', enum: ['running', 'done', 'failed'] },
+    messages: { type: 'array', items: sharedMessageSchema },
+  },
+  required: ['name', 'status', 'messages'],
+  additionalProperties: false,
+} as const
+
+/** One file the link may serve: the id is the one its bytes are fetched by, and only these ids appear. */
+const sharedArtifactSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    name: { type: 'string' },
+    mimeType: { type: 'string' },
+    size: { type: 'integer' },
+    kind: { type: 'string', enum: ['image', 'pdf', 'markdown', 'text', 'other'] },
+  },
+  required: ['id', 'name', 'mimeType', 'size', 'kind'],
   additionalProperties: false,
 } as const
 
@@ -69,6 +121,10 @@ const publicShareSchema = {
         kind: { type: 'string', const: 'conversation' },
         title: { type: ['string', 'null'] },
         messages: { type: 'array', items: sharedMessageSchema },
+        // Present only when the link's scope includes them: an absent key is a part the link does not carry.
+        tools: { type: 'array', items: sharedToolSchema },
+        subagents: { type: 'array', items: sharedSubagentSchema },
+        artifacts: { type: 'array', items: sharedArtifactSchema },
         truncated: { type: 'boolean' },
       },
       required: ['kind', 'title', 'messages', 'truncated'],
@@ -94,10 +150,11 @@ export interface PublicShareOptions {
 }
 
 /**
- * The signed-out surface: three routes and nothing else. `/s/:token` answers the SPA, which renders only the share page;
- * `/s/:token/data` answers the target as JSON; `/s/:token/content` answers an artifact's bytes. None of them reads a
+ * The signed-out surface: four routes and nothing else. `/s/:token` answers the SPA, which renders only the share page;
+ * `/s/:token/data` answers the target as JSON; `/s/:token/content` answers an artifact share's bytes, and
+ * `/s/:token/artifacts/:artifactId/content` the bytes of one file a conversation share carries. None of them reads a
  * session, and none of them says anything about the workspace, the agent or any other conversation — the view is built by
- * `ShareApi.resolve` from the link alone.
+ * `ShareApi.resolve` from the link alone, and the file route serves only an id that view listed.
  *
  * The limit is per client address and counted before the token is looked at, so walking tokens is what it stops.
  */
@@ -163,6 +220,30 @@ export const publicShareRoutes: FastifyPluginAsync<PublicShareOptions> = async (
         .header('content-type', share.mimeType)
         .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(share.name)}`)
         // A share dies before its bytes do: no cache may keep answering after the link is revoked.
+        .header('cache-control', 'no-store')
+
+      return reply.send(Buffer.from(content))
+    },
+  )
+
+  server.get<{ Params: { token: string; artifactId: string } }>(
+    '/s/:token/artifacts/:artifactId/content',
+    { schema: { params: artifactParams }, config: { public: true } },
+    async (request, reply) => {
+      await gate(request, reply)
+      const share = await options.agent.shares.resolve(request.params.token)
+      // The view names the files the link carries, so this route reads it first: an id the link did not list is not a URL
+      // of this share at all, whichever conversation the file belongs to.
+      if (share === undefined || share.kind !== 'conversation') throw shareNotFound()
+      const artifact = share.artifacts?.find((candidate) => candidate.id === request.params.artifactId)
+      if (artifact === undefined) throw shareNotFound()
+      const content = await options.agent.shares.artifactContent(request.params.token, artifact.id)
+      if (content === undefined) throw shareNotFound()
+
+      publicHeaders(reply)
+      reply
+        .header('content-type', artifact.mimeType)
+        .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(artifact.name)}`)
         .header('cache-control', 'no-store')
 
       return reply.send(Buffer.from(content))

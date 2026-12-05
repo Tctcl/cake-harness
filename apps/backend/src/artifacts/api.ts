@@ -34,6 +34,12 @@ export interface ArtifactApi {
   /** Everything this conversation collected, oldest first. */
   list(threadId: string): Promise<ArtifactSummary[]>
   find(id: string): Promise<ArtifactSummary | undefined>
+  /**
+   * One artifact, only if it is filed under this conversation: the check a share link's bytes need, because a token names a
+   * conversation and an artifact together and neither half may stand in for the other. `undefined` for a thread that is
+   * gone, another owner's file and a file of another conversation alike.
+   */
+  findInThread(threadId: string, id: string): Promise<ArtifactSummary | undefined>
   /** The bytes of one artifact, or `undefined` when it is not this owner's. */
   content(id: string): Promise<Uint8Array | undefined>
   /** Store one artifact a tool sent, and answer the card that describes it. */
@@ -84,6 +90,17 @@ export const createArtifactApi = (options: ArtifactApiOptions): ArtifactApi => {
       const found = await artifacts.find(ownerId, id)
 
       return found === undefined ? undefined : toArtifactSummary(found)
+    },
+
+    async findInThread(threadId, id) {
+      if (!UUID.test(id)) return undefined
+      const target = await thread(threadId)
+      if (target === undefined) return undefined
+      const found = await artifacts.find(ownerId, id)
+
+      return found === undefined || found.conversationId !== target.conversationId
+        ? undefined
+        : toArtifactSummary(found)
     },
 
     async content(id) {
