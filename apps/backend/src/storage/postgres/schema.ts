@@ -942,6 +942,19 @@ const shareLinksMigration = (schema: PostgresSchema): readonly string[] => {
 }
 
 /**
+ * A share link gains a scope and loses its message selection.
+ *
+ * What a link shows is now a document — tool calls, sub agents and files, each on or off, with the files it leaves out —
+ * rather than a list of entry ids: a link always carries the conversation's words, and a selection cannot say whether the
+ * tool call that produced a line travels with it. Old rows keep the narrowest reading, because an empty document is words
+ * only (`sharing/scope.ts`).
+ */
+const shareScopeMigration = (schema: PostgresSchema): readonly string[] => [
+  `ALTER TABLE ${schema.tables.shareLinks} ADD COLUMN scope jsonb NOT NULL DEFAULT '{}'::jsonb`,
+  `ALTER TABLE ${schema.tables.shareLinks} DROP COLUMN entry_ids`,
+]
+
+/**
  * MCP servers become owner-level definitions with their auth methods beside them, and the two link tables become the
  * link tables they always meant to be: a workspace enables a server and may name the auth a run defaults to, and an
  * agent's grant names the server and optionally the auth it runs as.
@@ -2062,8 +2075,9 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 46, statements: triggersMigration },
   { version: 47, statements: workspaceRemovalMigration },
   { version: 48, statements: credentialColumnsMigration },
-  // 49 went unused when two features were merged in parallel; the runner applies whatever is missing, gaps included.
+  // 49 and 51 went unused when features were merged in parallel; the runner applies whatever is missing, gaps included.
   { version: 50, statements: libraryMigration },
+  { version: 52, statements: shareScopeMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

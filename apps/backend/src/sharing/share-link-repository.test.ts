@@ -6,6 +6,7 @@ import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import { DEFAULT_AGENT_ID } from '../agents/defaults.js'
 import { ShareLinkRepository } from './share-link-repository.js'
+import { DEFAULT_SHARE_SCOPE } from './scope.js'
 import { isShareToken } from './share-token.js'
 
 /** Live-server suite like its neighbours: every case gets its own table prefix. */
@@ -52,7 +53,7 @@ if (url === undefined) {
     )
 
   describe('ShareLinkRepository', () => {
-    it('mints a token, stores the whole conversation when nothing is selected, and finds it by token', async () => {
+    it('mints a token, stores the scope, and finds it by token', async () => {
       await withLinks(async ({ links, threads, ownerId }) => {
         const thread = await threadOf(threads, ownerId, 11)
         const stored = await links.create(ownerId, {
@@ -62,25 +63,60 @@ if (url === undefined) {
         })
 
         expect(isShareToken(stored.token)).toBe(true)
-        expect(stored).toMatchObject({ kind: 'conversation', targetId: thread.id, entryIds: null, revokedAt: null })
+        expect(stored).toMatchObject({ kind: 'conversation', targetId: thread.id, revokedAt: null })
+        // Nothing chosen is the narrowest link: the words, and nothing else.
+        expect(stored.scope).toEqual(DEFAULT_SHARE_SCOPE)
         expect(await links.findByToken(stored.token)).toEqual(stored)
         expect(await links.findByToken('A'.repeat(43))).toBeUndefined()
       })
     })
 
-    it('keeps an explicit selection in order, and an expiry as the instant it was given', async () => {
+    it('keeps a chosen scope and an expiry as the instant it was given', async () => {
       await withLinks(async ({ links, threads, ownerId }) => {
         const thread = await threadOf(threads, ownerId, 12)
         const expiresAt = new Date('2027-01-01T00:00:00.000Z')
         const stored = await links.create(ownerId, {
           kind: 'conversation',
           targetId: thread.id,
-          entryIds: [3, 7, 9],
+          scope: {
+            toolCalls: true,
+            subagents: false,
+            artifacts: true,
+            excludedArtifactIds: ['4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f'],
+          },
           expiresAt,
         })
 
-        expect(stored.entryIds).toEqual([3, 7, 9])
+        expect(stored.scope).toEqual({
+          toolCalls: true,
+          subagents: false,
+          artifacts: true,
+          excludedArtifactIds: ['4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f'],
+        })
         expect(stored.expiresAt?.toISOString()).toBe(expiresAt.toISOString())
+      })
+    })
+
+    it('changes a live link\u2019s scope and expiry, and refuses another owner and a revoked row', async () => {
+      await withLinks(async ({ links, threads, ownerId }) => {
+        const thread = await threadOf(threads, ownerId, 16)
+        const stored = await links.create(ownerId, { kind: 'conversation', targetId: thread.id, expiresAt: null })
+        const expiresAt = new Date('2027-01-01T00:00:00.000Z')
+
+        const changed = await links.update('00000000-0000-4000-8000-0000000000ff', stored.id, { expiresAt })
+        expect(changed).toBeUndefined()
+
+        const updated = await links.update(ownerId, stored.id, {
+          scope: { toolCalls: true, subagents: false, artifacts: false, excludedArtifactIds: [] },
+          expiresAt,
+        })
+        expect(updated).toMatchObject({ id: stored.id, expiresAt })
+        expect(updated?.scope.toolCalls).toBe(true)
+        // The token does not change: the link somebody already holds keeps working with the new scope.
+        expect(updated?.token).toBe(stored.token)
+
+        await links.revoke(ownerId, stored.id)
+        expect(await links.update(ownerId, stored.id, { expiresAt: null })).toBeUndefined()
       })
     })
 
