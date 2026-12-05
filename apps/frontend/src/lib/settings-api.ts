@@ -27,6 +27,7 @@ export interface ApplicationSettings {
 export type SettingsPatch = Partial<
   Pick<
     ApplicationSettings,
+    | 'requireTwoFactor'
     | 'systemPrompt'
     | 'subagentSystemPrompt'
     | 'backgroundModel'

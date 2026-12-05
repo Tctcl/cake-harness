@@ -20,6 +20,22 @@ const backend = (state: { session: ReturnType<typeof session>; totp: boolean }) 
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
     if (init?.method === 'POST' || init?.method === 'PUT') posted.push({ path, body: JSON.parse(String(init.body)) })
     if (path === '/auth/session') return json(200, state.session)
+    // The security switch below the second factor reads the one install-wide setting it owns.
+    if (path === '/settings') {
+      return json(200, {
+        requireTwoFactor: false,
+        systemPrompt: '',
+        defaultSystemPrompt: '',
+        subagentSystemPrompt: '',
+        defaultSubagentSystemPrompt: '',
+        backgroundModel: [],
+        addCoAuthor: false,
+        coAuthorName: '',
+        coAuthorEmail: '',
+        webSearchBackend: 'none',
+        webSearchUrl: '',
+      })
+    }
     if (path === '/account/git' && init === undefined) return json(200, { name: 'Initial Name', email: 'initial@example.com' })
     if (path === '/account/git' && init?.method === 'PUT') return json(200, JSON.parse(String(init.body)))
     if (path === '/account/second-factor') return json(200, { enabled: state.totp })

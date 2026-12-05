@@ -15,6 +15,7 @@ import { Button } from '../ui/button.tsx'
 import { Input } from '../ui/input.tsx'
 import { Label } from '../ui/label.tsx'
 import { Spinner } from '../ui/spinner.tsx'
+import { RequireTwoFactorCard } from './require-two-factor-card.tsx'
 
 const messageOf = (failure: unknown, fallback: string): string => (failure instanceof Error ? failure.message : fallback)
 
@@ -108,6 +109,7 @@ export function AccountSection() {
       <GitIdentityCard />
       <PasswordCard />
       <SecondFactorCard />
+      <RequireTwoFactorCard />
     </div>
   )
 }
