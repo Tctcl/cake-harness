@@ -604,6 +604,8 @@ function AuthList({
   const [headerName, setHeaderName] = useState('X-Api-Key')
   const [envName, setEnvName] = useState('MCP_CREDENTIAL')
   const [secret, setSecret] = useState('')
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
 
   const add = (): void => {
     if (label.trim() === '') return
@@ -614,10 +616,15 @@ function AuthList({
         ...(kind === 'key' ? { headerName: headerName.trim() } : {}),
         ...(kind === 'env' ? { envName: envName.trim() } : {}),
         ...(kind === 'none' || kind === 'oauth' ? {} : { secret }),
+        // A server without dynamic registration cannot be signed in to without a client the person registered by hand.
+        ...(kind === 'oauth' && clientId.trim() !== '' ? { clientId: clientId.trim() } : {}),
+        ...(kind === 'oauth' && clientSecret !== '' ? { clientSecret } : {}),
       })
       setAdding(false)
       setLabel('')
       setSecret('')
+      setClientId('')
+      setClientSecret('')
     }).then(onChanged)
   }
 
@@ -702,6 +709,31 @@ function AuthList({
                 />
               </div>
             )}
+            {kind === 'oauth' ? (
+              <>
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor="mcp-auth-client-id">Client ID</Label>
+                  <Input
+                    id="mcp-auth-client-id"
+                    className="font-mono"
+                    placeholder="only if the server does not register clients"
+                    value={clientId}
+                    onChange={(event) => setClientId(event.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor="mcp-auth-client-secret">Client secret</Label>
+                  <Input
+                    id="mcp-auth-client-secret"
+                    type="password"
+                    autoComplete="off"
+                    placeholder="optional"
+                    value={clientSecret}
+                    onChange={(event) => setClientSecret(event.target.value)}
+                  />
+                </div>
+              </>
+            ) : null}
           </div>
           <div className="flex items-center gap-2">
             <Button type="button" size="sm" disabled={busy || label.trim() === ''} onClick={add}>
@@ -739,6 +771,9 @@ function AuthRow({
   const [authorizationUrl, setAuthorizationUrl] = useState<string | null>(null)
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [editingClient, setEditingClient] = useState(false)
+  const [clientId, setClientId] = useState(auth.oauth.clientId ?? '')
+  const [clientSecret, setClientSecret] = useState('')
 
   const start = (): void => {
     setConnecting(true)
@@ -763,6 +798,18 @@ function AuthRow({
       setConnecting(false)
       setFlowId(null)
       setCode('')
+    }).then(onChanged)
+  }
+
+  const saveClient = (): void => {
+    void run(async () => {
+      await mcpAuthApi.update(serverId, auth.id, {
+        clientId: clientId.trim() === '' ? null : clientId.trim(),
+        // Left empty, the stored secret stays: it is write-only, so a blank field cannot mean “clear it”.
+        ...(clientSecret === '' ? {} : { clientSecret }),
+      })
+      setClientSecret('')
+      setEditingClient(false)
     }).then(onChanged)
   }
 
@@ -793,9 +840,14 @@ function AuthRow({
         </Badge>
         <div className="ml-auto flex items-center gap-2">
           {auth.kind === 'oauth' ? (
-            <Button type="button" size="sm" variant="outline" disabled={busy || connecting} onClick={start}>
-              {auth.status === 'ok' ? 'Sign in again' : 'Sign in'}
-            </Button>
+            <>
+              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setEditingClient(!editingClient)}>
+                Client credentials
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={busy || connecting} onClick={start}>
+                {auth.status === 'ok' ? 'Sign in again' : 'Sign in'}
+              </Button>
+            </>
           ) : null}
           <Button
             type="button"
@@ -809,6 +861,43 @@ function AuthRow({
           </Button>
         </div>
       </div>
+
+      {auth.kind === 'oauth' && editingClient ? (
+        <div className="flex flex-col gap-2 rounded-md border border-dashed p-3 text-xs">
+          <p className="text-muted-foreground">
+            The client this sign-in uses. A server that registers clients itself (dynamic registration) does not need one;
+            one that does not publishes a client ID, and sometimes a secret, that you create with it.
+          </p>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={`mcp-auth-client-id-${auth.id}`}>Client ID</Label>
+            <Input
+              id={`mcp-auth-client-id-${auth.id}`}
+              className="font-mono"
+              value={clientId}
+              onChange={(event) => setClientId(event.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={`mcp-auth-client-secret-${auth.id}`}>Client secret</Label>
+            <Input
+              id={`mcp-auth-client-secret-${auth.id}`}
+              type="password"
+              autoComplete="off"
+              placeholder={auth.oauth.hasClientSecret ? 'stored — leave empty to keep it' : 'optional'}
+              value={clientSecret}
+              onChange={(event) => setClientSecret(event.target.value)}
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <Button type="button" size="sm" disabled={busy} onClick={saveClient}>
+              Save
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setEditingClient(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {connecting && auth.kind === 'oauth' ? (
         <div className="flex flex-col gap-2 rounded-md border border-dashed p-3 text-xs">

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { McpPage } from './mcp-page.tsx'
@@ -70,6 +70,8 @@ const stubFetch = (calls: Call[]) => {
       }
       if (url === '/agents/agent-1/mcp') return reply({ servers: [] })
       if (url === '/mcp/oauth/finish') return reply({ serverId: 'server-1', authId: 'auth-1' })
+      if (url === '/mcp/servers/server-1/auths' && method === 'POST') return reply(auths[0])
+      if (url === '/mcp/servers/server-1/auths/auth-1' && method === 'PATCH') return reply(auths[0])
 
       return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) })
     }),
@@ -97,6 +99,40 @@ describe('Settings → MCP', () => {
     expect(within(used).getByText('Platform')).toBeInTheDocument()
     expect(within(used).getByText('the server’s only auth, if it has one')).toBeInTheDocument()
     expect(within(used).queryByRole('checkbox')).toBeNull()
+  })
+
+  it('stores a client ID and secret for a server that does not register clients', async () => {
+    const calls: Call[] = []
+    stubFetch(calls)
+    render(<McpPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add auth method' }))
+    fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'sso' } })
+    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'oauth' } })
+    fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'cake-client' } })
+    fireEvent.change(screen.getByLabelText('Client secret'), { target: { value: 'client_s3cret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add auth method' }))
+
+    const created = calls.find((call) => call.method === 'POST' && call.url === '/mcp/servers/server-1/auths')
+    expect(created?.body).toMatchObject({ label: 'sso', kind: 'oauth', clientId: 'cake-client' })
+    // Sent once, write-only: the field is cleared once the row exists, so nothing can read it back.
+    expect(created?.body).toMatchObject({ clientSecret: 'client_s3cret' })
+    await waitFor(() => expect(screen.queryByDisplayValue('client_s3cret')).toBeNull())
+  })
+
+  it('changes the stored client without resending a secret it cannot read back', async () => {
+    const calls: Call[] = []
+    stubFetch(calls)
+    render(<McpPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Client credentials' }))
+    const panel = screen.getByText(/The client this sign-in uses/).parentElement as HTMLElement
+    fireEvent.change(within(panel).getByLabelText('Client ID'), { target: { value: 'replacement-client' } })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save' }))
+
+    const patched = calls.find((call) => call.method === 'PATCH' && call.url === '/mcp/servers/server-1/auths/auth-1')
+    // No secret was typed, so none is sent: the stored one stays.
+    expect(patched?.body).toEqual({ clientId: 'replacement-client' })
   })
 
   it('finishes a sign-in the server redirected back with, then clears the query', async () => {
