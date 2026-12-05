@@ -6,7 +6,7 @@ import { AutoTitles, cleanTitle, titleTranscript } from './auto-title.js'
 import type { ChatThread } from './thread-repository.js'
 
 const CHAIN: BackgroundModelChain = [
-  { credentialId: 'key', modelId: 'model', thinkingLevel: 'off' },
+  { modelId: 'model', thinkingLevel: 'off' },
 ]
 
 const answer = (text: string): AssistantMessage => ({

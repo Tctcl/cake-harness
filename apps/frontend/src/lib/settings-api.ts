@@ -2,7 +2,6 @@ import { request } from './http.ts'
 import type { ThinkingLevel } from './chat-api.ts'
 
 export interface BackgroundModelEntry {
-  readonly credentialId: string
   readonly modelId: string
   readonly thinkingLevel: ThinkingLevel
 }

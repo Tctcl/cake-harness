@@ -149,7 +149,7 @@ if (url === undefined) {
     })
 
     it('validates and persists the ordered background model chain', async () => {
-      const entry = { credentialId: 'key-1', modelId: 'deepseek:model-1', thinkingLevel: 'low' } as const
+      const entry = { modelId: 'deepseek:model-1', thinkingLevel: 'low' } as const
       const model = {
         key: 'deepseek:model-1',
         name: 'Model',
@@ -184,15 +184,16 @@ if (url === undefined) {
         expect(loaded.statusCode).toBe(200)
         expect(loaded.json()).toMatchObject({ backgroundModel: [entry] })
 
-        // An account no longer selects who pays, so a background entry naming a deleted one is kept as it was written:
-        // only the model decides, and the router resolves it at the call.
-        const staleAccount = await server.inject({
+        // An account no longer selects who pays: only the model decides, and the router resolves it at the call. An
+        // entry that still names one (a client from before that change) is saved without it.
+        const namesAccount = await server.inject({
           method: 'PUT',
           url: '/settings',
           headers: { cookie },
-          payload: { backgroundModel: [{ ...entry, credentialId: 'missing' }] },
+          payload: { backgroundModel: [{ ...entry, credentialId: 'key-1' }] },
         })
-        expect(staleAccount.statusCode).toBe(200)
+        expect(namesAccount.statusCode).toBe(200)
+        expect(namesAccount.json<{ backgroundModel: object[] }>().backgroundModel).toEqual([entry])
 
         const unknownModel = await server.inject({
           method: 'PUT',
