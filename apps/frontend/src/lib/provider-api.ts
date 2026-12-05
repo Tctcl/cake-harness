@@ -136,6 +136,24 @@ export const listLoginMethods = async (): Promise<ProviderLoginMethod[]> =>
 export const listAccounts = async (): Promise<ProviderAccount[]> =>
   (await request<{ accounts: ProviderAccount[] }>('/provider-accounts')).accounts
 
+/**
+ * What one account was charged this month. `estimatedCostUsd` is how much of `costUsd` is the equivalent price of a
+ * subscription rather than a bill, so the two never have to be added up by a reader.
+ */
+export interface AccountSpend {
+  readonly accountId: string
+  readonly provider: string
+  readonly label: string
+  readonly calls: number
+  readonly costUsd: number
+  readonly estimatedCostUsd: number
+  readonly pricedCalls: number
+}
+
+/** This month's spend per account, as the ledger attributes it. */
+export const listAccountSpend = async (): Promise<AccountSpend[]> =>
+  (await request<{ accounts: AccountSpend[] }>('/provider-accounts/spend')).accounts
+
 /** Every model of the one merged list, sorted by name, each with the accounts that offer it. */
 export const listProviderModels = async (): Promise<ProviderModel[]> =>
   (await request<{ models: ModelWire[] }>('/models')).models.map(withId)
