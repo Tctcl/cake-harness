@@ -19,6 +19,7 @@ import {
 import { globalAgentSeedStatements, GLOBAL_PLAN_TOOL_NAMES } from '../../agents/global-defaults.js'
 import type { Queryable } from './db.js'
 import { credentialColumnsMigration } from './credential-columns-migration.js'
+import { buildCharterMigration } from './build-charter-migration.js'
 import { projectOverridesMigration } from './project-overrides-migration.js'
 import { libraryMigration } from './library-migration.js'
 import { workspaceRemovalMigration } from './workspace-removal-migration.js'
@@ -2104,6 +2105,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 52, statements: shareScopeMigration },
   { version: 53, statements: permissionModeMigration },
   { version: 54, statements: todoAssignmentMigration },
+  { version: 55, statements: buildCharterMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0
