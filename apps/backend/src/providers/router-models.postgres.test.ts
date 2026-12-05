@@ -8,6 +8,7 @@ import type {
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai'
 import { createModels } from '@earendil-works/pi-ai/models'
 import type { MutableModels, Provider } from '@earendil-works/pi-ai/models'
+import { Client } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createSecretBox } from '../auth/secret-box.js'
@@ -65,9 +66,26 @@ if (url === undefined) {
     routingRepository = new RoutingRepository(database.pool, database.schema)
   }, 120_000)
 
+  // The suite owns a table prefix of its own on a database other suites share: it drops what it created, so a long-lived
+  // server does not accumulate one copy of the schema per run.
   afterAll(async () => {
-    await database.close()
-  })
+    try {
+      const client = new Client({ connectionString: url })
+      await client.connect()
+      try {
+        // This database holds a lot of other suites' tables, and a parallel worker on it can outgrow the container's
+        // `/dev/shm`; dropping a schema does not need them.
+        await client.query('SET max_parallel_workers_per_gather = 0')
+        for (const table of Object.values(database.schema.tables)) {
+          await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
+        }
+      } finally {
+        await client.end()
+      }
+    } finally {
+      await database.close()
+    }
+  }, 60_000)
 
   beforeEach(async () => {
     await database.pool.query(`DELETE FROM ${database.schema.tables.providerAccounts}`)
