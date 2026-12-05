@@ -5,6 +5,7 @@ import type { FastifyPluginAsync } from 'fastify'
 import type { Agent } from '../agent.js'
 import { artifactContentOrThrow } from '../artifacts/api.js'
 import { AppError } from '../errors.js'
+import { SANDBOXED_FILE_CONTENT_SECURITY_POLICY, servedFileContentDisposition } from '../files/served-file.js'
 
 const uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
@@ -48,15 +49,6 @@ const artifactListSchema = {
 const notFound = (): AppError =>
   new AppError('the artifact does not exist', { statusCode: 404, code: 'ARTIFACT_NOT_FOUND' })
 
-/** Inline in the browser, but a download when it is saved: the preview and the button read the same URL. */
-export const attachmentDisposition = (name: string): string => {
-  // The ASCII form is a fallback for clients that ignore the encoded one, so both have to be present and the plain form
-  // may not carry a quote or a non-ASCII character.
-  const fallback = name.replace(/[^A-Za-z0-9._-]/g, '_')
-
-  return `inline; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`
-}
-
 /**
  * The app's side of artifacts: the list the Info tab and the transcript read, the metadata of one, and its bytes.
  *
@@ -82,7 +74,8 @@ export const artifactRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serve
   )
 
   // No JSON schema: the answer is the file. `content-type` comes from the row, and a browser that ignores the inline
-  // disposition still saves the bytes under the name the card showed.
+  // disposition still saves the bytes under the name the card showed. The policy is the sandboxed one: this route serves
+  // an agent's own file from the app's origin, so a `.html` artifact must not run as Cake.
   server.get<{ Params: { artifactId: string } }>(
     '/artifacts/:artifactId/content',
     { schema: { params: artifactIdParams } },
@@ -93,7 +86,9 @@ export const artifactRoutes: FastifyPluginAsync<{ agent: Agent }> = async (serve
 
       reply
         .header('content-type', artifact.mimeType)
-        .header('content-disposition', attachmentDisposition(artifact.name))
+        .header('content-disposition', servedFileContentDisposition(artifact.name, artifact.mimeType))
+        .header('content-security-policy', SANDBOXED_FILE_CONTENT_SECURITY_POLICY)
+        .header('x-content-type-options', 'nosniff')
         // The bytes never change under an id, so a cached copy stays right; the card asks for the same URL every time.
         .header('cache-control', 'private, max-age=3600')
 
