@@ -21,8 +21,9 @@ export default defineConfig({
       '/threads': { target: 'http://127.0.0.1:8080', ws: true },
       // The invalidation stream the shell keeps open: an unproxied `/events` would be answered with `index.html`.
       '/events': { target: 'http://127.0.0.1:8080' },
-      '/workspaces': { target: 'http://127.0.0.1:8080', ws: true },
+      '/projects': { target: 'http://127.0.0.1:8080' },
       '/agents': { target: 'http://127.0.0.1:8080' },
+      '/mcp': { target: 'http://127.0.0.1:8080' },
       '/tools': { target: 'http://127.0.0.1:8080' },
       '/skills': { target: 'http://127.0.0.1:8080' },
       '/providers': { target: 'http://127.0.0.1:8080' },

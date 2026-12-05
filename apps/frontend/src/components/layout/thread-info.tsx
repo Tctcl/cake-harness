@@ -1,7 +1,7 @@
 import { PencilIcon } from 'lucide-react'
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 
-import type { ChatAgent, ChatThread, WorkspaceSummary } from '../../lib/chat-api.ts'
+import type { ChatAgent, ChatThread } from '../../lib/chat-api.ts'
 import { listAgents, renameThread } from '../../lib/chat-api.ts'
 import type { ChatAgentGrants } from '../../lib/capability-api.ts'
 import { getAgentGrants } from '../../lib/capability-api.ts'
@@ -9,6 +9,7 @@ import { agentMcpApi } from '../../lib/mcp-api.ts'
 import { snapshotOf, subscribeToThread } from '../../lib/chat-store.ts'
 import type { DevEnvironment } from '../../lib/environment-api.ts'
 import { getEnvironment } from '../../lib/environment-api.ts'
+import type { Project } from '../../lib/project-api.ts'
 import { Input } from '../ui/input.tsx'
 import { ArtifactList } from './artifact-list.tsx'
 import { EnvironmentCard } from './environment-card.tsx'
@@ -18,7 +19,7 @@ import { SshCard } from './ssh-card.tsx'
 
 type ThreadInfoSidebarProps = {
   thread: ChatThread | null
-  workspace: WorkspaceSummary | null
+  project: Project | null
   /** Where this conversation runs, resolved by the shell: its project's environment, or the one it named itself. */
   environmentId: string | null
   /** The renamed conversation, so the list beside the chat shows the new name without a reload. */
@@ -109,11 +110,11 @@ function Counts({ grants, mcp }: { grants: ChatAgentGrants | null; mcp: number |
 }
 
 /**
- * Everything about the open conversation's surroundings: its name, the workspace, the agent answering it with the
+ * Everything about the open conversation's surroundings: its name, its project, the agent answering it with the
  * capabilities the agent actually carries, and the container it works in. What the conversation carries in its context
  * and what it has spent is the Insights tab's, so nothing here repeats a figure.
  */
-export function ThreadInfoSidebar({ thread, workspace, environmentId, onRenamed }: ThreadInfoSidebarProps) {
+export function ThreadInfoSidebar({ thread, project, environmentId, onRenamed }: ThreadInfoSidebarProps) {
   const threadId = thread?.id ?? null
   const subscribe = useCallback(
     (listener: () => void) => (threadId === null ? () => {} : subscribeToThread(threadId, listener)),
@@ -128,13 +129,12 @@ export function ThreadInfoSidebar({ thread, workspace, environmentId, onRenamed 
   const [mcpCount, setMcpCount] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const workspaceId = thread?.workspaceId ?? null
+  // The agents offered to this conversation are its project's: the project's own rows and the global ones it kept.
+  const projectId = thread?.projectId ?? null
 
   useEffect(() => {
-    if (workspaceId === null) return
-
     let cancelled = false
-    void listAgents(workspaceId).then(
+    void listAgents(projectId).then(
       (loaded) => {
         if (!cancelled) setAgents(loaded)
       },
@@ -146,7 +146,7 @@ export function ThreadInfoSidebar({ thread, workspace, environmentId, onRenamed 
     return () => {
       cancelled = true
     }
-  }, [workspaceId])
+  }, [projectId])
 
   // Grants are ids on the agent; the panel only counts them, so a failure leaves the line blank rather than an error.
   const agentId = thread?.agentId ?? null
@@ -212,8 +212,8 @@ export function ThreadInfoSidebar({ thread, workspace, environmentId, onRenamed 
       <InfoSection title="Conversation">
         <TitleField thread={thread} onRenamed={onRenamed} />
         <div className="flex flex-col gap-0.5">
-          <span className="text-sm font-medium break-words">{workspace?.name ?? 'Workspace'}</span>
-          <span className="text-xs text-muted-foreground">Workspace</span>
+          <span className="text-sm font-medium break-words">{project?.name ?? 'No project'}</span>
+          <span className="text-xs text-muted-foreground">Project</span>
         </div>
 
         <dl className="flex flex-col gap-3">
@@ -224,7 +224,7 @@ export function ThreadInfoSidebar({ thread, workspace, environmentId, onRenamed 
           {agent === null ? null : (
             <>
               <Field label="Access">
-                {agent.allowAll ? 'Everything the workspace allows' : 'A selection within the workspace'}
+                {agent.allowAll ? 'Everything the project allows' : 'A selection within the project'}
               </Field>
               <Field label="Granted">
                 <Counts grants={grants} mcp={mcpCount} />

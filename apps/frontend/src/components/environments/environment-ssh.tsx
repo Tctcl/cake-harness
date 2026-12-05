@@ -194,7 +194,7 @@ export function EnvironmentSsh({
     <section aria-label="SSH access" className="flex flex-col gap-3 rounded-md border p-4">
       <div>
         <h2 className="font-medium">SSH</h2>
-        <p className="text-xs text-muted-foreground">Connect to the workspace from your computer or VS Code.</p>
+        <p className="text-xs text-muted-foreground">Connect to the environment from your computer or VS Code.</p>
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
         <dt className="text-muted-foreground">Host</dt><dd className="font-mono">{access.host}</dd>

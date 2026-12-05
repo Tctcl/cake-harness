@@ -56,7 +56,7 @@ function SectionBody({
  * On a phone there is no room for the left column, so it is dropped rather than stacked: the title of the window switches
  * the section instead. The section itself is the caller's state, because both that title and the address bar live there.
  *
- * What belongs to one workspace — its agents and projects — stays in the workspace window. Environments, MCP servers and
+ * What belongs to one project — its agents and conversations — stays on that project's page. Environments, MCP servers and
  * provider accounts are here because they are described once for the install: a project only names the environment it
  * runs in, and an agent only names the servers it may reach.
  */

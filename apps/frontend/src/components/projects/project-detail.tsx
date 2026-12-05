@@ -1,6 +1,5 @@
 import { useState } from 'react'
 
-import type { WorkspaceSummary } from '../../lib/chat-api.ts'
 import type { EnvironmentListing } from '../../lib/environment-api.ts'
 import type { ProjectOverview } from '../../lib/project-api.ts'
 import { createProjectArea } from '../../lib/project-api.ts'
@@ -28,7 +27,8 @@ const TABS = [
   { id: 'settings', label: 'Settings' },
 ] as const
 
-type TabId = (typeof TABS)[number]['id']
+export type ProjectTabId = (typeof TABS)[number]['id']
+type TabId = ProjectTabId
 
 /**
  * Which part of a project the page shows. On a phone the row of buttons has no room, so the way to switch becomes a
@@ -93,7 +93,7 @@ export function ProjectDetail({
   project,
   overview,
   environments,
-  workspace,
+  initialTab = 'overview',
   onChanged,
   onOpenThread,
   onOpenProviders,
@@ -102,12 +102,13 @@ export function ProjectDetail({
   readonly project: ProjectOverview['project'] & { readonly environmentId: string | null }
   readonly overview: ProjectOverview
   readonly environments: readonly EnvironmentListing[]
-  readonly workspace: WorkspaceSummary
+  /** Which tab the page opens on: the sidebar's menu lands on the one it names. */
+  readonly initialTab?: TabId
   readonly onChanged: () => void
   readonly onOpenThread: (threadId: string) => void
   readonly onOpenProviders: () => void
 }) {
-  const [tab, setTab] = useState<TabId>('overview')
+  const [tab, setTab] = useState<TabId>(initialTab)
   const [areaName, setAreaName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -189,7 +190,7 @@ export function ProjectDetail({
       ) : null}
 
       {tab === 'agents' ? (
-        <ProjectAgentsPane projectId={project.id} workspace={workspace} onOpenProviders={onOpenProviders} />
+        <ProjectAgentsPane projectId={project.id} onOpenProviders={onOpenProviders} />
       ) : null}
 
       {tab === 'skills' ? <ProjectSkillsPane projectId={project.id} /> : null}

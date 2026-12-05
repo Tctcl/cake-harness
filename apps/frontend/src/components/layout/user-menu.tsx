@@ -1,4 +1,4 @@
-import { BoxesIcon, ChevronsUpDownIcon, LogOutIcon, SettingsIcon } from 'lucide-react'
+import { ChevronsUpDownIcon, LogOutIcon, SettingsIcon } from 'lucide-react'
 
 import type { CurrentUser } from '../../lib/chat-api.ts'
 import {
@@ -21,20 +21,18 @@ const initialsOf = (name: string): string =>
 
 /**
  * Who the sessions belong to, at the foot of the left sidebar. The menu holds the way into settings, the way into the
- * workspace manager and signing out. A single-user install has no session to end, so the item is shown disabled with
+ * project list and signing out. A single-user install has no session to end, so the item is shown disabled with
  * the reason rather than hidden.
  */
 export function UserMenu({
   user,
   loading,
   onOpenSettings,
-  onOpenWorkspaces,
   onSignOut,
 }: {
   user: CurrentUser | null
   loading: boolean
   onOpenSettings: () => void
-  onOpenWorkspaces: () => void
   /** Absent in single-user mode, where there is nobody to sign out. */
   onSignOut?: (() => void) | undefined
 }) {
@@ -61,10 +59,6 @@ export function UserMenu({
       <DropdownMenuContent side="top" align="start" className="w-56">
         <DropdownMenuLabel className="truncate text-xs text-muted-foreground">{name}</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={onOpenWorkspaces}>
-          <BoxesIcon />
-          Workspaces
-        </DropdownMenuItem>
         <DropdownMenuItem onSelect={onOpenSettings}>
           <SettingsIcon />
           Settings

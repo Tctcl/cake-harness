@@ -95,7 +95,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('SettingsPage', () => {
-  it('offers every section, with the theme under Appearance and nothing of a workspace', () => {
+  it('offers every section, with the theme under Appearance and nothing of a project', () => {
     renderPage()
 
     for (const label of [
@@ -112,8 +112,8 @@ describe('SettingsPage', () => {
     ]) {
       expect(screen.getByRole('button', { name: label })).toBeDefined()
     }
-    // What belongs to one workspace is edited in the workspace manager, not here.
-    for (const label of ['Tools', 'Skills', 'Workspaces']) {
+    // What belongs to one project is edited on that project's page, not here.
+    for (const label of ['Tools', 'Skills', 'Projects']) {
       expect(screen.queryByRole('button', { name: label })).toBeNull()
     }
     expect(screen.getByText('Theme')).toBeDefined()

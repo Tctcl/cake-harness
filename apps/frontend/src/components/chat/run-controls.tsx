@@ -8,7 +8,7 @@ import {
   switchThreadAgent,
   updateThreadRunSettings,
 } from '../../lib/chat-api.ts'
-import type { Choices } from '../../lib/workspace-choices.ts'
+import type { Choices } from '../../lib/model-choices.ts'
 import {
   DropdownMenu,
   DropdownMenuContent,

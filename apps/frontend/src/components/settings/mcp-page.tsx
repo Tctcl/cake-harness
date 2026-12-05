@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import type { McpAuthKind, McpServer, McpServerAuth, McpServerUsage } from '../../lib/mcp-api.ts'
-import { mcpAuthApi, mcpServerApi, workspaceMcpApi } from '../../lib/mcp-api.ts'
-import { listWorkspaces } from '../../lib/chat-api.ts'
-import type { WorkspaceSummary } from '../../lib/chat-api.ts'
+import { mcpAuthApi, mcpServerApi } from '../../lib/mcp-api.ts'
 import { oauthCallbackOf, pathOfSection } from '../../lib/settings-history.ts'
 import { MasterDetail, NEW_SELECTION } from '../layout/master-detail.tsx'
 import { Badge } from '../ui/badge.tsx'
@@ -93,7 +91,7 @@ const summaryOf = (server: McpServer): string =>
 
 /**
  * Settings → MCP: one owner-level catalog of servers, the auth methods beside each, and who may reach it. The server is
- * described once because every container of an install runs the same image; what is per workspace is enabling it, and
+ * described once because every container of an install runs the same image; what is per project is enabling it, and
  * what is per agent is which of its auth methods a run uses.
  */
 export function McpPage() {
@@ -224,7 +222,7 @@ export function McpPage() {
   return (
     <div className="flex flex-col gap-4 text-sm">
       <p className="max-w-3xl text-muted-foreground">
-        A server is described once for the whole install, with every way it can authenticate. A workspace enables the
+        A server is described once for the whole install, with every way it can authenticate. A project enables the
         servers it may use; an agent names a server and, when it has several, the auth method its runs spend.
       </p>
       {error === null ? null : (
@@ -503,17 +501,15 @@ function ServerDetail({
 }) {
   const [auths, setAuths] = useState<McpServerAuth[] | null>(null)
   const [usage, setUsage] = useState<McpServerUsage | null>(null)
-  const [workspaces, setWorkspaces] = useState<readonly WorkspaceSummary[]>([])
   const [error, setError] = useState<string | null>(null)
 
   const reload = useCallback(() => {
     let cancelled = false
-    void Promise.all([mcpAuthApi.list(serverId), mcpServerApi.usage(serverId), listWorkspaces()]).then(
-      ([loadedAuths, loadedUsage, loadedWorkspaces]) => {
+    void Promise.all([mcpAuthApi.list(serverId), mcpServerApi.usage(serverId)]).then(
+      ([loadedAuths, loadedUsage]) => {
         if (cancelled) return
         setAuths(loadedAuths)
         setUsage(loadedUsage)
-        setWorkspaces(loadedWorkspaces)
         setError(null)
       },
       (failure: unknown) => {
@@ -527,26 +523,6 @@ function ServerDetail({
   }, [serverId])
 
   useEffect(reload, [reload])
-
-  /** Enabling or disabling a workspace rewrites that workspace's whole list, which is what the route replaces. */
-  const toggleWorkspace = (workspaceId: string, enabled: boolean): void => {
-    void run(async () => {
-      const current = await workspaceMcpApi.list(workspaceId)
-      const without = current.filter((link) => link.serverId !== serverId)
-      const next = enabled ? [...without, { serverId, defaultAuthId: null }] : without
-      await workspaceMcpApi.replace(workspaceId, next)
-    }).then(reload)
-  }
-
-  const setDefault = (workspaceId: string, defaultAuthId: string): void => {
-    void run(async () => {
-      const current = await workspaceMcpApi.list(workspaceId)
-      const next = current.map((link) =>
-        link.serverId === serverId ? { ...link, defaultAuthId: defaultAuthId === '' ? null : defaultAuthId } : link,
-      )
-      await workspaceMcpApi.replace(workspaceId, next)
-    }).then(reload)
-  }
 
   if (error !== null) {
     return (
@@ -562,8 +538,6 @@ function ServerDetail({
       </p>
     )
   }
-
-  const enabled = new Set(usage.workspaces.map((workspace) => workspace.id))
 
   return (
     <div className="flex flex-col gap-4 border-t pt-3">
@@ -581,50 +555,28 @@ function ServerDetail({
       <section aria-label="Used by" className="flex flex-col gap-2">
         <h3 className="font-medium">Used by</h3>
         <p className="text-xs text-muted-foreground">
-          A workspace enables a server for its agents; the default auth is what a run uses when the agent names none.
+          A project enables a server for its agents, on that project&rsquo;s page; the auth it names is what a run uses when
+          the agent names none. This line only reports what is already enabled.
         </p>
-        {workspaces.length === 0 ? (
-          <p className="text-muted-foreground">No workspace exists yet.</p>
+        {usage.projects.length === 0 ? (
+          <p className="text-muted-foreground">No project enables it yet.</p>
         ) : (
-          <ul className="flex flex-col gap-2">
-            {workspaces.map((workspace) => {
-              const link = usage.workspaces.find((candidate) => candidate.id === workspace.id)
-              return (
-                <li key={workspace.id} className="flex flex-wrap items-center gap-2">
-                  <label className="flex min-w-0 flex-1 items-center gap-2">
-                    <input
-                      type="checkbox"
-                      className="size-4 accent-foreground"
-                      checked={enabled.has(workspace.id)}
-                      disabled={busy}
-                      onChange={(event) => toggleWorkspace(workspace.id, event.target.checked)}
-                    />
-                    <span className="truncate">{workspace.name}</span>
-                  </label>
-                  {link === undefined ? null : (
-                    <select
-                      aria-label={`Default auth for ${workspace.name}`}
-                      className="h-8 rounded-md border bg-transparent px-2 text-xs"
-                      value={link.defaultAuthId ?? ''}
-                      disabled={busy}
-                      onChange={(event) => setDefault(workspace.id, event.target.value)}
-                    >
-                      <option value="">the server’s only auth, if it has one</option>
-                      {auths.map((auth) => (
-                        <option key={auth.id} value={auth.id}>
-                          {auth.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </li>
-              )
-            })}
+          <ul className="flex flex-col gap-1">
+            {usage.projects.map((project) => (
+              <li key={project.id} className="flex flex-wrap items-center gap-2">
+                <span className="truncate text-sm">{project.name}</span>
+                <span className="text-xs text-muted-foreground">
+                  {auths.find((auth) => auth.id === project.authId)?.label ?? 'the server’s only auth, if it has one'}
+                </span>
+              </li>
+            ))}
           </ul>
         )}
         {usage.agents.length === 0 ? null : (
           <p className="text-xs text-muted-foreground">
-            Agents: {usage.agents.map((agent) => `${agent.name} (${auths.find((auth) => auth.id === agent.authId)?.label ?? 'workspace default'})`).join(', ')}
+            Agents: {usage.agents
+              .map((agent) => `${agent.name} (${auths.find((auth) => auth.id === agent.authId)?.label ?? 'the project’s choice'})`)
+              .join(', ')}
           </p>
         )}
       </section>

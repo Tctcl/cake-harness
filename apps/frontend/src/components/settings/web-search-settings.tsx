@@ -43,7 +43,7 @@ const problemOf = (backend: WebSearchBackend, url: string): string | null => {
 }
 
 /**
- * Where `web_search` searches. The backend is an install setting rather than a workspace one: one key or one instance
+ * Where `web_search` searches. The backend is an install setting rather than a project one: one key or one instance
  * serves every agent, and an agent that was granted the tool loses it when this is off — the tool is only offered while
  * a backend is configured.
  */

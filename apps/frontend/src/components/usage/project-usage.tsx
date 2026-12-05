@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
-import type { BudgetKind, WorkspaceUsage } from '../../lib/usage-api.ts'
-import { readWorkspaceUsage, setWorkspaceBudget } from '../../lib/usage-api.ts'
+import type { BudgetKind, ProjectUsage } from '../../lib/usage-api.ts'
+import { readProjectUsage, setProjectBudget } from '../../lib/usage-api.ts'
 import { formatCap, formatCost, formatMeter, formatReset, formatTokens } from '../../lib/usage-format.ts'
 import { Button } from '../ui/button.tsx'
 import { Spinner } from '../ui/spinner.tsx'
@@ -15,27 +15,27 @@ interface BudgetDraft {
   readonly limit: string
 }
 
-const draftOf = (usage: WorkspaceUsage): BudgetDraft => ({
+const draftOf = (usage: ProjectUsage): BudgetDraft => ({
   kind: usage.budget?.kind ?? 'usd',
   limit: usage.budget === null ? '' : String(usage.budget.limit),
 })
 
 /**
- * What a workspace has spent this month: the total, the models and the agents that spent it, and the monthly cap.
+ * What a project has spent this month: the total, the models and the agents that spent it, and the monthly cap.
  *
- * Everything is read in one request from the ledger (`/workspaces/:id/usage`), not summed from a transcript here: the
+ * Everything is read in one request from the ledger (`/projects/:id/usage`), not summed from a transcript here: the
  * agent counts calls the chat pane never saw, and the two have to agree. Cost is shown only where the catalog could price
  * a call; a subscription key's tokens are still counted, and the line says how many calls had no price.
  */
-export function WorkspaceUsagePanel({ workspaceId }: { workspaceId: string }) {
-  const [usage, setUsage] = useState<WorkspaceUsage | null>(null)
+export function ProjectUsagePanel({ projectId }: { projectId: string }) {
+  const [usage, setUsage] = useState<ProjectUsage | null>(null)
   const [draft, setDraft] = useState<BudgetDraft>({ kind: 'usd', limit: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    void readWorkspaceUsage(workspaceId).then(
+    void readProjectUsage(projectId).then(
       (loaded) => {
         if (cancelled) return
         setUsage(loaded)
@@ -50,7 +50,7 @@ export function WorkspaceUsagePanel({ workspaceId }: { workspaceId: string }) {
     return () => {
       cancelled = true
     }
-  }, [workspaceId])
+  }, [projectId])
 
   if (usage === null) {
     return (
@@ -73,7 +73,7 @@ export function WorkspaceUsagePanel({ workspaceId }: { workspaceId: string }) {
   async function save(budget: { kind: BudgetKind; limit: number } | null): Promise<void> {
     setBusy(true)
     try {
-      const next = await setWorkspaceBudget(workspaceId, budget)
+      const next = await setProjectBudget(projectId, budget)
       setUsage(next)
       setDraft(draftOf(next))
       setError(null)
@@ -94,7 +94,7 @@ export function WorkspaceUsagePanel({ workspaceId }: { workspaceId: string }) {
           This month
         </h2>
         <p className="text-muted-foreground">
-          Since {usage.since.slice(0, 10)}, from every model call the log recorded for this workspace’s agents and their
+          Since {usage.since.slice(0, 10)}, from every model call the log recorded for this project’s agents and their
           sub agents.
         </p>
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -205,7 +205,7 @@ export function WorkspaceUsagePanel({ workspaceId }: { workspaceId: string }) {
         </div>
         <p className="text-xs text-muted-foreground">
           {assessment.kind === null || assessment.limit === null
-            ? 'No cap: this workspace spends without a limit.'
+            ? 'No cap: this project spends without a limit.'
             : `Used ${formatCap(assessment.kind, assessment.used, assessment.limit)} (${shareOf(assessment.share)}).`}
         </p>
       </section>
@@ -215,7 +215,7 @@ export function WorkspaceUsagePanel({ workspaceId }: { workspaceId: string }) {
           By agent
         </h2>
         {usage.agents.length === 0 ? (
-          <p className="text-muted-foreground">Nothing has run in this workspace this month.</p>
+          <p className="text-muted-foreground">Nothing has run in this project this month.</p>
         ) : (
           <ul className="flex flex-col gap-1">
             {usage.agents.map((agent) => (

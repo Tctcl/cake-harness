@@ -58,7 +58,7 @@ export function ShareLinkDialog({
         {link === null ? (
           <>
             <p className="text-muted-foreground">
-              Anyone with the link can read this, signed in or not. It carries nothing else: no workspace, no agent, and
+              Anyone with the link can read this, signed in or not. It carries nothing else: no project, no agent, and
               no other conversation.
             </p>
             <div className="flex flex-col gap-2">

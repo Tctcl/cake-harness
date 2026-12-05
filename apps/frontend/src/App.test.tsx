@@ -17,30 +17,39 @@ vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }))
 const GENERAL_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
 const OTHER_ID = '5d4e3f6a-7b8c-4d0e-9f1a-2b3c4d5e6f70'
 
-const workspace = (id: string, name: string, description: string, isDefault: boolean, position: number) => ({
+const project = (id: string, name: string, slug: string, position: number) => ({
   id,
   name,
-  description,
-  isDefault,
-  allowAll: true,
+  slug,
+  folder: slug,
   position,
+  environmentId: null,
+  remoteUrl: null,
+  defaultBranch: 'main',
+  credentialId: null,
+  approvalPolicy: null,
+  archivedAt: null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
 })
 
-const workspaces = [
-  workspace(GENERAL_ID, 'General', '', true, 0),
-  workspace(OTHER_ID, 'Platform', 'This repository', false, 1),
+const projects = [
+  project(GENERAL_ID, 'General', 'general', 0),
+  project(OTHER_ID, 'Platform', 'platform', 1),
 ]
 
 const agents = [
   {
     id: 'ag1',
-    workspaceId: GENERAL_ID,
+    projectId: null,
     name: 'Generalist',
     description: 'The default profile',
     isDefault: true,
     allowAll: true,
     systemPromptAppend: '',
     instructions: '',
+    modelId: null,
+    thinkingLevel: 'medium',
   },
 ]
 
@@ -48,20 +57,22 @@ const threads = [
   {
     id: 'a1',
     title: 'General chat',
-    workspaceId: GENERAL_ID,
+    titleSource: 'user',
     agentId: 'ag1',
-    projectId: null,
+    projectId: GENERAL_ID,
     areaId: null,
     environmentId: null,
+    overrides: { credentialId: null, modelId: null, thinkingLevel: null },
   },
   {
     id: 'b1',
     title: 'Platform chat',
-    workspaceId: OTHER_ID,
+    titleSource: 'user',
     agentId: 'ag2',
-    projectId: null,
+    projectId: OTHER_ID,
     areaId: null,
     environmentId: null,
+    overrides: { credentialId: null, modelId: null, thinkingLevel: null },
   },
 ]
 
@@ -69,20 +80,53 @@ const reply = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise
 
 function stubBackend() {
   return vi.fn((path: string, init?: RequestInit) => {
-    if (path === '/workspaces') return reply({ workspaces })
-    // The whole order at once, and the answer is the list as the server stored it.
-    if (path === '/workspaces/order') {
+    // The sidebar's headings: one read of the live projects, and the whole order at once when it is rearranged.
+    if (path === '/projects') return reply({ projects })
+    if (path === '/projects/order') {
       const body = JSON.parse(String(init?.body)) as { order: string[] }
 
       return reply({
-        workspaces: body.order.map((id, position) => ({
-          ...workspaces.find((candidate) => candidate.id === id),
+        projects: body.order.map((id, position) => ({
+          ...projects.find((candidate) => candidate.id === id),
           position,
         })),
       })
     }
-    // The conversation list groups by project, so the shell reads them for every workspace.
-    if (path.endsWith('/projects')) return reply({ projects: [] })
+    if (path.endsWith('/overview')) {
+      return reply({
+        project: {
+          id: GENERAL_ID,
+          name: 'General',
+          folder: 'general',
+          remoteUrl: null,
+          defaultBranch: 'main',
+          areaCount: 0,
+        },
+        conversations: [],
+        areas: [],
+        items: { goals: [], backlog: [], ideas: [], notes: [], releases: [], tests: [] },
+      })
+    }
+    if (path.startsWith('/projects/') && path.endsWith('/agents')) return reply({ agents })
+    // A project's own catalog and the shared rows it may hide: one agent, enabled.
+    if (path.endsWith('/capabilities')) {
+      return reply({
+        agents: [
+          {
+            id: 'ag1',
+            projectId: GENERAL_ID,
+            name: 'Generalist',
+            description: '',
+            archivedAt: null,
+            excluded: false,
+            owned: false,
+            allowAll: true,
+          },
+        ],
+        skills: [],
+        mcp: [],
+      })
+    }
     // Account, which the user menu opens, reads the git identity and whether there are other accounts.
     if (path === '/account/git') return reply({ name: 'Cake', email: 'cake@example.com' })
     if (path === '/account/second-factor') return reply({ enabled: false })
@@ -97,9 +141,9 @@ function stubBackend() {
       return reply({ tools: ['t1', 't2'], skills: [], mcpServers: [] })
     }
     if (path.includes('/subagents')) return reply({ subagents: [] })
-    if (path.includes('/agents')) return reply({ agents })
+    if (path.endsWith('/agents')) return reply({ agents })
     if (path.includes('/messages')) return reply({ messages: [], nextCursor: null })
-    // The settings window reads the app's own settings and the keys a workspace may spend; this account has neither.
+    // The settings window reads the app's own settings and the keys this account may spend; it has neither.
     if (path === '/settings') {
       return reply({
               requireTwoFactor: false,
@@ -152,17 +196,16 @@ function stubBackend() {
     if (path === '/credentials') return reply({ credentials: [] })
     if (path === '/threads' && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as {
-        workspaceId: string
-        projectId?: string
-        environmentId?: string
+        projectId?: string | null
+        agentId?: string
+        environmentId?: string | null
       }
 
       return reply({
         id: 'c1',
         title: null,
         titleSource: 'auto',
-        workspaceId: body.workspaceId,
-        agentId: 'ag1',
+        agentId: body.agentId ?? 'ag1',
         projectId: body.projectId ?? null,
         areaId: null,
         environmentId: body.environmentId ?? null,
@@ -175,7 +218,7 @@ function stubBackend() {
       return reply({
         id: 'a1',
         title: body.title,
-        workspaceId: GENERAL_ID,
+        titleSource: 'user',
         agentId: 'ag1',
         projectId: null,
         areaId: null,
@@ -213,21 +256,28 @@ describe('App', () => {
     expect(screen.getByRole('tab', { name: 'Info' })).toHaveAttribute('aria-selected', 'true')
 
     expect(await screen.findByText('General chat')).toBeInTheDocument()
-    // Both workspaces are headings over their own conversations; there is no separate workspace selector.
+    // Every project is a heading over its own conversations, and "No project" closes the list; nothing selects one.
     expect(screen.getByRole('button', { name: 'General' })).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('button', { name: 'Platform' })).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('lists the conversations of every workspace under its own heading', async () => {
+  it('puts every conversation under its project, and "No project" last', async () => {
     vi.stubGlobal('fetch', stubBackend())
 
     render(<App />)
 
     expect(await screen.findByText('General chat')).toBeInTheDocument()
     expect(screen.getByText('Platform chat')).toBeInTheDocument()
+
+    const headings = Array.from(
+      document.querySelectorAll('[aria-controls^="sessions-of-"], [aria-controls="sessions-without-project"]'),
+    ).map((heading) => heading.textContent ?? '')
+    // "No project" is a group like the others, and always the one at the bottom.
+    expect(headings).toEqual(['General', 'Platform', 'No project'])
+    expect(screen.getByRole('button', { name: 'No project' })).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('folds a workspace shut and leaves the other groups alone', async () => {
+  it('folds a project shut and leaves the other groups alone', async () => {
     vi.stubGlobal('fetch', stubBackend())
 
     render(<App />)
@@ -244,7 +294,7 @@ describe('App', () => {
     expect(await screen.findByText('General chat')).toBeInTheDocument()
   })
 
-  it('saves the order a dragged workspace is dropped into', async () => {
+  it('saves the order a dragged project is dropped into', async () => {
     const backend = stubBackend()
     vi.stubGlobal('fetch', backend)
 
@@ -296,7 +346,8 @@ describe('App', () => {
   })
 
   it('asks where a conversation with no project runs before it starts one', async () => {
-    vi.stubGlobal('fetch', stubBackend())
+    const backend = stubBackend()
+    vi.stubGlobal('fetch', backend)
     vi.stubGlobal(
       'EventSource',
       class {
@@ -306,16 +357,24 @@ describe('App', () => {
     )
 
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'New conversation in General' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New conversation with no project' }))
 
-    const dialog = await screen.findByRole('dialog', { name: 'Where the conversation runs' })
-    // No project, so the chat picks a place: this install has no environment, which leaves Nowhere.
-    expect(within(dialog).getByRole('button', { name: /Nowhere/ })).toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog', { name: 'New conversation' })
+    // No project, so the dialog asks where it runs; this install has no environment, which leaves Nowhere.
+    expect(within(dialog).getByLabelText('Project')).toHaveValue('')
+    expect(within(dialog).getByLabelText('Run in')).toHaveValue('')
+    expect(await within(dialog).findByRole('button', { name: /Generalist/ })).toBeInTheDocument()
 
-    fireEvent.click(within(dialog).getByRole('button', { name: /Nowhere/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start' }))
 
-    // The dialog closes and the conversation is created without an environment.
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Where the conversation runs' })).toBeNull())
+    // The conversation is created with no project and no environment: "Nowhere" is what the select starts on, and an
+    // absent field is what the backend reads as null.
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New conversation' })).toBeNull())
+    const posted = backend.mock.calls.find((call) => call[0] === '/threads' && call[1]?.method === 'POST')
+    const created = JSON.parse(String(posted?.[1]?.body)) as Record<string, unknown>
+    expect(created['agentId']).toBe('ag1')
+    expect(created['projectId']).toBeUndefined()
+    expect(created['environmentId']).toBeUndefined()
   })
 
   it('names the agent of the open conversation in the info panel', async () => {
@@ -492,14 +551,16 @@ describe('App', () => {
     render(<App />)
     await screen.findByText('General chat')
 
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Account' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Workspaces' }))
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'General menu' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Settings' }))
 
-    const workspacesWindow = await screen.findByRole('dialog', { name: 'Workspaces' })
-    fireEvent.click(await within(workspacesWindow).findByRole('button', { name: /platform/i }))
-    fireEvent.click(within(workspacesWindow).getByRole('tab', { name: 'Agents' }))
-    fireEvent.click(await within(workspacesWindow).findByRole('button', { name: /Generalist/ }))
-    const [addAccount] = await within(workspacesWindow).findAllByRole('button', { name: 'Add a provider account' })
+    const projectWindow = await screen.findByRole('dialog', { name: 'Project' })
+    // The menu lands on the project's settings; its agents are the tab beside it, and their editor is what offers a key.
+    fireEvent.click(await within(projectWindow).findByRole('tab', { name: 'Agents' }))
+    expect(await within(projectWindow).findByText('Generalist')).toBeInTheDocument()
+    // The project's own editor is where a profile is written, and it is what needs a key.
+    fireEvent.click(await within(projectWindow).findByRole('button', { name: 'New agent' }))
+    const [addAccount] = await within(projectWindow).findAllByRole('button', { name: 'Add a provider account' })
     if (addAccount === undefined) throw new Error('the agent editor offers no way to add an account')
     fireEvent.click(addAccount)
 
@@ -509,24 +570,24 @@ describe('App', () => {
     expect(within(settings).getByRole('button', { name: 'Providers' })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('opens workspaces as a window and re-reads the lists when it closes', async () => {
+  it('opens a project as a window and re-reads the lists when it closes', async () => {
     const backend = stubBackend()
     vi.stubGlobal('fetch', backend)
 
     render(<App />)
     await screen.findByText('General chat')
 
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Account' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Workspaces' }))
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Platform menu' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Open project' }))
 
-    const workspacesWindow = await screen.findByRole('dialog', { name: 'Workspaces' })
-    await within(workspacesWindow).findByRole('button', { name: /platform/i })
+    const projectWindow = await screen.findByRole('dialog', { name: 'Project' })
+    expect(await within(projectWindow).findByText('Platform')).toBeInTheDocument()
 
     const before = backend.mock.calls.length
-    fireEvent.click(within(workspacesWindow).getByRole('button', { name: 'Close Workspaces' }))
+    fireEvent.click(within(projectWindow).getByRole('button', { name: 'Close Project' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    // Workspaces, agents and keys change there, so closing re-reads both lists.
+    // A project's page can rename it or change its agents, so closing re-reads both lists.
     await waitFor(() => expect(backend.mock.calls.length).toBeGreaterThan(before))
   })
 })

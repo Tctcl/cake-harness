@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { McpPage } from './mcp-page.tsx'
@@ -43,8 +43,6 @@ const auths = [
   },
 ]
 
-const workspace = { id: 'workspace-1', name: 'Platform', description: '', isDefault: false, allowAll: false, position: 0 }
-
 interface Call {
   readonly url: string
   readonly method: string
@@ -53,12 +51,6 @@ interface Call {
 
 /** The routes the page reads and writes, with what the backend answers for each. */
 const stubFetch = (calls: Call[]) => {
-  const enabled: { serverId: string; defaultAuthId: string | null }[] = []
-  let usage = { workspaces: [], agents: [] } as {
-    workspaces: { id: string; name: string; defaultAuthId: string | null }[]
-    agents: { id: string; name: string; workspaceId: string; authId: string | null }[]
-  }
-
   vi.stubGlobal(
     'fetch',
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -72,17 +64,9 @@ const stubFetch = (calls: Call[]) => {
       if (url === '/mcp/servers') return reply({ servers: [server] })
       if (url === '/mcp/servers?archived=true') return reply({ servers: [] })
       if (url === '/mcp/servers/server-1/auths') return reply({ auths })
-      if (url === '/mcp/servers/server-1/usage') return reply(usage)
-      if (url === '/workspaces') return reply({ workspaces: [workspace] })
-      if (url === '/workspaces/workspace-1/mcp' && method === 'GET') return reply({ servers: enabled })
-      if (url === '/workspaces/workspace-1/mcp' && method === 'PUT') {
-        enabled.splice(0, enabled.length, ...((body as { servers: typeof enabled }).servers ?? []))
-        usage = {
-          workspaces: enabled.map((link) => ({ id: workspace.id, name: workspace.name, defaultAuthId: link.defaultAuthId })),
-          agents: usage.agents,
-        }
-
-        return reply({ servers: enabled })
+      if (url === '/mcp/servers/server-1/usage') {
+        // A project enables a server on its own page; this line only reports what is already enabled.
+        return reply({ projects: [{ id: 'project-1', name: 'Platform', authId: null }], agents: [] })
       }
       if (url === '/agents/agent-1/mcp') return reply({ servers: [] })
       if (url === '/mcp/oauth/finish') return reply({ serverId: 'server-1', authId: 'auth-1' })
@@ -98,7 +82,7 @@ afterEach(() => {
 })
 
 describe('Settings → MCP', () => {
-  it('describes a server once, shows its auth methods, and enables it per workspace', async () => {
+  it('describes a server once, shows its auth methods, and reports the projects that enable it', async () => {
     const calls: Call[] = []
     stubFetch(calls)
     render(<McpPage />)
@@ -109,16 +93,10 @@ describe('Settings → MCP', () => {
     expect(screen.getByText('OAuth 2.1 · repo')).toBeInTheDocument()
 
     const used = await screen.findByRole('region', { name: 'Used by' })
-    const toggle = within(used).getByRole('checkbox', { name: 'Platform' })
-    expect(toggle).not.toBeChecked()
-
-    fireEvent.click(toggle)
-
-    await waitFor(() => {
-      const saved = calls.find((call) => call.method === 'PUT' && call.url === '/workspaces/workspace-1/mcp')
-      expect(saved?.body).toEqual({ servers: [{ serverId: 'server-1', defaultAuthId: null }] })
-    })
-    await waitFor(() => expect(within(used).getByRole('checkbox', { name: 'Platform' })).toBeChecked())
+    // No enable switch here: the project's own page is where a server is enabled for its agents.
+    expect(within(used).getByText('Platform')).toBeInTheDocument()
+    expect(within(used).getByText('the server’s only auth, if it has one')).toBeInTheDocument()
+    expect(within(used).queryByRole('checkbox')).toBeNull()
   })
 
   it('finishes a sign-in the server redirected back with, then clears the query', async () => {

@@ -1,4 +1,4 @@
-/** The capability catalogs the backend keeps: what a workspace and an agent can be granted. */
+/** The capability catalogs the backend keeps: what a project and an agent can be granted. */
 
 import { request } from './http.ts'
 
@@ -55,27 +55,6 @@ export interface ChatAgentGrants {
   readonly tools: readonly string[]
   readonly skills: readonly string[]
 }
-
-/** What a workspace was granted, and whether it reaches everything instead. Ids, not rows. MCP servers have their own
- * enable list (`mcp-api.ts`), because a grant there names an auth method as well as a server. */
-export interface WorkspaceGrants {
-  readonly skills: readonly string[]
-}
-
-export interface WorkspaceGrantState {
-  readonly allowAll: boolean
-  readonly grants: WorkspaceGrants
-}
-
-export const getWorkspaceGrants = async (workspaceId: string): Promise<WorkspaceGrantState> =>
-  await request<WorkspaceGrantState>(`/workspaces/${workspaceId}/grants`)
-
-/** One call for the whole selection: the backend replaces what the workspace reaches rather than patching it. */
-export const setWorkspaceGrants = async (
-  workspaceId: string,
-  state: WorkspaceGrantState,
-): Promise<WorkspaceGrantState> =>
-  await request<WorkspaceGrantState>(`/workspaces/${workspaceId}/grants`, json('PUT', state))
 
 export const getAgentGrants = async (agentId: string): Promise<ChatAgentGrants> =>
   await request<ChatAgentGrants>(`/agents/${agentId}/grants`)

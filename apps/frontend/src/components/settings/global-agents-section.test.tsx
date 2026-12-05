@@ -1,11 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { GlobalAgentsSection } from './global-agents-section.tsx'
 
 const globalAgent = {
   id: 'build',
-  workspaceId: null,
+  projectId: null,
   name: 'Build',
   description: 'Builds and changes things: every tool available.',
   isDefault: true,
@@ -23,7 +23,7 @@ const globalAgent = {
 
 const explore = {
   id: 'explore',
-  workspaceId: null,
+  projectId: null,
   name: 'Explore',
   description: 'Reads and reports.',
   allowAll: false,
@@ -74,6 +74,8 @@ const serve = (calls: { url: string; method: string; body?: unknown }[]): void =
     else if (url === '/models') result = { models }
     else if (url === '/tools') result = { tools: [{ id: 'read-id', name: 'read', description: 'Read a file' }] }
     else if (url.startsWith('/agents/') && url.endsWith('/grants')) result = method === 'GET' ? { tools: [], skills: [] } : body
+    else if (url.startsWith('/agents/') && url.endsWith('/mcp')) result = method === 'GET' ? { servers: [] } : body
+    else if (url === '/mcp/servers' || url === '/mcp/servers?archived=true') result = { servers: [] }
 
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(result) })
   }))
@@ -91,7 +93,7 @@ describe('Global agents section', () => {
     expect(await screen.findByRole('button', { name: /Explore/ })).toBeInTheDocument()
   })
 
-  it('creates a profile the whole install shares, rather than one workspace’s', async () => {
+  it('creates a profile the whole install shares, rather than one project’s', async () => {
     const calls: { url: string; method: string; body?: unknown }[] = []
     serve(calls)
     render(<GlobalAgentsSection onOpenProviders={() => {}} />)
@@ -108,16 +110,20 @@ describe('Global agents section', () => {
     })
     const created = calls.find((call) => call.url === '/agents' && call.method === 'POST')
     expect(created?.body).toMatchObject({ name: 'Reviewer' })
-    // The grants are saved against the profile's id, which is the same route a workspace agent uses.
+    // The grants are saved against the profile's id, which is the same route a project-owned agent uses.
     await waitFor(() => {
       expect(calls.some((call) => call.url === '/agents/new-agent/grants' && call.method === 'PUT')).toBe(true)
     })
   })
 
-  it('says a global profile chooses no MCP servers of its own', async () => {
+  it('lets a global profile name the MCP servers it may use', async () => {
     serve([])
     render(<GlobalAgentsSection onOpenProviders={() => {}} />)
 
-    expect(await screen.findByText(/MCP servers are chosen per workspace/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /Build/ }))
+
+    // A global agent carries its own MCP grants; its runs fall back to the project's auth and then the server's.
+    const servers = await screen.findByRole('region', { name: 'MCP servers' })
+    expect(within(servers).getByText(/No MCP server is catalogued yet/)).toBeInTheDocument()
   })
 })

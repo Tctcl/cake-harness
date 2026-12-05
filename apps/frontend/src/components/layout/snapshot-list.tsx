@@ -84,7 +84,7 @@ export function SnapshotList({ threadId }: { threadId: string }) {
     <div className="flex flex-col gap-2">
       {snapshots.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No snapshots yet. Cake stores one after each turn that changes the workspace.
+          No snapshots yet. Cake stores one after each turn that changes the environment's files.
         </p>
       ) : (
         <ul className="flex flex-col gap-2">

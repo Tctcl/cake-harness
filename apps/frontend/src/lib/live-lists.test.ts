@@ -43,7 +43,7 @@ class FakeStream {
   }
 }
 
-const handlers = () => ({ threads: vi.fn(), workspaces: vi.fn() })
+const handlers = () => ({ threads: vi.fn(), projects: vi.fn() })
 
 beforeEach(() => {
   FakeStream.opened.length = 0
@@ -65,7 +65,7 @@ describe('connectLiveLists', () => {
     expect(FakeStream.opened).toHaveLength(1)
     expect(FakeStream.current.url).toBe('/events')
     expect(lists.threads).not.toHaveBeenCalled()
-    expect(lists.workspaces).not.toHaveBeenCalled()
+    expect(lists.projects).not.toHaveBeenCalled()
 
     close()
   })
@@ -79,7 +79,7 @@ describe('connectLiveLists', () => {
 
     vi.advanceTimersByTime(250)
     expect(lists.threads).toHaveBeenCalledTimes(1)
-    expect(lists.workspaces).not.toHaveBeenCalled()
+    expect(lists.projects).not.toHaveBeenCalled()
 
     close()
   })
@@ -91,13 +91,13 @@ describe('connectLiveLists', () => {
     FakeStream.current.emit('threads')
     vi.advanceTimersByTime(100)
     FakeStream.current.emit('threads')
-    FakeStream.current.emit('workspaces')
+    FakeStream.current.emit('projects')
     vi.advanceTimersByTime(100)
     FakeStream.current.emit('threads')
     vi.advanceTimersByTime(250)
 
     expect(lists.threads).toHaveBeenCalledTimes(1)
-    expect(lists.workspaces).toHaveBeenCalledTimes(1)
+    expect(lists.projects).toHaveBeenCalledTimes(1)
 
     close()
   })
@@ -110,7 +110,7 @@ describe('connectLiveLists', () => {
     vi.advanceTimersByTime(250)
 
     expect(lists.threads).toHaveBeenCalledTimes(1)
-    expect(lists.workspaces).toHaveBeenCalledTimes(1)
+    expect(lists.projects).toHaveBeenCalledTimes(1)
 
     close()
   })
@@ -123,7 +123,7 @@ describe('connectLiveLists', () => {
     vi.advanceTimersByTime(250)
 
     expect(lists.threads).toHaveBeenCalledTimes(1)
-    expect(lists.workspaces).toHaveBeenCalledTimes(1)
+    expect(lists.projects).toHaveBeenCalledTimes(1)
 
     close()
   })
@@ -149,7 +149,7 @@ describe('connectLiveLists', () => {
     FakeStream.current.emit('open')
     vi.advanceTimersByTime(250)
     expect(lists.threads).toHaveBeenCalledTimes(1)
-    expect(lists.workspaces).toHaveBeenCalledTimes(1)
+    expect(lists.projects).toHaveBeenCalledTimes(1)
 
     close()
   })
@@ -168,6 +168,6 @@ describe('connectLiveLists', () => {
     expect(stream.closed).toBe(true)
     expect(FakeStream.opened).toHaveLength(1)
     expect(lists.threads).not.toHaveBeenCalled()
-    expect(lists.workspaces).not.toHaveBeenCalled()
+    expect(lists.projects).not.toHaveBeenCalled()
   })
 })

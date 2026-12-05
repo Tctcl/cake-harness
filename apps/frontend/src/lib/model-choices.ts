@@ -6,7 +6,7 @@ export interface Choices {
 }
 
 /**
- * What is on offer: the one merged list, minus the models the user deactivated. Nothing narrows it per workspace — every
+ * What is on offer: the one merged list, minus the models the user deactivated. Nothing narrows it per project — every
  * connected account is usable everywhere, and which of them pays is the route's business.
  */
 export const choicesOf = (models: readonly ProviderModel[]): Choices => ({

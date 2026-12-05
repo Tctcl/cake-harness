@@ -1,7 +1,8 @@
 import { PanelRightClose, PlusIcon, XIcon } from 'lucide-react'
 import { Fragment, useRef, useState, type DragEvent, type ReactNode } from 'react'
 
-import type { ChatThread, WorkspaceSummary } from '../../lib/chat-api.ts'
+import type { ChatThread } from '../../lib/chat-api.ts'
+import type { Project } from '../../lib/project-api.ts'
 import type { DropEdge, PanelGroup, PanelNode, PanelSplit, PanelTab } from '../../lib/panel-layout.ts'
 import {
   PANEL_KINDS,
@@ -44,7 +45,7 @@ interface ViewProps {
   layout: PanelNode
   onChange: (layout: PanelNode) => void
   thread: ChatThread | null
-  workspace: WorkspaceSummary | null
+  project: Project | null
   /** Where the open conversation runs, resolved by the shell; a tab may pin its own instead. */
   environmentId: string | null
   onRenamed: (thread: ChatThread) => void
@@ -208,7 +209,7 @@ function GroupView({ group, layout, onChange, dragging, onDragChange, ...rest }:
           <PanelBody
             tab={active}
             thread={rest.thread}
-            workspace={rest.workspace}
+            project={rest.project}
             environmentId={rest.environmentId}
             onRenamed={rest.onRenamed}
             agentRun={rest.agentRun}
@@ -314,7 +315,7 @@ export function RightPanel({
   layout,
   onChange,
   thread,
-  workspace,
+  project,
   environmentId,
   onRenamed,
   fileTarget,
@@ -326,7 +327,7 @@ export function RightPanel({
   layout: PanelNode
   onChange: (layout: PanelNode) => void
   thread: ChatThread | null
-  workspace: WorkspaceSummary | null
+  project: Project | null
   /** Where the open conversation runs: its project's environment, or the one it named for itself. */
   environmentId: string | null
   onRenamed: (thread: ChatThread) => void
@@ -362,7 +363,7 @@ export function RightPanel({
           layout={layout}
           onChange={onChange}
           thread={thread}
-          workspace={workspace}
+          project={project}
           environmentId={environmentId}
           onRenamed={onRenamed}
           agentRun={agentRun}

@@ -123,7 +123,7 @@ function GitIdentityCard() {
 
   return (
     <Card title="Git identity">
-      <p className="text-muted-foreground">Written to ~/.gitconfig in every workspace container on its next start.</p>
+      <p className="text-muted-foreground">Written to ~/.gitconfig in every environment container on its next start.</p>
       {identity === null ? (
         <p className="flex items-center gap-2 text-muted-foreground">
           {loadError === null ? <Spinner /> : <span role="alert">{loadError}</span>}

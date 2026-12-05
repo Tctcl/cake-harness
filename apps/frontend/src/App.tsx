@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { AgentPicker } from './components/chat/agent-picker.tsx'
-import { RunInPicker } from './components/chat/run-in-picker.tsx'
 import { ChatPane } from './components/chat/chat-pane.tsx'
+import type { NewConversation } from './components/chat/new-conversation-dialog.tsx'
+import { NewConversationDialog } from './components/chat/new-conversation-dialog.tsx'
 import { RightPanel } from './components/layout/right-panel.tsx'
 import { PanelIntentContext } from './components/layout/panel-intent.tsx'
 import type { PanelIntent } from './components/layout/panel-intent.tsx'
 import type { FileTarget } from './components/layout/files-panel.tsx'
 import { OverlayWindow } from './components/layout/overlay-window.tsx'
-import { SessionList } from './components/layout/session-list.tsx'
 import { ResizeHandle, Sidebar, SidebarToggle, type SidebarWidths } from './components/layout/sidebar.tsx'
 import { UpdateNotice } from './components/layout/update-notice.tsx'
 import { UserMenu } from './components/layout/user-menu.tsx'
@@ -16,15 +15,13 @@ import { SettingsPage } from './components/settings/settings-page.tsx'
 import { SettingsSectionMenu } from './components/settings/settings-section-menu.tsx'
 import type { SectionId } from './components/settings/sections.ts'
 import { TooltipProvider } from './components/ui/tooltip.tsx'
-import type { WorkspaceTabId } from './components/workspaces/workspace-detail.tsx'
-import { WorkspacesPage } from './components/workspaces/workspaces-page.tsx'
-import type { ChatAgent, ChatThread, CurrentUser, WorkspaceSummary } from './lib/chat-api.ts'
-import { createThread, getMe, listAgents, listThreads, listWorkspaces, reorderWorkspaces } from './lib/chat-api.ts'
+import type { ProjectTabId } from './components/projects/project-detail.tsx'
+import { ProjectWindow } from './components/projects/project-window.tsx'
+import type { ChatThread, CurrentUser } from './lib/chat-api.ts'
+import { createThread, getMe, listThreads } from './lib/chat-api.ts'
 import { KEY_PROBLEMS, subscribeToTitles } from './lib/chat-store.ts'
 import type { Project } from './lib/project-api.ts'
-import { listProjects } from './lib/project-api.ts'
-import type { EnvironmentListing } from './lib/environment-api.ts'
-import { listEnvironments } from './lib/environment-api.ts'
+import { archiveProject, listProjects, reorderProjects } from './lib/project-api.ts'
 import { HttpError } from './lib/http.ts'
 import { connectLiveLists } from './lib/live-lists.ts'
 import type { PanelChrome, PanelKind, PanelNode } from './lib/panel-layout.ts'
@@ -42,7 +39,8 @@ import {
   writeLayout,
 } from './lib/panel-layout.ts'
 import { useNarrowScreen } from './lib/use-narrow-screen.ts'
-import { readCollapsed, writeCollapsed } from './lib/workspace-groups.ts'
+import { NO_PROJECT, SessionList } from './components/layout/session-list.tsx'
+import { readCollapsed, writeCollapsed } from './lib/project-groups.ts'
 
 /**
  * The conversation list's resize range and the width it opens at: a column of names, so it stays narrow. The right
@@ -61,46 +59,47 @@ const problemOf = (failure: unknown, fallback: string): Problem => ({
   code: failure instanceof HttpError ? failure.code : undefined,
 })
 
-/** Where the workspace manager opens: a workspace and one of its tabs, or its own list. */
-interface WorkspacesTarget {
-  readonly workspaceId: string | null
-  readonly tab: WorkspaceTabId
+/** Where a project's page opens: which project, and which of its tabs. */
+interface ProjectTarget {
+  /** The row the sidebar drew: its page is opened from it, so a stale list cannot leave the window without one. */
+  readonly project: Project
+  readonly tab: ProjectTabId
 }
 
 /**
- * The shell: every conversation on the left, grouped under its workspace and arranged by dragging; the chat in the
+ * The shell: every conversation on the left, grouped under its project and arranged by dragging; the chat in the
  * middle; and on the right a column of tabbed panels that reorder, split and close. Neither column has a bar of its own
  * above the chat: each carries one button that hides it, and a hidden column leaves a single button floating over the
  * chat, which is also how it comes back. Which columns are shown, how wide the right one is, and the shape of its panels
  * are saved in this browser.
  *
- * Switching conversations or workspaces never closes a run: the stream belongs to the thread store, not to the pane that
+ * Switching conversations or projects never closes a run: the stream belongs to the thread store, not to the pane that
  * happens to be mounted.
  *
  * On a narrow screen there is no room for columns: the conversation list is a drawer over the chat, and the panels cover
  * it until they are hidden. The buttons are the same ones.
  *
- * Settings and the workspace manager are windows over the columns, not screens that replace them: the chat stays where it
- * was, dimmed behind them, and closing one comes back to it unchanged. What belongs to a workspace is edited inside the
- * workspace manager, so settings holds only the app and the user.
+ * Settings and a project's page are windows over the columns, not screens that replace them: the chat stays where it was,
+ * dimmed behind them, and closing one comes back to it unchanged. What belongs to a project is edited on its own page,
+ * so settings holds only the app and the user.
  */
 function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   const narrow = useNarrowScreen()
   // The address bar is the record of which window is open: `/settings/<section>` at start restores it, and a back or
   // forward button moves between sections without a router.
-  const [view, setView] = useState<'chat' | 'settings' | 'workspaces'>(() =>
+  const [view, setView] = useState<'chat' | 'settings' | 'project'>(() =>
     sectionOfPath(window.location.pathname) === null ? 'chat' : 'settings',
   )
   const [settingsSection, setSettingsSection] = useState<SectionId>(() => sectionOfPath(window.location.pathname) ?? 'account')
-  const [workspacesTarget, setWorkspacesTarget] = useState<WorkspacesTarget>({ workspaceId: null, tab: 'overview' })
+  const [projectTarget, setProjectTarget] = useState<ProjectTarget | null>(null)
   const [me, setMe] = useState<CurrentUser | null>(null)
   const [loadingMe, setLoadingMe] = useState(true)
-  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([])
   const [threads, setThreads] = useState<ChatThread[]>([])
-  // The projects of every workspace: the conversation list groups by them, and a group is a folder with a name.
+  // The conversations are grouped by project, so the two lists always travel together: a heading without its row would
+  // put a group's conversations under the wrong name.
   const [projects, setProjects] = useState<Project[]>([])
   const [threadId, setThreadId] = useState<string | null>(null)
-  const [loadingWorkspaces, setLoadingWorkspaces] = useState(true)
+  const [loadingProjects, setLoadingProjects] = useState(true)
   const [loadingThreads, setLoadingThreads] = useState(true)
   const [error, setError] = useState<Problem | null>(null)
   // Folded groups are how the list is read, not what it holds: they stay in this browser while the order is the server's.
@@ -113,42 +112,28 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   // Which of the agent's shell runs the Agent tab shows. It outlives the tab, so closing and reopening it comes back to
   // the same run rather than to whatever started last.
   const [agentRun, setAgentRun] = useState<string | null>(null)
-  // A new conversation in a workspace with several agents waits here for the user to pick one, carrying the project and
-  // environment it will land in so the pick cannot drop them.
-  const [picking, setPicking] = useState<{
-    readonly workspace: WorkspaceSummary
-    readonly agents: ChatAgent[]
-    readonly projectId?: string | undefined
-    readonly environmentId: string | null
-  } | null>(null)
-  // A conversation with no project runs somewhere chosen per chat, so the "+" asks where before it starts one.
-  const [runIn, setRunIn] = useState<{
-    readonly workspaceId: string
-    readonly environments: readonly EnvironmentListing[]
-    readonly loading: boolean
-  } | null>(null)
+  // The "+" of a group opens this: the dialog asks the project, the agent and — without a project — where it runs. The
+  // project of the group that was clicked arrives preselected.
+  const [composing, setComposing] = useState<{ readonly projectId: string | null } | null>(null)
   // A link in a reply names a file: the files tab consumes this once, and the nonce makes a second click reveal it again.
   const [fileTarget, setFileTarget] = useState<FileTarget | null>(null)
 
-  const loadWorkspaces = useCallback(() => {
-    void listWorkspaces().then(
+  // The sidebar's headings: one read of the live projects, in the order the owner arranged them.
+  const loadProjects = useCallback(() => {
+    void listProjects().then(
       (loaded) => {
-        setWorkspaces(loaded)
-        setLoadingWorkspaces(false)
-        // One read per workspace, in parallel: there is no cross-workspace project route, and the list wants them all.
-        void Promise.all(loaded.map((workspace) => listProjects(workspace.id).catch(() => []))).then((sets) =>
-          setProjects(sets.flat()),
-        )
+        setProjects(loaded)
+        setLoadingProjects(false)
       },
       (failure: unknown) => {
-        setError(problemOf(failure, 'workspaces failed to load'))
-        setLoadingWorkspaces(false)
+        setError(problemOf(failure, 'projects failed to load'))
+        setLoadingProjects(false)
       },
     )
   }, [])
 
-  // One request for every conversation of every workspace: the list groups them itself, and the backend answers the
-  // whole set when no workspace is named.
+  // One request for every conversation of the owner: the list groups them itself, and the backend answers the whole set
+  // when no project is named.
   const loadThreads = useCallback(() => {
     void listThreads(null).then(
       (loaded) => {
@@ -163,23 +148,22 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   }, [])
 
   useEffect(() => {
-    loadWorkspaces()
+    loadProjects()
     loadThreads()
-  }, [loadWorkspaces, loadThreads])
+  }, [loadProjects, loadThreads])
 
   // Both lists belong to the server, and another client may change them: the stream says which is old, the tab waking up
   // says the socket may have missed it, and either way the shells above do the reading.
   useEffect(
-    () => connectLiveLists({ threads: loadThreads, workspaces: loadWorkspaces }),
-    [loadThreads, loadWorkspaces],
+    () => connectLiveLists({ threads: loadThreads, projects: loadProjects }),
+    [loadThreads, loadProjects],
   )
 
+  // "No project" is a group like every other one, so its fold is kept beside theirs; an id the list no longer shows is
+  // dropped from the set on the next write.
   useEffect(() => {
-    writeCollapsed(
-      collapsed,
-      workspaces.map((workspace) => workspace.id),
-    )
-  }, [collapsed, workspaces])
+    writeCollapsed(collapsed, [...projects.map((project) => project.id), NO_PROJECT])
+  }, [collapsed, projects])
 
   // The shell's geometry is a per-browser choice, like the folded groups above it: it is not the server's to keep.
   useEffect(() => {
@@ -217,9 +201,6 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   }), [])
 
   const selectedThread = threads.find((thread) => thread.id === threadId) ?? null
-  // The conversation names its workspace; there is no separate workspace selection to fall out of step with it.
-  const selectedWorkspace =
-    workspaces.find((workspace) => workspace.id === selectedThread?.workspaceId) ?? null
   // Where the open conversation runs, read the way the backend reads it: a project decides for its conversations, and a
   // conversation with no project runs in the environment it named for itself (or nowhere).
   const selectedEnvironmentId: string | null =
@@ -229,9 +210,10 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
         ? (selectedThread.environmentId ?? null)
         : (projects.find((project) => project.id === selectedThread.projectId)?.environmentId ?? null)
 
-  const openWorkspaces = (target: WorkspacesTarget): void => {
-    setWorkspacesTarget(target)
-    setView('workspaces')
+  /** Open a project's page over the chat, on the tab that was asked for. */
+  const openProject = (project: Project, tab: ProjectTabId = 'overview'): void => {
+    setProjectTarget({ project, tab })
+    setView('project')
   }
 
   const openSettings = (section: SectionId): void => {
@@ -291,8 +273,8 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
     addTab('terminal', environmentId)
     setView('chat')
     setError(null)
-    // Closing the workspace window by this route has the same refresh semantics as its Close button.
-    loadWorkspaces()
+    // Closing a project's page by this route has the same refresh semantics as its Close button.
+    loadProjects()
     loadThreads()
   }
 
@@ -312,77 +294,51 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   /** The fix for a missing account or a model nobody offers lives in Settings → Providers, which is install-wide. */
   const setUpKeys = (): void => openSettings('providers')
 
-  /**
-   * The "+" of a workspace. A project start goes straight on; one with no project asks where it runs first, because a
-   * conversation outside a project has no environment unless it names one.
-   */
-  async function newConversation(workspaceId: string, projectId?: string) {
-    if (projectId === undefined) {
-      setRunIn({ workspaceId, environments: [], loading: true })
-      void listEnvironments().then(
-        (loaded) => setRunIn((current) => (current === null ? null : { ...current, environments: loaded, loading: false })),
-        (failure: unknown) => {
-          setRunIn(null)
-          setError(problemOf(failure, 'the environments failed to load'))
-        },
-      )
+  /** The "+" of a group opens the dialog on that group's project; "No project" opens it on none. */
+  const compose = (projectId: string | null): void => setComposing({ projectId })
 
-      return
-    }
-    await continueConversation(workspaceId, projectId, null)
-  }
-
-  /** Straight in when the workspace has one agent, otherwise ask which one answers. */
-  async function continueConversation(workspaceId: string, projectId: string | undefined, environmentId: string | null) {
-    const workspace = workspaces.find((candidate) => candidate.id === workspaceId)
+  /** The dialog answered: start the conversation it described and select it. */
+  async function startConversation(choice: NewConversation) {
+    setComposing(null)
     try {
-      const agents = await listAgents(workspaceId)
-      if (agents.length > 1 && workspace !== undefined) {
-        setPicking({ workspace, agents, projectId, environmentId })
-
-        return
-      }
-    } catch (failure) {
-      setError(problemOf(failure, 'the agents failed to load'))
-      return
-    }
-    await startThread(workspaceId, undefined, projectId, environmentId)
-  }
-
-  async function startThread(
-    workspaceId: string,
-    agentId?: string,
-    projectId?: string,
-    environmentId: string | null = null,
-  ) {
-    setPicking(null)
-    try {
-      const created = await createThread(workspaceId, agentId, projectId, environmentId)
+      const created = await createThread(choice.agentId, choice.projectId, choice.environmentId)
       setThreads((current) => [created, ...current])
       setThreadId(created.id)
       // The + that started it may have been in a folded group; opening it is how the new conversation is reachable.
+      const key = choice.projectId ?? NO_PROJECT
       setCollapsed((current) => {
-        if (!current.has(workspaceId)) return current
+        if (!current.has(key)) return current
         const next = new Set(current)
-        next.delete(workspaceId)
+        next.delete(key)
 
         return next
       })
       setError(null)
     } catch (failure) {
       setError(problemOf(failure, 'the conversation failed to start'))
-      // Remembered so the banner's fix opens the workspace whose agent could not start.
-      setWorkspacesTarget({ workspaceId, tab: 'overview' })
     }
   }
 
-  function toggleWorkspace(workspaceId: string) {
+  function toggleGroup(key: string) {
     setCollapsed((current) => {
       const next = new Set(current)
-      if (!next.delete(workspaceId)) next.add(workspaceId)
+      if (!next.delete(key)) next.add(key)
 
       return next
     })
+  }
+
+  /** Archiving is not deleting: the project and its conversations stay readable until it is restored. */
+  async function archive(projectId: string) {
+    try {
+      await archiveProject(projectId)
+      setError(null)
+      // The sidebar only lists live projects, so the heading goes away with the archive.
+      loadProjects()
+      loadThreads()
+    } catch (failure) {
+      setError(problemOf(failure, 'the project was not archived'))
+    }
   }
 
   /**
@@ -390,21 +346,21 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
    * order is the one that survives a reload, so a failed write cannot be left looking applied.
    */
   async function reorder(ids: string[]) {
-    const previous = workspaces
-    const byId = new Map(previous.map((workspace) => [workspace.id, workspace]))
-    setWorkspaces(
+    const previous = projects
+    const byId = new Map(previous.map((project) => [project.id, project]))
+    setProjects(
       ids.flatMap((id, position) => {
-        const workspace = byId.get(id)
+        const project = byId.get(id)
 
-        return workspace === undefined ? [] : [{ ...workspace, position }]
+        return project === undefined ? [] : [{ ...project, position }]
       }),
     )
 
     try {
-      setWorkspaces(await reorderWorkspaces(ids))
+      setProjects(await reorderProjects(ids))
       setError(null)
     } catch (failure) {
-      setWorkspaces(previous)
+      setProjects(previous)
       setError(problemOf(failure, 'the new order was not saved'))
     }
   }
@@ -415,18 +371,18 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       <OverlayWindow
         // Keyed on the view so opening the other window starts it fresh instead of growing out of this one.
         key={view}
-        label={view === 'settings' ? 'Settings' : 'Workspaces'}
+        label={view === 'settings' ? 'Settings' : 'Project'}
         title={
           view === 'settings' ? (
             <SettingsSectionMenu section={settingsSection} onSelect={openSettings} />
           ) : (
-            'Workspaces'
+            (projectTarget?.project.name ?? 'Project')
           )
         }
         onClose={() => {
-          if (view === 'workspaces') {
-            // Workspaces, agents and keys change there, so the lists are re-read before the chat comes back.
-            loadWorkspaces()
+          if (view === 'project') {
+            // A project's page can rename it or change its agents, so the lists are re-read before the chat comes back.
+            loadProjects()
             loadThreads()
           }
           closeOverlay()
@@ -439,17 +395,21 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
             onOpenSshKeys={() => openSettings('ssh')}
             onOpenTerminal={openTerminal}
           />
-        ) : (
-          <WorkspacesPage
-            initialWorkspaceId={workspacesTarget.workspaceId}
-            initialTab={workspacesTarget.tab}
-            onOpenCredentials={() => openSettings('providers')}
-            onOpenAgents={() => openSettings('agents')}
+        ) : projectTarget === null ? null : (
+          <ProjectWindow
+            key={projectTarget.project.id}
+            project={projectTarget.project}
+            initialTab={projectTarget.tab}
+            onChanged={() => {
+              loadProjects()
+              loadThreads()
+            }}
             onOpenThread={(id) => {
               setThreadId(id)
               setError(null)
               setView('chat')
             }}
+            onOpenProviders={() => openSettings('providers')}
           />
         )}
       </OverlayWindow>
@@ -462,7 +422,6 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
         user={me}
         loading={loadingMe}
         onOpenSettings={() => openSettings('account')}
-        onOpenWorkspaces={() => openWorkspaces({ workspaceId: null, tab: 'overview' })}
         onSignOut={onSignOut}
       />
     </div>
@@ -470,14 +429,16 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
 
   const sessionList = (
     <SessionList
-      workspaces={workspaces}
       projects={projects}
       threads={threads}
       selectedId={threadId}
-      loading={loadingWorkspaces || loadingThreads}
+      loading={loadingProjects || loadingThreads}
       collapsed={collapsed}
-      onToggle={toggleWorkspace}
-      onCreate={(workspaceId, projectId) => void newConversation(workspaceId, projectId)}
+      onToggle={toggleGroup}
+      onCreate={compose}
+      onOpenProject={(project) => openProject(project)}
+      onProjectSettings={(project) => openProject(project, 'settings')}
+      onArchiveProject={(project) => void archive(project.id)}
       onSelect={setThreadId}
       onReorder={(ids) => void reorder(ids)}
     />
@@ -490,7 +451,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       layout={layout}
       onChange={setLayout}
       thread={selectedThread}
-      workspace={selectedWorkspace}
+      project={projects.find((project) => project.id === selectedThread?.projectId) ?? null}
       environmentId={selectedEnvironmentId}
       onRenamed={renameInList}
       fileTarget={fileTarget}
@@ -520,28 +481,15 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       </p>
     )
 
-  const picker =
-    picking === null ? null : (
-      <AgentPicker
-        workspaceName={picking.workspace.name}
-        agents={picking.agents}
-        onPick={(agentId) =>
-          void startThread(picking.workspace.id, agentId, picking.projectId, picking.environmentId)}
-        onCancel={() => setPicking(null)}
+  const composer =
+    composing === null ? null : (
+      <NewConversationDialog
+        projects={projects}
+        initialProjectId={composing.projectId}
+        onStart={(choice) => void startConversation(choice)}
+        onCancel={() => setComposing(null)}
       />
     )
-
-  const runInPicker = runIn === null ? null : (
-    <RunInPicker
-      environments={runIn.environments}
-      loading={runIn.loading}
-      onPick={(environmentId) => {
-        setRunIn(null)
-        void continueConversation(runIn.workspaceId, undefined, environmentId)
-      }}
-      onCancel={() => setRunIn(null)}
-    />
-  )
 
   const chat = (
     <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -550,8 +498,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
         <SidebarToggle side="left" label="conversations" onExpand={() => showLeft(true)} />
       )}
       {chrome.rightOpen ? null : <SidebarToggle side="right" label="panels" onExpand={() => showRight(true)} />}
-      {picker}
-      {runInPicker}
+      {composer}
       {banner}
       <div className="min-h-0 flex-1">
         <ChatPane

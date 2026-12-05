@@ -28,8 +28,6 @@ interface CapabilityRow {
 }
 
 export interface ProjectAgentRow extends CapabilityRow {
-  /** `null` together with `projectId === null` reads as a global profile, which every workspace shares. */
-  readonly workspaceId: string | null
   readonly allowAll: boolean
 }
 
@@ -40,7 +38,7 @@ export interface ProjectMcpRow extends CapabilityRow {
   readonly transport: 'stdio' | 'http'
   /** The auth methods of the server itself, which is what the project's "Use auth" select offers. */
   readonly auths: readonly { readonly id: string; readonly label: string }[]
-  /** The auth this project's runs use, or `null` to leave the workspace's default to answer. */
+  /** The auth this project's runs use, or `null` to leave the server's own first auth to answer. */
   readonly authId: string | null
 }
 

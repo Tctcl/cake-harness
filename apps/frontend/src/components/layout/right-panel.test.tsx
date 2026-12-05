@@ -41,7 +41,7 @@ function Harness({ initial, onChange }: { initial: PanelNode; onChange: (next: P
           setLayout(next)
         }}
         thread={null}
-        workspace={null}
+        project={null}
         environmentId={null}
         onRenamed={() => {}}
         onHide={() => {}}

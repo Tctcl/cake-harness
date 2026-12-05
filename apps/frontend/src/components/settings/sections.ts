@@ -66,7 +66,7 @@ export const SECTIONS = [
     icon: BlocksIcon,
     title: 'MCP',
     description:
-      'Model Context Protocol servers, how each one authenticates, and which workspaces and agents may use it.',
+      'Model Context Protocol servers, how each one authenticates, and which projects and agents may use it.',
   },
   {
     id: 'environments',
@@ -89,7 +89,7 @@ export const SECTIONS = [
     icon: MessageSquareTextIcon,
     title: 'Agents & prompts',
     description:
-      'The profiles every workspace shares, the prompts every agent starts from, and the commit trailer agents write.',
+      'The profiles every project shares, the prompts every agent starts from, and the commit trailer agents write.',
   },
   {
     id: 'appearance',

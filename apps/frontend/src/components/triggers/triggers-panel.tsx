@@ -348,7 +348,7 @@ function RunHistory({ runs }: { readonly runs: readonly TriggerRun[] }) {
  * A trigger is owner-level, like a global agent: the list is not scoped by the open conversation. Its project decides
  * where its conversations run, which is stated in the row rather than here.
  */
-export function TriggersPanel({ workspaceId }: { readonly workspaceId: string | null }) {
+export function TriggersPanel() {
   const [triggers, setTriggers] = useState<readonly Trigger[]>([])
   const [projects, setProjects] = useState<readonly Project[]>([])
   const [agents, setAgents] = useState<readonly ChatAgent[]>([])
@@ -368,7 +368,7 @@ export function TriggersPanel({ workspaceId }: { readonly workspaceId: string | 
       try {
         const [nextAgents, nextProjects] = await Promise.all([
           listGlobalAgents(),
-          workspaceId === null ? Promise.resolve<Project[]>([]) : listProjects(workspaceId),
+          listProjects(true),
         ])
         setAgents(nextAgents)
         setProjects(nextProjects)
@@ -377,7 +377,7 @@ export function TriggersPanel({ workspaceId }: { readonly workspaceId: string | 
         setError(failure instanceof Error ? failure.message : String(failure))
       }
     })()
-  }, [reload, workspaceId])
+  }, [reload])
 
   const projectName = (id: string | null): string =>
     id === null ? 'No project' : projects.find((project) => project.id === id)?.name ?? 'A project'

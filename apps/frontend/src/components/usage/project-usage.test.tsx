@@ -1,10 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { WorkspaceUsagePanel } from './workspace-usage.tsx'
+import { ProjectUsagePanel } from './project-usage.tsx'
 
 const usage = {
-  workspaceId: 'workspace-1',
+  projectId: 'project-1',
   since: '2026-05-01T00:00:00.000Z',
   totals: {
     calls: 3,
@@ -71,10 +71,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('WorkspaceUsagePanel', () => {
+describe('ProjectUsagePanel', () => {
   it('reads the month, splits it by agent and model, and says where the cap stands', async () => {
     stubFetch(usage)
-    render(<WorkspaceUsagePanel workspaceId="workspace-1" />)
+    render(<ProjectUsagePanel projectId="project-1" />)
 
     expect(await screen.findByText('$16.80')).toBeInTheDocument()
     expect(screen.getByText('168k')).toBeInTheDocument()
@@ -86,7 +86,7 @@ describe('WorkspaceUsagePanel', () => {
 
   it('says which calls had no price instead of counting them as free', async () => {
     stubFetch({ ...usage, totals: { ...usage.totals, calls: 3, pricedCalls: 1 } })
-    render(<WorkspaceUsagePanel workspaceId="workspace-1" />)
+    render(<ProjectUsagePanel projectId="project-1" />)
 
     expect(await screen.findByText(/2 of 3 calls have no catalog price/)).toBeInTheDocument()
   })
@@ -101,7 +101,7 @@ describe('WorkspaceUsagePanel', () => {
         return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(usage) })
       }),
     )
-    render(<WorkspaceUsagePanel workspaceId="workspace-1" />)
+    render(<ProjectUsagePanel projectId="project-1" />)
 
     const limit = await screen.findByLabelText('Budget limit')
     fireEvent.change(limit, { target: { value: '35' } })
@@ -123,7 +123,7 @@ describe('WorkspaceUsagePanel', () => {
 
   it('shows each key’s plan windows as percentages, and names the keys it could not read', async () => {
     stubFetch(usage)
-    render(<WorkspaceUsagePanel workspaceId="workspace-1" />)
+    render(<ProjectUsagePanel projectId="project-1" />)
 
     expect(await screen.findByText('Work key')).toBeInTheDocument()
     expect(screen.getByText(/5-hour 30% · resets 2026-11-21 15:00 UTC/)).toBeInTheDocument()
@@ -133,7 +133,7 @@ describe('WorkspaceUsagePanel', () => {
 
   it('says nothing about allowances when no key has windows to report', async () => {
     stubFetch({ ...usage, allowance: { credentials: [], unread: 0 } })
-    render(<WorkspaceUsagePanel workspaceId="workspace-1" />)
+    render(<ProjectUsagePanel projectId="project-1" />)
 
     await screen.findByText('$16.80')
     expect(screen.queryByText('Plan allowances')).toBeNull()
@@ -141,7 +141,7 @@ describe('WorkspaceUsagePanel', () => {
 
   it('reports a failed read', async () => {
     stubFetch({ error: { message: 'usage unavailable' } }, false)
-    render(<WorkspaceUsagePanel workspaceId="workspace-1" />)
+    render(<ProjectUsagePanel projectId="project-1" />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('usage unavailable')
   })

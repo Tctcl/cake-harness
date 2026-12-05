@@ -1,5 +1,5 @@
 /**
- * What a workspace has spent this month, and the ceiling it may set.
+ * What a project has spent this month, and the ceiling it may set.
  *
  * The ledger behind this is written from the durable log (one row per model call) and summed by the backend, so a panel
  * reads one answer instead of adding up a transcript. `pricedCalls` is the honest part: a model the catalog cannot price
@@ -11,7 +11,7 @@ import { request } from './http.ts'
 /** The two units a cap can be written in, matching the two billing kinds in `docs/providers.md`. */
 export type BudgetKind = 'usd' | 'tokens'
 
-export interface WorkspaceBudget {
+export interface ProjectBudget {
   readonly kind: BudgetKind
   readonly limit: number
 }
@@ -71,22 +71,22 @@ export interface CredentialMeters {
 }
 
 /**
- * The subscription allowances behind the workspace's keys, read when the panel asks rather than stored. Empty for a
- * workspace whose keys are all metered, and `unread` counts the keys the provider did not answer for.
+ * The subscription allowances behind the owner's keys, read when the panel asks rather than stored. Empty when every key
+ * is metered, and `unread` counts the keys the provider did not answer for.
  */
 export interface MeterReport {
   readonly credentials: readonly CredentialMeters[]
   readonly unread: number
 }
 
-export interface WorkspaceUsage {
-  readonly workspaceId: string
+export interface ProjectUsage {
+  readonly projectId: string
   /** The first instant of the month the figures count, in UTC. */
   readonly since: string
   readonly totals: SpendTotals
   readonly models: readonly ModelSpend[]
   readonly agents: readonly AgentSpend[]
-  readonly budget: WorkspaceBudget | null
+  readonly budget: ProjectBudget | null
   readonly assessment: BudgetAssessment
   readonly allowance: MeterReport
 }
@@ -97,15 +97,15 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-export const readWorkspaceUsage = async (workspaceId: string): Promise<WorkspaceUsage> =>
-  await request<WorkspaceUsage>(`/workspaces/${workspaceId}/usage`)
+export const readProjectUsage = async (projectId: string): Promise<ProjectUsage> =>
+  await request<ProjectUsage>(`/projects/${projectId}/usage`)
 
-/** `null` clears the cap: a workspace without one never refuses a turn. */
-export const setWorkspaceBudget = async (
-  workspaceId: string,
-  budget: WorkspaceBudget | null,
-): Promise<WorkspaceUsage> =>
-  await request<WorkspaceUsage>(
-    `/workspaces/${workspaceId}/usage/budget`,
+/** `null` clears the cap: a project without one never refuses a turn. */
+export const setProjectBudget = async (
+  projectId: string,
+  budget: ProjectBudget | null,
+): Promise<ProjectUsage> =>
+  await request<ProjectUsage>(
+    `/projects/${projectId}/usage/budget`,
     json('PUT', { kind: budget?.kind ?? null, limit: budget?.limit ?? null }),
   )

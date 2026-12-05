@@ -1,7 +1,7 @@
 /**
- * The MCP catalog: servers, the auth methods beside them, which workspace enables which server, and which auth an
+ * The MCP catalog: servers, the auth methods beside them, which project uses which auth, and which auth an
  * agent's runs use. A server is owner-level — every container of an install runs the same image — so nothing here names
- * a workspace except the enable list.
+ * a project except its override list (`project-overrides-api.ts`).
  */
 
 import { request } from './http.ts'
@@ -21,7 +21,7 @@ export interface McpServer {
   /** stdio only: the executable. */
   readonly command: string | null
   readonly args: readonly string[]
-  /** stdio only: the directory the process starts in, inside the workspace's container. */
+  /** stdio only: the directory the process starts in, inside the container. */
   readonly cwd: string | null
   /** http only: the endpoint. */
   readonly url: string | null
@@ -77,19 +77,13 @@ export interface McpAuthInput {
 }
 
 export interface McpServerUsage {
-  readonly workspaces: readonly { readonly id: string; readonly name: string; readonly defaultAuthId: string | null }[]
+  readonly projects: readonly { readonly id: string; readonly name: string; readonly authId: string | null }[]
   readonly agents: readonly {
     readonly id: string
     readonly name: string
-    readonly workspaceId: string
+    readonly projectId: string | null
     readonly authId: string | null
   }[]
-}
-
-/** One server a workspace enables, and the auth a run uses when the agent named none. */
-export interface WorkspaceMcpLink {
-  readonly serverId: string
-  readonly defaultAuthId: string | null
 }
 
 /** One server an agent was granted, and the auth its runs use when it named one. */
@@ -141,15 +135,6 @@ export const mcpAuthApi = {
     await request<McpOauthStart>(`/mcp/servers/${serverId}/auths/${authId}/oauth/start`, { method: 'POST' }),
   finishOauth: async (input: { code: string; flowId?: string; state?: string }): Promise<{ serverId: string; authId: string }> =>
     await request<{ serverId: string; authId: string }>('/mcp/oauth/finish', json('POST', input)),
-}
-
-/** The enable list of one workspace. */
-export const workspaceMcpApi = {
-  list: async (workspaceId: string): Promise<WorkspaceMcpLink[]> =>
-    (await request<{ servers: WorkspaceMcpLink[] }>(`/workspaces/${workspaceId}/mcp`)).servers,
-  replace: async (workspaceId: string, servers: readonly WorkspaceMcpLink[]): Promise<WorkspaceMcpLink[]> =>
-    (await request<{ servers: WorkspaceMcpLink[] }>(`/workspaces/${workspaceId}/mcp`, json('PUT', { servers })))
-      .servers,
 }
 
 /** An agent's MCP grant: the server and, optionally, the auth its runs use. */

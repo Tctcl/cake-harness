@@ -1,9 +1,9 @@
 /**
- * Which workspace groups are folded shut. This is how the list is being read, not what the list is: the order lives in
- * the database so it follows the account, while a collapsed group is a per-browser convenience and stays here. A
- * workspace the list no longer shows is dropped from the set on the next write, so an archived id does not accumulate.
+ * Which project groups are folded shut. This is how the list is being read, not what the list is: the order lives in the
+ * database so it follows the account, while a collapsed group is a per-browser convenience and stays here. A project the
+ * list no longer shows is dropped from the set on the next write, so an archived id does not accumulate.
  */
-const STORAGE_KEY = 'cake-collapsed-workspaces'
+const STORAGE_KEY = 'cake-collapsed-projects'
 
 /** The stored set, or none when nothing was chosen or storage is unavailable (a private window throws). */
 export function readCollapsed(): ReadonlySet<string> {

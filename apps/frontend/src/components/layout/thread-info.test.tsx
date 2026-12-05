@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ChatDelegation, ChatLive, ChatThread, WorkspaceSummary } from '../../lib/chat-api.ts'
+import type { ChatDelegation, ChatLive, ChatThread } from '../../lib/chat-api.ts'
 import { openThread, resetThreads, STREAM_EVENT } from '../../lib/chat-store.ts'
 import { ThreadInfoSidebar } from './thread-info.tsx'
 
@@ -28,23 +28,12 @@ class FakeStream {
   }
 }
 
-const workspace: WorkspaceSummary = {
-  id: 'workspace-1',
-  name: 'Platform',
-  description: '',
-  isDefault: false,
-  allowAll: true,
-  position: 0,
-  approvalPolicy: { tools: {}, commands: [] },
-}
-
 const thread: ChatThread = {
   id: 'thread-1',
   title: 'Parent',
   titleSource: 'user',
-  workspaceId: workspace.id,
+  projectId: '11111111-1111-4111-8111-111111111111',
   agentId: 'agent-1',
-  projectId: null,
   areaId: null,
   environmentId: null,
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
@@ -88,7 +77,6 @@ beforeEach(() => {
         agents: [
           {
             id: 'agent-1',
-            workspaceId: workspace.id,
             name: 'Generalist',
             description: '',
             isDefault: true,
@@ -120,7 +108,7 @@ afterEach(() => {
 describe('ThreadInfoSidebar', () => {
   it('leaves the context and the spend to the Insights tab', async () => {
     openThread(thread.id)
-    render(<ThreadInfoSidebar thread={thread} workspace={workspace} environmentId={null} onRenamed={() => {}} />)
+    render(<ThreadInfoSidebar thread={thread} project={null} environmentId={null} onRenamed={() => {}} />)
     await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
 
     FakeStream.opened[0]?.emit(
@@ -139,7 +127,7 @@ describe('ThreadInfoSidebar', () => {
 
   it('counts the sub agents that are running', async () => {
     openThread(thread.id)
-    render(<ThreadInfoSidebar thread={thread} workspace={workspace} environmentId={null} onRenamed={() => {}} />)
+    render(<ThreadInfoSidebar thread={thread} project={null} environmentId={null} onRenamed={() => {}} />)
     await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
 
     FakeStream.opened[0]?.emit(
@@ -151,7 +139,7 @@ describe('ThreadInfoSidebar', () => {
 
   it('says the model is unknown before the conversation has answered', async () => {
     openThread(thread.id)
-    render(<ThreadInfoSidebar thread={thread} workspace={workspace} environmentId={null} onRenamed={() => {}} />)
+    render(<ThreadInfoSidebar thread={thread} project={null} environmentId={null} onRenamed={() => {}} />)
     await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
 
     FakeStream.opened[0]?.emit(frame({ run: null, context: null }))
@@ -162,7 +150,7 @@ describe('ThreadInfoSidebar', () => {
   it('renames the conversation from the panel, since nothing sits above the chat to do it', async () => {
     const onRenamed = vi.fn()
     openThread(thread.id)
-    render(<ThreadInfoSidebar thread={thread} workspace={workspace} environmentId={null} onRenamed={onRenamed} />)
+    render(<ThreadInfoSidebar thread={thread} project={null} environmentId={null} onRenamed={onRenamed} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Rename conversation' }))
     const input = screen.getByRole('textbox', { name: 'Conversation title' })
@@ -199,7 +187,6 @@ describe('ThreadInfoSidebar', () => {
         body = {
           agents: [{
             id: 'agent-1',
-            workspaceId: workspace.id,
             name: 'Generalist',
             description: '',
             isDefault: true,
@@ -220,10 +207,10 @@ describe('ThreadInfoSidebar', () => {
     }))
   }
 
-  it('offers the turns the workspace store holds', async () => {
+  it('offers the turns the environment holds', async () => {
     withContainer()
     openThread(thread.id)
-    render(<ThreadInfoSidebar thread={thread} workspace={workspace} environmentId="environment-1" onRenamed={() => {}} />)
+    render(<ThreadInfoSidebar thread={thread} project={null} environmentId="environment-1" onRenamed={() => {}} />)
 
     fireEvent.click(await screen.findByRole('button', { name: /snapshots/iu }))
 
@@ -236,7 +223,7 @@ describe('ThreadInfoSidebar', () => {
     openThread(thread.id)
     render(<ThreadInfoSidebar
       thread={thread}
-      workspace={{ ...workspace, id: 'general', name: 'General', isDefault: true }}
+      project={null}
       environmentId={null}
       onRenamed={() => {}}
     />)

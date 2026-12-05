@@ -45,7 +45,7 @@ describe('SharePage', () => {
     expect(screen.getByText('It failed.')).toBeInTheDocument()
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(String(fetch.mock.calls[0]?.[0])).toContain('/s/')
-    // A share is a document: nothing here navigates into the app or names the workspace.
+    // A share is a document: nothing here navigates into the app or names the project.
     expect(screen.queryByRole('link', { name: /Cake/ })).not.toBeInTheDocument()
   })
 

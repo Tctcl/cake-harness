@@ -2,7 +2,7 @@ import type { ApprovalPolicyLayer } from './approval-policy.ts'
 import type { ChatAgent, ThinkingLevel } from './chat-api.ts'
 import { request } from './http.ts'
 
-/** What the agent form edits. `null` for the key or the model hands it back to the workspace default. */
+/** What the agent form edits. `null` for the key or the model hands it back to the owner's default. */
 export interface AgentDraft {
   readonly name: string
   readonly description: string
@@ -22,27 +22,7 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-const base = (workspaceId: string): string => `/workspaces/${workspaceId}/agents`
-
-export const listWorkspaceAgents = async (workspaceId: string, archived = false): Promise<ChatAgent[]> =>
-  (await request<{ agents: ChatAgent[] }>(`${base(workspaceId)}${archived ? '?archived=true' : ''}`)).agents
-
-export const createAgent = async (workspaceId: string, draft: AgentDraft): Promise<ChatAgent> =>
-  await request<ChatAgent>(base(workspaceId), json('POST', draft))
-
-export const updateAgent = async (workspaceId: string, id: string, draft: Partial<AgentDraft>): Promise<ChatAgent> =>
-  await request<ChatAgent>(`${base(workspaceId)}/${id}`, json('PATCH', draft))
-
-/** Archiving takes the agent's conversations with it; restoring brings back the agent alone. */
-export const setAgentArchived = async (workspaceId: string, id: string, archived: boolean): Promise<ChatAgent> =>
-  await request<ChatAgent>(`${base(workspaceId)}/${id}/${archived ? 'archive' : 'restore'}`, { method: 'POST' })
-
-/** Only an archived agent can be deleted, together with its archived conversations. */
-export const deleteAgent = async (workspaceId: string, id: string): Promise<void> => {
-  await request<void>(`${base(workspaceId)}/${id}`, { method: 'DELETE' })
-}
-
-/** The owner's global agents: no workspace owns them, so they are edited from Settings rather than a workspace tab. */
+/** The owner's global agents: no project owns them, so they are edited from Settings rather than a project tab. */
 const GLOBAL = '/agents'
 
 export const listGlobalAgents = async (archived = false): Promise<ChatAgent[]> =>
