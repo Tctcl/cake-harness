@@ -219,6 +219,7 @@ export function ProjectAgentsPane({
         choices={choices}
         callableAgents={[]}
         delegatesTo={[]}
+        excludedMcpServers={new Set(data.mcp.filter((row) => row.excluded).map((row) => row.id))}
         onOpenProviders={onOpenProviders}
         onDone={() => {
           setEditing(null)

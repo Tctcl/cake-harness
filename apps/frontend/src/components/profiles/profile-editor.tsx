@@ -6,6 +6,7 @@ import { EMPTY_APPROVAL_POLICY, approvalPolicyOf } from '../../lib/approval-poli
 import type { ApprovalPolicyLayer } from '../../lib/approval-policy.ts'
 import type { CatalogTool, ChatAgentGrants } from '../../lib/capability-api.ts'
 import { getAgentGrants, listTools, setAgentGrants } from '../../lib/capability-api.ts'
+import { NO_EXCLUDED_SERVERS } from '../../lib/mcp-grant.ts'
 import { agentMcpApi } from '../../lib/mcp-api.ts'
 import type { AgentMcpLink } from '../../lib/mcp-api.ts'
 import type { ChatAgent } from '../../lib/chat-api.ts'
@@ -81,6 +82,7 @@ export function ProfileEditor({
   onDone,
   onSave,
   onArchive,
+  excludedMcpServers = NO_EXCLUDED_SERVERS,
 }: {
   readonly kind: ProfileKind
   readonly profile: EditableProfile | undefined
@@ -92,6 +94,8 @@ export function ProfileEditor({
   readonly onDone: (savedId?: string) => void
   readonly onSave: (draft: ProfileEditorDraft) => Promise<string>
   readonly onArchive: () => Promise<void>
+  /** The MCP servers the agent's project hid; nothing an agent filed under no project is excluded from. */
+  readonly excludedMcpServers?: ReadonlySet<string>
 }) {
   const [draft, setDraft] = useState<ProfileEditorDraft>(() =>
     profile === undefined ? emptyDraft(kind, choices) : draftOf(profile),
@@ -431,7 +435,11 @@ export function ProfileEditor({
         </span>
       </div>
 
-      <AgentMcpGrants links={mcpLinks} onChange={(next) => setMcpLinks(next)} />
+      <AgentMcpGrants
+        links={mcpLinks}
+        excludedServerIds={excludedMcpServers}
+        onChange={(next) => setMcpLinks(next)}
+      />
 
       {error === null ? null : (
         <p role="alert" className="text-destructive">
