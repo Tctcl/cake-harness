@@ -59,6 +59,8 @@ import { dockerConnectionString } from './environments/docker-connection.js'
 import { createExecutionEnvironment } from './environments/execution-env.js'
 import { createCapabilityManifests } from './environments/capabilities.js'
 import { EnvironmentRepository } from './environments/environment-repository.js'
+import { createLibraryApi } from './library/api.js'
+import type { LibraryApi } from './library/api.js'
 import { CapabilityLinks } from './capabilities/capability-links.js'
 import { SkillRepository } from './capabilities/text-repository.js'
 import type { TextEntry } from './capabilities/text-repository.js'
@@ -506,6 +508,8 @@ export interface Agent {
   attachAgentRun(threadId: string, runId: string, sink: ShellRunSink): Promise<ShellRunAttachment | undefined>
   /** The catalog of tools and skills, and who may reach which of them. */
   capabilities: CapabilityApi
+  /** The pantry's items: what this install can browse, install, update, export and import. */
+  readonly library: LibraryApi
   /** MCP servers, their auth methods, and which auth an agent's runs use. */
   readonly mcp: McpCatalog
   /** The two halves of an MCP sign-in: discovery and registration, then the token exchange. */
@@ -1272,12 +1276,14 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const ownerId = await ensureLocalUser(database.pool, database.schema)
   // MCP servers belong to the owner, their auth methods are rows beside them, and the two link tables say who reaches
   // which. The catalog composes them so "which auth does this run use" has one answer.
+  // A grant the server refused or that ran out is refreshed once, before anything calls it unusable. One keeper for the
+  // install, so every catalog that resolves a grant shares its one refresh in flight per auth.
+  const mcpTokenKeeper = createMcpTokenKeeper({ ownerId, store: mcpAuths, fetch: globalThis.fetch, log })
   const mcpCatalog = createMcpCatalog({
     ownerId,
     servers: mcpServers,
     auths: mcpAuths,
-    // A grant the server refused or that ran out is refreshed once, before anything calls it unusable.
-    tokenKeeper: createMcpTokenKeeper({ ownerId, store: mcpAuths, fetch: globalThis.fetch, log }),
+    tokenKeeper: mcpTokenKeeper,
     readAgent: async (id) => {
       const agent = await agents.find(id)
 
@@ -1961,8 +1967,25 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     createServer: (input, projectId) => mcpCatalog.servers.create(input, projectId),
   })
 
+  // The Library reads the pantry's index and the item files it pins. Its model list is the merged one, so a manifest's
+  // hint is only written into a profile when this install can actually run that model.
+  const library = createLibraryApi({
+    pool: database.pool,
+    schema: database.schema,
+    ownerId,
+    secrets: config.secrets,
+    tokenKeeper: mcpTokenKeeper,
+    models: async () =>
+      [...(await modelCatalog()).models.values()].map((model) => ({ key: model.key, name: model.name })),
+    config: config.library,
+    log: (message) => {
+      log.warn({ library: true }, message)
+    },
+  })
+
   // The owner id is resolved after the repositories are built, so the catalog takes it here rather than in its options.
   const agentApi: Agent = {
+    library,
     auth,
     mcp: mcpCatalog,
     projectOverrides,
