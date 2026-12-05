@@ -1,22 +1,81 @@
 # Prompts and context
 
-Status: **proposed**. This describes how the prompt should be built; the current implementation is two prose blobs, a
-per-turn reminder and 21 tool descriptions.
+Status: **partly implemented**. The text now lives in a fragment registry (`apps/backend/src/prompts/`, see "Where the
+text lives"); the layer budgets, the feature switches and `explain` are still proposed.
 
 ## Where it is today
 
 | Surface | Location | Size |
 | --- | --- | --- |
-| app system prompt | `apps/backend/src/agents/base-prompt.ts` | 1,753 characters |
+| app system prompt | `apps/backend/src/prompts/fragments/contract.ts` | 1,753 characters |
 | sub agent prompt | same file | 553 characters |
 | Plan instructions | `agents/defaults.ts` | 350 characters |
 | Explore instructions | `agents/global-defaults.ts` | 287 characters |
-| Build instructions | `agents/defaults.ts` | 1,304 characters, ≈326 tokens — the Builder charter |
-| turn reminder | `agents/turn-reminder.ts` | ≈2.5–3.2k characters for a fully granted agent |
+| Build instructions | `agents/defaults.ts` | 1,307 characters, ≈327 tokens — the Builder charter |
+| turn reminder | `agents/turn-reminder.ts`, text in `prompts/fragments/offer.ts` | 2,755 characters for a fully granted agent |
 | tool descriptions | `capabilities/*.ts`, `delegations/delegate.ts` | 4,237 across 21 tools; four tools are one sentence each |
 
 Two things are already right and should not be lost: the reminder's stable/volatile split with its digest, and the
 harness-run checks behind `todo_complete`.
+
+## Where the text lives
+
+The words are not in the modules that render them. Everything Cake composes at runtime is a named fragment under
+`apps/backend/src/prompts/`:
+
+```text
+apps/backend/src/prompts/
+  fragment.ts      the PromptFragment type and defineFragment, which freezes an entry
+  registry.ts      every fragment by id, and the two shipped system prompts in render order
+  compose.ts       render (one fragment, slots filled) and compose (a list -> text + provenance)
+  fragments/       one file per layer, text only
+    contract.ts    L0: identity, channels, tools, links, working rules, output, the reminder's
+                   heading, and a sub agent's own three paragraphs
+    memory.ts      L3: the label around the block the agent pinned for itself
+    offer.ts       L4: the reminder's labels, block skeletons and environment lines
+  fixtures/        the committed prompt text every change is diffed against
+```
+
+A fragment is `{ id, layer, text, requires, substitutes }`, frozen when it is defined. `id` is `area.name` and unique
+across the registry, `layer` is one of the L-numbers in the table above, and `requires`/`substitutes` are the hooks the
+feature registry (`docs/features.md`) needs; both are empty until a feature uses them, and they are in the type now so a
+feature does not have to reshape every call site. `text` is the whole fragment, and it may carry `{slot}`s:
+
+```ts
+defineFragment('offer.tools', 'L4', 'Tools: {tools}')      // the caller fills it from the tools on offer
+defineFragment('contract.identity', 'L0', 'You are an assistant running inside Cake…')  // no slots: the sentence is it
+```
+
+A slot is how a label stays in one place while its value — an instruction body the owner wrote, a live tool list, a
+measured uptime — arrives from the code that read the rows. `render` throws on a slot it was given no value for, so a
+forgotten value fails the first turn instead of reaching the model as `{tools}`. A fragment carries sentences: a
+delimiter, a plural suffix, a count and the truncation of a long list (`git, node and 2 more`) stay in the code that
+formats the value.
+
+`compose` joins rendered fragments with one blank line and is a pure function of its inputs — no clock, no counter, no
+random id — so the same fragments are the same bytes on every turn of every process, which is what keeps the provider's
+cached prefix warm. It also returns provenance, `{ id, layer, chars, origin }` per fragment, with `chars` measured from
+the rendered text rather than declared beside it. That is the account `explain` prints (`docs/features.md`).
+
+Three things are deliberately not in the registry:
+
+- **agent instructions** (`agents/defaults.ts`, `agents/global-defaults.ts`) are rows the owner edits, seeded per
+  install. The Plan and Explore text is what those seeds write, not what the prompt renderer decides.
+- **tool descriptions** (`capabilities/*.ts`, `delegations/delegate.ts`) travel with the tool's schema, which is where
+  the model needs them.
+- **the per-conversation freeze** (`agents/prompt-snapshot.ts`) stores whatever the registry produced; it owns no text.
+
+`agents/base-prompt.ts` keeps its three exports — `DEFAULT_SYSTEM_PROMPT`, `DEFAULT_SUBAGENT_SYSTEM_PROMPT` and
+`composeSystemAppend` — because they are what the settings row defaults to, and it now composes the first two from the
+registry. `agents/turn-reminder.ts` still decides which sections exist, in what order, and whether the turn gets the
+digest instead of the whole offer; every word of them comes from the registry.
+
+The text is tested by what it says rather than by what the code does. `prompts/prompt-text.test.ts` renders the General,
+Build, Plan and Explore profiles, a fully granted agent and a no-tools agent, and compares each against the committed
+files in `prompts/fixtures/`. A moved word, comma or blank line is a diff in a fixture — which makes a refactor of the
+prompt checkable, and makes a deliberate text change update the fixture with it. `prompts/compose.test.ts` and
+`prompts/registry.test.ts` cover the renderer itself: purity, provenance, ids, and that every registered fragment is
+text the prompt really sends.
 
 ## What the evidence says
 
