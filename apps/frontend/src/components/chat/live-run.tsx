@@ -334,7 +334,11 @@ export function LiveRun({
   if (!busy) return null
 
   return (
-    <div className={`not-prose flex flex-col ${compact ? 'gap-1.5 [&_[data-slot=collapsible]]:mb-0' : 'gap-3'}`}>
+    <div
+      className={`not-prose flex min-w-0 flex-col break-words [overflow-wrap:anywhere] ${
+        compact ? 'gap-1.5 [&_[data-slot=collapsible]]:mb-0' : 'gap-3'
+      }`}
+    >
       {segments.map((segment, index) => (
         <SegmentView
           key={`${segment.kind}-${String(index)}`}
