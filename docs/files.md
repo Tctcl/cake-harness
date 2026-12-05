@@ -156,8 +156,9 @@ issue, a PR or an editor still names a real file, where a `cake://file/...` URL 
 link. `cake://file/...` is still accepted so an agent that invents it is not punished, and a path
 that climbs (`../`, `src/../../etc`) is not a target at all.
 
-The system prompt (`apps/backend/src/agents/base-prompt.ts`) tells the agent this much and nothing
-more: the syntax is presentation, not tool behaviour, so it is not in a tool description.
+The system prompt (`apps/backend/src/prompts/fragments/contract.ts`, composed by
+`apps/backend/src/agents/base-prompt.ts`) tells the agent this much and nothing more: the syntax is presentation, not
+tool behaviour, so it is not in a tool description.
 
 Sub-agent reports and todo text will use the same parser when they get links; it lives in `lib/` for
 that reason.
