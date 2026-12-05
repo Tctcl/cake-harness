@@ -107,12 +107,12 @@ if (url === undefined) {
     const client = new Client({ connectionString: url })
     await client.connect()
     try {
-      // One statement: a drop per table took longer than the hook's 10 s on a busy CI database.
       await client.query(`DROP TABLE IF EXISTS ${created.join(', ')} CASCADE`)
     } finally {
       await client.end()
     }
-  })
+    // Every case's full schema (~150 tables each) goes in one drop, which outlasts the default 10 s hook budget.
+  }, 60_000)
 
   describe('TriggerService', () => {
     it('arms a schedule on enable and disarms it when it is turned off again', async () => {
@@ -347,17 +347,5 @@ if (url === undefined) {
         expect(await service.runs(trigger.id)).toHaveLength(0)
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      // One statement: a drop per table took longer than the hook's 10 s on a busy CI database.
-      await client.query(`DROP TABLE IF EXISTS ${created.join(', ')} CASCADE`)
-    } finally {
-      await client.end()
-    }
   })
 }
