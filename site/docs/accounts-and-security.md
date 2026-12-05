@@ -34,6 +34,8 @@ Cake uses RFC 6238 TOTP with a 30-second period and one step of accepted drift. 
 
 TOTP secrets are encrypted with AES-256-GCM using the key derived from `SECRET_KEY`. A database dump alone therefore does not reveal the second factor. Keep `SECRET_KEY` stable; replacing it makes existing enrolments unreadable.
 
+Whether every sign-in needs a second factor is a switch under **Settings → Account** ("Require two-factor sign-in"). Turning it on cannot lock anyone out: an account with no authenticator yet is taken to the enrolment step at its next sign-in, before it can reach anything else.
+
 ## Provider accounts
 
 Provider secrets are validated before storage and encrypted at rest. Accounts are install-wide: one added under **Settings → Providers** can pay for a call in any project, and each model's route decides which account pays. Nothing is copied into a project or a profile. GitHub, MCP and web search keys are different things and live under **Settings → Keys**.

@@ -1,6 +1,6 @@
 ---
 title: Artifacts and sharing
-description: Send files from a conversation, preview and download them, and share one artifact or a set of messages with a link that needs no account.
+description: Send files from a conversation, preview and download them, and share one artifact or one conversation with a link that needs no account.
 sidebar:
   order: 10
   label: Artifacts and sharing
@@ -8,7 +8,7 @@ sidebar:
 
 An artifact is a file an agent hands to you: a screenshot, a chart, a log, a report, a patch. Cake copies it into the conversation, so the card and the download keep working after the container that produced the file is gone.
 
-Share links are the other half. A link opens exactly one artifact, or one conversation — the whole of it, or the messages you ticked — for somebody who has no account and no way into the rest of your install.
+Share links are the other half. A link opens exactly one artifact, or one conversation and exactly the parts of it you chose — for somebody who has no account and no way into the rest of your install.
 
 ## Sending an artifact
 
@@ -34,7 +34,7 @@ An artifact appears in the transcript as a card in place of the tool call that s
 | --- | --- |
 | Images (PNG, JPEG, GIF, WebP) | drawn in the card |
 | Markdown and text | the first part of the text, markdown rendered |
-| PDF | a link that opens it |
+| PDF | a download, because the bytes are served sandboxed |
 | Anything else | name, size, download |
 
 The preview is not a second copy: it is the same URL the download uses, served by the backend with the recorded type.
@@ -45,27 +45,48 @@ Select the share button on an artifact's card, choose how long the link should l
 
 ## Sharing a conversation
 
-**Share** above the composer offers two things:
+Sharing is a conversation's own business, so it lives on its row in the sidebar. Right-click a conversation — or use the **⋯** button that appears on hover — and the menu offers **Rename**, **Share…**, **Manage sharing…** and **Archive**.
 
-- **The whole conversation** — every message it holds.
-- **Select messages** — the transcript then shows a checkbox on each line, with a bar counting what you picked. Choose **Share N** to create the link for exactly those messages.
+**Share…** asks what the link may show before it makes one:
 
-A shared conversation carries only the words: your messages and the agent's answers, as text. It does not carry thinking, tool calls or their output, compaction lines, background-job results, the system prompt, the offered tools, the project name, the agent, or the model. Those are exactly the parts that would describe your install rather than the conversation.
+| Part | Choice |
+| --- | --- |
+| Messages | always included — your lines and the agent's answers, as text |
+| Tool calls | on or off, with each call's arguments and output |
+| Sub agents | on or off, each with the words of its own transcript |
+| Artifacts and files | on or off, and then each file the conversation sent can be left out on its own |
+
+Then choose how long the link should last — an hour, a day, seven days, thirty days, or until you revoke it — and copy the URL. The link is `https://your-host/s/<token>`.
+
+What was ticked is what the page holds: the backend stores the scope with the link and filters by it on every read, so a part that was not chosen is absent from the page and from the JSON behind it. A file that was left out answers 404, exactly like one that does not exist.
+
+Whatever the scope, a shared conversation never carries thinking, compaction lines, background-job results, the system prompt, the offered tools, the project name, the agent, the model, or anything from another conversation.
+
+**Manage sharing…** lists the live links to that conversation — what each one shows, when it was made, when it expires and its URL — with **Copy**, **Edit scope** and **Revoke**. Editing a scope keeps the URL somebody already has; revoking kills it at once, so the next request for that page is a 404.
 
 ## What a share page is
 
 A share page is a document, not a session:
 
 - it is served without a session cookie being read, and it sets `X-Robots-Tag: noindex` and a strict `Content-Security-Policy`;
+- the files it carries are served sandboxed — their bytes get their own policy, `sandbox` without `allow-scripts`, so a shared HTML or SVG file is inert and cannot act as Cake. Images, text and Markdown still preview; a PDF downloads instead, because a sandboxed page cannot draw one everywhere;
 - it links back into nothing: no conversation list, no project, no settings, no way to another share;
 - requests to it are limited per client address, sixty a minute;
 - a token that was revoked, one that expired and one that never existed answer the same 404, so a page saying "this link was revoked" cannot be told from a page saying "there is no such link".
 
 Anyone who has the URL can read what it names. Treat a share link like a pasted document: the only thing standing between the link and its contents is the randomness in the token (32 bytes, base64url).
 
+## Link previews
+
+Paste a share link into Discord, WhatsApp, Slack, Telegram or iMessage and it arrives as a card: the conversation's title or the file's name, the first line of the conversation (or a file's type and size), and one Cake image.
+
+The tags are in the HTML the page answers with, because none of those clients runs JavaScript. What the card says is what the page shows and nothing else: the excerpt comes from the conversation's own words, never from a tool call, a sub agent or a file the link's scope left out, and never from the project, the environment or the agent. An image artifact is its own card; every other Cake URL carries a card for the site.
+
+A preview is not indexing: the page keeps `noindex`, and revoking a link takes its card with it.
+
 ## Revoking
 
-Settings → **Shared links** lists every live link you created, what it opens, when it expires, and its URL. **Revoke** kills it immediately: the next request for that page is a 404.
+Settings → **Shared links** lists every live link you created, what it opens, when it expires, and its URL. A conversation's own links are also one menu item away, under **Manage sharing…** on its row in the sidebar. **Revoke** kills a link immediately: the next request for that page is a 404.
 
 Revoking a link does not delete the artifact or the conversation, and deleting either one leaves the link pointing at nothing — which also answers 404.
 
@@ -76,5 +97,5 @@ Revoking a link does not delete the artifact or the conversation, and deleting e
 | Artifact size | 25 MiB |
 | Where the bytes live | Postgres, in a table of their own beside the artifact's metadata |
 | Link lifetime | 1 hour to 365 days, or until revoked |
-| Messages per shared conversation | every one the conversation has, or up to 500 selected ones |
+| Messages per shared conversation | every one the conversation has |
 | Token | 32 random bytes, base64url |

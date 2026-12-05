@@ -15,7 +15,9 @@ if (url === undefined) {
 } else {
   const created: string[] = []
 
-  describe('Workspace removal migration', () => {
+  // Built up to migration 46 and then stepped through 47, so the case pays a migration replay the way `schema.test.ts`
+  // does: the budget covers that work rather than a slow setup.
+  describe('Workspace removal migration', { timeout: 60_000 }, () => {
     /** Everything main applied, ledger rows included, so migration 47 is the only one pending. */
     const upTo46 = async (client: Client, schema: ReturnType<typeof createSchema>): Promise<void> => {
       await client.query(`CREATE TABLE ${schema.tables.migrations} (
@@ -246,6 +248,6 @@ if (url === undefined) {
       } finally {
         await client.end()
       }
-    })
+    }, 60_000)
   })
 }

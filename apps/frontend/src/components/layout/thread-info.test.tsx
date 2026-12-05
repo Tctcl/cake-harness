@@ -36,7 +36,8 @@ const thread: ChatThread = {
   agentId: 'agent-1',
   areaId: null,
   environmentId: null,
-  overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+  permissionMode: 'ask',
+  overrides: { modelId: null, thinkingLevel: null },
 }
 
 const NO_LIVE: ChatLive = { blocks: [], tools: [], turns: 0, compacting: 0, failure: null }
@@ -46,6 +47,8 @@ const delegation = (id: string, status: ChatDelegation['status']): ChatDelegatio
   subagentId: `subagent-${id}`,
   subagentName: id,
   status,
+  startedAt: Date.UTC(2026, 0, 1),
+  finishedAt: status === 'running' ? null : Date.UTC(2026, 0, 1, 0, 2),
   worktreePath: null,
   worktreeBranch: null,
   todoItemId: null,
@@ -83,9 +86,29 @@ beforeEach(() => {
             allowAll: true,
             systemPromptAppend: '',
             instructions: '',
-            credentialId: null,
             modelId: null,
             thinkingLevel: 'low',
+          },
+        ],
+      }
+    } else if (url === '/provider-accounts') {
+      result = {
+        accounts: [
+          {
+            id: 'acct-1',
+            provider: 'opencode-go',
+            providerName: 'OpenCode Go',
+            label: 'Work plan',
+            authMethod: 'oauth',
+            billing: 'subscription',
+            status: 'ok',
+            statusReason: null,
+            config: {},
+            expiresAt: null,
+            createdAt: '2026-01-01T00:00:00.000Z',
+            modelCount: 2,
+            costClass: 'estimated',
+            quota: null,
           },
         ],
       }
@@ -123,6 +146,19 @@ describe('ThreadInfoSidebar', () => {
     expect(screen.queryByText('Context')).not.toBeInTheDocument()
     expect(screen.queryByText('Total cost')).not.toBeInTheDocument()
     expect(screen.queryByText('6,000 / 64,000 tokens (9%)')).not.toBeInTheDocument()
+  })
+
+  it('names the provider account a run used, instead of its runtime id', async () => {
+    openThread(thread.id)
+    render(<ThreadInfoSidebar thread={thread} project={null} environmentId={null} onRenamed={() => {}} />)
+    await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
+
+    FakeStream.opened[0]?.emit(
+      frame({ run: { model: 'deepseek-v4.1-flash', provider: 'opencode-go~acct-1', thinkingLevel: 'low' } }),
+    )
+
+    expect(await screen.findByText('Work plan')).toBeInTheDocument()
+    expect(screen.queryByText('opencode-go~acct-1')).not.toBeInTheDocument()
   })
 
   it('counts the sub agents that are running', async () => {
@@ -193,7 +229,6 @@ describe('ThreadInfoSidebar', () => {
             allowAll: true,
             systemPromptAppend: '',
             instructions: '',
-            credentialId: null,
             modelId: null,
             thinkingLevel: 'low',
           }],

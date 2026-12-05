@@ -13,11 +13,16 @@ import type { JsonValue } from '@earendil-works/chord/json'
 import type { Context } from '@earendil-works/chord/context'
 
 import { calledByTool } from '../jobs/start-job.js'
+import type { PermissionMode } from './permission-mode.js'
 import { evaluateApproval, isJsonRecord } from './policy.js'
 import type { ApprovalPolicy } from './policy.js'
 
-/** What a person answered at the gate. `once` lets this call run, `conversation` every later call of the tool. */
-export type ApprovalChoice = 'once' | 'conversation' | 'deny'
+/**
+ * What a person answered at the gate. `once` lets this call run, `conversation` every later call of the tool, `deny`
+ * refuses it — and `yolo` is not an answer to a card at all, but the record of a call the conversation's YOLO mode let
+ * through without asking anyone.
+ */
+export type ApprovalChoice = 'once' | 'conversation' | 'deny' | 'yolo'
 
 export type ApprovalAnswer = {
   readonly decision: ApprovalChoice
@@ -35,7 +40,7 @@ export const APPROVAL_DECISION = defineSignal({
   schema: {
     type: 'object',
     properties: {
-      decision: { type: 'string', enum: ['once', 'conversation', 'deny'] },
+      decision: { type: 'string', enum: ['once', 'conversation', 'deny', 'yolo'] },
       reason: { type: 'string', minLength: 1, maxLength: 2000 },
     },
     required: ['decision'],
@@ -68,6 +73,13 @@ export type ToolApprovalRecord = {
 
 /** A display-only entry like the agent switch divider: the model never reads an approval as something typed to it. */
 export const ToolApprovalEntry = defineEntry<ToolApprovalRecord>('cake.tool-approval')
+
+/** The audit line one YOLO call leaves: it ran unasked, and this is why. */
+export const autoApprovalOf = (record: Pick<ToolApprovalRecord, 'callId' | 'tool'>): ToolApprovalRecord => ({
+  callId: record.callId,
+  tool: record.tool,
+  decision: 'yolo',
+})
 
 /** The key the card travels under inside a tool slot's `details`, so no tool's own details look like one. */
 const APPROVAL_DETAILS_KEY = 'cakeApproval'
@@ -105,7 +117,7 @@ export const approvalRecordOf = (data: JsonValue | undefined): ToolApprovalRecor
   if (!isJsonRecord(data)) return undefined
   const { callId, tool, decision, reason } = data
   if (typeof callId !== 'string' || typeof tool !== 'string') return undefined
-  if (decision !== 'once' && decision !== 'conversation' && decision !== 'deny') return undefined
+  if (decision !== 'once' && decision !== 'conversation' && decision !== 'deny' && decision !== 'yolo') return undefined
   if (reason !== undefined && typeof reason !== 'string') return undefined
 
   return reason === undefined ? { callId, tool, decision } : { callId, tool, decision, reason }
@@ -115,6 +127,7 @@ export const approvalRecordOf = (data: JsonValue | undefined): ToolApprovalRecor
 export const approvalSummary = (record: ToolApprovalRecord): string => {
   if (record.decision === 'once') return `Approved ${record.tool} once`
   if (record.decision === 'conversation') return `Approved ${record.tool} for this conversation`
+  if (record.decision === 'yolo') return `Auto-approved ${record.tool} (YOLO)`
 
   return record.reason === undefined
     ? `Denied ${record.tool}`
@@ -124,7 +137,7 @@ export const approvalSummary = (record: ToolApprovalRecord): string => {
 const answerOf = (value: unknown): ApprovalAnswer | undefined => {
   if (!isJsonRecord(value)) return undefined
   const { decision, reason } = value
-  if (decision !== 'once' && decision !== 'conversation' && decision !== 'deny') return undefined
+  if (decision !== 'once' && decision !== 'conversation' && decision !== 'deny' && decision !== 'yolo') return undefined
   if (reason !== undefined && typeof reason !== 'string') return undefined
 
   return reason === undefined ? { decision } : { decision, reason }
@@ -141,6 +154,10 @@ export interface ApprovalGateApi {
   readonly checkpoint: JsonValue | undefined
   /** The directory the call's tools work in, or `undefined` outside a workspace container. */
   readonly env: { readonly cwd: string } | undefined
+  /** Whether this conversation runs every call that would need an approval without asking. */
+  readonly permissionMode: PermissionMode
+  /** Append the audit entry one auto-approved call leaves, in the conversation the call ran in. */
+  record(record: ToolApprovalRecord, context: Context): Promise<void>
   /** Whether another tool made this call: a code mode script, which a person has no card to answer. */
   calledByTool(): Promise<boolean>
   details(value: JsonValue, context: Context): Promise<void>
@@ -192,6 +209,18 @@ export const approvalGate = async (
   }
   if (verdict.decision === 'allow') return { kind: 'run' }
 
+  // YOLO skips the prompt, not the grant: the tool was offered because a grant allowed it, and `deny` was answered above.
+  // The audit entry is written before the call runs, so a call that ran unasked is never only in memory — and not at all
+  // when something already answered this call, which is what the switch to YOLO does to the calls it finds waiting.
+  if (api.permissionMode === 'yolo') {
+    const answered = await api.readSignal(APPROVAL_DECISION, api.callId, context)
+    if (answered?.kind !== 'value') {
+      await api.record(autoApprovalOf({ callId: api.callId, tool }), context)
+    }
+
+    return { kind: 'run' }
+  }
+
   // A call another tool made has no card to show and no route that could answer it: refusing is the only honest
   // answer left, because running it unreviewed is exactly what "ask" exists to prevent.
   if (await api.calledByTool()) {
@@ -235,8 +264,14 @@ export const approvalGate = async (
 }
 
 export interface ApprovalGateOptions {
-  /** The policy in force for one conversation, resolved from its agent, its project and the defaults. */
-  readonly policy: (conversationId: number) => Promise<ApprovalPolicy>
+  /**
+   * What decides one conversation's calls, read per call: its resolved approval policy and whether it asks at all.
+   * Reading it rather than carrying it keeps an edit — a policy change, a switch to YOLO — deciding the next call.
+   */
+  readonly decisions: (conversationId: number) => Promise<{
+    readonly policy: ApprovalPolicy
+    readonly mode: PermissionMode
+  }>
 }
 
 /**
@@ -247,12 +282,23 @@ export interface ApprovalGateOptions {
 export const gateTool = (tool: ToolRegistration, options: ApprovalGateOptions): ToolRegistration => ({
   ...tool,
   async execute(args, api, context) {
+    const decisions = await options.decisions(api.conversationId)
     const verdict = await approvalGate(
       tool.name,
       args,
-      { ...api, calledByTool: async () => await calledByTool(api, context) },
+      {
+        ...api,
+        calledByTool: async () => await calledByTool(api, context),
+        permissionMode: decisions.mode,
+        record: async (record, recordContext) => {
+          await api.commit(
+            async (tx) => await tx.appendEntry(ToolApprovalEntry, api.conversationId, { data: record }),
+            recordContext,
+          )
+        },
+      },
       context,
-      await options.policy(api.conversationId),
+      decisions.policy,
     )
     if (verdict.kind === 'value') return verdict.value
 

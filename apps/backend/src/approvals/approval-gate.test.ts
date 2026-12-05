@@ -4,7 +4,8 @@ import type { JsonValue } from '@earendil-works/chord/json'
 import { describe, expect, it } from 'vitest'
 
 import { APPROVAL_DECISION, approvalGate, approvalOf } from './approval-gate.js'
-import type { ApprovalCard, ApprovalGateApi } from './approval-gate.js'
+import type { ApprovalCard, ApprovalGateApi, ToolApprovalRecord } from './approval-gate.js'
+import type { PermissionMode } from './permission-mode.js'
 import { DEFAULT_APPROVAL_POLICY, layerPolicies } from './policy.js'
 
 const WORKSPACE = '/home/dev/workspace'
@@ -14,6 +15,8 @@ interface FakeState {
   decision: unknown
   approved: readonly string[]
   readonly keys: string[]
+  /** The audit entries a call the conversation's mode let through left. */
+  readonly recorded: ToolApprovalRecord[]
 }
 
 /** A tool call's api, narrowed to what the gate reads and writes: a signal, a document, and the details it publishes. */
@@ -24,6 +27,7 @@ const fakeApi = (
     readonly state?: Partial<FakeState>
     readonly conversationId?: number
     readonly calledByTool?: boolean
+    readonly mode?: PermissionMode
   } = {},
 ): { readonly api: ApprovalGateApi; readonly state: FakeState } => {
   const state: FakeState = {
@@ -31,6 +35,7 @@ const fakeApi = (
     decision: options.state?.decision,
     approved: options.state?.approved ?? [],
     keys: [],
+    recorded: [],
   }
   const api: ApprovalGateApi = {
     callId: 'call-1',
@@ -38,6 +43,10 @@ const fakeApi = (
     wake: options.wake === true ? { reason: 'signal', signal: APPROVAL_DECISION.name, key: 'call-1' } : undefined,
     checkpoint: options.checkpoint,
     env: { cwd: WORKSPACE },
+    permissionMode: options.mode ?? 'ask',
+    record: async (record) => {
+      state.recorded.push(record)
+    },
     calledByTool: async () => options.calledByTool === true,
     details: async (value: JsonValue, _context: Context) => {
       const card = approvalOf(value)

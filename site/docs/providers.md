@@ -39,9 +39,21 @@ Adding an account loads the models that provider serves, from the installed pi-a
 
 A model's key is `vendor:slug`, so two providers offering a model of the same name stay apart, and punctuation differences between catalogs join rather than duplicate. An agent names a model of that list; Cake refuses an unknown model when the profile is saved instead of failing on the first message.
 
+## When a provider says wait
+
+A provider's **rate limit** and a plan's **spent allowance** are treated differently, because they are not the same thing. A `Rate limit exceeded` answer with a reset a minute away is a pause: Cake waits for that reset — with a little jitter, so that sessions throttled together do not come back in lockstep — and asks again, up to five minutes per call. A gone allowance, a usage-limit error or a reset hours away is refused at once, and the sentence says which one it was: *rate-limited, retry in 45 s* or *out of allowance*. Stopping the run ends a wait immediately.
+
+Six sessions on one key were enough to show the difference: the first burst was throttled for 45 seconds, and before this every one of them failed with "out of allowance" although the plan had plenty left.
+
 ## Subscriptions and sign-ins
 
 pi-ai also knows subscription sign-ins — Claude Pro/Max, ChatGPT, SuperGrok, GitHub Copilot, Kimi Code, OpenRouter and Radius among them. Cake starts the two flows the providers need: a **paste** flow (**Anthropic**, **OpenAI Codex**), where the page shows the authorize URL and you paste back the code the provider displays, and a **device** flow (**GitHub Copilot**, **xAI**), where the page shows a code to enter at the provider's address and polls until it answers. A flow expires after fifteen minutes and can be used once. A token the provider later stops honouring turns the account to **needs re-auth**; adding the account again clears it.
+
+## Renaming and spend
+
+An account's label is only a name for you: the pencil on its row renames it in place, and nothing else about the account changes with it — the key, its models and its route stay as they are.
+
+Each account's row also says what it was charged this month, read from the usage ledger: the total and how many calls it paid for. Where a subscription’s cost is the equivalent API price rather than a bill, the line adds how much of that total is estimated, so an exact figure and a guess are never presented as the same number.
 
 ## What usage shows
 

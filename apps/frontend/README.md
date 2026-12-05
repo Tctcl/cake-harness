@@ -117,6 +117,19 @@ is no workspace selector any more — the conversation names its workspace, so t
 heading is a label and a fold, never a filter — and adding, renaming or archiving
 a workspace happens in the workspace manager (account menu → Workspaces).
 
+A conversation row is also a menu about that conversation:
+`src/components/layout/conversation-row.tsx` offers **Rename** (inline, saved
+through `PATCH /threads/:id`), **Share…**, **Manage sharing…** and **Archive**
+(`POST /threads/:id/archive`) on a right click and from the `⋯` button that
+appears on hover. The two surfaces render one array — `conversationMenu` in
+`src/lib/conversation-menu.ts` — through `components/ui/menu-entries.tsx`, so
+they cannot list different things. The share dialogs are
+`components/share/create-share-dialog.tsx` (the scope: tool calls, sub agents,
+files and their exclusions, expiry) and
+`components/share/manage-sharing-dialog.tsx` (the conversation's live links, with
+copy, edit scope and revoke); `components/share/share-page.tsx` is what the
+signed-out visitor reads, and it draws only what the link carries.
+
 Both lists are live. `src/lib/live-lists.ts` keeps one `EventSource` per tab on
 the backend's `GET /events`, whose frames are invalidations rather than rows: a
 `threads` frame means the conversation list is out of date, a `workspaces` frame
@@ -247,23 +260,42 @@ finishes: `chat-store.ts` already streams the live state, so the tab's own
 polls. A conversation with no model calls gets an empty state instead of zeroes.
 
 The drawings are hand-written (`insights-charts.tsx`), because a chart is a line
-and an area, not a dependency. The context chart plots each call's request as a
-share of its own model's window — 25/50/75/100% gridlines, a dashed line where pi
-compacts (`window - DEFAULT_COMPACTION_POLICY.reserveTokens`), and the cliff a
-compaction left — with the x axis switchable between call number and clock time.
-The dots are HTML buttons positioned over an SVG rather than `<circle>`s: an SVG
-scaled with `preserveAspectRatio="none"` would stretch them into ellipses as the
-column widens, and a button is what a keyboard can reach. Every chart carries an
-`aria-label` and a visually hidden table of the same numbers.
+and an area, not a dependency. They are also bucketed: `lib/insights-series.ts`
+turns a series into at most `MAX_CHART_POINTS` (200) buckets, each keeping the min
+and max of the calls it swallowed, so a peak — or the cliff a compaction left —
+survives the downsample and a conversation with thousands of model calls still
+costs one `<path>` per series and a bounded number of elements. Every derived
+series is memoised and every chart is a `memo` component, so a transcript frame
+the tab is not waiting on does not rebuild a five thousand call drawing.
+
+The context chart plots each call's request as a share of its own model's window
+— 25/50/75/100% gridlines, a dashed line where pi compacts
+(`window - DEFAULT_COMPACTION_POLICY.reserveTokens`), and the cliff a compaction
+left — with the x axis switchable between call number and clock time. A dot is
+one HTML element per bucket, not per call: an SVG scaled with
+`preserveAspectRatio="none"` would stretch a `<circle>` into an ellipse as the
+column widens. The plot itself is one tab stop rather than one per call;
+hovering resolves to the nearest bucket by x and the arrow keys walk them.
 
 The activity lanes share one time axis — the main agent and one lane per sub
-agent — with a segment per generation and per tool call, coloured by tool family
-(`shell`, `edit`, `read`, `web`, `mcp`, `other`) from the theme's `--chart-*`
-tokens, and zoom buttons anchored at the newest end. Hovering or focusing a
-segment, a dot or a call swaps a fixed-height readout in place, so nothing moves
-under the pointer and nothing is clipped at 360px wide. Token counts with no
-source are estimated at `chars / 4` and printed with an "≈"; the spend figures
-come from the provider's own usage and are exact.
+agent — with a band per generation and per tool call (consecutive segments merged
+into at most 200 bands a lane), coloured by tool family (`shell`, `edit`, `read`,
+`web`, `mcp`, `other`) from the theme's `--chart-*` tokens, and zoom buttons
+anchored at the newest end. Token counts with no source are estimated at
+`chars / 4` and printed with an "≈"; the spend figures come from the provider's
+own usage and are exact.
+
+A tooltip never takes part in the layout. `chart-tooltip.tsx` draws it as an
+`absolute`, `pointer-events: none`, `max-w` box inside the chart's own `relative`
+container, anchored by a share of the plot and shifted by the same share of its
+own width so it cannot leave the panel — the earlier in-flow readout changed the
+chart's height when it appeared, which moved the point under the cursor and made
+the tooltip flicker. Each chart's heading ("Context at each model call of this
+conversation", "Work each agent did, by segment") is an ordinary `<h3>` in the
+flow that names the chart's visually hidden table: as a table `<caption>` of an
+`sr-only` (absolutely positioned, clipped) table it escaped the clipping and
+floated over the panel. The hidden tables are bucketed like the charts they
+describe, with a column counting the calls a row stands for.
 
 Every sidebar declares its own resize range and opening width: the conversation
 list's is `THREAD_LIST_WIDTHS` (`src/App.tsx`), and the right column's lives with
@@ -299,10 +331,12 @@ src/components/auth/              auth-gate.tsx: session check, sign-in, second 
 src/App.tsx                       the shell: conversations left, chat + panels right; settings and the
                                   workspace manager replace it
 src/components/layout/            sidebar.tsx (columns, resize, split grab strip), session-list.tsx
-                                  (workspace groups + conversations), right-panel.tsx (tab groups and splits),
+                                  (workspace groups + conversations), conversation-row.tsx (a conversation,
+                                  its menu and its share dialogs), right-panel.tsx (tab groups and splits),
                                   panel-body.tsx (what a tab holds + the launcher), panel-kinds.tsx (icons),
                                   thread-info.tsx, info-section.tsx (collapsible section + rule),
-                                  insights-panel.tsx, insights-charts.tsx (the hand-written charts),
+                                  insights-panel.tsx, insights-charts.tsx (the hand-written, bucketed charts),
+                                  chart-tooltip.tsx (the overlay readout),
                                   environment-card.tsx, ssh-card.tsx, provider-usage.tsx,
                                   agent-environment.tsx, terminal-panel.tsx, user-menu.tsx
 src/components/settings/          settings-page.tsx: the full-screen settings sections (app, user),
@@ -321,6 +355,7 @@ src/lib/environment-api.ts        environments, the workspace's container and an
 src/lib/provider-api.ts           provider logins, their models, what a workspace links and allows
 src/lib/insights-api.ts           the Insights tab's payload and its one read
 src/lib/insights-format.ts        how that payload prints: tokens, money, durations, shares
+src/lib/insights-series.ts        how a payload becomes a drawing: buckets, paths, bands, bounds
 src/lib/terminal-api.ts           terminal sessions and the socket protocol
 src/lib/update-api.ts             the update notice
 src/lib/live-lists.ts             the invalidation stream, its debounce and its wake-ups

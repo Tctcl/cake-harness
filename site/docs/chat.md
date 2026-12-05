@@ -42,6 +42,7 @@ The conversation controls provide a quick switch for:
 | Agent | Answer with another profile the project sees, global or its own |
 | Model | Use another model from the install's list |
 | Thinking level | Change the reasoning level for this chat |
+| Approvals | **Ask** prompts when a tool call needs approval; **YOLO** runs those calls without asking |
 
 These controls change the conversation without redefining the reusable agent profile. They do not add tool grants and they do not change which account pays: an account belongs to the install and the model's route decides, so configure profiles in **Settings → Agents & prompts** and accounts in **Settings → Providers**.
 
@@ -53,6 +54,15 @@ request that follows — so the correction reaches this turn.
 
 The button beside send stops the run. Everything that happened before the stop stays in the
 transcript and the run is marked **Stopped**, not failed.
+
+**YOLO** is an approval shortcut, not a grant: a tool the agent never had is still missing from its schema,
+project exclusions still apply, and a policy `deny` still refuses. Only the prompts are skipped. The switch is
+warning-coloured while it is on, every change leaves a context line in the transcript, and each call it let
+through is recorded as auto-approved in the approvals audit. Switching to YOLO answers the approvals the
+conversation was already waiting on, and sub agents started from a YOLO conversation inherit it.
+
+An approval a **sub agent** stops on is answerable from the main chat too: its card appears above the
+composer, labelled with the sub agent's name, next to the copy inside the child's own transcript.
 
 `state` pins a short block of decisions, open questions and dead ends. Cake restates it in every
 turn, so it survives a compaction that summarizes the middle of a long conversation. Writing an
@@ -67,13 +77,22 @@ exit code, output contains a text, or output matches a regex.
 
 - At most 40 items, 8 checks per item, one completion run within ten minutes in total, and the
   stored output of a check is clipped to 4,096 characters.
-- Only one item is `in_progress` at a time. Parallel work belongs to sub agents, each with its
-  own list.
+- Only one item is `in_progress` at a time for the work the agent does itself. Parallel work
+  belongs to sub agents: `delegate` takes the id of the item it works on and links it, and
+  `todo_update` accepts the delegation id directly. Items owned by sub agents may all be
+  `in_progress` at once.
+- An assigned item follows its sub agent: a running child makes the item `in_progress`, and a
+  failed one blocks it with the child's reason. Finishing does not make an item `done` — that
+  is still only `todo_complete` and its checks.
 - A failing check leaves the item `in_progress` with the exit code and the tail of the output.
   A check line appears in the transcript only when the checks ran and the outcome differs from
   the last recorded run.
 - An item without checks is taken at the agent's word; Cake says so instead of writing evidence
   it does not have.
+- Each item carries its own record: the assignee (the agent itself or a sub agent), when it
+  started and finished, the result of every check with an excerpt of its output, and a short
+  outcome note `todo_complete` sets. The **Todos** panel shows all of it; the chat itself no
+  longer summarises the list.
 
 A repository can declare its checks once, in `.cake/checks.json` at the root of the work tree,
 and an item can name one instead of spelling the command out:
@@ -117,9 +136,10 @@ Right panel **+** opens a view. Several can sit in tabs or a split.
 | --- | --- |
 | Conversation info | The conversation, its **Snapshots**, the environment and its SSH details |
 | Insights | Context composition, tokens and cost over the turns, spend per model and per agent, tool time |
-| Sub agents | The children of this conversation: model, status, output so far |
-| Todos | The task list, each item's checks and results, the children working under it |
+| Sub agents | The children of this conversation: one row each with model, status and elapsed time, finished ones folded at the bottom |
+| Todos | The task list: each item's assignee with the sub agent's live status and elapsed time, its start and finish, its checks with pass/fail and output, and its outcome |
 | Terminal | A PTY inside the environment container |
+| Files | The environment's tree, and one file: highlighted source or a rendered Markdown file |
 | Provider usage | The providers this project reaches. The counters still read zero: nothing records usage yet |
 
 ## Live updates and durability

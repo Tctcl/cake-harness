@@ -56,8 +56,8 @@ function TextPreview({ artifact }: { artifact: Artifact }) {
  * One artifact the agent sent: what it is called, how big it is, a preview where the type allows a cheap one, and the
  * two things a person does with it — download it, or share it with a link that needs no account.
  *
- * The preview and the download are the same URL. A PDF preview is a link rather than an embed: a browser plugin inside a
- * chat card is a worse experience than one click.
+ * The preview and the download are the same URL. A PDF is the one type without a preview: it arrives as an attachment
+ * under a sandbox policy, so the card offers the download rather than a link that would open a blank tab.
  */
 export function ArtifactCard({ artifact }: { artifact: Artifact }) {
   const [sharing, setSharing] = useState(false)
@@ -96,8 +96,8 @@ export function ArtifactCard({ artifact }: { artifact: Artifact }) {
       ) : null}
       {artifact.kind === 'text' || artifact.kind === 'markdown' ? <TextPreview artifact={artifact} /> : null}
       {artifact.kind === 'pdf' ? (
-        <a href={source} target="_blank" rel="noreferrer" className="w-fit text-xs underline">
-          Open the PDF
+        <a href={source} download={artifact.name} className="w-fit text-xs underline">
+          Download the PDF
         </a>
       ) : null}
 

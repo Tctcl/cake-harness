@@ -25,6 +25,16 @@
       ],
       "outputs": []
     },
+    "test:changed": {
+      "dependsOn": [
+        "^build"
+      ],
+      "env": [
+        "DATABASE_URL"
+      ],
+      "outputs": [],
+      "cache": false
+    },
     "test": {
       "dependsOn": [
         "^build"

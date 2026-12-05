@@ -6,7 +6,7 @@ import { AutoTitles, cleanTitle, titleTranscript } from './auto-title.js'
 import type { ChatThread } from './thread-repository.js'
 
 const CHAIN: BackgroundModelChain = [
-  { credentialId: 'key', modelId: 'model', thinkingLevel: 'off' },
+  { modelId: 'model', thinkingLevel: 'off' },
 ]
 
 const answer = (text: string): AssistantMessage => ({
@@ -37,7 +37,8 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   areaId: null,
   environmentId: null,
   durableConversationId: 1,
-  overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+  permissionMode: 'ask',
+  overrides: { modelId: null, thinkingLevel: null },
   archivedAt: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),

@@ -268,8 +268,8 @@ describe('SettingsPage', () => {
     expect(fetch).toHaveBeenLastCalledWith('/settings', expect.objectContaining({
       method: 'PUT',
       body: JSON.stringify({ backgroundModel: [
-        { credentialId: '', modelId: 'deepseek:model-two', thinkingLevel: 'off' },
-        { credentialId: '', modelId: 'deepseek:model-one', thinkingLevel: 'off' },
+        { modelId: 'deepseek:model-two', thinkingLevel: 'off' },
+        { modelId: 'deepseek:model-one', thinkingLevel: 'off' },
       ] }),
     }))
   })

@@ -34,9 +34,11 @@ Cake nutzt TOTP nach RFC 6238 mit einer Periode von 30 Sekunden und einem Schrit
 
 TOTP-Secrets sind mit AES-256-GCM verschlüsselt, mit dem aus `SECRET_KEY` abgeleiteten Key. Ein Datenbank-Dump allein gibt den zweiten Faktor deshalb nicht preis. Halte `SECRET_KEY` stabil; ersetzt du ihn, werden vorhandene Einrichtungen unlesbar.
 
+Ob jede Anmeldung einen zweiten Faktor braucht, ist ein Schalter unter **Settings → Account** ("Require two-factor sign-in"). Er lässt sich jederzeit einschalten, ohne jemanden auszusperren: Ein Konto ohne Authenticator wird bei der nächsten Anmeldung zuerst zur Einrichtung geführt und kommt vorher an nichts anderes heran.
+
 ## Provider-Konten
 
-Provider-Secrets werden vor dem Speichern validiert und im Ruhezustand verschlüsselt. Konten gelten für die ganze Installation: eines, das du unter **Settings → Providers** hinzufügst, kann einen Aufruf in jedem Projekt bezahlen, und die Route jedes Modells entscheidet, welches Konto zahlt. In einen Projekt oder ein Profil wird nichts kopiert. GitHub-, MCP- und Web-Search-Keys sind etwas anderes und liegen unter **Settings → Keys**.
+Provider-Secrets werden vor dem Speichern validiert und im Ruhezustand verschlüsselt. Konten gelten für die ganze Installation: eines, das du unter **Settings → Providers** hinzufügst, kann einen Aufruf in jedem Projekt bezahlen, und die Route jedes Modells entscheidet, welches Konto zahlt. In ein Projekt oder ein Profil wird nichts kopiert. GitHub-, MCP- und Web-Search-Keys sind etwas anderes und liegen unter **Settings → Keys**.
 
 Derselbe `SECRET_KEY` schützt die gespeicherten Provider-Secrets. Geht er verloren oder rotierst du ihn ohne Migration, werden sie unlesbar. Sichere die Umgebungsdatei der Installation und beschränke den Zugriff darauf.
 

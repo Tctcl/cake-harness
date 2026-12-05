@@ -31,7 +31,7 @@ interface LaunchableServer {
 export interface McpSessionsOptions {
   readonly ownerId: string
   /** The catalog answers both questions a turn has: what this agent was granted, and which auth that grant uses. */
-  readonly catalog: Pick<McpCatalog, 'agentServers' | 'resolve'>
+  readonly catalog: Pick<McpCatalog, 'agentServers' | 'resolve' | 'reauthorize'>
   /** What the thread's project took away from the shared catalogue, and which auth it chose for what it kept. */
   readonly overrides: {
     exclusions(projectId: string): Promise<ProjectExclusions>
@@ -98,8 +98,19 @@ export const createMcpSessions = (options: McpSessionsOptions): McpSessions => {
     if (server.transport === 'http') {
       if (server.url === null || server.url === '') throw new Error('its URL is empty')
 
+      // A 401 means the grant was spent or revoked mid-session: the catalog refreshes it once and the channel retries with
+      // what came back, so a rotated token does not cost the turn.
+      const reauthorize =
+        auth !== null && auth.kind === 'oauth'
+          ? async (): Promise<Record<string, string> | null> => {
+            const renewed = await options.catalog.reauthorize(server.id, auth.id)
+
+            return renewed === null ? null : authHeaders(renewed)
+          }
+          : undefined
+
       return await connectSession(
-        createHttpChannel({ url: server.url, headers: authHeaders(auth), timeoutMs: timeouts.request }),
+        createHttpChannel({ url: server.url, headers: authHeaders(auth), reauthorize, timeoutMs: timeouts.request }),
         timeouts,
       )
     }

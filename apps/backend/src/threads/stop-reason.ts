@@ -1,5 +1,6 @@
 import type { LiveState, RunFailure } from '@earendil-works/pi-durable'
 
+import { approvalOf } from '../approvals/approval-gate.js'
 import { isOutOfAllowance } from '../providers/router-models.js'
 
 import type { TodoItem } from './conversation-todos.js'
@@ -23,7 +24,7 @@ export type StopReason =
   | { readonly kind: 'budget'; readonly detail: string | null }
   /** The session died under the run: a storage, model or provider error, with the text that named it. */
   | { readonly kind: 'failed'; readonly detail: string }
-  /** Every account that offers the model is out of allowance; the detail says when the first one resets. */
+  /** Every account that offers the model is out of allowance or rate-limited; the detail says which, and the wait. */
   | { readonly kind: 'exhausted'; readonly detail: string }
   /** A restart interrupted the run: it was picked up again, or it was not and `detail` says why. */
   | { readonly kind: 'restarted'; readonly resumed: boolean; readonly detail: string | null }
@@ -47,12 +48,21 @@ export interface StopReasonInput {
   readonly recorded: StopRecord | undefined
 }
 
-/** The parked slot a run is waiting on, if any: `ask_user` is a question, anything else parked is an approval. */
+/**
+ * The parked slot a run is waiting on a person for, if any. `ask_user` asks a question; any other parked call is only an
+ * approval when it published a card. A slot parked without one is work in flight, not a question: durable's `waiting`
+ * is a call parked on a child task (a `delegate` waiting for its sub agent), and a call can also sleep at its own
+ * before-running gates. Saying "waiting for your approval" for either is a banner nobody can answer. `live-activity.ts`
+ * reads the same card, which is why the banner and the card always agree.
+ */
 const parkedOf = (live: Readonly<LiveState> | undefined): 'question' | 'approval' | null => {
-  const slot = live?.tools?.find((tool) => tool.status === 'sleeping' || tool.status === 'waiting')
-  if (slot === undefined) return null
+  for (const slot of live?.tools ?? []) {
+    if (slot.status !== 'sleeping' && slot.status !== 'waiting') continue
+    if (slot.name === 'ask_user') return 'question'
+    if (approvalOf(slot.details) !== undefined) return 'approval'
+  }
 
-  return slot.name === 'ask_user' ? 'question' : 'approval'
+  return null
 }
 
 /** Durable's own account of why a run ended without an answer, in the words the banner uses. */
@@ -71,8 +81,8 @@ const failureOf = (failure: RunFailure): StopReason => {
     case 'reset':
     case 'nothing_to_answer':
       return { kind: 'completed' }
-    // A model error that names an exhausted allowance is its own reason: the person can act on it, and the banner says
-    // how long the wait is instead of showing a failure they cannot fix by retrying now.
+    // A model error that names an exhausted allowance or a rate limit is its own reason: the person can act on it, and
+    // the banner says how long the wait is instead of showing a failure they cannot fix by retrying now.
     case 'model_error':
       return isOutOfAllowance(failure.detail ?? '')
         ? { kind: 'exhausted', detail: failure.detail ?? '' }

@@ -59,9 +59,13 @@ import { dockerConnectionString } from './environments/docker-connection.js'
 import { createExecutionEnvironment } from './environments/execution-env.js'
 import { createCapabilityManifests } from './environments/capabilities.js'
 import { EnvironmentRepository } from './environments/environment-repository.js'
+import { createLibraryApi } from './library/api.js'
+import type { LibraryApi } from './library/api.js'
 import { CapabilityLinks } from './capabilities/capability-links.js'
 import { SkillRepository } from './capabilities/text-repository.js'
 import type { TextEntry } from './capabilities/text-repository.js'
+import { createAccountSpendApi } from './usage/account-spend.js'
+import type { AccountSpendApi } from './usage/account-spend.js'
 import { createUsageApi } from './usage/api.js'
 import type { UsageApi } from './usage/api.js'
 import type { TurnSpend } from './usage/accounting.js'
@@ -104,6 +108,7 @@ import { createMcpCatalog } from './mcp/catalog.js'
 import { McpOauthFlowRepository } from './mcp/oauth-flow-repository.js'
 import type { McpOauthService } from './mcp/oauth-service.js'
 import { createMcpOauthService } from './mcp/oauth-service.js'
+import { createMcpTokenKeeper } from './mcp/oauth-refresh.js'
 import { McpServerRepository } from './mcp/server-repository.js'
 import { createMcpSessions } from './mcp/sessions.js'
 import { connectionOf } from './mcp/daemon.js'
@@ -125,13 +130,19 @@ import {
   approvalSummary,
   decideApproval,
 } from './approvals/approval-gate.js'
-import type { ApprovalAnswer } from './approvals/approval-gate.js'
+import type { ApprovalAnswer, ApprovalChoice } from './approvals/approval-gate.js'
 import { ApprovalRepository } from './approvals/approval-repository.js'
+import { PermissionModeEntry, permissionModeOf, permissionModeSummary } from './approvals/permission-mode.js'
+import type { PermissionMode } from './approvals/permission-mode.js'
+import { switchPermissionMode } from './approvals/permission-mode-switch.js'
+import type { PermissionModeSwitch } from './approvals/permission-mode-switch.js'
+import { autoApprovePending } from './approvals/pending-approvals.js'
 import { createArtifactApi } from './artifacts/api.js'
 import type { ArtifactApi, ArtifactThread } from './artifacts/api.js'
 import { ArtifactRepository } from './artifacts/artifact-repository.js'
 import { createShareApi } from './sharing/api.js'
 import type { ShareApi } from './sharing/api.js'
+import { conversationShareSource } from './sharing/conversation-share.js'
 import { ShareLinkRepository } from './sharing/share-link-repository.js'
 import { sharedMessages } from './sharing/shared-message.js'
 import type { PreviousTurn } from './agents/turn-reminder.js'
@@ -148,6 +159,7 @@ import type {
 } from './subagents/subagent-repository.js'
 import { DelegationRepository } from './delegations/delegation-repository.js'
 import type { DelegationRecord } from './delegations/delegation-repository.js'
+import { delegationTimingOf } from './delegations/delegation-timing.js'
 import { environmentBootstrapToken } from './environments/bootstrap-token.js'
 import { AuthService } from './auth/service.js'
 import { coAuthorTrailer } from './auth/co-author.js'
@@ -173,7 +185,8 @@ import { createRepoChecks } from './capabilities/repo-checks.js'
 import { PostgresConversationState } from './threads/conversation-state.js'
 import { PostgresConversationTodos } from './threads/conversation-todos.js'
 import type { ConversationTodosRepository, TodoItem } from './threads/conversation-todos.js'
-import { todoViewOf } from './threads/todo-view.js'
+import { assigningDelegations } from './delegations/assign-todo.js'
+import { assigneesOf, todoViewOf } from './threads/todo-view.js'
 import type { TodoView } from './threads/todo-view.js'
 import type { TodoLinkSummary } from './threads/todo-render.js'
 import { ASK_USER_ANSWER } from './capabilities/ask-user.js'
@@ -249,9 +262,10 @@ export interface ChatMessage {
     | 'job'
     | 'check'
     | 'approval'
+    | 'permission'
   /**
-   * Concatenated text blocks, kept for callers that only render plain text; a switch line carries the agent's name and a
-   * job line the result Cake posted back.
+   * Concatenated text blocks, kept for callers that only render plain text; a switch line carries the agent's name, a
+   * permission line the mode a conversation moved to, and a job line the result Cake posted back.
    */
   readonly text: string
   readonly blocks: ChatBlock[]
@@ -276,11 +290,11 @@ export interface ChatMessage {
   readonly job?: { readonly id: number; readonly tool: string; readonly label: string; readonly failed: boolean } | undefined
   /** What a check line reports: the harness-run checks that decided an item's completion. */
   readonly check?: TodoCheckLine | undefined
-  /** What an approval line reports: one decision a person made at a tool call's gate. */
+  /** What an approval line reports: one decision made at a tool call's gate, by a person or by the mode. */
   readonly approval?:
     | {
         readonly tool: string
-        readonly decision: 'once' | 'conversation' | 'deny'
+        readonly decision: ApprovalChoice
         readonly reason: string | null
       }
     | undefined
@@ -369,6 +383,10 @@ export interface DelegationUpdate {
   readonly subagentId: string
   readonly subagentName: string
   readonly status: 'running' | 'done' | 'failed'
+  /** When the child started, epoch milliseconds: the panel measures a running child's elapsed time from it. */
+  readonly startedAt: number
+  /** When the child finished, epoch milliseconds, or null while it still runs. */
+  readonly finishedAt: number | null
   readonly worktreePath: string | null
   readonly worktreeBranch: string | null
   /** The parent item this delegation was started for, or null when it was started without one. */
@@ -503,6 +521,8 @@ export interface Agent {
   attachAgentRun(threadId: string, runId: string, sink: ShellRunSink): Promise<ShellRunAttachment | undefined>
   /** The catalog of tools and skills, and who may reach which of them. */
   capabilities: CapabilityApi
+  /** The pantry's items: what this install can browse, install, update, export and import. */
+  readonly library: LibraryApi
   /** MCP servers, their auth methods, and which auth an agent's runs use. */
   readonly mcp: McpCatalog
   /** The two halves of an MCP sign-in: discovery and registration, then the token exchange. */
@@ -522,6 +542,8 @@ export interface Agent {
   providers: ProviderApi
   /** What each project has spent this month, per model and per agent, and the cap it may set. */
   usage: UsageApi
+  /** What each provider account was charged this month, split into the estimated and the exact part. */
+  accountSpend: AccountSpendApi
   /** The files agents sent to their conversations, and the bytes a card downloads. */
   readonly artifacts: ArtifactApi
   /** The links that make one artifact or one conversation readable without a session. */
@@ -595,6 +617,12 @@ export interface Agent {
    * are dropped, and `clearedOverrides` says which.
    */
   switchThreadAgent(id: string, agentId: string): Promise<AgentSwitch | undefined>
+  /**
+   * Ask more, or ask nothing: from the next call on, this conversation (and the sub agents it starts) either obeys its
+   * approval policy or runs every call that would need an approval without asking. Switching to `yolo` also answers the
+   * calls already waiting, and `autoApproved` says how many.
+   */
+  setThreadPermissionMode(id: string, mode: PermissionMode): Promise<PermissionModeSwitch | undefined>
   /**
    * Admit one input and return at once: the answer arrives through `watch`. Refused with `BUDGET_EXCEEDED` when the
    * project's month has reached its cap, unless `budgetOverride` asks for this one turn anyway.
@@ -694,6 +722,7 @@ export const readDelegationUpdate = async (
     subagentId: delegation.subagentId,
     subagentName: delegation.subagentName,
     status: delegation.status,
+    ...delegationTimingOf(delegation),
     worktreePath: delegation.worktreePath,
     worktreeBranch: delegation.worktreeBranch,
     todoItemId: delegation.todoItemId,
@@ -788,6 +817,23 @@ export const chatMessages = (entries: readonly EntryRecord[]): ChatMessage[] =>
         errorMessage: null,
         reason: null,
         approval: { tool: record.tool, decision: record.decision, reason: record.reason ?? null },
+      }]
+    }
+
+    // A permission mode is a conversation setting, not a person's words: a divider like a switch, so the transcript
+    // always says from where calls ran unasked.
+    if (entry.kind === PermissionModeEntry.kind) {
+      const mode = permissionModeOf(entry.data)
+      if (mode === undefined) return []
+
+      return [{
+        id: entry.id,
+        role: 'permission',
+        text: permissionModeSummary(mode),
+        blocks: [],
+        stopReason: null,
+        errorMessage: null,
+        reason: null,
       }]
     }
 
@@ -1267,10 +1313,14 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const ownerId = await ensureLocalUser(database.pool, database.schema)
   // MCP servers belong to the owner, their auth methods are rows beside them, and the two link tables say who reaches
   // which. The catalog composes them so "which auth does this run use" has one answer.
+  // A grant the server refused or that ran out is refreshed once, before anything calls it unusable. One keeper for the
+  // install, so every catalog that resolves a grant shares its one refresh in flight per auth.
+  const mcpTokenKeeper = createMcpTokenKeeper({ ownerId, store: mcpAuths, fetch: globalThis.fetch, log })
   const mcpCatalog = createMcpCatalog({
     ownerId,
     servers: mcpServers,
     auths: mcpAuths,
+    tokenKeeper: mcpTokenKeeper,
     readAgent: async (id) => {
       const agent = await agents.find(id)
 
@@ -1297,6 +1347,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   // The plan's windows are read through when a project asks; nothing about them is stored (see `usage/meters.ts`).
   const meters = createMeterReader({ ownerId, accounts: accountRepository, fetchMeters })
   const usage = createUsageApi({ ownerId, usage: usageRepository, meters })
+  const accountSpend = createAccountSpendApi({ ownerId, usage: usageRepository })
   // Chats authenticate with the accounts: each is its own model-runtime provider (`<provider>~<account id>`), and the
   // router in front of them decides which one a model call spends (see `providers/router-models.ts`).
   const accountModels = createModels({
@@ -1363,7 +1414,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
   const validateSubagentSettings = async (
     settings: {
-      readonly credentialId: string | null
       readonly modelId: string
       readonly allowedModels: readonly string[]
     },
@@ -1493,19 +1543,26 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       prompts.systemPrompt(conversationId, async () => (await auth.currentSettings()).subagentSystemPrompt),
     states,
     todos,
+    delegations,
     sandbox: codemodeSandbox,
     runs: shellRuns,
     delegate: {
       threads,
       agents,
       subagents,
-      delegations,
+      // The item a delegation was started for follows the child: in progress while it runs, blocked with the reason if it
+      // fails. Wrapped here rather than in `delegate`, which should not have to know that a todo list exists.
+      delegations: assigningDelegations({
+        delegations,
+        todos,
+        report: (error) => log.warn({ error }, 'a todo item could not follow its delegation'),
+      }),
       todos,
       // A sub agent cannot delegate, so its own selection is resolved with no callable list. A delegated conversation
       // runs in its parent's place, which the cwd seam resolves for it rather than here.
       toolSelection: async (profile) => toolSelectionOf(profile, [], undefined),
       runSettings: async (profile, modelId, thinkingLevel) =>
-        runSettingsOf(profile, { credentialId: null, modelId, thinkingLevel }),
+        runSettingsOf(profile, { modelId, thinkingLevel }),
       promptAppend: (conversationId, agentId, live) => prompts.append(conversationId, agentId, live),
     },
     // Read per call, not per container: turning the setting on or editing the address applies to the next command.
@@ -1513,7 +1570,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     projects: projects.tools,
     webSearch: webSearchBackend,
     // Read per call as well, so an edited policy decides the next call rather than the next conversation.
-    approvals: { policy: (conversationId) => approvals.policyFor(conversationId) },
+    approvals: { decisions: (conversationId) => approvals.decisionsFor(conversationId) },
     artifacts: { send: (input) => artifacts.send(input) },
     triggers: {
       create: async (conversationId, args) => {
@@ -1648,22 +1705,32 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     artifacts,
     threadOwner: (threadId) => threads.ownerOf(threadId),
     threadTitle: async (threadId) => (await threads.find(threadId))?.title,
-    // The reduction lives in `sharedMessages`: this only pages the log, and honours the entry ids a selected share names.
-    messages: async (threadId, entryIds) => {
+    // The reduction lives in `conversationShareSource`: this reads the log, the children and the conversation's files, and
+    // the link's scope decides what of it leaves.
+    conversation: async (threadId) => {
       const conversation = await conversationFor(supervisor, threads, threadId)
       const { entries, truncated } = await readWholeTranscript(conversation)
-      if (entryIds === null) {
-        return { messages: sharedMessages(chatMessages(entries)), truncated }
-      }
-      const selected = new Set(entryIds)
-      const found = new Set(entries.map((entry) => Number(entry.id)))
-      const chosen = entries.filter((entry) => selected.has(Number(entry.id)))
+      const records = await delegations.listForThread(threadId)
 
-      return {
-        messages: sharedMessages(chatMessages(chosen)),
-        // A selected entry that the page ceiling left unread is missing from the share, so it must say so.
-        truncated: entryIds.some((id) => !found.has(id)),
-      }
+      return await conversationShareSource({
+        messages: chatMessages(entries),
+        tools: toolCalls(entries),
+        truncated,
+        delegations: records,
+        artifacts: await artifacts.list(threadId),
+        childMessages: async (delegation) => {
+          const harness = await supervisor.harness()
+          const child = await harness.conversation(
+            idFromNumber<ConversationId>(delegation.childConversationId),
+            CONTEXT,
+          )
+          // A child whose log entry is gone leaves a sub agent with no transcript rather than a page that cannot open.
+          if (child === undefined) return []
+          const page = await readWholeTranscript(child)
+
+          return sharedMessages(chatMessages(page.entries))
+        },
+      })
     },
   })
   const autoTitles = new AutoTitles({
@@ -1954,8 +2021,25 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     createServer: (input, projectId) => mcpCatalog.servers.create(input, projectId),
   })
 
+  // The Library reads the pantry's index and the item files it pins. Its model list is the merged one, so a manifest's
+  // hint is only written into a profile when this install can actually run that model.
+  const library = createLibraryApi({
+    pool: database.pool,
+    schema: database.schema,
+    ownerId,
+    secrets: config.secrets,
+    tokenKeeper: mcpTokenKeeper,
+    models: async () =>
+      [...(await modelCatalog()).models.values()].map((model) => ({ key: model.key, name: model.name })),
+    config: config.library,
+    log: (message) => {
+      log.warn({ library: true }, message)
+    },
+  })
+
   // The owner id is resolved after the repositories are built, so the catalog takes it here rather than in its options.
   const agentApi: Agent = {
+    library,
     auth,
     mcp: mcpCatalog,
     projectOverrides,
@@ -1968,6 +2052,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     sshKeys,
     providers,
     usage,
+    accountSpend,
     artifacts,
     shares,
     triggers: triggerService,
@@ -2031,7 +2116,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
     async createSubagent(projectId, input) {
       await validateSubagentSettings({
-        credentialId: input.credentialId ?? null,
         modelId: input.modelId,
         allowedModels: input.allowedModels,
       })
@@ -2041,7 +2125,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
     async createGlobalSubagent(input) {
       await validateSubagentSettings({
-        credentialId: input.credentialId ?? null,
         modelId: input.modelId,
         allowedModels: input.allowedModels,
       })
@@ -2053,7 +2136,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       const existing = await subagents.find(id)
       if (existing === undefined) return undefined
       await validateSubagentSettings({
-        credentialId: patch.credentialId === undefined ? existing.credentialId : patch.credentialId,
         modelId: patch.modelId ?? existing.modelId,
         allowedModels: patch.allowedModels ?? existing.allowedModels,
       })
@@ -2122,6 +2204,48 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
           },
           id,
           agentId,
+        )
+      } catch (error) {
+        if (error instanceof SessionFailed) supervisor.discard(id, error)
+
+        throw error instanceof AppError ? error : unavailable(error)
+      }
+    },
+
+    async setThreadPermissionMode(id, mode) {
+      try {
+        return await switchPermissionMode(
+          {
+            threads,
+            record: async (thread, next) => {
+              const harness = await supervisor.harness()
+              await harness.commit(
+                (tx) => tx.appendEntry(
+                  PermissionModeEntry,
+                  idFromNumber<ConversationId>(thread.durableConversationId),
+                  { data: { mode: next } },
+                ),
+                CONTEXT,
+              )
+            },
+            // A call parked in this conversation or in one of its sub agents: leaving it waiting would be the prompt the
+            // mode just promised to skip, and each of them is recorded as auto-approved.
+            approvePending: async (thread) => {
+              const harness = await supervisor.harness()
+              const runs = await delegations.listForThread(thread.id)
+
+              return await autoApprovePending(
+                harness,
+                [
+                  idFromNumber<ConversationId>(thread.durableConversationId),
+                  ...runs.map((run) => idFromNumber<ConversationId>(run.childConversationId)),
+                ],
+                CONTEXT,
+              )
+            },
+          },
+          id,
+          mode,
         )
       } catch (error) {
         if (error instanceof SessionFailed) supervisor.discard(id, error)
@@ -2292,8 +2416,12 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     async todos(threadId) {
       const thread = await threads.find(threadId)
       if (thread === undefined) throw threadNotFound()
+      const [items, records] = await Promise.all([
+        todos.read(Number(thread.durableConversationId)),
+        delegations.listForThread(threadId),
+      ])
 
-      return todoViewOf(await todos.read(Number(thread.durableConversationId)), { outputs: true, commands: true })
+      return todoViewOf(items, { outputs: true, commands: true, assignees: assigneesOf(records) })
     },
 
     async agentRuns(threadId) {
@@ -2329,8 +2457,10 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       if (thread === undefined) throw threadNotFound()
       const items = await todos.read(Number(thread.durableConversationId))
       const found = items.find((item) => item.id === itemId)
+      if (found === undefined) return undefined
+      const assignees = assigneesOf(await delegations.listForThread(threadId))
 
-      return found === undefined ? undefined : todoViewOf([found], { outputs: true, commands: true }).items[0]
+      return todoViewOf([found], { outputs: true, commands: true, assignees }).items[0]
     },
 
     async restoreSnapshot(threadId, turn, paths) {
@@ -2677,7 +2807,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
             ),
             live: activity,
             delegations: children,
-            todos: todoViewOf(todoItems, { outputs: false, commands: false }),
+            todos: todoViewOf(todoItems, { outputs: false, commands: false, assignees: assigneesOf(records) }),
             stop: stopReasonOf({ live, todos: todoItems, recorded }),
           }
           last = update

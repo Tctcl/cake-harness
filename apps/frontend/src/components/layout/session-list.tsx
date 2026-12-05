@@ -13,6 +13,7 @@ import {
 } from '../ui/dropdown-menu.tsx'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../ui/empty.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip.tsx'
+import { ConversationRow } from './conversation-row.tsx'
 
 /** The group of conversations filed under no project. It is a group like the others, and always the last one. */
 const NO_PROJECT = 'no-project'
@@ -26,6 +27,8 @@ type SessionListProps = {
   /** Project ids and `no-project`: a folded group hides its conversations until it is opened again. */
   collapsed: ReadonlySet<string>
   onToggle: (key: string) => void
+  /** Opens the dialog that creates a project, which then appears as a heading here. */
+  onNewProject: () => void
   /** Start a conversation in a project, or under no project when `null` is given. */
   onCreate: (projectId: string | null) => void
   onOpenProject: (project: Project) => void
@@ -33,37 +36,10 @@ type SessionListProps = {
   onArchiveProject: (project: Project) => void
   onSelect: (threadId: string) => void
   onReorder: (ids: string[]) => void
-}
-
-/** One conversation line, indented under its group. */
-function SessionItem({
-  thread,
-  selectedId,
-  onSelect,
-}: {
-  thread: ChatThread
-  selectedId: string | null
-  onSelect: (threadId: string) => void
-}) {
-  const title = thread.title ?? 'Untitled conversation'
-
-  return (
-    <li>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-current={thread.id === selectedId ? 'true' : undefined}
-            className="w-full truncate rounded-md px-2 py-1.5 pl-5 text-left text-sm hover:bg-sidebar-accent hover:text-sidebar-accent-foreground aria-[current=true]:bg-sidebar-accent aria-[current=true]:text-sidebar-accent-foreground"
-            onClick={() => onSelect(thread.id)}
-          >
-            {title}
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="right">{title}</TooltipContent>
-      </Tooltip>
-    </li>
-  )
+  /** A conversation whose name changed, so every list showing it can draw the new one. */
+  onRenamed: (thread: ChatThread) => void
+  /** A conversation left the live list: it was archived. */
+  onArchived: (threadId: string) => void
 }
 
 /** Where the dragged project lands: the target's own index, or the one after it. */
@@ -92,12 +68,15 @@ function SessionList({
   loading,
   collapsed,
   onToggle,
+  onNewProject,
   onCreate,
   onOpenProject,
   onProjectSettings,
   onArchiveProject,
   onSelect,
   onReorder,
+  onRenamed,
+  onArchived,
 }: SessionListProps) {
   const [dragging, setDragging] = useState<string | null>(null)
   const [dropAt, setDropAt] = useState<{ id: string; after: boolean } | null>(null)
@@ -134,13 +113,21 @@ function SessionList({
   return (
     <>
       {loading ? <p className="px-2 pb-2 text-xs text-muted-foreground">Loading…</p> : null}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="mb-1 w-full justify-start text-xs text-muted-foreground"
+        onClick={onNewProject}
+      >
+        <PlusIcon /> New project
+      </Button>
       {!loading && empty ? (
         <Empty className="p-2">
           <EmptyHeader>
             <EmptyTitle className="text-sm">No conversations yet.</EmptyTitle>
             <EmptyDescription className="text-xs">
-              A project is a folder a conversation works in; start one from its +, or from the one below for a chat about
-              nothing in particular.
+              A project is a folder a conversation works in; create one above, then start a conversation from its +, or
+              from the one below for a chat about nothing in particular.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -228,7 +215,14 @@ function SessionList({
                     <li className="px-2 py-1 pl-5 text-xs text-muted-foreground/70">No conversations yet</li>
                   ) : null}
                   {sessions.map((thread) => (
-                    <SessionItem key={thread.id} thread={thread} selectedId={selectedId} onSelect={onSelect} />
+                    <ConversationRow
+                      key={thread.id}
+                      thread={thread}
+                      selected={thread.id === selectedId}
+                      onSelect={onSelect}
+                      onRenamed={onRenamed}
+                      onArchived={onArchived}
+                    />
                   ))}
                 </ul>
               )}
@@ -275,7 +269,14 @@ function SessionList({
                 <li className="px-2 py-1 pl-5 text-xs text-muted-foreground/70">No conversations yet</li>
               ) : null}
               {loose.map((thread) => (
-                <SessionItem key={thread.id} thread={thread} selectedId={selectedId} onSelect={onSelect} />
+                <ConversationRow
+                  key={thread.id}
+                  thread={thread}
+                  selected={thread.id === selectedId}
+                  onSelect={onSelect}
+                  onRenamed={onRenamed}
+                  onArchived={onArchived}
+                />
               ))}
             </ul>
           )}

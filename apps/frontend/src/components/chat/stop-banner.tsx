@@ -62,7 +62,7 @@ export function StopBanner({
     stop.kind === 'stopped' ||
     stop.kind === 'budget' ||
     stop.kind === 'failed' ||
-    // An exhausted allowance is retryable: the account may have been topped up, or another tier may have recovered.
+    // An exhausted allowance or a rate limit is retryable: the window may have reopened, or a tier recovered.
     stop.kind === 'exhausted' ||
     (stop.kind === 'restarted' && !stop.resumed)
   const icon =

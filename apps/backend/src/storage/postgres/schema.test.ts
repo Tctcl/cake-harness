@@ -29,18 +29,23 @@ if (url === undefined) {
 } else {
   const created: string[] = []
 
-  describe('Postgres migrations', () => {
+  // Every case replays the whole history into a table prefix of its own, which is the thing it checks, so it pays the
+  // cost the template exists to spare the other suites. The budget covers that work rather than a slow setup.
+  describe('Postgres migrations', { timeout: 60_000 }, () => {
     it('applies every migration and drops the prompt catalog, grant tables and the old durable log', async () => {
       const prefix = `migration_${Math.random().toString(36).slice(2, 8)}_`
       const database = await openCakeDatabase(url, { prefix })
       const schema = createSchema(prefix)
       created.push(...Object.values(schema.tables))
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBe(47)
+        // The newest migration is the one the database must record: deriving it keeps this assertion true for every
+        // branch that adds a migration, instead of each of them editing the number here.
+        const newest = MIGRATIONS.at(-1)?.version
+        expect(CURRENT_SCHEMA_VERSION).toBe(newest)
         const versions = await database.pool.query<{ version: number }>(
           `SELECT version FROM ${schema.tables.migrations} ORDER BY version`,
         )
-        expect(versions.rows.at(-1)?.version).toBe(47)
+        expect(versions.rows.at(-1)?.version).toBe(newest)
 
         // Cake is single-user: the role tables arrive with migration 11 and are dropped again by 40.
         const retired = [schema.tables.roles, schema.tables.rolePermissions, schema.tables.userPermissionOverrides]
@@ -600,6 +605,8 @@ if (url === undefined) {
       }
     })
 
+  // One `DROP TABLE` per table this file created, which a server that another suite is also loading can take a while
+  // over. The budget covers that cleanup, not a slow setup.
   afterAll(async () => {
     const client = new Client({ connectionString: url })
     await client.connect()
@@ -608,5 +615,5 @@ if (url === undefined) {
     } finally {
       await client.end()
     }
-  })
+  }, 60_000)
 }

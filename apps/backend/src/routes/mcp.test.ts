@@ -9,8 +9,8 @@ import { createMcpCatalog } from '../mcp/catalog.js'
 import { McpServerAuthRepository } from '../mcp/auth-repository.js'
 import { McpServerRepository } from '../mcp/server-repository.js'
 import { buildServer } from '../server.js'
-import { createPool } from '../storage/postgres/db.js'
-import { createSchema, migrate } from '../storage/postgres/schema.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
 import { ProjectRepository } from '../projects/project-repository.js'
 
@@ -53,20 +53,18 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
 
   return cookie
 }
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const pools: ReturnType<typeof createPool>[] = []
+  // One database per case, dropped when the file is done with it.
+  const databases: TestDatabase[] = []
 
   afterAll(async () => {
-    await Promise.all(pools.map((pool) => pool.end()))
+    await Promise.all(databases.map((database) => database.dispose()))
   })
 
   const serve = async () => {
-    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-    const pool = createPool(url, { max: 2 })
-    pools.push(pool)
-    const schema = createSchema(`mcpr${run}_${caseIndex++}_`)
-    await migrate(pool, schema)
+    const opened = await openTestDatabase({ max: 2 })
+    databases.push(opened)
+    const { pool, schema } = opened.database
+    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
     const auth = new AuthService({ pool, schema, secrets: config.secrets })
     const projects = new ProjectRepository(pool, schema)
     const agents = new AgentRepository(pool, schema)
@@ -74,6 +72,7 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
       ownerId: LOCAL_USER_ID,
       servers: new McpServerRepository(pool, schema),
       auths: new McpServerAuthRepository(pool, schema, config.secrets),
+      tokenKeeper: { ensure: async () => {}, reauthorize: async () => false },
       readAgent: async (id) => {
         const agent = await agents.find(id)
 
@@ -108,7 +107,7 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
     } as unknown as Agent
     const server = buildServer(config, { agent })
 
-    return { server: signedIn(server, await install(server, auth)), project, reviewer }
+    return { server: signedIn(server, await install(server, auth)), project, reviewer, pool, schema }
   }
 
   describe('MCP routes', () => {
@@ -188,6 +187,64 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
         const removed = await server.inject({ method: 'DELETE', url: `/mcp/servers/${serverId}` })
         expect(removed.statusCode).toBe(409)
         expect((removed.json() as { error: { code: string } }).error.code).toBe('CAPABILITY_IN_USE')
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('keeps a client registered by hand for an OAuth server that has no dynamic registration, sealed', async () => {
+      const { server, pool, schema } = await serve()
+      try {
+        const created = await server.inject({
+          method: 'POST',
+          url: '/mcp/servers',
+          payload: { name: 'internal', transport: 'http', url: 'https://sso.example.test/mcp' },
+        })
+        const serverId = (created.json() as { id: string }).id
+
+        const auth = await server.inject({
+          method: 'POST',
+          url: `/mcp/servers/${serverId}/auths`,
+          payload: { label: 'sso', kind: 'oauth', clientId: 'cake-client', clientSecret: 'client_s3cret' },
+        })
+        expect(auth.statusCode).toBe(201)
+        // The id is what a sign-in needs and is served; the secret is write-only, reported as present and no more.
+        expect(auth.body).not.toContain('client_s3cret')
+        expect(auth.json()).toMatchObject({
+          kind: 'oauth',
+          oauth: { clientId: 'cake-client', hasClientSecret: true },
+        })
+        const authId = (auth.json() as { id: string }).id
+
+        // Sealed at rest, like every other secret this install holds.
+        const stored = await pool.query<{ oauth_client_secret: string | null }>(
+          `SELECT oauth_client_secret FROM ${schema.tables.mcpServerAuths} WHERE id = $1`,
+          [authId],
+        )
+        expect(stored.rows[0]?.oauth_client_secret).not.toContain('client_s3cret')
+
+        // A patch that names only the client id leaves the stored secret alone: it cannot be read back to resend it.
+        const patched = await server.inject({
+          method: 'PATCH',
+          url: `/mcp/servers/${serverId}/auths/${authId}`,
+          payload: { clientId: 'replacement-client' },
+        })
+        expect(patched.statusCode).toBe(200)
+        expect(patched.json()).toMatchObject({ oauth: { clientId: 'replacement-client', hasClientSecret: true } })
+
+        // And a route that names only a password-style secret keeps that one sealed too.
+        const withSecret = await server.inject({
+          method: 'PATCH',
+          url: `/mcp/servers/${serverId}/auths/${authId}`,
+          payload: { clientSecret: 'rotated_s3cret' },
+        })
+        expect(withSecret.statusCode).toBe(200)
+        expect(withSecret.body).not.toContain('rotated_s3cret')
+        const rotated = await pool.query<{ oauth_client_secret: string | null }>(
+          `SELECT oauth_client_secret FROM ${schema.tables.mcpServerAuths} WHERE id = $1`,
+          [authId],
+        )
+        expect(rotated.rows[0]?.oauth_client_secret).not.toContain('rotated_s3cret')
       } finally {
         await server.close()
       }

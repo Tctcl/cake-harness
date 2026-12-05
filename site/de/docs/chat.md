@@ -42,8 +42,16 @@ Die Steuerelemente der Unterhaltung schalten schnell um:
 | Agent | Mit einem anderen Profil antworten, das das Projekt sieht — global oder eigenes |
 | Modell | Ein anderes Modell aus der Liste der Installation nutzen |
 | Thinking-Level | Das Reasoning-Level für diesen Chat ändern |
+| Approvals | **Ask** fragt, wenn ein Tool-Call eine Freigabe braucht; **YOLO** lässt solche Calls ohne Nachfrage laufen |
 
 Diese Steuerelemente ändern die Unterhaltung, ohne das wiederverwendbare Agent-Profil neu zu definieren. Sie fügen keine Tool-Grants hinzu und ändern nicht, welches Konto zahlt: Ein Konto gehört zur Installation, und die Route des Modells entscheidet. Profile richtest du also unter **Settings → Agents & prompts** ein, Konten unter **Settings → Providers**.
+
+**YOLO** ist eine Freigabe-Abkürzung, kein Grant: Ein Tool, das der Agent nie hatte, fehlt weiterhin in seinem
+Schema, Projekt-Ausschlüsse bleiben in Kraft, und ein `deny` der Policy lehnt weiterhin ab. Übersprungen
+werden nur die Rückfragen. Der Schalter steht in Warnfarbe, jede Änderung
+erscheint als Kontext-Zeile im Transcript, und jeder so durchgelassene Call steht als *auto-approved* im
+Approvals-Record. Beim Umschalten auf YOLO werden die in dieser Unterhaltung bereits wartenden Freigaben
+beantwortet; Sub agents, die aus einer YOLO-Unterhaltung gestartet werden, erben den Modus.
 
 ## Stoppen, Steuern, Pinnen
 
@@ -67,13 +75,22 @@ eine Erwartung: Exit-Code, Ausgabe enthält einen Text, oder Ausgabe passt auf e
 
 - Höchstens 40 Items, 8 Checks pro Item, ein Completion-Lauf in insgesamt zehn Minuten, und die
   gespeicherte Ausgabe eines Checks wird auf 4.096 Zeichen gekürzt.
-- Nur ein Item ist gleichzeitig `in_progress`. Parallele Arbeit gehört an Sub Agents, jedes mit
-  eigener Liste.
+- Nur ein Item ist gleichzeitig `in_progress`, solange der Agent selbst daran arbeitet. Parallele
+  Arbeit gehört an Sub Agents: `delegate` nimmt die Id des Items, an dem das Kind arbeitet, und
+  verlinkt es, und `todo_update` akzeptiert die Delegation-Id direkt. Items, die einem Sub Agent
+  gehören, dürfen gleichzeitig `in_progress` sein.
+- Ein zugewiesenes Item folgt seinem Sub Agent: ein laufendes Kind macht das Item `in_progress`,
+  ein fehlgeschlagenes blockiert es mit dem Grund des Kindes. Fertig werden heißt nicht `done` —
+  das bleibt allein `todo_complete` und seinen Checks vorbehalten.
 - Ein fehlgeschlagener Check lässt das Item `in_progress`, mit Exit-Code und dem Ende der
   Ausgabe. Eine Check-Zeile erscheint im Transcript nur, wenn die Checks gelaufen sind und das
   Ergebnis vom zuletzt aufgezeichneten abweicht.
 - Ein Item ohne Checks wird dem Agent geglaubt; Cake sagt das auch und schreibt keine Evidenz,
   die es nicht hat.
+- Jedes Item trägt seinen eigenen Stand: den Assignee (der Agent selbst oder ein Sub Agent), wann
+  es gestartet und fertig wurde, das Ergebnis jedes Checks mit einem Auszug der Ausgabe und eine
+  kurze Outcome-Notiz, die `todo_complete` setzt. Das **Todos**-Panel zeigt all das; der Chat
+  fasst die Liste nicht mehr zusammen.
 
 Ein Repository kann seine Checks einmal deklarieren, in `.cake/checks.json` im Wurzelverzeichnis
 des Work Trees, und ein Item kann einen davon nennen, statt den Befehl auszuschreiben:
@@ -118,9 +135,10 @@ Container. Das Tool `snapshots` listet diese Turns und holt einen davon zurück;
 | --- | --- |
 | Conversation info | Die Unterhaltung, ihre **Snapshots**, die Umgebung und ihre SSH-Daten |
 | Insights | Zusammensetzung des Kontexts, Tokens und Kosten über die Turns, Verbrauch pro Modell und Agent, Tool-Zeit |
-| Sub agents | Die Kinder dieser Unterhaltung: Modell, Status, bisherige Ausgabe |
-| Todos | Die Aufgabenliste, die Checks und Ergebnisse jedes Items, die Kinder darunter |
+| Sub agents | Die Kinder dieser Unterhaltung: je eine Zeile mit Modell, Status und Laufzeit, fertige unten eingeklappt |
+| Todos | Die Aufgabenliste: der Assignee jedes Items mit Live-Status und Laufzeit des Sub Agents, Start und Ende, die Checks mit Pass/Fail und Ausgabe und das Outcome |
 | Terminal | Ein PTY im Container des Environments |
+| Files | Der Dateibaum des Environments und eine Datei: hervorgehobener Quelltext oder eine gerenderte Markdown-Datei |
 | Provider usage | Die Provider, die dieses Projekt erreicht. Die Zähler stehen noch auf null: bisher schreibt nichts Usage mit |
 
 ## Live-Updates und Dauerhaftigkeit

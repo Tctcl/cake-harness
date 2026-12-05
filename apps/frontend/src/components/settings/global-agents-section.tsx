@@ -100,7 +100,6 @@ export function GlobalAgentsSection({ onOpenProviders }: { readonly onOpenProvid
       allowAll: draft.allowAll,
       systemPromptAppend: draft.systemPromptAppend,
       instructions: draft.instructions,
-      credentialId: draft.credentialId,
       modelId: draft.modelId,
       thinkingLevel: draft.thinkingLevel,
     }

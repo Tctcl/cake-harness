@@ -10,6 +10,7 @@ import { FileError } from '@earendil-works/pi-durable/env'
 import type { BinaryReader, DirReader, FileInfo, Result } from '@earendil-works/pi-durable/env'
 
 import type { FileEnvironment } from '../files/browse.js'
+import { SANDBOXED_FILE_CONTENT_SECURITY_POLICY } from '../files/served-file.js'
 import { registerErrorHandling } from '../error-handler.js'
 import type { DevEnvironment } from '../environments/environment-repository.js'
 import { contentDisposition, fileRoutes } from './files.js'
@@ -391,9 +392,36 @@ describe('file routes', () => {
         'content-disposition': 'inline; filename="notes.txt"; filename*=UTF-8\'\'notes.txt',
         'cache-control': 'private, no-store',
         'x-content-type-options': 'nosniff',
+        // A text file is a document when a browser opens the URL itself, so it answers under the sandbox policy.
+        'content-security-policy': SANDBOXED_FILE_CONTENT_SECURITY_POLICY,
       })
       // The route owns the reader: the stream closes what it opened, however the response ended.
       expect(tree.closed).toContain(`${ROOT}/notes.txt`)
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('sandboxes an SVG and downloads a PDF, because no frame can draw one under that policy', async () => {
+    const harness = await harnessOf(treeOf({
+      [`${ROOT}/doc.pdf`]: binary([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]),
+      [`${ROOT}/diagram.svg`]: file('<svg xmlns="http://www.w3.org/2000/svg"><rect /></svg>'),
+    }))
+    try {
+      // An SVG opened by its URL is a document that can run script: the policy is the only thing that stops it.
+      const svg = await harness.get('/raw?path=diagram.svg')
+      expect(svg.headers).toMatchObject({
+        'content-type': 'image/svg+xml',
+        'content-disposition': 'inline; filename="diagram.svg"; filename*=UTF-8\'\'diagram.svg',
+        'content-security-policy': SANDBOXED_FILE_CONTENT_SECURITY_POLICY,
+      })
+
+      const pdf = await harness.get('/raw?path=doc.pdf')
+      expect(pdf.headers).toMatchObject({
+        'content-type': 'application/pdf',
+        'content-disposition': 'attachment; filename="doc.pdf"; filename*=UTF-8\'\'doc.pdf',
+        'content-security-policy': SANDBOXED_FILE_CONTENT_SECURITY_POLICY,
+      })
     } finally {
       await harness.close()
     }

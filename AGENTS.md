@@ -54,10 +54,13 @@ not describe these as features anywhere, and do not assume an API here is stable
    `@cake-harness/vitest-config`. An app's
    `tsconfig.json` / `.oxlintrc.json` should stay a few lines of `extends`
    plus genuinely app-specific options.
-6. **`pnpm typecheck && pnpm lint && pnpm test && pnpm build` must pass before
-   any commit.** `.github/workflows/gates.yml` runs the same four commands as the
-   required `gates` check; there is no other automated gate (no SAST, no secret
-   scanning, no coverage threshold).
+6. **Locally, `pnpm typecheck && pnpm lint && pnpm test:changed` must pass before
+   any commit;** `test:changed` runs only the test files that depend on what
+   differs from `origin/main`. The full `pnpm typecheck && pnpm lint && pnpm test
+   && pnpm build` is the required `gates` check (`.github/workflows/gates.yml`) on
+   every pull request, and nothing merges without it. Run the full suite locally
+   when a change is broad (shared config, storage schema, test helpers). There is
+   no other automated gate (no SAST, no secret scanning, no coverage threshold).
 
 ## Repository map
 
@@ -102,7 +105,8 @@ pnpm dev:backend                   # one app
 pnpm build
 pnpm typecheck
 pnpm lint
-pnpm test                          # vitest run in every app
+pnpm test                          # vitest run in every app (the full suite, what CI runs)
+pnpm test:changed                  # only the tests affected by changes since origin/main
 pnpm --filter <pkg> <script>       # single workspace
 ```
 
@@ -233,9 +237,33 @@ The Postgres-backed suites in `apps/backend` skip themselves without `DATABASE_U
 the `gates` workflow runs a `postgres:18-alpine` service so they always run in CI.
 Locally, point `DATABASE_URL` at a disposable database to run them.
 
+A backend run migrates Postgres once, not once per case. The backend's Vitest global
+setup (`apps/backend/src/test/postgres/setup.ts`) migrates one template database and
+copies it a few times, because a copy holds its template while it runs, and every case
+then copies one of those with `CREATE DATABASE … TEMPLATE`, which is milliseconds. A
+new Postgres suite takes its database from the helper instead of building one:
+
+```ts
+import { withTestDatabase } from '../test/postgres/database.js'
+
+await withTestDatabase(async ({ database, url }) => {
+  // `database.pool` and `database.schema`: a migrated database of this case alone.
+})
+```
+
+The helper closes the pool and schedules the database's drop; it does not wait for it,
+because `DROP DATABASE` forces a checkpoint of the whole server and that wait would
+count against the case. The drops run behind the worker's tests and the run's teardown
+sweeps whatever a worker exited before it finished. Templates and copies are named
+`cake_t_<pid>_<startedAt>_…`, so teardown drops what this run made and the next run
+sweeps what a dead run left behind once it is an hour old. The role in `DATABASE_URL`
+must be allowed to create databases; nothing is written to that database itself.
+Suites that exist to test the migrations build their own schema the way they need.
+
 - Colocate tests: `src/**/*.test.ts` (Node packages) or `src/**/*.test.tsx`
-  (React). No `__tests__` directories, no separate `test/` trees outside
-  `apps/frontend/src/test/setup.ts`.
+  (React). No `__tests__` directories, and no separate `test/` trees except two:
+  `apps/frontend/src/test/setup.ts` (Testing Library cleanup) and
+  `apps/backend/src/test/postgres/` (the Postgres harness those suites share).
 - Globals are off. Import `describe`, `it`, `expect`, `vi` from `vitest`.
 - `apps/backend`: exercise routes with `server.inject()`, never by opening a
   port. Close the instance in `finally`.

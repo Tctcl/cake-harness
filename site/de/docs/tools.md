@@ -24,13 +24,13 @@ Jeder Agent bekommt entweder alle Tools, die dort verfügbar sind, wo die Unterh
 | `web_search` | Sucht im Web über das konfigurierte Backend und liefert pro Treffer Titel, URL und Snippet | Verfügbar als Tool ohne Umgebung |
 | `codemode` | Führt JavaScript in einer QuickJS-Sandbox aus; Skripte können nur die Tools aufrufen, die dieser Unterhaltung angeboten werden | Verfügbar, aber Skripte können nur die Tools aufrufen, die dieser Unterhaltung angeboten werden |
 | `ask_user` | Stellt eine blockierende Frage im Chat und wartet auf eine Antwort | Verfügbar als Tool ohne Umgebung |
-| `todo_update` | Schreibt die Aufgabenliste der Unterhaltung, in Reihenfolge, mit den Checks der einzelnen Items | Verfügbar; die Liste hängt an keinem Container |
-| `todo_complete` | Führt die Checks eines Items im Container des Environments aus und ist der einzige Weg zu `done` | Nur für ein Item ohne Checks; mit Checks wird es abgelehnt |
+| `todo_update` | Schreibt die Aufgabenliste der Unterhaltung, in Reihenfolge, mit den Checks der einzelnen Items und optional der Delegation des Sub Agents, dem ein Item gehört | Verfügbar; die Liste hängt an keinem Container |
+| `todo_complete` | Führt die Checks eines Items im Container des Environments aus, schreibt die Outcome-Notiz und ist der einzige Weg zu `done` | Nur für ein Item ohne Checks; mit Checks wird es abgelehnt |
 | `snapshots` | Listet die Snapshots pro Turn und holt einen Turn zurück, ganz oder nach Pfad | Nicht verfügbar |
 | `render` | Macht aus einem Bild, einem SVG oder einer PDF-Seite im Projekt etwas, das das Modell ansehen kann | Nicht verfügbar |
 | `state` | Pinnt einen kurzen Block aus Entscheidungen, offenen Fragen und Sackgassen, der in jedem Turn erneut erscheint | Verfügbar als Tool ohne Umgebung |
 | `artifact_send` | Kopiert eine Datei aus dem Projekt oder einen Text als Artefakt in die Unterhaltung, mit Vorschau und Download | Nicht verfügbar |
-| `delegate` | Gibt eine abgeschlossene Aufgabe an einen Sub Agent des Projekts und wartet auf seine Antwort | Verfügbar; der Sub Agent hat nur, was sein eigener Projekt bietet |
+| `delegate` | Gibt eine abgeschlossene Aufgabe an einen Sub Agent des Projekts und wartet auf seine Antwort | Verfügbar; der Sub Agent hat nur, was sein eigenes Projekt bietet |
 
 Ein pi-env-Daemon im Container des Environments führt Datei- und Shell-Operationen aus. Die rein lesenden Tools `grep`, `find`, `ls` und `git` lösen Pfade innerhalb von `/home/dev/workspace` auf, nutzen argv statt zusammengesetzter Shell-Befehle und begrenzen ihre Ausgabe. `git` akzeptiert nur `status`, `log`, `diff`, `show`, `blame`, `branch` und `remote`; es lehnt Optionen ab, die schreiben, auf Pfade außerhalb zugreifen oder Befehle ausführen können. Branch- und Remote-Operationen sind auf rein lesendes Auflisten und Nachschlagen beschränkt. Cake veröffentlicht für keinen Tool-Aufruf einen Container-Port. Das Projekt-Container tritt weder dem Datenbank-Netz noch dem Docker-Socket-Proxy oder dem Secrets-Netz bei.
 
@@ -49,7 +49,7 @@ Solange nichts konfiguriert ist, wird das Tool keinem Agent angeboten, egal was 
 
 ## Agents konfigurieren
 
-Die Tools der Registry werden beim Start automatisch in den Katalog synchronisiert. **Build**, **Plan** und **Explore** werden einmal für die Installation angelegt und jedas Projekt sieht sie: **Build** ist der Standard mit allen Tools, **Plan** erhält `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user` und `todo_update` plus die lesende und anlegende Hälfte das Projekt-Tools, und **Explore** ist ein rein lesender Sub Agent. Ein neuer Projekt bekommt kein eigenes Paar.
+Die Tools der Registry werden beim Start automatisch in den Katalog synchronisiert. **Build**, **Plan** und **Explore** werden einmal für die Installation angelegt und jedes Projekt sieht sie: **Build** ist der Standard mit allen Tools, **Plan** erhält `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user` und `todo_update` plus die lesende und anlegende Hälfte der Projekt-Tools, und **Explore** ist ein rein lesender Sub Agent. Ein neues Projekt bekommt kein eigenes Paar.
 
 Im Tab **Agents** des Projekt:
 

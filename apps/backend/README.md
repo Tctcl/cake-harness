@@ -45,6 +45,8 @@ src/snapshots/        the shadow git store: one commit per turn, the reminder's 
                       turn's diff and reverting a file or one hunk of it
 src/capabilities/snapshots.ts the `snapshots` tool: list a turn or put one back
 src/threads/conversation-todos.ts the per-conversation task list and its checks
+src/threads/todo-view.ts  the list as the routes and the stream frame carry it
+src/delegations/assign-todo.ts the item a delegation moves with it
 src/capabilities/todos.ts the `todo_update` and `todo_complete` tools
 src/capabilities/todo-checks.ts the harness-side check runner
 src/capabilities/todo-entry.ts the `cake.todo-check` entry and its transcript text
@@ -53,6 +55,8 @@ src/insights.ts       a thread's context and spend over time, derived from its t
 src/routes/projects.ts /projects, their areas, items and overview, and the capabilities a project owns or hides
 src/routes/agents.ts  /agents and /subagents, global or filed under a project
 src/routes/capabilities.ts /tools, /skills, /mcp/servers and the grants of an agent
+src/library/          the pantry index, the manifests it lists, and what installing one becomes
+src/routes/library.ts /library: browse, install, update, export and import
 src/routes/providers.ts   the provider catalog, /providers/logins, /providers/models and the one routed model list
 src/agent.ts          harness, one conversation per thread, the model it runs
 src/threads/          users/chat_threads rows: local-user bootstrap and repository
@@ -184,6 +188,8 @@ Environment variables, validated once at startup by `src/config.ts`:
 | `TERMINAL_MAX_SESSIONS` | integer 1–32 | `8` | terminals one environment may hold at once |
 | `TERMINAL_SCROLLBACK_BYTES` | integer 0–4194304 | `262144` | output replayed to a client that reattaches |
 | `TERMINAL_IDLE_TIMEOUT_MS` | integer ≥ 0 | `1800000` | reap a terminal with no client attached; `0` never reaps |
+| `LIBRARY_INDEX_URL` | http(s) URL | the pantry's `index.json` | the Library index read first; further sources are settings, not variables |
+| `LIBRARY_RAW_BASE_URL` | http(s) URL | `https://raw.githubusercontent.com` | where an item's files are fetched from, checked against the index's sha256 |
 
 `process.loadEnvFile()` reads `apps/backend/.env` if it exists, so local
 development needs no exports; elsewhere set the variables in the shell, compose
@@ -193,8 +199,9 @@ missing `.env` is not an error.
 Tool configuration:
 
 - TypeScript: extends `@cake-harness/typescript-config/fastify.json`, sources in
-  `src/`, output in `dist/`. `tsconfig.json` excludes `*.test.ts` from the build;
-  `tsconfig.test.json` re-includes them for the no-emit typecheck.
+  `src/`, output in `dist/`. `tsconfig.json` excludes `*.test.ts` and the
+  `src/test/` harness from the build; `tsconfig.test.json` re-includes them for the
+  no-emit typecheck.
 - Lint: `.oxlintrc.json` extends `../../packages/oxlint-config/base.json`.
 - Tests: `vitest.config.ts` extends `@cake-harness/vitest-config/base`.
 
@@ -239,8 +246,9 @@ DATABASE_URL='postgres://postgres:postgres@127.0.0.1:55432/cake' \
   pnpm --filter backend test
 ```
 
-Each repository case runs under its own table prefix, so one case never sees
-another's rows. Design notes: [`docs/postgres-adapter.md`](../../docs/postgres-adapter.md)
+Each repository case gets a database of its own — a copy of the run's migrated
+template — so one case never sees another's rows and no case waits for a migration
+replay. Design notes: [`docs/postgres-adapter.md`](../../docs/postgres-adapter.md)
 (history) and [`docs/durable.md`](../../docs/durable.md).
 
 ### Tables
@@ -260,7 +268,8 @@ threads, and version 29 drops the tables Cake used to keep the log in, whose dat
 disposable. A release appends a version and never edits one; the ledger is
 `durable_schema`, which keeps its old name because renaming it would strand every
 applied version. Version 30 adds the pinned block, version 31 adds
-`conversation_todo_items` and `delegations.todo_item_id`, and version 47 drops
+`conversation_todo_items` and `delegations.todo_item_id`, version 53 gives each todo item a `delegation_id`
+(the sub agent that owns it), `started_at`, `finished_at` and an `outcome_note`, and version 47 drops
 `workspaces` for good: `projects` become top-level (no `workspace_id`, plus
 `position`), `chat_threads.workspace_id` and `agents.workspace_id` go, and every
 `workspace_*` link table is replaced by a project- or install-owned one. A
@@ -328,8 +337,8 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `GET /threads/:threadId/context` | — | `{ "provider", "modelId", "contextWindow", "used", "remaining", "categories": [{ "kind", "tokens" }] }`, every number estimated at `chars / 4` |
 | `GET /threads/:threadId/insights` | — | `{ "context", "totals", "calls", "compactions", "lanes", "models", "agents", "tools", "truncated" }`: the context per model call, the spend split by model and by agent, the lanes of work, and what fills the context now |
 | `GET /threads/:threadId/tool-calls/:callId` | — | complete arguments and result text for one recorded call |
-| `GET /threads/:threadId/todos` | — | `{ "items", "done", "total", "failingChecks" }`: the conversation's task list, each check's output clipped to 4 KiB |
-| `GET /threads/:threadId/todos/:itemId` | — | one item of that list, with its checks, results and output; `404 THREAD_NOT_FOUND` |
+| `GET /threads/:threadId/todos` | — | `{ "items", "done", "total", "failingChecks" }`: the conversation's task list, each check's output clipped to 4 KiB, and per item its `assignee` (the delegation's sub agent, with its status and timestamps), `startedAt`, `finishedAt` and `outcome` |
+| `GET /threads/:threadId/todos/:itemId` | — | one item of that list, with its checks, results, output and assignee; `404 THREAD_NOT_FOUND` |
 | `GET /threads/:threadId/snapshots` | — | `{ "snapshots": [{ "sha", "turn", "at", "answer", "diff": { "changed", "added", "deleted" } }] }`, newest first; `answer` is the entry the turn answered, which is the line its diff belongs under (`null` for an undo point); empty without a container |
 | `POST /threads/:threadId/snapshots/:turn/restore` | `{ "paths"?: [containerPath] }` | `{ "files", "sha", "undo" }`: what was put back, and the turn the pre-restore state was stored as (`null` when nothing changed); `400 SNAPSHOT_PATH_INVALID`, `404 SNAPSHOT_NOT_FOUND`, `409 SNAPSHOT_NO_CONTAINER` / `SNAPSHOT_RESTORE_FAILED` |
 | `GET /threads/:threadId/snapshots/:turn/diff` | — | `{ "turn", "sha", "base", "truncated", "files": [{ "path", "status", "added", "deleted", "binary", "hunks": [{ "header", "lines" }] }] }`: the turn against its parent, capped at 256 KiB with `truncated` saying the tail is missing; `404 SNAPSHOT_NOT_FOUND`, `409 SNAPSHOT_NO_CONTAINER` / `SNAPSHOT_DIFF_FAILED` |
@@ -550,6 +559,35 @@ Write a `FastifyPluginAsync` next to `src/routes/health.ts`, then register it in
 single `registerPlugins()` call.
 
 ## Testing
+
+The Postgres suites need a database whose role may create databases, and share one
+migration. `src/test/postgres/setup.ts`, the Vitest global setup `vitest.config.ts`
+names, runs once per backend run: it migrates a template database, copies it into a
+handful more (a copy holds its template while it runs, so one template would serialise
+the workers), and hands the run's name to the workers through `provide`. Each case
+then copies its worker's template (`CREATE DATABASE … TEMPLATE`, milliseconds) instead
+of replaying the history:
+
+```ts
+import { withTestDatabase } from '../test/postgres/database.js'
+
+await withTestDatabase(async ({ database, url }) => {
+  const server = buildServer(loadConfig({ NODE_ENV: 'test', DATABASE_URL: url }), { agent })
+  // `database.pool` and `database.schema` are this case's alone.
+})
+```
+
+`openTestDatabase()` is the same thing without the callback, for a file that opens its
+databases in `beforeEach` and closes them in `afterAll`. A dispose closes the pool and
+schedules the drop: `DROP DATABASE` forces a checkpoint of the whole server, often ten
+seconds beside a worker that is copying databases, so the drops run behind the worker's
+tests instead of inside the case, and teardown sweeps whatever a worker exited before
+it got through. Both name their databases `cake_t_<pid>_<startedAt>_…`: teardown drops
+what this run made, and the next run sweeps what a dead run left behind once it is an
+hour old. Without `DATABASE_URL` the setup does nothing and every Postgres suite skips
+itself. Suites that test the migrations themselves build their own schema (a table
+prefix, as before) and carry their own timeout, because replaying the history is what
+they check.
 
 Routes are tested through Fastify's `inject()`, so no port is opened:
 

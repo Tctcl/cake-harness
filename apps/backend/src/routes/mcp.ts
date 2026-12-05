@@ -121,6 +121,8 @@ const authSchema = {
         tokenEndpoint: { type: ['string', 'null'] },
         registrationEndpoint: { type: ['string', 'null'] },
         clientId: { type: ['string', 'null'] },
+        // Write-only, so the schema carries only whether one is stored.
+        hasClientSecret: { type: 'boolean' },
         resource: { type: ['string', 'null'] },
         scopes: { type: 'array', items: { type: 'string' } },
         expiresAt: { type: ['string', 'null'] },
@@ -152,6 +154,9 @@ const authInputBody = {
     kind: { type: 'string', enum: [...MCP_AUTH_KINDS] },
     headerName: { type: ['string', 'null'], minLength: 1 },
     envName: { type: ['string', 'null'], minLength: 1 },
+    // `oauth` only: a client registered by hand, for a server that offers no dynamic registration.
+    clientId: { type: ['string', 'null'], minLength: 1 },
+    clientSecret: { type: ['string', 'null'] },
     // Write-only: a secret is never read back, and leaving it out of a patch keeps the stored one.
     secret: { type: ['string', 'null'] },
   },
@@ -166,6 +171,8 @@ const authPatchBody = {
     kind: { type: 'string', enum: [...MCP_AUTH_KINDS] },
     headerName: { type: ['string', 'null'], minLength: 1 },
     envName: { type: ['string', 'null'], minLength: 1 },
+    clientId: { type: ['string', 'null'], minLength: 1 },
+    clientSecret: { type: ['string', 'null'] },
     secret: { type: ['string', 'null'] },
   },
   additionalProperties: false,

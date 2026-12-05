@@ -390,11 +390,18 @@ picked a run up again, and the error that killed the session the pane was follow
 
 The precedence, and why: a session failure outranks everything, because the frames around it are
 exactly what stopped arriving; a parked call is what a working run is waiting for (`question` for
-`ask_user`, `approval` for anything else parked); the run's own failure is next; then a failing todo
+`ask_user`, `approval` for a parked call that published an approval card); the run's own failure is
+next; then a failing todo
 check, which is current state rather than history; then the restart record, which is the fuller
 account of an `aborted` or `interrupted` run Cake itself ended; and a conversation with none of
 these answered (`completed`). A run in flight carries `null`, so the banner never competes with the
 live view. `reset` and `nothing_to_answer` read as `completed`: neither is a stop to look at.
+
+A slot parked **without** a card is work in flight, not a question: durable's `waiting` is a call
+parked on a child task, which is what a `delegate` is for the whole run of its sub agent, and a call
+can also sleep at its own before-running gates. Reading the card is what keeps the banner and the
+card from disagreeing — both read `approvalOf(slot.details)`, so the banner appears only when there
+is something to answer.
 
 The row is cleared when a run starts (`submit`, `resume`) and when the person stops one, because it
 then describes a run nobody is looking at any more. The pane renders one banner above the composer

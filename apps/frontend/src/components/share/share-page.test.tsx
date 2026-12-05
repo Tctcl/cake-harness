@@ -4,14 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PublicShare } from '../../lib/share-api.ts'
 import { SharePage } from './share-page.tsx'
 
-const stubFetch = (body: unknown, ok = true) => {
+const stubFetch = (body: unknown, ok = true, text = '') => {
   const fetch = vi.fn((input: RequestInfo | URL) =>
     Promise.resolve({
       requested: String(input),
       ok,
       status: ok ? 200 : 404,
       json: () => Promise.resolve(body),
-      text: () => Promise.resolve(''),
+      text: () => Promise.resolve(text),
     }),
   )
   vi.stubGlobal('fetch', fetch)
@@ -72,7 +72,68 @@ describe('SharePage', () => {
     await waitFor(() => expect(download).toHaveAttribute('download', 'build.png'))
   })
 
-  it('offers a PDF as a link rather than an embed', async () => {
+  it('draws a tool call under the answer that made it, and the files under the conversation', async () => {
+    stubFetch({
+      ...conversation,
+      tools: [
+        {
+          entryId: 2,
+          name: 'bash',
+          arguments: '{"command":"pnpm build"}',
+          result: 'error TS2304',
+          status: 'error',
+          truncated: false,
+        },
+      ],
+      artifacts: [
+        {
+          id: '5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80',
+          name: 'build.png',
+          mimeType: 'image/png',
+          size: 2048,
+          kind: 'image',
+        },
+      ],
+    })
+
+    render(<SharePage token={tokenOf('E')} />)
+
+    expect(await screen.findByText(/Tool call · bash · error/)).toBeInTheDocument()
+    expect(screen.getByText('error TS2304')).toBeInTheDocument()
+    // The file is fetched under this link's token, and only while the scope includes it.
+    expect(screen.getByRole('link', { name: 'build.png' })).toHaveAttribute(
+      'href',
+      `/s/${tokenOf('E')}/artifacts/5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80/content`,
+    )
+    expect(screen.getByText('2.0 KiB')).toBeInTheDocument()
+  })
+
+  it('draws a sub agent’s own transcript when the link carries one', async () => {
+    stubFetch({
+      ...conversation,
+      subagents: [
+        { name: 'Reviewer', status: 'done', messages: [{ id: 9, role: 'assistant', text: 'Looks fine to me.' }] },
+      ],
+    })
+
+    render(<SharePage token={tokenOf('F')} />)
+
+    expect(await screen.findByText('Reviewer · done')).toBeInTheDocument()
+    expect(screen.getByText('Looks fine to me.')).toBeInTheDocument()
+  })
+
+  it('draws nothing the link did not carry: no files, no sub agents, no tool calls', async () => {
+    stubFetch(conversation)
+
+    render(<SharePage token={tokenOf('G')} />)
+
+    expect(await screen.findByText('Build the thing')).toBeInTheDocument()
+    expect(screen.queryByText('Files')).not.toBeInTheDocument()
+    expect(screen.queryByText('Sub agents')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Tool call/)).not.toBeInTheDocument()
+  })
+
+  it('offers a PDF as a download, because a sandboxed page cannot draw one everywhere', async () => {
     stubFetch({
       kind: 'artifact',
       name: 'report.pdf',
@@ -83,9 +144,32 @@ describe('SharePage', () => {
 
     render(<SharePage token={tokenOf('D')} />)
 
-    const open = await screen.findByRole('link', { name: 'Open the PDF' })
+    const download = await screen.findByRole('link', { name: 'download report.pdf' })
 
-    expect(open).toHaveAttribute('href', `/s/${tokenOf('D')}/content`)
+    expect(download).toHaveAttribute('href', `/s/${tokenOf('D')}/content`)
+    expect(download).toHaveAttribute('download', 'report.pdf')
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
+  })
+
+  it('shows a shared HTML file as its source text, never as a document of this origin', async () => {
+    stubFetch(
+      {
+        kind: 'artifact',
+        name: 'report.html',
+        mimeType: 'text/html',
+        size: 41,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      true,
+      '<h1>Hello</h1><script>alert(1)</script>',
+    )
+
+    render(<SharePage token={tokenOf('H')} />)
+
+    const source = await screen.findByText('<h1>Hello</h1><script>alert(1)</script>')
+
+    // The file's own text, in a `pre`: nothing in it became part of this page.
+    expect(source.tagName).toBe('PRE')
+    expect(screen.queryByRole('heading', { name: 'Hello' })).not.toBeInTheDocument()
   })
 })

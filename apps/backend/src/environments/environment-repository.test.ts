@@ -1,10 +1,8 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
-
-import { createPool } from '../storage/postgres/db.js'
 import type { Pool } from 'pg'
+import { describe, expect, it } from 'vitest'
+
 import type { PostgresSchema } from '../storage/postgres/schema.js'
-import { createSchema, migrate } from '../storage/postgres/schema.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { EnvironmentRepository } from './environment-repository.js'
 
@@ -17,23 +15,17 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   const withRepository = async (
     use: (repository: EnvironmentRepository, ownerId: string, pool: Pool, schema: PostgresSchema) => Promise<void>,
   ): Promise<void> => {
-    const prefix = `env${run}_${caseIndex++}_`
-    const schema = createSchema(prefix)
-    const pool = createPool(url, { max: 2 })
-    created.push(...Object.values(schema.tables))
-    await migrate(pool, schema)
-    const ownerId = await ensureLocalUser(pool, schema)
+    // The template is already migrated, so the case only has to hold its own pool.
+    const opened = await openTestDatabase({ max: 2 })
+    const { pool, schema } = opened.database
     try {
+      const ownerId = await ensureLocalUser(pool, schema)
       await use(new EnvironmentRepository(pool, schema, RANGE), ownerId, pool, schema)
     } finally {
-      await pool.end()
+      await opened.dispose()
     }
   }
 
@@ -78,8 +70,7 @@ if (url === undefined) {
     })
 
     it('backfills existing rows once at startup', async () => {
-      await withRepository(async (repository, ownerId, pool) => {
-        const schema = createSchema(`env${run}_${caseIndex - 1}_`)
+      await withRepository(async (repository, ownerId, pool, schema) => {
         await pool.query(
           `INSERT INTO ${schema.tables.environments} (id, owner_id, name, folder, image) VALUES
             ('00000000-0000-4000-8000-000000000010', $1, 'Old one', '/home/dev/workspace', $2),
@@ -125,15 +116,5 @@ if (url === undefined) {
         await expect(repository.remove(unrelated.id)).resolves.toBe(true)
       })
     })
-  })
-
-  afterAll(async () => {
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-    } finally {
-      await client.end()
-    }
   })
 }

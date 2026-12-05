@@ -11,10 +11,14 @@ import { AppError } from '../errors.js'
 import { AccountRepository } from '../providers/accounts.js'
 import type { GlobalModel } from '../providers/model-list.js'
 import { buildServer } from '../server.js'
-import { createPool } from '../storage/postgres/db.js'
-import { CURRENT_SCHEMA_VERSION, createSchema, migrate } from '../storage/postgres/schema.js'
+import { CURRENT_SCHEMA_VERSION } from '../storage/postgres/schema.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
+import type { TodoItem } from '../threads/conversation-todos.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
+import { assigneesOf, todoViewOf } from '../threads/todo-view.js'
 import { switchThreadAgent as switchAgent } from '../threads/agent-switch.js'
+import { switchPermissionMode } from '../approvals/permission-mode-switch.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import { updateThreadRunSettings } from '../threads/thread-run-settings.js'
 import { ProjectRepository } from '../projects/project-repository.js'
@@ -109,42 +113,68 @@ const diffFixture = {
   }],
 }
 
-/** One conversation's task list, shaped exactly as the frame and the routes carry it. */
-const todosFixture = {
-  items: [
-    {
-      id: 1,
-      position: 0,
-      title: 'Fix ERC wiring',
-      detail: 'Route the gate drivers to the half bridge.',
-      status: 'in_progress' as const,
-      checks: [{
-        kind: 'command' as const,
-        name: 'erc',
-        command: 'kicad-cli pcb drc',
-        expect: { kind: 'exit' as const, code: 0 },
-        timeoutSeconds: 60,
-      }],
-      results: {
-        erc: { passed: false, exitCode: 3, at: 1_700_000_000_000, durationMs: 1_200, output: '3 unconnected pads' },
-      },
-      verifiedAt: null,
+/** The delegation the fixture's first item belongs to. */
+const ROUTE_DELEGATION_ID = '0f9e8d7c-6b5a-4c3d-2e1f-0a9b8c7d6e5f'
+
+/**
+ * One conversation's task list. Built by the read model itself rather than written out by hand: the route's response
+ * schema is `additionalProperties: false`, so this fixture is what proves every field the panel reads — the assignee,
+ * the item's own timestamps, its outcome and the check output — survives the trip.
+ */
+const todoItems: readonly TodoItem[] = [
+  {
+    id: 1,
+    position: 0,
+    title: 'Fix ERC wiring',
+    detail: 'Route the gate drivers to the half bridge.',
+    status: 'in_progress',
+    checks: [{
+      kind: 'command',
+      name: 'erc',
+      command: 'kicad-cli pcb drc',
+      expect: { kind: 'exit', code: 0 },
+      timeoutSeconds: 60,
+    }],
+    results: {
+      erc: { passed: false, exitCode: 3, at: 1_700_000_000_000, durationMs: 1_200, output: '3 unconnected pads' },
     },
-    {
-      id: 2,
-      position: 1,
-      title: 'BOM',
-      detail: '',
-      status: 'done' as const,
-      checks: [],
-      results: {},
-      verifiedAt: 1_700_000_000_000,
-    },
-  ],
-  done: 1,
-  total: 2,
-  failingChecks: 1,
-}
+    verifiedEntry: null,
+    verifiedAt: null,
+    delegationId: ROUTE_DELEGATION_ID,
+    startedAt: 1_700_000_000_000,
+    finishedAt: null,
+    outcome: '',
+  },
+  {
+    id: 2,
+    position: 1,
+    title: 'BOM',
+    detail: '',
+    status: 'done',
+    checks: [],
+    results: {},
+    verifiedEntry: 12,
+    verifiedAt: 1_700_000_000_000,
+    delegationId: null,
+    startedAt: 1_699_999_000_000,
+    finishedAt: 1_700_000_000_000,
+    outcome: 'Everyone agreed on the alternates.',
+  },
+]
+
+const todosFixture = todoViewOf(todoItems, {
+  outputs: true,
+  commands: true,
+  assignees: assigneesOf([{
+    id: ROUTE_DELEGATION_ID,
+    subagentId: '8a7b6c5d-4e3f-4a2b-9c1d-0e1f2a3b4c5d',
+    subagentName: 'Reviewer',
+    status: 'running',
+    startedAt: new Date(1_700_000_000_000),
+    finishedAt: null,
+    resultSummary: null,
+  }]),
+})
 
 /** The real route, repositories and migration over an isolated set of tables for each case. */
 const url = process.env['DATABASE_URL']
@@ -184,20 +214,18 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const pools: ReturnType<typeof createPool>[] = []
+  // One database per case, dropped when the file is done with it.
+  const databases: TestDatabase[] = []
 
   afterAll(async () => {
-    await Promise.all(pools.map((pool) => pool.end()))
+    await Promise.all(databases.map((database) => database.dispose()))
   })
 
   const serve = async () => {
-    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-    const pool = createPool(url, { max: 2 })
-    pools.push(pool)
-    const schema = createSchema(`thread${run}_${caseIndex++}_`)
-    await migrate(pool, schema)
+    const opened = await openTestDatabase({ max: 2 })
+    databases.push(opened)
+    const { pool, schema } = opened.database
+    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
 
     const threads = new ThreadRepository(pool, schema)
     const agents = new AgentRepository(pool, schema)
@@ -252,6 +280,8 @@ if (url === undefined) {
       modelCatalog: async () => modelCatalogOf(models),
     }
     const dividers: string[] = []
+    const modes: string[] = []
+    const approved = [1]
     const stopped: string[] = []
     const restores: { turn: number; paths: readonly string[] | undefined }[] = []
     const diffed: number[] = []
@@ -283,6 +313,20 @@ if (url === undefined) {
       },
       updateThreadRunSettings: (id: string, patch: Parameters<typeof updateThreadRunSettings>[2]) =>
         updateThreadRunSettings(stores, id, patch),
+      // The context line is a durable entry; this suite records that it was asked for instead, and the switch itself is
+      // the one the service uses, over the real thread row.
+      setThreadPermissionMode: (id: string, mode: Parameters<typeof switchPermissionMode>[2]) =>
+        switchPermissionMode(
+          {
+            threads,
+            record: async (_switched, next) => {
+              modes.push(next)
+            },
+            approvePending: async () => approved.length,
+          },
+          id,
+          mode,
+        ),
       // The divider's durable entry needs a harness; this suite records that it was asked for instead.
       switchThreadAgent: (id: string, agentId: string) =>
         switchAgent(
@@ -381,6 +425,7 @@ if (url === undefined) {
       reviewer,
       stranger,
       dividers,
+      modes,
       stopped,
       diffed,
       reverted,
@@ -389,13 +434,17 @@ if (url === undefined) {
   }
 
   describe('thread run settings routes', () => {
-    it('applies migration 19 with nullable override columns', async () => {
+    it('keeps the run settings columns nullable and drops the account one', async () => {
       const { server, pool, schema } = await serve()
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(19)
+        expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(48)
         await expect(
-          pool.query(`SELECT credential_id, model_id, thinking_level FROM ${schema.tables.chatThreads} LIMIT 0`),
+          pool.query(`SELECT model_id, thinking_level FROM ${schema.tables.chatThreads} LIMIT 0`),
         ).resolves.toMatchObject({ rowCount: 0 })
+        // 48 dropped it: a conversation no longer names the account that pays for it.
+        await expect(pool.query(`SELECT credential_id FROM ${schema.tables.chatThreads} LIMIT 0`)).rejects.toThrow(
+          /credential_id/,
+        )
       } finally {
         await server.close()
       }
@@ -425,23 +474,32 @@ if (url === undefined) {
     })
 
     it('sets and clears each override independently', async () => {
-      const { server, thread, key } = await serve()
+      const { server, thread } = await serve()
       try {
         const changed = await server.inject({
           method: 'PATCH',
           url: `/threads/${thread.id}/run-settings`,
-          payload: { credentialId: key.id, modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' },
+          payload: { modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' },
         })
 
         expect(changed.statusCode).toBe(200)
         expect(changed.json()).toMatchObject({
-          overrides: { credentialId: key.id, modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' },
+          overrides: { modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' },
         })
 
+        // Which account pays is the model's route now: the field that used to name one is not part of the body, and
+        // the schema that strips unknown properties does not let it through.
+        const namedAccount = await server.inject({
+          method: 'PATCH',
+          url: `/threads/${thread.id}/run-settings`,
+          payload: { credentialId: 'anything', modelId: null },
+        })
+        expect(namedAccount.statusCode).toBe(200)
+        expect(namedAccount.json<{ overrides: Record<string, unknown> }>().overrides).not.toHaveProperty('credentialId')
+
         for (const [field, expected] of [
-          ['credentialId', { credentialId: null, modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' }],
-          ['modelId', { credentialId: null, modelId: null, thinkingLevel: 'high' }],
-          ['thinkingLevel', { credentialId: null, modelId: null, thinkingLevel: null }],
+          ['modelId', { modelId: null, thinkingLevel: 'high' }],
+          ['thinkingLevel', { modelId: null, thinkingLevel: null }],
         ] as const) {
           const cleared = await server.inject({
             method: 'PATCH',
@@ -473,6 +531,63 @@ if (url === undefined) {
         })
         await expect(threads.find(thread.id)).resolves.toMatchObject({ agentId: reviewer.id })
         expect(dividers).toEqual(['Reviewer'])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('switches a conversation’s permission mode, and answers how many calls it let through', async () => {
+      const { server, thread, threads, modes } = await serve()
+      try {
+        const switched = await server.inject({
+          method: 'PATCH',
+          url: `/threads/${thread.id}/permission-mode`,
+          payload: { mode: 'yolo' },
+        })
+
+        expect(switched.statusCode).toBe(200)
+        // The route carries the whole thread, so the composer's copy is the row, plus what the switch let through.
+        expect(switched.json()).toMatchObject({ id: thread.id, permissionMode: 'yolo', autoApproved: 1 })
+        await expect(threads.find(thread.id)).resolves.toMatchObject({ permissionMode: 'yolo' })
+        expect(modes).toEqual(['yolo'])
+
+        const back = await server.inject({
+          method: 'PATCH',
+          url: `/threads/${thread.id}/permission-mode`,
+          payload: { mode: 'ask' },
+        })
+        expect(back.json()).toMatchObject({ permissionMode: 'ask', autoApproved: 0 })
+        expect(modes).toEqual(['yolo', 'ask'])
+
+        // A repeat of the same switch writes no second line.
+        const again = await server.inject({
+          method: 'PATCH',
+          url: `/threads/${thread.id}/permission-mode`,
+          payload: { mode: 'ask' },
+        })
+        expect(again.statusCode).toBe(200)
+        expect(modes).toEqual(['yolo', 'ask'])
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('refuses a permission mode this version does not know, and a thread it does not have', async () => {
+      const { server, thread } = await serve()
+      try {
+        const unknown = await server.inject({
+          method: 'PATCH',
+          url: `/threads/${thread.id}/permission-mode`,
+          payload: { mode: 'sometimes' },
+        })
+        expect(unknown.statusCode).toBe(400)
+
+        const missing = await server.inject({
+          method: 'PATCH',
+          url: '/threads/00000000-0000-4000-8000-000000000000/permission-mode',
+          payload: { mode: 'yolo' },
+        })
+        expect(missing.statusCode).toBe(404)
       } finally {
         await server.close()
       }
@@ -526,7 +641,7 @@ if (url === undefined) {
         expect(switched.statusCode).toBe(200)
         expect(switched.json()).toMatchObject({
           agentId: reviewer.id,
-          overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+          overrides: { modelId: null, thinkingLevel: null },
           clearedOverrides: ['modelId'],
         })
       } finally {
@@ -668,7 +783,7 @@ if (url === undefined) {
         expect(refused.statusCode).toBe(400)
         expect(refused.json()).toMatchObject({ error: { code: 'MODEL_UNKNOWN' } })
         await expect(threads.find(thread.id)).resolves.toMatchObject({
-          overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+          overrides: { modelId: null, thinkingLevel: null },
         })
       } finally {
         await server.close()
@@ -685,6 +800,13 @@ if (url === undefined) {
         expect(listed.statusCode).toBe(200)
         expect(listed.json()).toEqual(todosFixture)
         expect(listed.json().items[0].results.erc.output).toBe('3 unconnected pads')
+        // The rows the panel reads beside the verdicts: who owns the item, when it ran, and how it ended.
+        expect(listed.json().items[0].assignee).toMatchObject({ name: 'Reviewer', status: 'running' })
+        expect(listed.json().items[0].startedAt).toBe(1_700_000_000_000)
+        expect(listed.json().items[1]).toMatchObject({
+          finishedAt: 1_700_000_000_000,
+          outcome: 'Everyone agreed on the alternates.',
+        })
       } finally {
         await server.close()
       }

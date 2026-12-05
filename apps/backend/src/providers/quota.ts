@@ -4,12 +4,20 @@ export type QuotaSource = 'meter' | 'header' | 'error' | 'manual'
 /** The windows a provider may meter. `null` when the provider did not say. */
 export type QuotaWindow = 'rolling' | 'weekly' | 'monthly' | 'requests' | 'tokens'
 
+/**
+ * Why an account cannot be spent: `rate-limit` is the provider's own pace and lifts on its own within seconds,
+ * `quota` is the plan's allowance and does not. The two are the same row and not the same problem.
+ */
+export type Refusal = 'rate-limit' | 'quota'
+
 /** What one observation says about one account. `unknown` is usable and never proof; `ok` is proof of a live window. */
 export interface QuotaObservation {
   readonly state: 'ok' | 'exhausted' | 'unknown'
   readonly window: QuotaWindow | null
   readonly resetsAt: Date | null
   readonly source: QuotaSource
+  /** Why the account is blocked, or `null` when it is not. */
+  readonly refusal: Refusal | null
   readonly detail: string | null
 }
 
@@ -20,8 +28,52 @@ export interface QuotaObservation {
  */
 export const REFUSAL_BACKOFF_MS = 15 * 60_000
 
+/**
+ * A 429 with a reset this close is a throttle on the burst, not the end of the plan's allowance: it is worth waiting out,
+ * and the 429s of one account were cheaper than a refusal that killed six sessions.
+ */
+export const RATE_LIMIT_RESET_MS = 2 * 60_000
+
+/**
+ * The block a rate limit with no reset hint leaves. Shorter than a quota's on purpose: a throttle is the provider's own
+ * pace and it never blocks longer than its reset, whereas a used-up allowance must not be spent once per message.
+ */
+export const RATE_LIMIT_BACKOFF_MS = 60_000
+
 /** Statuses that mean "this account cannot spend now" and, unlike 401/403, may well work again on their own. */
 const QUOTA_STATUSES = new Set([429, 402])
+
+/**
+ * Wording that means the plan's allowance is gone, whatever the status says. `GoUsageLimitError` and
+ * `FreeUsageLimitError` are OpenCode's own error types for it, `insufficient_quota` is OpenAI's, and `billing` is what a
+ * gateway says when the account behind it has not paid.
+ */
+const QUOTA_TEXT = /go usage limit|free usage limit|insufficient_quota|usage[ _-]?limit|quota|allowance|out of budget|available balance|billing/i
+
+/** Wording a throttle uses: a pace, not a plan. */
+const RATE_LIMIT_TEXT = /rate[ _-]?limit|too many requests|slow down|throttl/i
+
+/**
+ * Which of the two a refusal is.
+ *
+ * The body wins where it names one: a provider that answered `GoUsageLimitError` is out of allowance even if its reset
+ * hint is short, and a provider that said `rate_limit_error` is throttling even if its hint is long. Without a body, the
+ * reset decides: a window that reopens within `RATE_LIMIT_RESET_MS` is a pace, and anything else is the plan.
+ */
+export const refusalKind = (input: {
+  readonly status: number
+  readonly body: string | null
+  readonly resetsAt: Date | null
+  readonly now: Date
+}): Refusal => {
+  const { status, body, resetsAt, now } = input
+  if (status === 402) return 'quota'
+  if (body !== null && QUOTA_TEXT.test(body)) return 'quota'
+  if (status === 429 && body !== null && RATE_LIMIT_TEXT.test(body)) return 'rate-limit'
+  if (resetsAt !== null && resetsAt.getTime() - now.getTime() <= RATE_LIMIT_RESET_MS) return 'rate-limit'
+
+  return 'quota'
+}
 
 /** Header families that report a window: `anthropic-ratelimit-requests-remaining` and `x-ratelimit-remaining-requests`. */
 const remainingFamily = (name: string): string | undefined => {
@@ -74,19 +126,23 @@ export const quotaOfResponse = (
   status: number,
   headers: Readonly<Record<string, string>>,
   now: Date,
+  /** The refusal's body, which is the one place a provider says whether it is throttling or charging. */
+  body: string | null = null,
 ): QuotaObservation | undefined => {
   const at = lower(headers)
   const retryAfter = at['retry-after'] === undefined ? undefined : resetTimeOf(at['retry-after'], now)
 
   if (QUOTA_STATUSES.has(status)) {
-    const resetsAt = retryAfter ?? new Date(now.getTime() + REFUSAL_BACKOFF_MS)
+    const refusal = refusalKind({ status, body, resetsAt: retryAfter ?? null, now })
+    const backoff = refusal === 'rate-limit' ? RATE_LIMIT_BACKOFF_MS : REFUSAL_BACKOFF_MS
 
     return {
       state: 'exhausted',
       window: null,
-      resetsAt,
+      resetsAt: retryAfter ?? new Date(now.getTime() + backoff),
       source: 'error',
-      detail: `the provider refused with ${status}`,
+      refusal,
+      detail: `the provider refused with ${status} (${refusal === 'rate-limit' ? 'rate limit' : 'allowance'})`,
     }
   }
 
@@ -98,18 +154,27 @@ export const quotaOfResponse = (
 
     const resetHeader = at[name.replace(/remaining/i, 'reset')]
     const resetsAt = resetHeader === undefined ? retryAfter : resetTimeOf(resetHeader, now)
+    const refusal = refusalKind({ status, body, resetsAt: resetsAt ?? null, now })
 
     return {
       state: 'exhausted',
       window: windowOf(family),
       resetsAt: resetsAt ?? new Date(now.getTime() + REFUSAL_BACKOFF_MS),
       source: 'header',
+      refusal,
       detail: `${name}: ${value}`,
     }
   }
 
   if (retryAfter !== undefined) {
-    return { state: 'exhausted', window: null, resetsAt: retryAfter, source: 'header', detail: 'retry-after' }
+    return {
+      state: 'exhausted',
+      window: null,
+      resetsAt: retryAfter,
+      source: 'header',
+      refusal: refusalKind({ status, body, resetsAt: retryAfter, now }),
+      detail: 'retry-after',
+    }
   }
 
   return undefined
@@ -132,6 +197,8 @@ export const quotaOfMeter = (reading: MeterReading, now: Date): QuotaObservation
   window: reading.window,
   resetsAt: reading.percent >= 100 ? (reading.resetsAt ?? new Date(now.getTime() + REFUSAL_BACKOFF_MS)) : reading.resetsAt,
   source: 'meter',
+  // A meter is the plan's own window: whatever its reset, a percentage of the allowance is not a throttle.
+  refusal: reading.percent >= 100 ? 'quota' : null,
   detail: `${reading.percent}%`,
 })
 

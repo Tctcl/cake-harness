@@ -4,6 +4,8 @@ import type { ToolExecutionApi, ToolExecutionResult } from '@earendil-works/pi-d
 import { z } from 'zod'
 
 import { submitNotice } from '../agents/steering.js'
+import { statusWithAssignee } from '../delegations/assign-todo.js'
+import type { DelegationStatus } from '../delegations/delegation-repository.js'
 import type {
   ConversationTodosRepository,
   TodoCheck,
@@ -22,6 +24,7 @@ import {
   TODO_COMPLETE_BUDGET_MS,
   TODO_DETAIL_LIMIT,
   TODO_ITEM_LIMIT,
+  TODO_OUTCOME_LIMIT,
   TODO_TITLE_LIMIT,
 } from '../threads/conversation-todos.js'
 import { renderTodoSection } from '../threads/todo-render.js'
@@ -124,6 +127,12 @@ const itemParameters = {
       description: 'Acceptance checks the harness runs before the item may become done. Either spell one out with'
         + ' name, command and expect, or name a check the repository declares in .cake/checks.json as {"use": "name"}.',
     },
+    delegationId: {
+      type: ['string', 'null'],
+      description: 'The delegation id delegate returned, when a sub agent owns this item. Omit to keep the assignee the'
+        + ' item has; null hands it back to your own list. An assigned item follows its sub agent.'
+        + ' Assigned items may run in parallel.',
+    },
   },
   required: ['title', 'status'],
   additionalProperties: false,
@@ -146,7 +155,12 @@ const updateParameters = {
 const completeParameters = {
   type: 'object',
   properties: {
-    id: { type: 'integer', minimum: 1, description: 'The item id, as the list above the composer names it.' },
+    id: { type: 'integer', minimum: 1, description: 'The item id, as the reminder lists it.' },
+    outcome: {
+      type: 'string',
+      maxLength: TODO_OUTCOME_LIMIT,
+      description: 'One or two sentences on how it ended, which the person reads in the Todos panel.',
+    },
   },
   required: ['id'],
   additionalProperties: false,
@@ -172,11 +186,13 @@ interface TodoUpdateInput {
     readonly detail?: string | undefined
     readonly status: TodoStatus
     readonly checks?: readonly TodoCheckInput[] | undefined
+    readonly delegationId?: string | null | undefined
   }[]
 }
 
 interface TodoCompleteInput {
   readonly id: number
+  readonly outcome?: string | undefined
 }
 
 /**
@@ -206,8 +222,30 @@ const checkProblem = (item: TodoUpdateInput['items'][number]): string | undefine
   return undefined
 }
 
+/** What an assigned item needs from the delegation it names: that it exists here, and what state its child is in. */
+export interface TodoDelegationLink {
+  readonly status: DelegationStatus
+  readonly parentConversationId: number
+}
+
+/**
+ * The status an item will be stored with: its own, unless a sub agent owns it, in which case the child's state decides —
+ * running is in progress and a failed child blocks the item. A done item is never moved by its assignee.
+ */
+const draftsStatus = (
+  item: TodoUpdateInput['items'][number],
+  link: { readonly link: string | null; readonly delegation: TodoDelegationLink | undefined } | undefined,
+): TodoStatus => link === undefined || link.link === null
+  ? item.status
+  : statusWithAssignee(item.status, link.delegation?.status)
+
 export interface TodosExtensionOptions {
   readonly todos: Pick<ConversationTodosRepository, 'read' | 'replace' | 'record'>
+  /**
+   * The conversation's delegations, so an item may be put under a sub agent by the id `delegate` returned. Optional: a
+   * repository built without it refuses every assignment rather than storing a link nothing resolves.
+   */
+  readonly delegations?: { find(id: string): Promise<TodoDelegationLink | undefined> } | undefined
 }
 
 const answer = (text: string, isError = false): ToolExecutionResult => ({
@@ -280,7 +318,8 @@ export const executeTodoUpdate = async (
     if (problem !== undefined) return answer(problem, true)
   }
   const existingItems = await options.todos.read(Number(api.conversationId))
-  const known = new Set(existingItems.map((item) => item.id))
+  const byId = new Map(existingItems.map((item) => [item.id, item]))
+  const known = new Set(byId.keys())
   const unknown = input.items.flatMap((item) => item.id !== undefined && !known.has(item.id) ? [item.id] : [])
   if (unknown.length > 0) {
     return answer(
@@ -289,12 +328,28 @@ export const executeTodoUpdate = async (
       true,
     )
   }
-  const completed = new Map(existingItems.filter((item) => item.status === 'done').map((item) => [item.id, item]))
+  // The link each item is given: the one this call names, or the one it already has when the call names none. A
+  // delegation the harness cannot find in this conversation is refused here, before anything is written: an item must
+  // not point at a child that never ran, and the model still has the id it was handed in front of it.
+  const links: { readonly link: string | null; readonly delegation: TodoDelegationLink | undefined }[] = []
+  for (const item of input.items) {
+    const previous = item.id === undefined ? undefined : byId.get(item.id)
+    const link = item.delegationId === undefined ? previous?.delegationId ?? null : item.delegationId
+    const delegation = link === null ? undefined : await options.delegations?.find(link)
+    if (link !== null && (delegation === undefined || delegation.parentConversationId !== Number(api.conversationId))) {
+      return answer(
+        `Item "${item.title}" names delegation ${link}, which is not a delegation of this conversation. Assign an item`
+          + ' only to an id delegate returned here, or omit the field to keep the assignee it has.',
+        true,
+      )
+    }
+    links.push({ link, delegation })
+  }
   // An item that is already done may be carried along with the same checks — dropping it would delete the evidence the
   // harness paid for. Any other `done` is the claim `todo_complete` exists to test.
-  const claimed = input.items.filter((item) => {
-    if (item.status !== 'done') return false
-    const existing = item.id === undefined ? undefined : completed.get(item.id)
+  const claimed = input.items.filter((item, index) => {
+    if (draftsStatus(item, links[index]) !== 'done') return false
+    const existing = item.id === undefined ? undefined : byId.get(item.id)
 
     return existing === undefined || !checksMatch(existing.checks, normalizeChecks(item.checks))
   })
@@ -305,12 +360,15 @@ export const executeTodoUpdate = async (
       true,
     )
   }
-  const running = input.items.filter((item) => item.status === 'in_progress')
+  // One item in progress for the work the agent does itself. An item a sub agent owns follows that child, and several
+  // children run at once, so those are not counted — which is the point of assigning one.
+  const running = input.items.filter((item, index) =>
+    links[index]?.link === null && draftsStatus(item, links[index]) === 'in_progress')
   if (running.length > 1) {
     return answer(
       `At most one item can be in progress at a time; this list marks ${String(running.length)} `
-        + `(${running.map((item) => `"${item.title}"`).join(', ')}). Give parallel work to sub agents, which have their`
-        + ' own lists, and mark the rest pending or blocked.',
+        + `(${running.map((item) => `"${item.title}"`).join(', ')}). Give the parallel work to sub agents: call delegate`
+        + ' and assign each item to the delegation it returns. The rest stay pending or blocked.',
       true,
     )
   }
@@ -326,13 +384,20 @@ export const executeTodoUpdate = async (
     }
   }
 
-  const drafts: TodoItemDraft[] = input.items.map((item) => ({
-    ...(item.id === undefined ? {} : { id: item.id }),
-    title: item.title,
-    ...(item.detail === undefined ? {} : { detail: item.detail }),
-    status: item.status,
-    checks: normalizeChecks(item.checks),
-  }))
+  const drafts: TodoItemDraft[] = input.items.map((item, index) => {
+    const link = links[index]
+
+    return {
+      ...(item.id === undefined ? {} : { id: item.id }),
+      title: item.title,
+      ...(item.detail === undefined ? {} : { detail: item.detail }),
+      // An assigned item is where its sub agent is: a running child means in progress, a failed one blocks the item.
+      // Done stays unreachable either way, because only todo_complete's run may say it.
+      status: draftsStatus(item, link),
+      checks: normalizeChecks(item.checks),
+      delegationId: link?.link ?? null,
+    }
+  })
   const stored = await options.todos.replace(Number(api.conversationId), drafts)
 
   return answer([
@@ -405,6 +470,7 @@ export const executeTodoComplete = async (
       results: item.results,
       verifiedEntry: null,
       verifiedAt: api.now(),
+      ...(input.outcome === undefined ? {} : { outcome: input.outcome }),
     })
 
     return answer(
@@ -458,6 +524,7 @@ export const executeTodoComplete = async (
       results,
       verifiedEntry: entry,
       verifiedAt: api.now(),
+      ...(input.outcome === undefined ? {} : { outcome: input.outcome }),
     })
 
     return answer(
@@ -502,8 +569,9 @@ export const createTodosExtension = (options: TodosExtensionOptions) =>
       }),
       defineTool({
         name: 'todo_complete',
-        description: 'Mark one item done. An item with checks is only done when every check passes; the harness runs them'
-          + ' in the workspace container and a failing run leaves the item in progress with the output.',
+        description: 'Mark one item done, with a short note on the outcome. An item with checks is only done when every'
+          + ' check passes; the harness runs them in the workspace container and a failing run leaves the item in'
+          + ' progress with the output.',
         parameters: completeParameters,
         async execute(args, api, context) {
           return await executeTodoComplete(args as unknown as TodoCompleteInput, api, options, context)

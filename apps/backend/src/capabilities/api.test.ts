@@ -1,7 +1,6 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { AgentRepository } from '../agents/agent-repository.js'
 import { ProjectRepository } from '../projects/project-repository.js'
@@ -18,10 +17,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   const withApi = async (
     use: (world: {
       api: CapabilityApi
@@ -32,9 +27,8 @@ if (url === undefined) {
       toolId: (name: string) => Promise<string>
     }) => Promise<void>,
   ): Promise<void> => {
-    const prefix = `a${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
+    const database = opened.database
     try {
       const ownerId = await ensureLocalUser(database.pool, database.schema)
       const schema = database.schema
@@ -68,7 +62,7 @@ if (url === undefined) {
         },
       })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -113,18 +107,5 @@ if (url === undefined) {
         ).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND', statusCode: 404 })
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) {
-        await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-      }
-    } finally {
-      await client.end()
-    }
   })
 }

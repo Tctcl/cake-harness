@@ -13,7 +13,6 @@ export interface ChatSubagent {
   readonly callableByAll: boolean
   readonly systemPromptAppend: string
   readonly instructions: string
-  readonly credentialId: string | null
   /** The model used when the parent does not deliberately choose another allowed one. */
   readonly modelId: string
   readonly thinkingLevel: ThinkingLevel
@@ -31,7 +30,6 @@ export interface SubagentDraft {
   readonly callableByAll: boolean
   readonly systemPromptAppend: string
   readonly instructions: string
-  readonly credentialId: string | null
   readonly modelId: string
   readonly thinkingLevel: ThinkingLevel
   readonly allowedModels: readonly string[]

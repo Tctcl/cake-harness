@@ -9,7 +9,6 @@ import { listSubagents } from '../../lib/subagent-api.ts'
 import { useThreadSnapshot } from '../../lib/use-thread-snapshot.ts'
 import type { TurnChangeMap } from '../../lib/use-turn-changes.ts'
 import { useTurnChanges } from '../../lib/use-turn-changes.ts'
-import { TodoProgress } from './todo-progress.tsx'
 import { useNow } from '../../lib/use-now.ts'
 import { choicesOf } from '../../lib/model-choices.ts'
 import type { Choices } from '../../lib/model-choices.ts'
@@ -40,10 +39,10 @@ import {
 import { Spinner } from '../ui/spinner.tsx'
 import { runningBashRuns, useAgentShellAutoOpen } from '../../lib/agent-shell-tabs.ts'
 import { ArtifactOrToolCall, ArtifactProvider } from './artifact-context.tsx'
-import { ConversationShare, SelectableLine } from './conversation-share.tsx'
 import { Markdown } from './markdown.tsx'
 import { BudgetBanner } from './budget-banner.tsx'
 import { PromptInput } from './prompt-input.tsx'
+import { PendingApprovals } from './pending-approvals.tsx'
 import { StopBanner } from './stop-banner.tsx'
 import { TurnSpend } from './turn-spend.tsx'
 import { LiveRun } from './live-run.tsx'
@@ -187,9 +186,6 @@ export function ChatPane({
         </ArtifactProvider>
       </MessageScrollerProvider>
 
-      {/* Sharing is a conversation-level act, so it sits above the composer rather than in a panel beside the chat. */}
-      <ConversationShare threadId={threadId} messages={state.messages} />
-
       {chatError === null ? null : (
         <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-destructive">
           {chatError}
@@ -210,7 +206,9 @@ export function ChatPane({
         <StopBanner threadId={threadId} stop={state.stop} onOpenCheck={onOpenTodos} />
       )}
 
-      <TodoProgress threadId={threadId} onOpen={onOpenTodos} />
+      {/* A sub agent's call waiting at its gate is answerable here: its card is in its own transcript too, which is not
+          where somebody reading the chat is looking. */}
+      <PendingApprovals threadId={threadId} delegations={state.delegations} />
 
       <BudgetBanner
         projectId={visibleRunControls?.thread.projectId ?? null}
@@ -374,17 +372,15 @@ function Transcript({
           {inReceivedOrder(state.messages).map((message) => (
             <Fragment key={message.id}>
               <MessageScrollerItem messageId={String(message.id)}>
-                <SelectableLine threadId={threadId} entryId={message.id}>
-                  <Line
-                    message={message}
-                    tools={toolsById}
-                    streaming={streaming}
-                    firstContext={message.id === firstContextId}
-                    threadId={threadId}
-                    turnChanges={turnChanges}
-                    subagentNames={subagentNames}
-                  />
-                </SelectableLine>
+                <Line
+                  message={message}
+                  tools={toolsById}
+                  streaming={streaming}
+                  firstContext={message.id === firstContextId}
+                  threadId={threadId}
+                  turnChanges={turnChanges}
+                  subagentNames={subagentNames}
+                />
               </MessageScrollerItem>
 
               {state.pending
@@ -560,6 +556,20 @@ function Line({
         <hr className="flex-1 border-border" />
         <span className="text-center">{message.text}</span>
         <hr className="flex-1 border-border" />
+      </div>
+    )
+  }
+
+  // A change of the auto-approve setting: a divider, so the transcript says from where calls ran unasked. Amber while it
+  // is on, because those calls did not ask.
+  if (message.role === 'permission') {
+    const on = message.text.startsWith('Auto-approve on')
+
+    return (
+      <div className={`flex items-center gap-3 text-xs ${on ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground'}`}>
+        <hr className={`flex-1 border-border ${on ? 'border-amber-500/40' : ''}`} />
+        <span className="text-center">{message.text}</span>
+        <hr className={`flex-1 border-border ${on ? 'border-amber-500/40' : ''}`} />
       </div>
     )
   }

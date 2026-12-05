@@ -1,8 +1,8 @@
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { AgentRepository } from '../agents/agent-repository.js'
 import { DelegationRepository } from '../delegations/delegation-repository.js'
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { SubagentRepository } from '../subagents/subagent-repository.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
@@ -12,7 +12,8 @@ import { DEFAULT_APPROVAL_POLICY, EMPTY_APPROVAL_POLICY } from './policy.js'
 
 /**
  * Runs against a real server like the other repository suites: `DATABASE_URL` must point at a disposable database, and
- * each case gets its own table prefix. Without the variable the file reports nothing instead of failing.
+ * each case gets a database of its own, copied from the run's migrated template. Without the variable the file reports
+ * nothing instead of failing.
  */
 const url = process.env['DATABASE_URL']
 
@@ -21,11 +22,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  const created: string[] = []
-  let caseIndex = 0
-
-
   interface Repos {
     readonly approvals: ApprovalRepository
     readonly agents: AgentRepository
@@ -37,35 +33,23 @@ if (url === undefined) {
   }
 
   const withRepos = async (use: (repos: Repos) => Promise<void>): Promise<void> => {
-    const prefix = `p${run}${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    const { schema } = database
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
+    const { schema } = opened.database
     try {
-      const ownerId = await ensureLocalUser(database.pool, schema)
+      const ownerId = await ensureLocalUser(opened.database.pool, schema)
       await use({
-        approvals: new ApprovalRepository(database.pool, schema),
-        agents: new AgentRepository(database.pool, schema),
-        projects: new ProjectRepository(database.pool, schema),
-        threads: new ThreadRepository(database.pool, schema),
-        subagents: new SubagentRepository(database.pool, schema),
-        delegations: new DelegationRepository(database.pool, schema),
+        approvals: new ApprovalRepository(opened.database.pool, schema),
+        agents: new AgentRepository(opened.database.pool, schema),
+        projects: new ProjectRepository(opened.database.pool, schema),
+        threads: new ThreadRepository(opened.database.pool, schema),
+        subagents: new SubagentRepository(opened.database.pool, schema),
+        delegations: new DelegationRepository(opened.database.pool, schema),
         ownerId,
       })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
-
-  afterAll(async () => {
-    if (created.length === 0 || url === undefined) return
-    const database = await openCakeDatabase(url, { prefix: `cleanup${run}` })
-    try {
-      for (const table of created) await database.pool.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-    } finally {
-      await database.close()
-    }
-  })
 
   describe('ApprovalRepository', () => {
     it('stores an agent policy as a layer and reads it back unchanged', async () => {
@@ -140,6 +124,43 @@ if (url === undefined) {
     it('answers with the built-in policy for a conversation nothing says anything about', async () => {
       await withRepos(async ({ approvals }) => {
         await expect(approvals.policyFor(999_999)).resolves.toEqual(DEFAULT_APPROVAL_POLICY)
+      })
+    })
+
+    it('reads a sub agent conversation mode from its parent thread, which is how YOLO is inherited', async () => {
+      await withRepos(async ({ approvals, agents, projects, threads, subagents, delegations, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        const parentAgent = await agents.createForProject(project.id, { name: 'Build' })
+        const subagent = await subagents.createForProject(project.id, {
+          name: 'Reviewer',
+          modelId: 'default',
+          allowedModels: ['default'],
+          callableBy: [parentAgent.id],
+        })
+        const thread = await threads.create(ownerId, 4812, { projectId: project.id, agentId: parentAgent.id })
+        await delegations.start({
+          id: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
+          parentThreadId: thread.id,
+          parentConversationId: 4812,
+          parentTaskId: 9,
+          parentCallId: 'call-1',
+          subagentId: subagent.id,
+          childConversationId: 4813,
+          worktreePath: null,
+          worktreeBranch: null,
+          todoItemId: null,
+        })
+
+        // A conversation a person starts asks, and a thread a trigger fires starts the same way.
+        expect(thread.permissionMode).toBe('ask')
+        await expect(approvals.decisionsFor(4812)).resolves.toMatchObject({ mode: 'ask' })
+        await expect(approvals.decisionsFor(4813)).resolves.toMatchObject({ mode: 'ask' })
+
+        await threads.setPermissionMode(thread.id, 'yolo')
+        // The sub agent has no row of its own: the delegation's parent thread is what the gate reads for its calls.
+        await expect(approvals.decisionsFor(4813)).resolves.toMatchObject({ mode: 'yolo' })
+        // A conversation nothing names answers with the built-in policy and the default mode.
+        await expect(approvals.decisionsFor(999_998)).resolves.toMatchObject({ mode: 'ask' })
       })
     })
 

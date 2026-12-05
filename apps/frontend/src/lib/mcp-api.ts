@@ -58,6 +58,8 @@ export interface McpServerAuth {
     readonly tokenEndpoint: string | null
     readonly registrationEndpoint: string | null
     readonly clientId: string | null
+    /** Whether a client secret is stored. The value itself never leaves the backend. */
+    readonly hasClientSecret: boolean
     readonly resource: string | null
     readonly scopes: readonly string[]
     readonly expiresAt: string | null
@@ -72,6 +74,10 @@ export interface McpAuthInput {
   readonly kind: McpAuthKind
   readonly headerName?: string | null
   readonly envName?: string | null
+  /** `oauth` only: a client registered by hand, for a server that offers no dynamic registration. */
+  readonly clientId?: string | null
+  /** `oauth` only, write-only: the secret of that client. */
+  readonly clientSecret?: string | null
   /** Write-only: leaving it out of a patch keeps the stored one. */
   readonly secret?: string | null
 }

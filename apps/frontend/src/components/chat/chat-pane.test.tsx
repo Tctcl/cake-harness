@@ -17,7 +17,8 @@ vi.mock('../../lib/chat-api.ts', async (importOriginal) => {
       areaId: null,
       environmentId: null,
       agentId: '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f',
-      overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+      permissionMode: 'ask',
+      overrides: { modelId: null, thinkingLevel: null },
     }),
     listAgents: async () => [
       {
@@ -29,7 +30,6 @@ vi.mock('../../lib/chat-api.ts', async (importOriginal) => {
         allowAll: true,
         systemPromptAppend: '',
         instructions: '',
-        credentialId: null,
         modelId: null,
         thinkingLevel: 'low',
       },
@@ -42,7 +42,6 @@ vi.mock('../../lib/chat-api.ts', async (importOriginal) => {
         allowAll: false,
         systemPromptAppend: '',
         instructions: '',
-        credentialId: null,
         modelId: 'deepseek:kimi-k3',
         thinkingLevel: 'low',
       },
@@ -111,7 +110,7 @@ vi.mock('../../lib/provider-api.ts', () => ({
 
 const THREAD_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
 const REVIEWER_ID = '5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80'
-const OVERRIDES = { credentialId: null, modelId: null, thinkingLevel: null }
+const OVERRIDES = { modelId: null, thinkingLevel: null }
 
 /** The stream the pane opens: the store only needs a listener table and an explicit frame emitter. */
 class FakeStream {
@@ -210,6 +209,26 @@ describe('ChatPane', () => {
     expect(await screen.findByText('1.2k in · 340 out · $0.004')).toBeInTheDocument()
     // One line, on the answer: the person's own message is not a spend.
     expect(screen.getAllByLabelText('Tokens and cost of this turn')).toHaveLength(1)
+  })
+
+  it('shows a permission mode change as a divider, amber while calls run unasked', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => {
+      expect(FakeStream.opened).toHaveLength(1)
+    })
+
+    stream()?.emit(STREAM_EVENT, frame([
+      chatMessage(4, 'permission', 'Auto-approve on — every tool call that needs approval now runs without asking'),
+      chatMessage(5, 'permission', 'Auto-approve off — a tool call that needs approval asks again'),
+    ]))
+
+    const on = await screen.findByText('Auto-approve on — every tool call that needs approval now runs without asking')
+    // The line a reader scans for when asking "why did that command run without a card?" is not a quiet one.
+    expect(on.parentElement?.className).toContain('amber')
+    const off = screen.getByText('Auto-approve off — a tool call that needs approval asks again')
+    expect(off.parentElement?.className).not.toContain('amber')
   })
 
   it('opens the thread, shows its newest page and follows the stream', async () => {
@@ -1148,7 +1167,6 @@ describe('ChatPane', () => {
       return reply({
         ...threadResponse(null),
         overrides: {
-          credentialId: body['credentialId'] === undefined ? 'key-2' : body['credentialId'],
           modelId: body['modelId'] === undefined ? 'deepseek:kimi-k3' : body['modelId'],
           thinkingLevel: body['thinkingLevel'] === undefined ? 'high' : body['thinkingLevel'],
         },
@@ -1201,6 +1219,51 @@ describe('ChatPane', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('That agent is no longer available.')
     expect(screen.getByRole('button', { name: 'Agent: General' })).toBeInTheDocument()
+  })
+
+  it('keeps the todo list out of the chat: the panel is the one place it is read', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => {
+      expect(FakeStream.opened).toHaveLength(1)
+    })
+
+    stream()?.emit(STREAM_EVENT, {
+      ...frame([chatMessage(4, 'assistant', 'the list is over there')]),
+      todos: {
+        items: [{
+          id: 2,
+          position: 0,
+          title: 'Fix ERC wiring',
+          detail: '',
+          status: 'in_progress',
+          checks: [],
+          results: {},
+          verifiedAt: null,
+          assignee: {
+            delegationId: 'delegation-1',
+            subagentId: 'subagent-1',
+            name: 'Build',
+            status: 'running',
+            startedAt: 1_000,
+            finishedAt: null,
+            summary: null,
+          },
+          startedAt: 1_000,
+          finishedAt: null,
+          outcome: '',
+        }],
+        done: 0,
+        total: 1,
+        failingChecks: 0,
+      },
+    })
+
+    expect(await screen.findByText('the list is over there')).toBeInTheDocument()
+    // What the strip above the composer used to say, and the way into the tab it offered.
+    expect(screen.queryByText(/0\/1 done/)).not.toBeInTheDocument()
+    expect(screen.queryByTitle('Open the Todos tab')).not.toBeInTheDocument()
   })
 
   it('asks for no conversation when no thread is selected', () => {

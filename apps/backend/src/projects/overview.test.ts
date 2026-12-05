@@ -27,7 +27,8 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   areaId: null,
   environmentId: null,
   durableConversationId: 1,
-  overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+  permissionMode: 'ask',
+  overrides: { modelId: null, thinkingLevel: null },
   archivedAt: null,
   createdAt: new Date('2026-02-01T09:00:00.000Z'),
   updatedAt: new Date('2026-02-11T12:00:00.000Z'),
@@ -44,6 +45,10 @@ const todoOf = (id: number, status: TodoItem['status']): TodoItem => ({
   results: {},
   verifiedEntry: null,
   verifiedAt: null,
+  delegationId: null,
+  startedAt: null,
+  finishedAt: null,
+  outcome: '',
 })
 
 const itemOf = (overrides: Partial<ProjectItem> = {}): ProjectItem => ({

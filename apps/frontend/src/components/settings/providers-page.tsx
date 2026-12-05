@@ -2,6 +2,7 @@ import { PencilIcon, PlusIcon, PowerIcon, Trash2Icon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import type {
+  AccountSpend,
   OAuthFlow,
   ProviderAccount,
   ProviderDescriptor,
@@ -14,13 +15,16 @@ import {
   cancelLogin,
   finishLogin,
   listAccounts,
+  listAccountSpend,
   listLoginMethods,
   listProviderModels,
   listProviders,
   pollLogin,
   removeAccount,
+  renameAccount,
   setModelActive,
 } from '../../lib/provider-api.ts'
+import { formatCost } from '../../lib/usage-format.ts'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
 import { Input } from '../ui/input.tsx'
@@ -51,28 +55,96 @@ const statusTone = (account: ProviderAccount): string =>
       ? 'border-amber-500/40'
       : 'border-border'
 
+/**
+ * What an account was charged this month, said the way the usage panel says it: the total, then how much of it is an
+ * estimate rather than a bill. Nothing is shown for an account that has not run yet.
+ */
+const spendSentence = (spend: AccountSpend | undefined): string | null => {
+  if (spend === undefined || spend.calls === 0) return null
+  const calls = `${spend.calls} ${spend.calls === 1 ? 'call' : 'calls'}`
+  if (spend.pricedCalls === 0) return `${calls} this month, none of them priced`
+  const estimated =
+    spend.estimatedCostUsd === 0
+      ? ''
+      : ` · ${formatCost(spend.estimatedCostUsd)} of it estimated`
+
+  return `${formatCost(spend.costUsd)} this month · ${calls}${estimated}`
+}
+
 /** One connected account: what it is, how it is billed, what it last reported, and how to remove it. */
 function AccountRow({
   account,
+  spend,
   busy,
+  onRename,
   onRemove,
 }: {
   readonly account: ProviderAccount
+  readonly spend: AccountSpend | undefined
   readonly busy: boolean
+  readonly onRename: (label: string) => Promise<void>
   readonly onRemove: () => void
 }) {
+  const [renaming, setRenaming] = useState(false)
+  const [draft, setDraft] = useState(account.label)
+  const sentence = spendSentence(spend)
+
+  const save = (): void => {
+    const label = draft.trim()
+    if (label === '' || label === account.label) {
+      setRenaming(false)
+      return
+    }
+
+    void onRename(label).then(
+      () => setRenaming(false),
+      () => setRenaming(false),
+    )
+  }
+
   return (
     <li className={`flex flex-col gap-1 rounded-md border p-3 ${statusTone(account)}`}>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">
-            {account.providerName} · {account.label}
-          </p>
+          {renaming ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                aria-label={`Rename ${account.label}`}
+                className="h-8 max-w-48"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') save()
+                  if (event.key === 'Escape') setRenaming(false)
+                }}
+              />
+              <Button type="button" size="sm" disabled={busy} onClick={save}>
+                Save
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setDraft(account.label)
+                  setRenaming(false)
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <p className="truncate font-medium">
+              {account.providerName} · {account.label}
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">
             {account.authMethod === 'oauth' ? 'signed in' : 'key'} · {account.billing} ·{' '}
             {account.costClass === 'exact' ? 'exact cost' : 'cost estimated'} · {account.modelCount} models ·{' '}
             {quotaSentence(account)}
           </p>
+          {sentence === null ? null : <p className="mt-1 text-xs text-muted-foreground">{sentence}</p>}
           {account.status === 'needs-reauth' ? (
             <p className="mt-1 text-xs">
               This sign-in is no longer accepted{account.statusReason === null ? '' : `: ${account.statusReason}`}. Add it
@@ -85,6 +157,19 @@ function AccountRow({
             </p>
           ) : null}
         </div>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label={`Rename ${account.label}`}
+          disabled={busy}
+          onClick={() => {
+            setDraft(account.label)
+            setRenaming(true)
+          }}
+        >
+          <PencilIcon className="size-4" aria-hidden />
+        </Button>
         <Button
           type="button"
           size="icon-sm"
@@ -403,6 +488,7 @@ function ModelRow({
 export function ProvidersPage() {
   const [tab, setTab] = useState<'accounts' | 'models'>('accounts')
   const [accounts, setAccounts] = useState<ProviderAccount[] | null>(null)
+  const [spend, setSpend] = useState<readonly AccountSpend[]>([])
   const [models, setModels] = useState<ProviderModel[] | null>(null)
   const [editing, setEditing] = useState<ProviderModel | null>(null)
   const [filter, setFilter] = useState('')
@@ -410,15 +496,16 @@ export function ProvidersPage() {
   const [error, setError] = useState<string | null>(null)
 
   /** Reads both lists; the caller decides when the answer reaches state, so an effect is not a cascade. */
-  const load = async (): Promise<[ProviderAccount[], ProviderModel[]]> =>
-    await Promise.all([listAccounts(), listProviderModels()])
+  const load = async (): Promise<[ProviderAccount[], ProviderModel[], AccountSpend[]]> =>
+    await Promise.all([listAccounts(), listProviderModels(), listAccountSpend()])
 
   const reload = async (): Promise<void> => {
     setError(null)
     await load().then(
-      ([loadedAccounts, loadedModels]) => {
+      ([loadedAccounts, loadedModels, loadedSpend]) => {
         setAccounts(loadedAccounts)
         setModels(loadedModels)
+        setSpend(loadedSpend)
       },
       (failure: unknown) => setError(messageOf(failure, 'the providers could not be loaded')),
     )
@@ -427,10 +514,11 @@ export function ProvidersPage() {
   useEffect(() => {
     let cancelled = false
     void load().then(
-      ([loadedAccounts, loadedModels]) => {
+      ([loadedAccounts, loadedModels, loadedSpend]) => {
         if (cancelled) return
         setAccounts(loadedAccounts)
         setModels(loadedModels)
+        setSpend(loadedSpend)
       },
       (failure: unknown) => {
         if (!cancelled) setError(messageOf(failure, 'the providers could not be loaded'))
@@ -493,7 +581,19 @@ export function ProvidersPage() {
                 <AccountRow
                   key={account.id}
                   account={account}
+                  spend={spend.find((row) => row.accountId === account.id)}
                   busy={busy}
+                  onRename={async (label) => {
+                    setBusy(true)
+                    try {
+                      await renameAccount(account.id, label)
+                      await reload()
+                    } catch (failure: unknown) {
+                      setError(messageOf(failure, 'the account could not be renamed'))
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
                   onRemove={() => {
                     setBusy(true)
                     void removeAccount(account.id).then(

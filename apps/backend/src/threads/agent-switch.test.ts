@@ -18,7 +18,6 @@ const CONTEXT = BACKGROUND_CONTEXT
 const OTHER_PROJECT_ID = '5e4d3c2b-1a09-4f8e-9d7c-6b5a4f3e2d1c'
 const BUILD_ID = '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f'
 const REVIEWER_ID = '6e5f4071-8c9d-4e2f-8a3b-4c5d6e7f8091'
-const KEY_ID = '7f6f5182-9dae-4f30-9b4c-5d6e7f809102'
 
 const profile = (overrides: Partial<AgentProfile>): AgentProfile => ({
   id: BUILD_ID,
@@ -32,7 +31,6 @@ const profile = (overrides: Partial<AgentProfile>): AgentProfile => ({
   callableByAll: false,
   systemPromptAppend: '',
   instructions: '',
-  credentialId: null,
   modelId: null,
   thinkingLevel: 'low',
   approvalPolicy: EMPTY_APPROVAL_POLICY,
@@ -52,7 +50,8 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   areaId: null,
   environmentId: null,
   durableConversationId: 9,
-  overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+  permissionMode: 'ask',
+  overrides: { modelId: null, thinkingLevel: null },
   archivedAt: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
@@ -165,16 +164,15 @@ describe('switchThreadAgent', () => {
   it('keeps the overrides that still hold', async () => {
     const fixture = setup({
       thread: threadOf({
-        overrides: { credentialId: 'an-account-that-left', modelId: 'deepseek:kimi-k3', thinkingLevel: null },
+        overrides: { modelId: 'deepseek:kimi-k3', thinkingLevel: null },
       }),
     })
 
     const switched = await switchThreadAgent(fixture.stores, fixture.thread().id, REVIEWER_ID)
 
-    // An account no longer selects who pays, so an override naming a deleted one is kept and simply unused.
+    // A deactivated model is still a choice the person made: switching agents must not take it away.
     expect(switched?.clearedOverrides).toEqual([])
     expect(switched?.thread.overrides).toEqual({
-      credentialId: 'an-account-that-left',
       modelId: 'deepseek:kimi-k3',
       thinkingLevel: null,
     })
@@ -185,14 +183,14 @@ describe('switchThreadAgent', () => {
     const fixture = setup({
       thread: threadOf({
         // A row edited by hand: the column's check constraint is what normally keeps the level in its list.
-        overrides: { credentialId: KEY_ID, modelId: 'deepseek:retired-model', thinkingLevel: 'enormous' as never },
+        overrides: { modelId: 'deepseek:retired-model', thinkingLevel: 'enormous' as never },
       }),
     })
 
     const switched = await switchThreadAgent(fixture.stores, fixture.thread().id, REVIEWER_ID)
 
     expect(switched?.clearedOverrides).toEqual(['modelId', 'thinkingLevel'])
-    expect(switched?.thread.overrides).toEqual({ credentialId: KEY_ID, modelId: null, thinkingLevel: null })
+    expect(switched?.thread.overrides).toEqual({ modelId: null, thinkingLevel: null })
   })
 
   it('reports a divider that could not be written instead of hiding it', async () => {

@@ -499,7 +499,9 @@ export const executeDelegate = async (
     }, context)
 
     return {
-      output: [{ type: 'text', text: withWorktree(outcome.result) }],
+      // The id is in the text as well as the details: it is what an item names to be assigned to this child, and the
+      // model has nothing else to read it from.
+      output: [{ type: 'text', text: `${withWorktree(outcome.result)}\n\nDelegation: ${id}` }],
       details: { delegationId: id, status: 'done', ...outcome.result },
     }
   }

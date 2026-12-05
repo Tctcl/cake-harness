@@ -18,12 +18,20 @@ export interface CakeDatabase {
 /** Opens Cake's tables over `connectionString`, applying pending migrations before returning. */
 export const openCakeDatabase = async (
   connectionString: string,
-  options: { readonly prefix?: string; readonly max?: number } = {},
+  options: {
+    readonly prefix?: string
+    readonly max?: number
+    /**
+     * Applies pending migrations before returning. A caller that already knows the schema is current — a test copying
+     * a migrated template, for one — passes `false` and skips the replay.
+     */
+    readonly migrate?: boolean
+  } = {},
 ): Promise<CakeDatabase> => {
   const pool = createPool(connectionString, options.max === undefined ? {} : { max: options.max })
   try {
     const schema = createSchema(options.prefix ?? '')
-    await migrate(pool, schema)
+    if (options.migrate !== false) await migrate(pool, schema)
 
     return { pool, schema, close: () => pool.end() }
   } catch (error) {

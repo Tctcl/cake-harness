@@ -7,8 +7,8 @@ import { AuthService } from '../auth/service.js'
 import { DEFAULT_SETTINGS } from '../auth/settings-repository.js'
 import { loadConfig } from '../config.js'
 import { buildServer } from '../server.js'
-import { createPool } from '../storage/postgres/db.js'
-import { createSchema, migrate } from '../storage/postgres/schema.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import type { ProviderApi } from '../providers/api.js'
 
 /**
@@ -27,12 +27,11 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const pools: ReturnType<typeof createPool>[] = []
+  // One database per case, dropped when the file is done with it.
+  const databases: TestDatabase[] = []
 
   afterAll(async () => {
-    await Promise.all(pools.map((pool) => pool.end()))
+    await Promise.all(databases.map((database) => database.dispose()))
   })
 
   /** A fresh install per case: its own tables, migrated, and the seeded owner with no password yet. */
@@ -41,11 +40,15 @@ if (url === undefined) {
     now: () => number = Date.now,
     providers: Pick<ProviderApi, 'loginMethods' | 'models'> = { loginMethods: () => [], models: async () => [] },
   ) => {
-    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key', ...environment })
-    const pool = createPool(url, { max: 2 })
-    pools.push(pool)
-    const schema = createSchema(`auth${run}_${caseIndex++}_`)
-    await migrate(pool, schema)
+    const opened = await openTestDatabase({ max: 2 })
+    databases.push(opened)
+    const { pool, schema } = opened.database
+    const config = loadConfig({
+      NODE_ENV: 'test',
+      DATABASE_URL: opened.url,
+      SECRET_KEY: 'a-test-secret-key',
+      ...environment,
+    })
     const auth = new AuthService({ pool, schema, secrets: config.secrets }, now)
     // The catalog routes look up their two text catalogs while registering; nothing here calls them.
     const agent = { auth, capabilities: { skills: {} }, providers } as unknown as Agent
@@ -149,7 +152,7 @@ if (url === undefined) {
     })
 
     it('validates and persists the ordered background model chain', async () => {
-      const entry = { credentialId: 'key-1', modelId: 'deepseek:model-1', thinkingLevel: 'low' } as const
+      const entry = { modelId: 'deepseek:model-1', thinkingLevel: 'low' } as const
       const model = {
         key: 'deepseek:model-1',
         name: 'Model',
@@ -184,15 +187,16 @@ if (url === undefined) {
         expect(loaded.statusCode).toBe(200)
         expect(loaded.json()).toMatchObject({ backgroundModel: [entry] })
 
-        // An account no longer selects who pays, so a background entry naming a deleted one is kept as it was written:
-        // only the model decides, and the router resolves it at the call.
-        const staleAccount = await server.inject({
+        // An account no longer selects who pays: only the model decides, and the router resolves it at the call. An
+        // entry that still names one (a client from before that change) is saved without it.
+        const namesAccount = await server.inject({
           method: 'PUT',
           url: '/settings',
           headers: { cookie },
-          payload: { backgroundModel: [{ ...entry, credentialId: 'missing' }] },
+          payload: { backgroundModel: [{ ...entry, credentialId: 'key-1' }] },
         })
-        expect(staleAccount.statusCode).toBe(200)
+        expect(namesAccount.statusCode).toBe(200)
+        expect(namesAccount.json<{ backgroundModel: object[] }>().backgroundModel).toEqual([entry])
 
         const unknownModel = await server.inject({
           method: 'PUT',
@@ -240,6 +244,50 @@ if (url === undefined) {
           subagentSystemPrompt: DEFAULT_SETTINGS.subagentSystemPrompt,
           defaultSubagentSystemPrompt: DEFAULT_SETTINGS.subagentSystemPrompt,
         })
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('stores requireTwoFactor through the settings route, and refuses it unsigned', async () => {
+      const { server, auth, cookie } = await installed()
+      try {
+        expect((await server.inject({ method: 'GET', url: '/settings', headers: { cookie } })).json()).toMatchObject({
+          requireTwoFactor: false,
+        })
+
+        const saved = await server.inject({
+          method: 'PUT',
+          url: '/settings',
+          headers: { cookie },
+          payload: { requireTwoFactor: true },
+        })
+        expect(saved.statusCode).toBe(200)
+        expect(saved.json()).toMatchObject({ requireTwoFactor: true })
+
+        // The stored row is what a later sign-in reads, not only the answer the switch got.
+        expect((await auth.currentSettings()).requireTwoFactor).toBe(true)
+        expect((await server.inject({ method: 'GET', url: '/settings', headers: { cookie } })).json()).toMatchObject({
+          requireTwoFactor: true,
+        })
+
+        const off = await server.inject({
+          method: 'PUT',
+          url: '/settings',
+          headers: { cookie },
+          payload: { requireTwoFactor: false },
+        })
+        expect(off.json()).toMatchObject({ requireTwoFactor: false })
+        expect((await auth.currentSettings()).requireTwoFactor).toBe(false)
+
+        // Nothing about sign-in is a setting a signed-out caller may change.
+        const anonymous = await server.inject({
+          method: 'PUT',
+          url: '/settings',
+          payload: { requireTwoFactor: true },
+        })
+        expect(anonymous.statusCode).toBe(401)
+        expect((await auth.currentSettings()).requireTwoFactor).toBe(false)
       } finally {
         await server.close()
       }

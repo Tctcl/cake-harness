@@ -1,11 +1,18 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 
 import fastifyStatic from '@fastify/static'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 
-/** Send one file from the mounted directory, as the answer to a browser navigation. */
-export type SendIndex = (reply: FastifyReply) => void
+import { withHead } from './sharing/link-preview.js'
+
+/**
+ * Send `index.html` from the mounted directory, as the answer to a browser navigation.
+ *
+ * `head` is markup inserted where the page's site-wide social block is: a public share page passes its own tags there, so
+ * the card a chat client draws describes the share. Without it the file is sent exactly as it was built.
+ */
+export type SendIndex = (reply: FastifyReply, head?: string) => void
 
 /**
  * Mounts the built SPA at `/` and answers the function that serves `index.html`.
@@ -38,8 +45,18 @@ export function registerStatic(server: FastifyInstance, directory: string | unde
 
   server.register(fastifyStatic, { root, wildcard: false })
 
-  return (reply) => {
-    void reply.sendFile('index.html')
+  // Read once, at startup: the built page does not change while this process serves it, and a share page is that text
+  // with its own head inserted, so nothing is read per request.
+  const document = readFileSync(join(root, 'index.html'), 'utf8')
+
+  return (reply, head) => {
+    if (head === undefined) {
+      void reply.sendFile('index.html')
+
+      return
+    }
+
+    void reply.type('text/html; charset=utf-8').send(withHead(document, head))
   }
 }
 

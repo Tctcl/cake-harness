@@ -124,6 +124,18 @@ export class DelegationRepository {
     return rows.map(toDelegation)
   }
 
+  /** One delegation by its id, which is what `delegate` returned and what a todo item may name. */
+  async find(id: string): Promise<DelegationRecord | undefined> {
+    const rows = await this.#select(
+      `SELECT ${COLUMNS} FROM ${this.#schema.tables.delegations} d
+       JOIN ${this.#schema.tables.agents} s ON s.id = d.subagent_id
+       WHERE d.id = $1`,
+      [id],
+    )
+
+    return rows[0] === undefined ? undefined : toDelegation(rows[0])
+  }
+
   async findByChildConversation(conversationId: number): Promise<DelegationRecord | undefined> {
     const rows = await this.#select(
       `SELECT ${COLUMNS} FROM ${this.#schema.tables.delegations} d

@@ -31,12 +31,15 @@ export function NewConversationDialog({
   projects,
   initialProjectId,
   onStart,
+  onOpenProjectSettings,
   onCancel,
 }: {
   readonly projects: readonly Project[]
   /** The group whose + was clicked; its project is preselected, and `null` preselects "No project". */
   readonly initialProjectId: string | null
   readonly onStart: (choice: NewConversation) => void
+  /** Opens the chosen project's page on its Settings tab, where the environment a project runs in is chosen. */
+  readonly onOpenProjectSettings: (projectId: string) => void
   readonly onCancel: () => void
 }) {
   const [projectId, setProjectId] = useState<string | null>(initialProjectId)
@@ -88,6 +91,9 @@ export function NewConversationDialog({
   }, [projectId, environments])
 
   const chosen = projects.find((project) => project.id === projectId)
+  // A project names the place its conversations run in, and may name none: then they get no container at all, which the
+  // person starting one has to be told before it answers without a shell.
+  const nowhere = chosen !== undefined && chosen.environmentId === null
   const ready = agents !== null && (agents.length <= 1 || agentId !== null) && (projectId !== null || environments !== null)
 
   return (
@@ -127,6 +133,24 @@ export function NewConversationDialog({
             ))}
           </select>
         </div>
+
+        {nowhere ? (
+          <div className="flex flex-col gap-2 rounded-md border border-dashed p-3 text-sm">
+            <p className="text-muted-foreground">
+              {chosen.name} has no environment, so this conversation runs with no container: no shell, no files and no
+              git.
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="w-fit"
+              onClick={() => onOpenProjectSettings(chosen.id)}
+            >
+              Open {chosen.name} settings
+            </Button>
+          </div>
+        ) : null}
 
         {projectId === null ? (
           <div className="flex flex-col gap-1">

@@ -16,6 +16,7 @@ import { SettingsSectionMenu } from './components/settings/settings-section-menu
 import type { SectionId } from './components/settings/sections.ts'
 import { TooltipProvider } from './components/ui/tooltip.tsx'
 import type { ProjectTabId } from './components/projects/project-detail.tsx'
+import { NewProjectDialog } from './components/projects/new-project-dialog.tsx'
 import { ProjectWindow } from './components/projects/project-window.tsx'
 import type { ChatThread, CurrentUser } from './lib/chat-api.ts'
 import { createThread, getMe, listThreads } from './lib/chat-api.ts'
@@ -115,6 +116,8 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
   // The "+" of a group opens this: the dialog asks the project, the agent and — without a project — where it runs. The
   // project of the group that was clicked arrives preselected.
   const [composing, setComposing] = useState<{ readonly projectId: string | null } | null>(null)
+  // The sidebar's "New project" opens this: a name, where it runs, and how its folder comes to exist.
+  const [creatingProject, setCreatingProject] = useState(false)
   // A link in a reply names a file: the files tab consumes this once, and the nonce makes a second click reveal it again.
   const [fileTarget, setFileTarget] = useState<FileTarget | null>(null)
 
@@ -435,12 +438,16 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       loading={loadingProjects || loadingThreads}
       collapsed={collapsed}
       onToggle={toggleGroup}
+      onNewProject={() => setCreatingProject(true)}
       onCreate={compose}
       onOpenProject={(project) => openProject(project)}
       onProjectSettings={(project) => openProject(project, 'settings')}
       onArchiveProject={(project) => void archive(project.id)}
       onSelect={setThreadId}
       onReorder={(ids) => void reorder(ids)}
+      onRenamed={renameInList}
+      // The sidebar lists live conversations only, so an archived one leaves it rather than staying as a dead row.
+      onArchived={(id) => setThreads((current) => current.filter((thread) => thread.id !== id))}
     />
   )
 
@@ -487,9 +494,34 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
         projects={projects}
         initialProjectId={composing.projectId}
         onStart={(choice) => void startConversation(choice)}
+        onOpenProjectSettings={(id) => {
+          const project = projects.find((candidate) => candidate.id === id)
+          if (project === undefined) return
+          // The dialog asked where the conversation runs; its answer is on the project's own Settings tab.
+          setComposing(null)
+          openProject(project, 'settings')
+        }}
         onCancel={() => setComposing(null)}
       />
     )
+
+  // Creating a project is a sidebar action, so its success shows the new heading and opens the page it now has.
+  const creating =
+    creatingProject ? (
+      <NewProjectDialog
+        onCreated={(project) => {
+          setCreatingProject(false)
+          loadProjects()
+          loadThreads()
+          openProject(project)
+        }}
+        onOpenEnvironments={() => {
+          setCreatingProject(false)
+          openSettings('environments')
+        }}
+        onCancel={() => setCreatingProject(false)}
+      />
+    ) : null
 
   const chat = (
     <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -499,6 +531,7 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       )}
       {chrome.rightOpen ? null : <SidebarToggle side="right" label="panels" onExpand={() => showRight(true)} />}
       {composer}
+      {creating}
       {banner}
       <div className="min-h-0 flex-1">
         <ChatPane

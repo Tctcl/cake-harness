@@ -30,7 +30,6 @@ const agent = (id: string, name: string, projectId: string | null): ChatAgent =>
   allowAll: false,
   systemPromptAppend: '',
   instructions: '',
-  credentialId: null,
   modelId: null,
   thinkingLevel: 'low',
   approvalPolicy: { tools: {}, commands: [] },
@@ -64,8 +63,11 @@ const environment: EnvironmentListing = {
   projects: [],
 }
 
+const noEnvironmentProject: Project = { ...project, id: 'p2', name: 'Loose ends', environmentId: null }
+
 const onStart = vi.fn()
 const onCancel = vi.fn()
+const onOpenProjectSettings = vi.fn()
 
 afterEach(() => {
   vi.clearAllMocks()
@@ -76,7 +78,7 @@ describe('NewConversationDialog', () => {
     listAgents.mockResolvedValue([agent('ag1', 'Generalist', null), agent('ag2', 'Platformer', 'p1')])
     listEnvironments.mockResolvedValue([environment])
     render(
-      <NewConversationDialog projects={[project]} initialProjectId={null} onStart={onStart} onCancel={onCancel} />,
+      <NewConversationDialog projects={[project]} initialProjectId={null} onStart={onStart} onOpenProjectSettings={onOpenProjectSettings} onCancel={onCancel} />,
     )
 
     await waitFor(() => expect(listAgents).toHaveBeenCalledWith(null))
@@ -96,7 +98,7 @@ describe('NewConversationDialog', () => {
   it('starts the conversation in the project with the chosen agent', async () => {
     listAgents.mockResolvedValue([agent('ag1', 'Generalist', null), agent('ag2', 'Platformer', 'p1')])
     render(
-      <NewConversationDialog projects={[project]} initialProjectId="p1" onStart={onStart} onCancel={onCancel} />,
+      <NewConversationDialog projects={[project]} initialProjectId="p1" onStart={onStart} onOpenProjectSettings={onOpenProjectSettings} onCancel={onCancel} />,
     )
 
     fireEvent.click(await screen.findByRole('button', { name: /Platformer/ }))
@@ -109,7 +111,7 @@ describe('NewConversationDialog', () => {
     listAgents.mockResolvedValue([agent('ag1', 'Generalist', null)])
     listEnvironments.mockResolvedValue([environment])
     render(
-      <NewConversationDialog projects={[project]} initialProjectId={null} onStart={onStart} onCancel={onCancel} />,
+      <NewConversationDialog projects={[project]} initialProjectId={null} onStart={onStart} onOpenProjectSettings={onOpenProjectSettings} onCancel={onCancel} />,
     )
 
     const runIn = await screen.findByLabelText('Run in')
@@ -120,10 +122,51 @@ describe('NewConversationDialog', () => {
     expect(onStart).toHaveBeenCalledWith({ projectId: null, agentId: 'ag1', environmentId: 'e1' })
   })
 
+  it('warns that a project without an environment runs with no container, and links to its settings', async () => {
+    listAgents.mockResolvedValue([agent('ag2', 'Platformer', 'p2')])
+    render(
+      <NewConversationDialog
+        projects={[project, noEnvironmentProject]}
+        initialProjectId="p2"
+        onStart={onStart}
+        onOpenProjectSettings={onOpenProjectSettings}
+        onCancel={onCancel}
+      />,
+    )
+
+    // The person is told what the conversation will not have before it starts answering without a shell.
+    expect(await screen.findByText(/Loose ends has no environment/u)).toBeInTheDocument()
+    expect(screen.getByText(/no shell, no files and no git/u)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Loose ends settings' }))
+    expect(onOpenProjectSettings).toHaveBeenCalledWith('p2')
+
+    // A warning is not a refusal: the conversation can still start, with the agent that will explain itself.
+    fireEvent.click(screen.getByRole('button', { name: /Platformer/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(onStart).toHaveBeenCalledWith({ projectId: 'p2', agentId: 'ag2', environmentId: null })
+  })
+
+  it('says nothing about a container for a project that has an environment', async () => {
+    listAgents.mockResolvedValue([agent('ag2', 'Platformer', 'p1')])
+    render(
+      <NewConversationDialog
+        projects={[project]}
+        initialProjectId="p1"
+        onStart={onStart}
+        onOpenProjectSettings={onOpenProjectSettings}
+        onCancel={onCancel}
+      />,
+    )
+
+    await screen.findByRole('button', { name: /Platformer/ })
+    expect(screen.queryByRole('button', { name: /settings$/u })).not.toBeInTheDocument()
+  })
+
   it('says so when the project has no agent, and leaves the choice to the backend', async () => {
     listAgents.mockResolvedValue([])
     render(
-      <NewConversationDialog projects={[project]} initialProjectId="p1" onStart={onStart} onCancel={onCancel} />,
+      <NewConversationDialog projects={[project]} initialProjectId="p1" onStart={onStart} onOpenProjectSettings={onOpenProjectSettings} onCancel={onCancel} />,
     )
 
     expect(await screen.findByText(/No agent is available to Platform/)).toBeInTheDocument()

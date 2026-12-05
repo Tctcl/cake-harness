@@ -1,14 +1,15 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { createSecretBox } from '../auth/secret-box.js'
+import { silentLogger } from '../logger.js'
 import { AgentRepository } from '../agents/agent-repository.js'
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ProjectRepository } from '../projects/project-repository.js'
 import { McpServerAuthRepository } from './auth-repository.js'
 import type { McpCatalog } from './catalog.js'
 import { createMcpCatalog } from './catalog.js'
+import { createMcpTokenKeeper } from './oauth-refresh.js'
 import { McpOauthFlowRepository } from './oauth-flow-repository.js'
 import { McpServerRepository } from './server-repository.js'
 
@@ -21,10 +22,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   interface World {
     readonly mcp: McpCatalog
     readonly projects: ProjectRepository
@@ -36,9 +33,8 @@ if (url === undefined) {
   }
 
   const withCatalog = async (use: (world: World) => Promise<void>): Promise<void> => {
-    const prefix = `m${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
+    const database = opened.database
     try {
       const schema = database.schema
       const ownerId = await ensureLocalUser(database.pool, schema)
@@ -47,10 +43,18 @@ if (url === undefined) {
       const secrets = createSecretBox('a-test-secret-key-for-the-mcp-catalog')
       const servers = new McpServerRepository(database.pool, schema)
       const auths = new McpServerAuthRepository(database.pool, schema, secrets)
+      // Freshness is the keeper's own test; here it must simply never find anything to refresh.
+      const tokenKeeper = createMcpTokenKeeper({
+        ownerId,
+        store: auths,
+        fetch: globalThis.fetch,
+        log: silentLogger,
+      })
       const mcp = createMcpCatalog({
         ownerId,
         servers,
         auths,
+        tokenKeeper,
         readAgent: async (id) => {
           const agent = await agents.find(id)
 
@@ -70,7 +74,7 @@ if (url === undefined) {
         ownerId,
       })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -227,18 +231,5 @@ if (url === undefined) {
         await expect(flows.consume(ownerId, { state: 'state-1' })).rejects.toThrow(/expired or was already used/)
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) {
-        await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-      }
-    } finally {
-      await client.end()
-    }
   })
 }

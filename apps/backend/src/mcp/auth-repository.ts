@@ -7,6 +7,7 @@ import { AppError } from '../errors.js'
 import type { Value } from '../storage/postgres/db.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 import type { McpAuthKind, McpAuthLaunch } from './auth-resolution.js'
+import type { McpRefreshMaterial } from './oauth-refresh.js'
 
 /**
  * One way of authenticating to one MCP server. The row is the method, not the server: a person may keep a personal OAuth
@@ -32,6 +33,8 @@ export interface McpServerAuth {
     readonly tokenEndpoint: string | null
     readonly registrationEndpoint: string | null
     readonly clientId: string | null
+    /** Whether a client secret is stored. The value itself is never served. */
+    readonly hasClientSecret: boolean
     readonly resource: string | null
     readonly scopes: readonly string[]
     readonly expiresAt: string | null
@@ -46,6 +49,10 @@ export interface McpServerAuthInput {
   readonly kind: McpAuthKind
   readonly headerName?: string | null
   readonly envName?: string | null
+  /** `oauth` only: a client registered by hand, for a server that offers no dynamic registration. */
+  readonly clientId?: string | null
+  /** `oauth` only, write-only: the secret of that client, sealed like any other. */
+  readonly clientSecret?: string | null
   /** Written only; leaving it out of a patch leaves the stored one alone. */
   readonly secret?: string | null
 }
@@ -126,6 +133,7 @@ const toAuth = (row: McpServerAuthRow): McpServerAuth => ({
     tokenEndpoint: row.oauth_token_endpoint,
     registrationEndpoint: row.oauth_registration_endpoint,
     clientId: row.oauth_client_id,
+    hasClientSecret: row.oauth_client_secret !== null,
     resource: row.oauth_resource,
     scopes: row.oauth_scopes,
     expiresAt: row.oauth_expires_at?.toISOString() ?? null,
@@ -179,6 +187,7 @@ export class McpServerAuthRepository {
     if (row === undefined) return undefined
 
     return {
+      id: row.id,
       kind: row.kind,
       headerName: row.header_name,
       envName: row.env_name,
@@ -191,8 +200,9 @@ export class McpServerAuthRepository {
 
   async create(ownerId: string, serverId: string, input: McpServerAuthInput): Promise<McpServerAuth> {
     const text = `INSERT INTO ${this.#schema.tables.mcpServerAuths}
-      (id, mcp_server_id, owner_id, label, kind, header_name, env_name, secret)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${COLUMNS}`
+      (id, mcp_server_id, owner_id, label, kind, header_name, env_name, secret,
+        oauth_client_id, oauth_client_secret)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING ${COLUMNS}`
     const values: Value[] = [
       randomUUID(),
       serverId,
@@ -202,6 +212,8 @@ export class McpServerAuthRepository {
       input.headerName ?? null,
       input.envName ?? null,
       this.#seal(input.secret),
+      input.clientId ?? null,
+      this.#seal(input.clientSecret),
     ]
 
     try {
@@ -228,6 +240,8 @@ export class McpServerAuthRepository {
     if (patch.headerName !== undefined) bind('header_name', patch.headerName)
     if (patch.envName !== undefined) bind('env_name', patch.envName)
     if (patch.secret !== undefined) bind('secret', this.#seal(patch.secret))
+    if (patch.clientId !== undefined) bind('oauth_client_id', patch.clientId)
+    if (patch.clientSecret !== undefined) bind('oauth_client_secret', this.#seal(patch.clientSecret))
     if (assignments.length === 0) return await this.#require(ownerId, serverId, id)
 
     assignments.push('updated_at = now()')
@@ -304,6 +318,40 @@ export class McpServerAuthRepository {
     if (row === undefined) throw notFound()
 
     return { clientSecret: this.#open(row.oauth_client_secret), refreshToken: this.#open(row.oauth_refresh) }
+  }
+
+  /** Everything one refresh needs, opened here: the only reader of a sealed client secret or refresh token. */
+  async refreshMaterial(ownerId: string, serverId: string, id: string): Promise<McpRefreshMaterial | undefined> {
+    const text = `SELECT kind, status, oauth_access, oauth_refresh, oauth_expires_at, oauth_token_endpoint,
+        oauth_client_id, oauth_client_secret, oauth_resource
+      FROM ${this.#schema.tables.mcpServerAuths}
+      WHERE id = $1 AND mcp_server_id = $2 AND owner_id = $3`
+    const row = (
+      await this.#pool.query<{
+        kind: McpAuthKind
+        status: 'ok' | 'needs-reauth'
+        oauth_access: string | null
+        oauth_refresh: string | null
+        oauth_expires_at: Date | null
+        oauth_token_endpoint: string | null
+        oauth_client_id: string | null
+        oauth_client_secret: string | null
+        oauth_resource: string | null
+      }>(text, [id, serverId, ownerId])
+    ).rows[0]
+    if (row === undefined) return undefined
+
+    return {
+      kind: row.kind,
+      status: row.status,
+      accessToken: this.#open(row.oauth_access),
+      refreshToken: this.#open(row.oauth_refresh),
+      expiresAt: row.oauth_expires_at,
+      tokenEndpoint: row.oauth_token_endpoint,
+      clientId: row.oauth_client_id,
+      clientSecret: this.#open(row.oauth_client_secret),
+      resource: row.oauth_resource,
+    }
   }
 
   async remove(ownerId: string, serverId: string, id: string): Promise<void> {

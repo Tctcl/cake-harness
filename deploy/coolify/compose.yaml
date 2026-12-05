@@ -55,9 +55,11 @@ services:
       # it works here the same way it does outside Coolify — if the firewall opens the range and
       # this names a hostname that reaches the server.
       CAKE_SSH_HOST: ${CAKE_SSH_HOST:-}
-      # Where a browser reaches this install. An MCP sign-in comes back to <PUBLIC_URL>/settings/mcp,
-      # so it has to be the address the person's machine uses; unset, it falls back to DOMAIN.
-      PUBLIC_URL: ${PUBLIC_URL:-}
+      # Where a browser reaches this install. An MCP sign-in comes back to <PUBLIC_URL>/settings/mcp
+      # and a share link's preview card names it, so it has to be the address people use. Unset, it
+      # is the domain assigned in the UI (Coolify writes SERVICE_URL_APP for it); without either the
+      # backend falls back to its own loopback address, which no browser or link preview can reach.
+      PUBLIC_URL: ${PUBLIC_URL:-${SERVICE_URL_APP:-}}
       CAKE_SSH_PORT_RANGE: ${CAKE_SSH_PORT_RANGE:-22000-22999}
     networks:
       - default

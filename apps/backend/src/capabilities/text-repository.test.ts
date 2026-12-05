@@ -1,11 +1,13 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { SkillRepository } from './text-repository.js'
 
-/** Live-server suite like its neighbours: every case gets its own table prefix. */
+/**
+ * Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets one of its own,
+ * copied from the run's migrated template.
+ */
 const url = process.env['DATABASE_URL']
 
 if (url === undefined) {
@@ -13,19 +15,14 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   const withOwner = async (use: (skills: SkillRepository, ownerId: string) => Promise<void>): Promise<void> => {
-    const prefix = `c${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
+    const database = opened.database
     try {
       const ownerId = await ensureLocalUser(database.pool, database.schema)
       await use(new SkillRepository(database.pool, database.schema), ownerId)
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -81,18 +78,5 @@ if (url === undefined) {
         )
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) {
-        await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-      }
-    } finally {
-      await client.end()
-    }
   })
 }

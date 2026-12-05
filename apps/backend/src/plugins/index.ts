@@ -16,6 +16,7 @@ import { registerActor } from './actor.js'
 import { healthRoutes } from '../routes/health.js'
 import { meRoutes } from '../routes/me.js'
 import { capabilityRoutes } from '../routes/capabilities.js'
+import { libraryRoutes } from '../routes/library.js'
 import { mcpRoutes } from '../routes/mcp.js'
 import { credentialRoutes } from '../routes/credentials.js'
 import { projectOverrideRoutes } from '../routes/project-overrides.js'
@@ -27,6 +28,7 @@ import { fileRoutes } from '../routes/files.js'
 import { terminalRoutes } from '../routes/terminals.js'
 import { registerStatic } from '../static.js'
 import { threadRoutes } from '../routes/threads.js'
+import { accountSpendRoutes } from '../routes/account-spend.js'
 import { triggerRoutes } from '../routes/triggers.js'
 import { triggerWebhookRoutes } from '../routes/trigger-webhooks.js'
 import { updateRoutes } from '../routes/updates.js'
@@ -89,11 +91,13 @@ export async function registerPlugins(
   await server.register(fileRoutes, { agent: options.agent })
   await server.register(capabilityRoutes, { agent: options.agent })
   await server.register(mcpRoutes, { agent: options.agent })
+  await server.register(libraryRoutes, { agent: options.agent })
   await server.register(projectRoutes, { agent: options.agent })
   await server.register(projectOverrideRoutes, { agent: options.agent })
   await server.register(credentialRoutes, { agent: options.agent })
   await server.register(providerRoutes, { agent: options.agent })
   await server.register(usageRoutes, { agent: options.agent })
+  await server.register(accountSpendRoutes, { agent: options.agent })
   await server.register(environmentRoutes, { agent: options.agent, terminals })
   await server.register(terminalRoutes, { environments: options.agent.environments, terminals })
   await server.register(updateRoutes, { agent: options.agent })
@@ -101,7 +105,7 @@ export async function registerPlugins(
   await server.register(shareRoutes, { agent: options.agent })
   await server.register(triggerRoutes, { agent: options.agent })
   // Last, and public by route: the signed-out surface never sees the session hook, so nothing it answers depends on one.
-  await server.register(publicShareRoutes, { agent: options.agent, sendIndex })
+  await server.register(publicShareRoutes, { agent: options.agent, sendIndex, publicUrl: config.publicUrl })
   // Also public by route, because the caller is a webhook: its own plugin, so the raw-body parser it needs exists for
   // this route alone and every other JSON route keeps Fastify's parser.
   await server.register(triggerWebhookRoutes, { agent: options.agent })

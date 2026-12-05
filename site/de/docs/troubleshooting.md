@@ -61,7 +61,7 @@ Verwandte Fehler:
 
 ## Ein Agent kann ein Tool nicht nutzen
 
-Ein neuer Projekt braucht keinen Sync: Der Katalog wird beim Start aus der Registry gefüllt, und das globale **Build** startet mit allen Tools, die dort laufen können, wo die Unterhaltung läuft, während das globale **Plan** mit seinen rein lesenden Grants startet. Prüfe die Grants des Profils unter **Agents**: entweder ist **All tools available here** an, oder die einzelnen Tools sind angehakt.
+Ein neues Projekt braucht keinen Sync: Der Katalog wird beim Start aus der Registry gefüllt, und das globale **Build** startet mit allen Tools, die dort laufen können, wo die Unterhaltung läuft, während das globale **Plan** mit seinen rein lesenden Grants startet. Prüfe die Grants des Profils unter **Agents**: entweder ist **All tools available here** an, oder die einzelnen Tools sind angehakt.
 
 Wenn du `read`, `write`, `edit` oder `bash` erwartest, prüfe zuerst, ob die Unterhaltung überhaupt in einem Environment läuft — ein Chat, der mit **Run in → Nowhere** gestartet wurde oder unter einem Projekt ohne Environment liegt, bietet nur die Tools ohne Umgebung. Nutze ein Projekt, das ein Environment nennt, oder nenne eines über **Run in**, wenn die Unterhaltung kein Projekt hat. URLs mit privaten Adressen lehnt `web_fetch` überall ab.
 

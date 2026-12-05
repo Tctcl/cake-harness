@@ -3,8 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChatThread } from '../../lib/chat-api.ts'
 import { openThread, resetThreads, STREAM_EVENT } from '../../lib/chat-store.ts'
-import type { ThreadInsights } from '../../lib/insights-api.ts'
+import type { InsightsCall, ThreadInsights } from '../../lib/insights-api.ts'
+import { bucketSeries, MAX_CHART_POINTS } from '../../lib/insights-series.ts'
+import { useThreadSnapshot } from '../../lib/use-thread-snapshot.ts'
 import { InsightsPanel } from './insights-panel.tsx'
+
+// The chart's geometry is a collaborator of the component under test, not the component itself: spying keeps the real
+// bucketing and lets a test count how often a conversation is turned into a drawing.
+vi.mock('../../lib/insights-series.ts', { spy: true })
 
 class FakeStream {
   static readonly opened: FakeStream[] = []
@@ -37,7 +43,8 @@ const thread: ChatThread = {
   agentId: 'agent-1',
   areaId: null,
   environmentId: null,
-  overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+  permissionMode: 'ask',
+  overrides: { modelId: null, thinkingLevel: null },
 }
 
 const NO_LIVE = { blocks: [], tools: [], turns: 0, compacting: 0, failure: null }
@@ -149,6 +156,42 @@ const EMPTY = payload({
   tools: [],
 })
 
+/** The conversation the bug report is about: thousands of model calls on the main lane. */
+const MANY = 5_000
+
+const manyCalls = (howMany: number): InsightsCall[] =>
+  Array.from({ length: howMany }, (_, index) => ({
+    laneId: 'main',
+    lane: 'Main agent',
+    index: index + 1,
+    at: Date.UTC(2026, 0, 1, 12, 0, 0) + index * 1_000,
+    provider: 'opencode-go',
+    model: 'deepseek-v4.1-flash',
+    input: 20_000 + index,
+    output: 500,
+    cacheRead: 5_000,
+    cacheWrite: 1_000,
+    cost: 0.02,
+    contextTokens: 26_000 + index,
+    window: 100_000,
+    // A sawtooth, so the downsample has peaks to keep rather than a line it could draw with two points.
+    share: 0.26 + (index % 40) / 100,
+  }))
+
+/** Five thousand calls, and the same payload either side of the chart: only the `calls` series is long. */
+const busy = (): ThreadInsights =>
+  payload({
+    calls: manyCalls(MANY),
+    totals: { calls: MANY, input: 20_000, output: 500, cacheRead: 5_000, cacheWrite: 1_000, cost: 0.02, cacheHitRate: 0.2 },
+  })
+
+/** A second subscriber to the same stream, so a test can see a frame land without reaching into the panel's state. */
+function TurnProbe({ threadId }: { threadId: string }) {
+  const snapshot = useThreadSnapshot(threadId)
+
+  return <span data-testid="probe-turns">{snapshot.live.turns}</span>
+}
+
 /** Every read on the wire, with the transcript's own page for the stream the chat store opens beside the panel. */
 const stubFetch = (body: unknown) => {
   const fetchMock = vi.fn((url: string) =>
@@ -205,8 +248,136 @@ describe('InsightsPanel', () => {
     // Every chart is described, and the calls are also there as a table rather than only as pixels.
     expect(screen.getByRole('figure', { name: 'Context as a share of the window by model call (calls)' })).toBeInTheDocument()
     expect(screen.getByRole('table', { name: 'Context at each model call of this conversation' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Call 1 at / })).toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'Work each agent did, by segment' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /model calls; use the arrow keys/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Zoom the activity in' })).toBeInTheDocument()
+  })
+
+  it('draws five thousand calls with a bounded number of elements', async () => {
+    stubFetch(busy())
+    render(<InsightsPanel thread={thread} />)
+
+    // The dots are one per bucket, never one per call: the bound is the chart's, not the conversation's.
+    expect(await screen.findByTestId('context-plot')).toBeInTheDocument()
+    const points = screen.getAllByTestId('context-point')
+    expect(points.length).toBe(MAX_CHART_POINTS)
+    expect(points.length).toBeLessThan(MANY)
+    // One path for the line and one for the wash under it, however many calls are behind them.
+    expect(document.querySelectorAll('figure path')).toHaveLength(2)
+    expect(screen.getByText(`5,000 calls, drawn as ${MAX_CHART_POINTS}`)).toBeInTheDocument()
+    // The table a screen reader reads is bounded for the same reason, and says how many calls a row stands for.
+    const table = screen.getByRole('table', { name: 'Context at each model call of this conversation' })
+    expect(within(table).getAllByRole('row')).toHaveLength(MAX_CHART_POINTS + 1)
+    expect(within(table).getAllByRole('columnheader').at(-1)).toHaveTextContent('Calls in the span')
+  })
+
+  it('keeps both headings in the normal flow', async () => {
+    stubFetch(payload())
+    render(<InsightsPanel thread={thread} />)
+
+    // These were `<caption>`s of the `sr-only` tables: a positioned, clipped table box clips its grid but not the
+    // caption it generates, so the heading floated over the panel instead of scrolling with it.
+    for (const name of ['Context at each model call of this conversation', 'Work each agent did, by segment']) {
+      const heading = await screen.findByRole('heading', { name })
+      expect(heading.className).not.toMatch(/(^|\s)(absolute|fixed|sticky)(\s|$)/)
+      expect(heading.closest('.absolute, .fixed, .sticky')).toBeNull()
+      expect(heading).toBeVisible()
+    }
+    expect(document.querySelector('caption')).toBeNull()
+  })
+
+  it('hovers a chart with an overlay that cannot move it', async () => {
+    stubFetch(payload())
+    render(<InsightsPanel thread={thread} />)
+
+    const figure = await screen.findByRole('figure', {
+      name: 'Context as a share of the window by model call (calls)',
+    })
+    const plot = screen.getByTestId('context-plot')
+    expect(screen.queryAllByTestId('chart-tooltip')).toHaveLength(0)
+
+    const layout = figure.className
+    fireEvent.mouseMove(plot, { clientX: 10 })
+
+    const tooltip = await screen.findByTestId('chart-tooltip')
+    // An overlay inside the chart's own box: out of the flow, out of the pointer's way, and no wider than the panel.
+    expect(tooltip).toHaveClass('absolute', 'pointer-events-none')
+    expect(tooltip.className).toMatch(/max-w-/)
+    expect(tooltip.parentElement).toBe(plot)
+    expect(figure).toHaveClass('relative')
+    expect(tooltip.style.left).toBe('0%')
+    expect(tooltip.style.transform).toContain('translate(')
+    // Nothing in the flow moved: the class list that carries the chart's layout is the one it had before the hover.
+    expect(figure.className).toBe(layout)
+    expect(screen.getByText('call 1')).toBeInTheDocument()
+
+    fireEvent.mouseLeave(plot)
+    expect(screen.queryAllByTestId('chart-tooltip')).toHaveLength(0)
+  })
+
+  it('reads a work segment out in an overlay, leaving the legend where it is', async () => {
+    stubFetch(payload())
+    render(<InsightsPanel thread={thread} />)
+
+    const segment = await screen.findByRole('button', { name: /Main agent: bash, Shell/ })
+    fireEvent.mouseEnter(segment)
+
+    const tooltip = await screen.findByTestId('chart-tooltip')
+    expect(tooltip).toHaveClass('absolute', 'pointer-events-none')
+    expect(tooltip).toHaveTextContent('bash · Shell · 1.0s')
+    // The tooltip is not swapped into the flow: the legend it used to replace is still there.
+    expect(screen.getByText('Edit')).toBeInTheDocument()
+    expect(tooltip.parentElement).not.toBeNull()
+    expect(tooltip.parentElement?.className).toContain('relative')
+
+    fireEvent.mouseLeave(segment)
+    expect(screen.queryAllByTestId('chart-tooltip')).toHaveLength(0)
+  })
+
+  it('walks the buckets from the keyboard, one tab stop instead of one per call', async () => {
+    stubFetch(payload({ calls: manyCalls(3) }))
+    render(<InsightsPanel thread={thread} />)
+
+    const plot = await screen.findByTestId('context-plot')
+    fireEvent.focus(plot)
+    expect(await screen.findByTestId('chart-tooltip')).toHaveTextContent('call 1')
+
+    fireEvent.keyDown(plot, { key: 'ArrowRight' })
+    expect(screen.getByTestId('chart-tooltip')).toHaveTextContent('call 2')
+
+    fireEvent.keyDown(plot, { key: 'Home' })
+    expect(screen.getByTestId('chart-tooltip')).toHaveTextContent('call 1')
+
+    fireEvent.blur(plot)
+    expect(screen.queryAllByTestId('chart-tooltip')).toHaveLength(0)
+  })
+
+  it('does not rebuild a chart for a frame the tab was not waiting on', async () => {
+    vi.stubGlobal('EventSource', FakeStream)
+    const fetchMock = stubFetch(busy())
+    openThread(thread.id)
+    render(
+      <>
+        <TurnProbe threadId={thread.id} />
+        <InsightsPanel thread={thread} />
+      </>,
+    )
+
+    await screen.findByTestId('context-plot')
+    const drawn = vi.mocked(bucketSeries).mock.calls.length
+    expect(drawn).toBeGreaterThan(0)
+
+    FakeStream.opened[0]?.emit(frame({ live: { ...NO_LIVE, turns: 3 }, title: 'A new title' }))
+
+    // The frame landed: the probe reads the same stream and its own subscription rendered the new turn count, so the
+    // panel re-rendered around the charts.
+    await waitFor(() => expect(screen.getByTestId('probe-turns')).toHaveTextContent('3'))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    // Five thousand calls were not bucketed again for a frame that changed nothing the tab draws.
+    expect(vi.mocked(bucketSeries).mock.calls.length).toBe(drawn)
+    // A run is in flight, so the tab has not read again either.
+    expect(insightReads(fetchMock)).toBe(1)
   })
 
   it('toggles the x axis between calls and the clock', async () => {

@@ -3,7 +3,7 @@ import type { Pool, QueryResultRow } from 'pg'
 import type { Value } from '../storage/postgres/db.js'
 import { rowsOf, withTransaction } from '../storage/postgres/db.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
-import type { AgentSpend, ModelSpend, UsageCall } from './accounting.js'
+import type { AccountSpend, AgentSpend, ModelSpend, UsageCall } from './accounting.js'
 import type { BudgetKind, ProjectBudget } from './budget.js'
 
 /** Which project and agent a conversation's calls belong to. */
@@ -33,6 +33,16 @@ interface BudgetRow {
   readonly amount: string
 }
 
+interface AccountRow {
+  readonly account_id: string
+  readonly provider: string
+  readonly label: string
+  readonly calls: string
+  readonly cost_usd: string | number | null
+  readonly estimated_cost_usd: string | number | null
+  readonly priced_calls: string
+}
+
 const countOf = (value: string | number | null): number => (value === null ? 0 : Number(value))
 
 const agentOf = (row: GroupRow): AgentSpend => ({
@@ -45,6 +55,16 @@ const modelOf = (row: GroupRow): ModelSpend => ({
   provider: row.provider ?? '',
   model: row.model ?? '',
   ...spendOf(row),
+})
+
+const accountSpendOf = (row: AccountRow): AccountSpend => ({
+  accountId: row.account_id,
+  provider: row.provider,
+  label: row.label,
+  calls: countOf(row.calls),
+  costUsd: countOf(row.cost_usd),
+  estimatedCostUsd: countOf(row.estimated_cost_usd),
+  pricedCalls: countOf(row.priced_calls),
 })
 
 const spendOf = (row: GroupRow): Omit<ModelSpend, 'provider' | 'model'> => ({
@@ -125,6 +145,14 @@ const statements = (schema: PostgresSchema) => {
       LEFT JOIN ${tables.agents} a ON a.id = u.agent_id
       WHERE u.project_id = $1 AND u.recorded_at >= $2
       GROUP BY u.agent_id, a.name ORDER BY count(*) DESC`,
+    // The account that paid is a column of the ledger; the join adds the label, which an account that was removed no
+    // longer has. The owner check is what keeps another install's rows out of this list, and a call whose account is
+    // null (removed, or written before the column existed) is not some account's spend.
+    byAccount: `SELECT u.account_id, pa.provider, pa.label, ${spendColumns('u')}, ${estimatedColumns('u')}
+      FROM ${tables.usageCalls} u
+      JOIN ${tables.providerAccounts} pa ON pa.id = u.account_id AND pa.owner_id = $1
+      WHERE u.recorded_at >= $2
+      GROUP BY u.account_id, pa.provider, pa.label ORDER BY sum(u.cost_usd) DESC NULLS LAST`,
     budget: `SELECT kind, amount FROM ${tables.projectBudgets} WHERE project_id = $1`,
     setBudget: `INSERT INTO ${tables.projectBudgets} (project_id, kind, amount)
       VALUES ($1, $2, $3)
@@ -218,6 +246,16 @@ export class UsageRepository {
     const [row] = await poolRows<BudgetRow>(this.#pool, this.#sql.budget, [projectId])
 
     return row === undefined ? null : { kind: row.kind, limit: Number(row.amount) }
+  }
+
+  /**
+   * What each provider account paid for since `since`, for the screen that lists them. A call whose account was removed
+   * keeps its spend under no account rather than under the next one, and another owner's accounts are not counted.
+   */
+  async accountSpend(ownerId: string, since: Date): Promise<readonly AccountSpend[]> {
+    const rows = await poolRows<AccountRow>(this.#pool, this.#sql.byAccount, [ownerId, since.toISOString()])
+
+    return rows.map(accountSpendOf)
   }
 
   /** `null` clears the cap, which is what a project without one has: no row, no refusal. */

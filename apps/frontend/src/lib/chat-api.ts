@@ -32,7 +32,11 @@ export interface ChatMessage {
     | 'job'
     | 'check'
     | 'approval'
-  /** The line's text; on a `switch` line it is the name of the agent the conversation moved to. */
+    | 'permission'
+  /**
+   * The line's text; on a `switch` line it is the name of the agent the conversation moved to, and on a `permission`
+   * line what the conversation's auto-approve setting now does.
+   */
   readonly text: string
   readonly blocks: readonly ChatBlock[]
   readonly stopReason: string | null
@@ -64,11 +68,11 @@ export interface ChatMessage {
     | undefined
   /** What a `check` line reports: the harness-run checks that decided an item's completion. */
   readonly check?: ChatTodoCheckLine | undefined
-  /** What an `approval` line reports: one decision a person made at a tool call's gate. */
+  /** What an `approval` line reports: one decision made at a tool call's gate, by a person or by the mode. */
   readonly approval?:
     | {
         readonly tool: string
-        readonly decision: 'once' | 'conversation' | 'deny'
+        readonly decision: 'once' | 'conversation' | 'deny' | 'yolo'
         readonly reason: string | null
       }
     | undefined
@@ -104,6 +108,19 @@ export interface ChatTodoResult {
   readonly output: string | null
 }
 
+/** The sub agent an item is assigned to, as the panel reads it: who, in what state, since when and how it ended. */
+export interface ChatTodoAssignee {
+  /** The delegation `delegate` returned; the id the Sub agents panel keys the same child by. */
+  readonly delegationId: string
+  readonly subagentId: string
+  readonly name: string
+  readonly status: 'running' | 'done' | 'failed'
+  readonly startedAt: number
+  readonly finishedAt: number | null
+  /** The child's own summary, clipped; null while it runs. */
+  readonly summary: string | null
+}
+
 export interface ChatTodoItem {
   readonly id: number
   readonly position: number
@@ -113,6 +130,14 @@ export interface ChatTodoItem {
   readonly checks: readonly ChatTodoCheck[]
   readonly results: Readonly<Record<string, ChatTodoResult>>
   readonly verifiedAt: number | null
+  /** The sub agent working on this item, or null when the agent works on it itself. */
+  readonly assignee: ChatTodoAssignee | null
+  /** When it first became in progress, or null while it has not started. */
+  readonly startedAt: number | null
+  /** When it became done, or null while it is not. */
+  readonly finishedAt: number | null
+  /** The note recorded on completion, or the reason a failed sub agent blocked it. Empty when there is none. */
+  readonly outcome: string
 }
 
 /** One line of the check run a `check` message reports. */
@@ -223,7 +248,7 @@ export type ChatStopReason =
   | { readonly kind: 'check'; readonly itemId: number; readonly title: string; readonly check: string }
   | { readonly kind: 'budget'; readonly detail: string | null }
   | { readonly kind: 'failed'; readonly detail: string }
-  /** Every account that offers the model is out of allowance; `detail` says when the first one resets. */
+  /** Every account that offers the model is out of allowance or rate-limited; `detail` says when it resets. */
   | { readonly kind: 'exhausted'; readonly detail: string }
   /** A restart interrupted the run: picked up again, or not and `detail` says why. */
   | { readonly kind: 'restarted'; readonly resumed: boolean; readonly detail: string | null }
@@ -243,6 +268,10 @@ export interface ChatDelegation {
   readonly subagentId: string
   readonly subagentName: string
   readonly status: 'running' | 'done' | 'failed'
+  /** When the child started, epoch milliseconds: the row's elapsed time is measured from it. */
+  readonly startedAt: number
+  /** When the child finished, epoch milliseconds, or null while it still runs. */
+  readonly finishedAt: number | null
   readonly worktreePath: string | null
   readonly worktreeBranch: string | null
   /** The parent item this delegation was started for, or null when it was started without one. */
@@ -280,12 +309,17 @@ export interface ChatUpdate {
 }
 
 export interface RunSettingsOverrides {
-  readonly credentialId: string | null
   readonly modelId: string | null
   readonly thinkingLevel: ThinkingLevel | null
 }
 
 export type RunSettingsPatch = Partial<RunSettingsOverrides>
+
+/**
+ * How much the conversation asks before a tool call runs. `ask` obeys the approval policy and prompts when a call needs
+ * it; `yolo` runs every call that would need an approval without asking, without widening what the agent may use.
+ */
+export type PermissionMode = 'ask' | 'yolo'
 
 export interface ChatThread {
   readonly id: string
@@ -297,6 +331,8 @@ export interface ChatThread {
   readonly areaId: string | null
   /** Where a project-less conversation runs; a conversation in a project reads the project's environment instead. */
   readonly environmentId: string | null
+  /** Whether this conversation asks before a call runs, or lets the ones that would ask run. */
+  readonly permissionMode: PermissionMode
   readonly overrides: RunSettingsOverrides
 }
 
@@ -312,8 +348,6 @@ export interface ChatAgent {
   readonly allowAll: boolean
   readonly systemPromptAppend: string
   readonly instructions: string
-  /** The stored key it runs with, or `null` for the owner's newest linked key. */
-  readonly credentialId: string | null
   /** The model id, or `null` for the platform default. */
   readonly modelId: string | null
   readonly thinkingLevel: ThinkingLevel
@@ -368,6 +402,10 @@ export const renameThread = async (id: string, title: string | null): Promise<Ch
 export const readThread = async (id: string): Promise<ChatThread> =>
   await request<ChatThread>(`/threads/${id}`)
 
+/** Archiving is not deleting: the conversation leaves the live list and stays readable until it is restored. */
+export const archiveThread = async (id: string): Promise<ChatThread> =>
+  await request<ChatThread>(`/threads/${id}/archive`, { method: 'POST' })
+
 export const listThreads = async (projectId: string | null): Promise<ChatThread[]> => {
   const query = projectId === null ? '' : `?projectId=${encodeURIComponent(projectId)}`
 
@@ -407,6 +445,30 @@ export const switchThreadAgent = async (id: string, agentId: string): Promise<Ag
   const { clearedOverrides, ...thread } = switched
 
   return { thread, clearedOverrides }
+}
+
+/** A conversation whose permission mode changed, and how many waiting calls the switch let through. */
+export interface PermissionModeSwitch {
+  readonly thread: ChatThread
+  readonly autoApproved: number
+}
+
+/**
+ * Ask more, or ask nothing, for this conversation alone. `yolo` also answers the calls it was already waiting on, and
+ * `autoApproved` says how many ran unasked because of it.
+ */
+export const setThreadPermissionMode = async (
+  id: string,
+  mode: PermissionMode,
+): Promise<PermissionModeSwitch> => {
+  const switched = await request<ChatThread & { autoApproved: number }>(`/threads/${id}/permission-mode`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ mode }),
+  })
+  const { autoApproved, ...thread } = switched
+
+  return { thread, autoApproved }
 }
 
 /** Without an agent the default one answers: the project's own if it has one, the global default otherwise. */

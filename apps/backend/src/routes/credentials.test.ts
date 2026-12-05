@@ -8,8 +8,8 @@ import { createCredentialApi } from '../credentials/api.js'
 import type { SearchKeyHooks } from '../credentials/api.js'
 import { CredentialRepository } from '../credentials/credential-repository.js'
 import { buildServer } from '../server.js'
-import { createPool } from '../storage/postgres/db.js'
-import { createSchema, migrate } from '../storage/postgres/schema.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
 
 /**
@@ -53,20 +53,18 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const pools: ReturnType<typeof createPool>[] = []
+  // One database per case, dropped when the file is done with it.
+  const databases: TestDatabase[] = []
 
   afterAll(async () => {
-    await Promise.all(pools.map((pool) => pool.end()))
+    await Promise.all(databases.map((database) => database.dispose()))
   })
 
   const serve = async (hooks: { readonly searchKeys?: SearchKeyHooks } = {}) => {
-    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-    const pool = createPool(url, { max: 2 })
-    pools.push(pool)
-    const schema = createSchema(`cred${run}_${caseIndex++}_`)
-    await migrate(pool, schema)
+    const opened = await openTestDatabase({ max: 2 })
+    databases.push(opened)
+    const { pool, schema } = opened.database
+    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
     const auth = new AuthService({ pool, schema, secrets: config.secrets })
     // A provider account is not one of these kinds any more: it has its own page and its own suite.
     const credentials = createCredentialApi({

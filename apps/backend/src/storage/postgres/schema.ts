@@ -18,7 +18,9 @@ import {
 } from '../../agents/defaults.js'
 import { globalAgentSeedStatements, GLOBAL_PLAN_TOOL_NAMES } from '../../agents/global-defaults.js'
 import type { Queryable } from './db.js'
+import { credentialColumnsMigration } from './credential-columns-migration.js'
 import { projectOverridesMigration } from './project-overrides-migration.js'
+import { libraryMigration } from './library-migration.js'
 import { workspaceRemovalMigration } from './workspace-removal-migration.js'
 import { withTransaction } from './db.js'
 
@@ -122,6 +124,8 @@ export type PostgresSchema = {
     readonly triggers: string
     /** One fire of a trigger: its event, the conversation it opened, and how it ended. */
     readonly triggerRuns: string
+    /** An item installed from a pantry index: what it became, from where, at which version and trust. */
+    readonly libraryInstalls: string
   }
   readonly indexes: {
     readonly chatThreadsByOwner: string
@@ -181,6 +185,10 @@ export type PostgresSchema = {
     // One run's history, a trigger's newest run, and the dedupe key that makes a redelivery a no-op.
     readonly triggerRunsByTrigger: string
     readonly triggerRunsDedupe: string
+    /** One item from one source is installed once; the other two are what the browse and update reads ask for. */
+    readonly libraryInstallsBySourceName: string
+    readonly libraryInstallsByKind: string
+    readonly libraryInstallsByLocalId: string
   }
 }
 
@@ -255,6 +263,7 @@ const PLATFORM_TABLE_NAMES = {
   projectMcpAuths: 'project_mcp_auths',
   triggers: 'triggers',
   triggerRuns: 'trigger_runs',
+  libraryInstalls: 'library_installs',
 } as const
 
 const PLATFORM_INDEX_NAMES = {
@@ -321,6 +330,9 @@ const PLATFORM_INDEX_NAMES = {
   triggerRunsByTrigger: 'trigger_runs_by_trigger_started',
   // One dedupe key per trigger: a redelivered webhook, or a release the poller has already reported, inserts nothing.
   triggerRunsDedupe: 'trigger_runs_by_trigger_key',
+  libraryInstallsBySourceName: 'library_installs_by_source_name',
+  libraryInstallsByKind: 'library_installs_by_kind',
+  libraryInstallsByLocalId: 'library_installs_by_local_id',
 } as const
 
 const PREFIX = /^[a-z0-9_]*$/
@@ -928,6 +940,33 @@ const shareLinksMigration = (schema: PostgresSchema): readonly string[] => {
     `CREATE INDEX ${indexes.shareLinksByOwner} ON ${tables.shareLinks} (created_by, created_at DESC)`,
   ]
 }
+
+/**
+ * A share link gains a scope and loses its message selection.
+ *
+ * What a link shows is now a document — tool calls, sub agents and files, each on or off, with the files it leaves out —
+ * rather than a list of entry ids: a link always carries the conversation's words, and a selection cannot say whether the
+ * tool call that produced a line travels with it. Old rows keep the narrowest reading, because an empty document is words
+ * only (`sharing/scope.ts`).
+ */
+const shareScopeMigration = (schema: PostgresSchema): readonly string[] => [
+  `ALTER TABLE ${schema.tables.shareLinks} ADD COLUMN scope jsonb NOT NULL DEFAULT '{}'::jsonb`,
+  `ALTER TABLE ${schema.tables.shareLinks} DROP COLUMN entry_ids`,
+]
+
+/**
+ * An item can belong to a sub agent rather than to the agent itself, and each item records its own life: when it first
+ * started, when it finished, and a short note on how it ended. `delegation_id` is the whole assignee — the delegation
+ * knows its sub agent — and carries no foreign key for the same reason `delegations.todo_item_id` does not: the item may
+ * be deleted or rewritten, and a link that resolves to nothing is a missing assignee rather than an error.
+ */
+const todoAssignmentMigration = (schema: PostgresSchema): readonly string[] => [
+  `ALTER TABLE ${schema.tables.conversationTodoItems}
+    ADD COLUMN delegation_id text,
+    ADD COLUMN started_at timestamptz,
+    ADD COLUMN finished_at timestamptz,
+    ADD COLUMN outcome_note text NOT NULL DEFAULT ''`,
+]
 
 /**
  * MCP servers become owner-level definitions with their auth methods beside them, and the two link tables become the
@@ -1992,6 +2031,16 @@ const triggersMigration = (schema: PostgresSchema): readonly string[] => {
   ]
 }
 
+/**
+ * How much a conversation asks before a tool call runs: `ask` (the default) obeys the approval policy, `yolo` runs
+ * every call that would need an approval without asking. It is a column rather than a document because the gate reads
+ * it for each call, and a sub agent has no row of its own: it inherits its parent thread's mode through the delegation.
+ */
+const permissionModeMigration = (schema: PostgresSchema): readonly string[] => [
+  `ALTER TABLE ${schema.tables.chatThreads} ADD COLUMN permission_mode text NOT NULL DEFAULT 'ask'
+    CONSTRAINT ${schema.prefix}chat_threads_permission_mode CHECK (permission_mode IN ('ask', 'yolo'))`,
+]
+
 /** Ordered schema history: a released version is never edited, a change appends one. */
 export const MIGRATIONS: readonly { version: number; statements: (schema: PostgresSchema) => readonly string[] }[] = [
   // Versions 1, 3 and 8 created and repaired the durable log's tables, which no longer exist. They are gone from the list
@@ -2049,6 +2098,12 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 45, statements: projectOverridesMigration },
   { version: 46, statements: triggersMigration },
   { version: 47, statements: workspaceRemovalMigration },
+  { version: 48, statements: credentialColumnsMigration },
+  // 49 and 51 went unused when features were merged in parallel; the runner applies whatever is missing, gaps included.
+  { version: 50, statements: libraryMigration },
+  { version: 52, statements: shareScopeMigration },
+  { version: 53, statements: permissionModeMigration },
+  { version: 54, statements: todoAssignmentMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

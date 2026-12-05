@@ -1,14 +1,17 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import { DEFAULT_AGENT_ID } from '../agents/defaults.js'
 import { ShareLinkRepository } from './share-link-repository.js'
+import { DEFAULT_SHARE_SCOPE } from './scope.js'
 import { isShareToken } from './share-token.js'
 
-/** Live-server suite like its neighbours: every case gets its own table prefix. */
+/**
+ * Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets one of its own,
+ * copied from the run's migrated template.
+ */
 const url = process.env['DATABASE_URL']
 
 if (url === undefined) {
@@ -16,10 +19,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   interface Repos {
     readonly links: ShareLinkRepository
     readonly threads: ThreadRepository
@@ -27,9 +26,8 @@ if (url === undefined) {
   }
 
   const withLinks = async (use: (repos: Repos) => Promise<void>): Promise<void> => {
-    const prefix = `g${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
+    const database = opened.database
     try {
       const ownerId = await ensureLocalUser(database.pool, database.schema)
       await use({
@@ -38,7 +36,7 @@ if (url === undefined) {
         ownerId,
       })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -52,7 +50,7 @@ if (url === undefined) {
     )
 
   describe('ShareLinkRepository', () => {
-    it('mints a token, stores the whole conversation when nothing is selected, and finds it by token', async () => {
+    it('mints a token, stores the scope, and finds it by token', async () => {
       await withLinks(async ({ links, threads, ownerId }) => {
         const thread = await threadOf(threads, ownerId, 11)
         const stored = await links.create(ownerId, {
@@ -62,25 +60,60 @@ if (url === undefined) {
         })
 
         expect(isShareToken(stored.token)).toBe(true)
-        expect(stored).toMatchObject({ kind: 'conversation', targetId: thread.id, entryIds: null, revokedAt: null })
+        expect(stored).toMatchObject({ kind: 'conversation', targetId: thread.id, revokedAt: null })
+        // Nothing chosen is the narrowest link: the words, and nothing else.
+        expect(stored.scope).toEqual(DEFAULT_SHARE_SCOPE)
         expect(await links.findByToken(stored.token)).toEqual(stored)
         expect(await links.findByToken('A'.repeat(43))).toBeUndefined()
       })
     })
 
-    it('keeps an explicit selection in order, and an expiry as the instant it was given', async () => {
+    it('keeps a chosen scope and an expiry as the instant it was given', async () => {
       await withLinks(async ({ links, threads, ownerId }) => {
         const thread = await threadOf(threads, ownerId, 12)
         const expiresAt = new Date('2027-01-01T00:00:00.000Z')
         const stored = await links.create(ownerId, {
           kind: 'conversation',
           targetId: thread.id,
-          entryIds: [3, 7, 9],
+          scope: {
+            toolCalls: true,
+            subagents: false,
+            artifacts: true,
+            excludedArtifactIds: ['4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f'],
+          },
           expiresAt,
         })
 
-        expect(stored.entryIds).toEqual([3, 7, 9])
+        expect(stored.scope).toEqual({
+          toolCalls: true,
+          subagents: false,
+          artifacts: true,
+          excludedArtifactIds: ['4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f'],
+        })
         expect(stored.expiresAt?.toISOString()).toBe(expiresAt.toISOString())
+      })
+    })
+
+    it('changes a live link\u2019s scope and expiry, and refuses another owner and a revoked row', async () => {
+      await withLinks(async ({ links, threads, ownerId }) => {
+        const thread = await threadOf(threads, ownerId, 16)
+        const stored = await links.create(ownerId, { kind: 'conversation', targetId: thread.id, expiresAt: null })
+        const expiresAt = new Date('2027-01-01T00:00:00.000Z')
+
+        const changed = await links.update('00000000-0000-4000-8000-0000000000ff', stored.id, { expiresAt })
+        expect(changed).toBeUndefined()
+
+        const updated = await links.update(ownerId, stored.id, {
+          scope: { toolCalls: true, subagents: false, artifacts: false, excludedArtifactIds: [] },
+          expiresAt,
+        })
+        expect(updated).toMatchObject({ id: stored.id, expiresAt })
+        expect(updated?.scope.toolCalls).toBe(true)
+        // The token does not change: the link somebody already holds keeps working with the new scope.
+        expect(updated?.token).toBe(stored.token)
+
+        await links.revoke(ownerId, stored.id)
+        expect(await links.update(ownerId, stored.id, { expiresAt: null })).toBeUndefined()
       })
     })
 
@@ -122,18 +155,5 @@ if (url === undefined) {
         expect(await threads.ownerOf('2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f')).toBeUndefined()
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created.toReversed()) {
-        await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-      }
-    } finally {
-      await client.end()
-    }
   })
 }

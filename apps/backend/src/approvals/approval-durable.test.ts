@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest'
 
 import { APPROVAL_DECISION, approvalOf, approvalSummary, decideApproval, gateTool } from './approval-gate.js'
 import { ApprovedToolsDoc } from './approval-gate.js'
+import type { PermissionMode } from './permission-mode.js'
 import { DEFAULT_APPROVAL_POLICY } from './policy.js'
 import type { ApprovalPolicy } from './policy.js'
 
@@ -60,7 +61,10 @@ const survivesClose = (memory: MemoryStorage): Storage =>
 
 const sleep = async (ms: number): Promise<void> => await new Promise((resolve) => setTimeout(resolve, ms))
 
-const setup = async (policy: ApprovalPolicy = DEFAULT_APPROVAL_POLICY) => {
+const setup = async (
+  policy: ApprovalPolicy = DEFAULT_APPROVAL_POLICY,
+  mode: PermissionMode = 'ask',
+) => {
   const faux = fauxProvider({ provider: 'faux', models: [{ id: 'cake' }] })
   const models = createModels()
   models.setProvider(faux.provider)
@@ -69,26 +73,29 @@ const setup = async (policy: ApprovalPolicy = DEFAULT_APPROVAL_POLICY) => {
   // The gate the registry builds: the same `gateTool` pass `createToolRegistry` makes over every installed tool.
   const extension = defineExtension({
     name: 'gated-tools',
-    tools: [gateTool(gatedBash(ran), { policy: async () => policy })],
+    tools: [gateTool(gatedBash(ran), { decisions: async () => ({ policy, mode }) })],
   })
   registry.install(extension)
   const storage = survivesClose(new MemoryStorage())
   const open = (): Promise<Harness> => Harness.open(storage, { models, registry }, CONTEXT)
   const harness = await open()
-  const conversation = await harness.createConversation(
-    {
-      ownership: { kind: 'ownerless' },
-      agent: {
-        model: { provider: 'faux', modelId: 'cake' },
-        thinkingLevel: 'low',
-        extensions: [extension],
-        tools: extension.tools ?? [],
+  // Another conversation of the same thread's tree, which is what a sub agent's call waits in.
+  const anotherConversation = async (): Promise<Awaited<ReturnType<Harness['createConversation']>>> =>
+    await harness.createConversation(
+      {
+        ownership: { kind: 'ownerless' },
+        agent: {
+          model: { provider: 'faux', modelId: 'cake' },
+          thinkingLevel: 'low',
+          extensions: [extension],
+          tools: extension.tools ?? [],
+        },
       },
-    },
-    CONTEXT,
-  )
+      CONTEXT,
+    )
+  const conversation = await anotherConversation()
 
-  return { faux, ran, open, harness, conversation }
+  return { faux, ran, open, harness, conversation, anotherConversation }
 }
 
 interface Slot {
@@ -284,6 +291,32 @@ describe('answering a waiting call', () => {
         .resolves.toEqual({ tools: ['bash'] })
       expect(approvalSummary({ callId: 'call-1', tool: 'bash', decision: 'conversation' }))
         .toBe('Approved bash for this conversation')
+    } finally {
+      await fixture.harness.close(CONTEXT)
+    }
+  }, 30_000)
+
+  it('answers a call waiting in another conversation of the thread, which is how a sub agent’s card is answered', async () => {
+    const fixture = await setup()
+    try {
+      // The route searches the thread's own conversation first and its delegations after, so the call is parked in the
+      // second of the two: only a search that walks the whole list reaches it.
+      const child = await fixture.anotherConversation()
+      fixture.faux.setResponses(pushTurn())
+      const submission = await child.submit({ type: 'input', content: 'push it' }, CONTEXT)
+      await parkedCall(fixture.harness, child.id, 'call-1')
+
+      await expect(
+        decideApproval(fixture.harness, [fixture.conversation.id, child.id], 'call-1', { decision: 'once' }, CONTEXT),
+      ).resolves.toBe('approved')
+      await expect(submission.wait(CONTEXT)).resolves.toMatchObject({ status: 'done' })
+      expect(fixture.ran).toEqual(['git push origin main'])
+
+      // The record follows the call: it is in the child's transcript, which is the one its card belongs to.
+      const waiting = await fixture.harness.conversation(child.id, CONTEXT)
+      if (waiting === undefined) throw new Error('the child conversation is gone')
+      const page = await waiting.entries({ order: 'ascending' }, 50, undefined, CONTEXT)
+      expect(page.items.filter((entry) => entry.kind === 'cake.tool-approval')).toHaveLength(1)
     } finally {
       await fixture.harness.close(CONTEXT)
     }

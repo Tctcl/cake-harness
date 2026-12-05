@@ -159,5 +159,21 @@ describe('route', () => {
 
     expect(decision.attempts).toEqual([])
     expect(decision.mode).toBe('exhausted')
+    // The refusal still says when the account reopens, even though it was not spent again.
+    expect(decision.resetsAt).toEqual(later(1_800_000))
+  })
+
+  it('skips an account a call is about to wait a throttle out, and names its reset', () => {
+    const decision = route({
+      route: failover(['a']),
+      quota: quota([{ accountId: 'a', state: 'exhausted', resetsAt: later(45_000) }]),
+      now: NOW,
+      paused: new Set(['a']),
+    })
+
+    // The reset is inside the skew, so the account would otherwise be spent; a pause is not a reason to ask again.
+    expect(decision.attempts).toEqual([])
+    expect(decision.mode).toBe('exhausted')
+    expect(decision.resetsAt).toEqual(later(45_000))
   })
 })

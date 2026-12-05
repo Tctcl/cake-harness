@@ -19,11 +19,10 @@ const backgroundModelSchema = {
   items: {
     type: 'object',
     properties: {
-      credentialId: { type: 'string', minLength: 1 },
       modelId: { type: 'string', minLength: 1, maxLength: 200 },
       thinkingLevel: { type: 'string', enum: [...THINKING_LEVELS] },
     },
-    required: ['credentialId', 'modelId', 'thinkingLevel'],
+    required: ['modelId', 'thinkingLevel'],
     additionalProperties: false,
   },
 } as const

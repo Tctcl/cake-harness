@@ -4,13 +4,12 @@ import { fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai/provid
 import { Harness, createRegistry } from '@earendil-works/pi-durable'
 import type { ConversationId } from '@earendil-works/pi-durable'
 import { postgresStorage } from 'chord-postgres/pi-durable'
-import { Client } from 'pg'
 import { describe, expect, it } from 'vitest'
 
 import { chatMessages, createAgent } from './agent.js'
 import { loadConfig } from './config.js'
 import { AccountRepository, cachedCatalogOf } from './providers/accounts.js'
-import { openCakeDatabase } from './storage/postgres/index.js'
+import { openTestDatabase } from './test/postgres/database.js'
 import { LOCAL_USER_ID } from './threads/local-user.js'
 
 /**
@@ -18,45 +17,13 @@ import { LOCAL_USER_ID } from './threads/local-user.js'
  * reads is pi-durable's own, in the `cake_durable` Postgres schema.
  *
  * `DATABASE_URL` must point at a disposable database whose user may create databases: `createAgent` writes to the
- * database's default schema, so the case that boots it gets a database of its own instead of the shared one every
- * prefixed repository suite uses. Without the variable the file reports nothing.
+ * database's default schema, so the case that boots it gets a database of its own — the same copy of the run's migrated
+ * template every other case gets. Without the variable the file reports nothing.
  */
 const url = process.env['DATABASE_URL']
 
 /** What `createAgent` names the log's schema; its own constant, repeated here to assert the placement. */
 const DURABLE_SCHEMA = 'cake_durable'
-
-interface ScratchDatabase {
-  readonly url: string
-  readonly drop: () => Promise<void>
-}
-
-/**
- * A database of its own, created and dropped by the case that uses it. `createAgent` takes no prefix, and two Cake
- * schemas cannot share a default schema — nor may they share one with another suite's prefixed tables.
- */
-const scratchDatabase = async (connectionString: string): Promise<ScratchDatabase> => {
-  const admin = new Client({ connectionString })
-  await admin.connect()
-  const name = `cake_agent_${Math.random().toString(36).slice(2, 8)}`
-  try {
-    // The name is this file's own literal, never a caller's.
-    await admin.query(`CREATE DATABASE "${name}"`)
-  } catch (error) {
-    await admin.end()
-    throw error
-  }
-  const target = new URL(connectionString)
-  target.pathname = `/${name}`
-
-  return {
-    url: target.toString(),
-    drop: async () => {
-      await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
-      await admin.end()
-    },
-  }
-}
 
 if (url === undefined) {
   describe.skip('durable on chord-postgres (DATABASE_URL is not set)', () => {
@@ -65,16 +32,16 @@ if (url === undefined) {
 } else {
   describe('durable on chord-postgres', () => {
     it('boots createAgent, files a thread and reads its transcript back from the log', async () => {
-      const scratch = await scratchDatabase(url)
+      const opened = await openTestDatabase()
       const config = loadConfig({
         NODE_ENV: 'test',
-        DATABASE_URL: scratch.url,
+        DATABASE_URL: opened.url,
         SECRET_KEY: 'a-test-secret-key',
         // No update check: it would reach GitHub from a test.
         UPDATE_CHECK_INTERVAL_MS: '0',
       })
       // createAgent mints no account of its own, and a thread cannot resolve its run settings without one.
-      const database = await openCakeDatabase(scratch.url)
+      const { database } = opened
       const accounts = new AccountRepository(database.pool, database.schema, config.secrets)
       await accounts.create(LOCAL_USER_ID, {
         provider: 'opencode-go',
@@ -128,23 +95,21 @@ if (url === undefined) {
           .rejects.toMatchObject({ code: 'THREAD_NOT_FOUND' })
       } finally {
         await agent.close()
-        await database.close()
-        await scratch.drop()
+        await opened.dispose()
       }
     }, 120_000)
 
     it('keeps a submitted turn, and a reopened harness reads it back as the transcript Cake renders', async () => {
       // The model is a stub: what is under test is the log on Postgres, not a provider. The log gets a schema of its own
-      // in the shared database, which is where chord-postgres puts its tables, so no other suite can see them.
+      // in this case's database, which is where chord-postgres puts its tables, so no other suite can see them.
       const faux = fauxProvider({ provider: 'faux', models: [{ id: 'cake' }] })
       const models = createModels()
       models.setProvider(faux.provider)
       faux.setResponses([() => fauxAssistantMessage('the answer from chord-postgres')])
       const registry = createRegistry()
       const schema = `cake_durable_${Math.random().toString(36).slice(2, 8)}`
-      const open = () => postgresStorage({ connection: url, schema, owner: 'cake' }, CONTEXT)
-      const admin = new Client({ connectionString: url })
-      await admin.connect()
+      const opened = await openTestDatabase()
+      const open = () => postgresStorage({ connection: opened.url, schema, owner: 'cake' }, CONTEXT)
 
       try {
         const conversationId = await (async (): Promise<ConversationId> => {
@@ -182,8 +147,8 @@ if (url === undefined) {
           await harness.close(CONTEXT)
         }
       } finally {
-        await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)
-        await admin.end()
+        // The database goes with the schema chord-postgres created inside it.
+        await opened.dispose()
       }
     }, 120_000)
   })

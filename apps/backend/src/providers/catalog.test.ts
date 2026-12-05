@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  catalogModelIds,
   catalogModelsOf,
   configuredModels,
   loginEnv,
@@ -137,14 +136,6 @@ describe('models', () => {
 
     const bedrock = providerFactory('amazon-bedrock')?.getModels() ?? []
     expect(configuredModels(bedrock, { region: 'eu-central-1' })[0]?.baseUrl).toContain('bedrock-runtime.eu-central-1')
-  })
-
-  it('knows every provider-qualified model id, so a saved setting can be checked without a database', () => {
-    const ids = catalogModelIds()
-
-    expect(ids.has('opencode-go/deepseek-v4.1-flash')).toBe(true)
-    expect(ids.has('anthropic/claude-sonnet-5')).toBe(true)
-    expect(ids.has('deepseek-v4.1-flash')).toBe(false)
   })
 })
 

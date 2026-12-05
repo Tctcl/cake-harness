@@ -11,8 +11,8 @@ import { OAuthService } from '../providers/oauth.js'
 import { CallJournal, createProviderRouter } from '../providers/router-models.js'
 import { RoutingRepository } from '../providers/routing-repository.js'
 import { buildServer } from '../server.js'
-import { createPool } from '../storage/postgres/db.js'
-import { createSchema, migrate } from '../storage/postgres/schema.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
 
 /**
@@ -54,20 +54,18 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
 
   return cookie
 }
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const pools: ReturnType<typeof createPool>[] = []
+  // One database per case, dropped when the file is done with it.
+  const databases: TestDatabase[] = []
 
   afterAll(async () => {
-    await Promise.all(pools.map((pool) => pool.end()))
+    await Promise.all(databases.map((database) => database.dispose()))
   })
 
   const serve = async () => {
-    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-    const pool = createPool(url, { max: 2 })
-    pools.push(pool)
-    const schema = createSchema(`prov${run}_${caseIndex++}_`)
-    await migrate(pool, schema)
+    const opened = await openTestDatabase({ max: 2 })
+    databases.push(opened)
+    const { pool, schema } = opened.database
+    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
 
     const auth = new AuthService({ pool, schema, secrets: config.secrets })
     const accounts = new AccountRepository(pool, schema, config.secrets)
@@ -104,7 +102,7 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
       // A `200` is a proven key: this suite is about what is stored, not about each provider's probe.
       checkKey: async () => ({ ok: true, verified: true }),
     })
-    const agent = { auth, providers, capabilities: { skills: { list: async () => [], create: async () => undefined, update: async () => undefined, archive: async () => undefined, remove: async () => false } } } as unknown as Agent
+    const agent = { auth, providers, accountSpend: { accounts: async () => [] }, capabilities: { skills: { list: async () => [], create: async () => undefined, update: async () => undefined, archive: async () => undefined, remove: async () => false } } } as unknown as Agent
 
     const server = buildServer(config, { agent })
 
@@ -143,12 +141,39 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
       }
     })
 
+    it('renames an account in place and answers with the new label', async () => {
+      const { server, accounts } = await serve()
+      try {
+        const created = await server.inject({
+          method: 'POST',
+          url: '/provider-accounts',
+          payload: { provider: 'opencode-go', label: 'Work', key: 'sk-renamed-later' },
+        })
+        const account = created.json<{ id: string }>()
+
+        const renamed = await server.inject({
+          method: 'PUT',
+          url: `/provider-accounts/${account.id}`,
+          payload: { label: 'Side project' },
+        })
+        expect(renamed.statusCode).toBe(200)
+        expect(renamed.json()).toMatchObject({ id: account.id, label: 'Side project' })
+        // A rename does not touch the key, and the answer never carries it either way.
+        expect(renamed.body).not.toContain('sk-renamed-later')
+        await expect(accounts.secrets(account.id)).resolves.toMatchObject({ secret: 'sk-renamed-later' })
+
+        const listed = await server.inject({ method: 'GET', url: '/provider-accounts' })
+        expect(listed.json()).toMatchObject({ accounts: [{ id: account.id, label: 'Side project' }] })
+      } finally {
+        await server.close()
+      }
+    })
+
     it('refuses a key the provider rejects, and stores nothing', async () => {
-      const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-      const pool = createPool(url, { max: 2 })
-      pools.push(pool)
-      const schema = createSchema(`prov${run}_${caseIndex++}_`)
-      await migrate(pool, schema)
+      const opened = await openTestDatabase({ max: 2 })
+      databases.push(opened)
+      const { pool, schema } = opened.database
+      const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
       const auth = new AuthService({ pool, schema, secrets: config.secrets })
       const accounts = new AccountRepository(pool, schema, config.secrets)
       const routing = new RoutingRepository(pool, schema)
@@ -177,7 +202,9 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
         log: { warn: () => undefined, error: () => undefined },
         checkKey: async () => ({ ok: false, problem: 'invalid', message: 'the provider rejected the key' }),
       })
-      const built = buildServer(config, { agent: { auth, providers, capabilities: { skills: {} } } as unknown as Agent })
+      const built = buildServer(config, {
+        agent: { auth, providers, accountSpend: { accounts: async () => [] }, capabilities: { skills: {} } } as unknown as Agent,
+      })
       const server = signedIn(built, await install(built, auth))
       try {
         const refused = await server.inject({

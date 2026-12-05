@@ -4,7 +4,6 @@ import { builtinProviders } from '@earendil-works/pi-ai/providers/all'
 import { z } from 'zod'
 
 import { AppError } from '../errors.js'
-import { qualifyModel } from './model-id.js'
 
 /**
  * Every provider `@earendil-works/pi-ai` ships, described in the terms Cake needs: whether a login can be added, which
@@ -249,10 +248,6 @@ export const catalogModelsOf = (id: string): readonly CatalogModel[] => {
     supportsTools: true,
   }))
 }
-
-/** Every provider-qualified model id the installed catalog knows, which is what a saved setting is validated against. */
-export const catalogModelIds = (): ReadonlySet<string> =>
-  new Set(providerCatalog().flatMap((descriptor) => catalogModelsOf(descriptor.id).map((model) => qualifyModel(descriptor.id, model.id))))
 
 const BEDROCK_HOST = /^bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com$/
 

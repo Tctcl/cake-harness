@@ -55,7 +55,6 @@ const subagentProfile = (instructions = ''): AgentProfile => ({
   callableByAll: false,
   systemPromptAppend: '',
   instructions,
-  credentialId: null,
   modelId: callable.modelId,
   thinkingLevel: callable.thinkingLevel,
   approvalPolicy: EMPTY_APPROVAL_POLICY,
@@ -193,7 +192,8 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
     areaId: null,
     environmentId: null,
     durableConversationId: parentConversationId,
-    overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+    permissionMode: 'ask',
+    overrides: { modelId: null, thinkingLevel: null },
     archivedAt: null,
     createdAt: new Date(0),
     updatedAt: new Date(0),
@@ -254,7 +254,7 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
     runSettings: async (_profile, modelId, thinkingLevel) => {
       runSettingsCalls.push({ modelId, thinkingLevel })
 
-      return { model: { provider: 'faux', modelId }, thinkingLevel, credentialId: 'credential' }
+      return { model: { provider: 'faux', modelId }, thinkingLevel }
     },
   }
   const extension = createDelegateExtension(options)
@@ -548,6 +548,10 @@ describe('delegate with real in-memory pi-durable storage', () => {
       results: {},
       verifiedEntry: null,
       verifiedAt: null,
+      delegationId: null,
+      startedAt: null,
+      finishedAt: null,
+      outcome: '',
     }
     const fixture = await setup({ todos: { read: async () => [todo] } })
     try {

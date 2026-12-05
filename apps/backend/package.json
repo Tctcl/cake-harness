@@ -8,6 +8,7 @@
     "build": "tsc -p tsconfig.json",
     "lint": "oxlint",
     "test": "vitest run",
+    "test:changed": "vitest run --changed origin/main --passWithNoTests",
     "test:watch": "vitest",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.test.json"

@@ -197,7 +197,6 @@ export function ProjectAgentsPane({
         allowAll: draft.allowAll,
         systemPromptAppend: draft.systemPromptAppend,
         instructions: draft.instructions,
-        credentialId: draft.credentialId,
         modelId: draft.modelId,
         thinkingLevel: draft.thinkingLevel,
         approvalPolicy: draft.approvalPolicy,
@@ -220,6 +219,7 @@ export function ProjectAgentsPane({
         choices={choices}
         callableAgents={[]}
         delegatesTo={[]}
+        excludedMcpServers={new Set(data.mcp.filter((row) => row.excluded).map((row) => row.id))}
         onOpenProviders={onOpenProviders}
         onDone={() => {
           setEditing(null)

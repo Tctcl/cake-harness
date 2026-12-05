@@ -1,7 +1,6 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { DEFAULT_AGENT_ID } from '../agents/defaults.js'
 import { ensureLocalUser } from './local-user.js'
 import { ThreadRepository } from './thread-repository.js'
@@ -9,8 +8,8 @@ import type { ThreadTarget } from './thread-repository.js'
 
 /**
  * Runs against a real server like the repository suites: `DATABASE_URL` must point at a disposable database, and each
- * case gets its own table prefix. Without the variable the file reports nothing instead of failing, because the gates
- * must pass on a machine with no Postgres.
+ * case gets a database of its own, copied from the run's migrated template. Without the variable the file reports
+ * nothing instead of failing, because the gates must pass on a machine with no Postgres.
  */
 const url = process.env['DATABASE_URL']
 
@@ -19,9 +18,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
 
   // Migration v4 seeds this pair, so every case can file threads against it without creating a project first.
   const TARGET: ThreadTarget = { projectId: null, agentId: DEFAULT_AGENT_ID }
@@ -29,16 +25,14 @@ if (url === undefined) {
   const withThreads = async (
     use: (threads: ThreadRepository, ownerId: string) => Promise<void>,
   ): Promise<void> => {
-    const prefix = `t${run}_${caseIndex++}_`
-    // Opening the database applies the migrations, so the case needs no DDL of its own.
-    const database = await openCakeDatabase(url, { prefix })
-    const { schema } = database
-    created.push(...Object.values(createSchema(prefix).tables))
+    // The template is already migrated, so the case needs no DDL of its own.
+    const opened = await openTestDatabase()
+    const { schema } = opened.database
     try {
-      const ownerId = await ensureLocalUser(database.pool, schema)
-      await use(new ThreadRepository(database.pool, schema), ownerId)
+      const ownerId = await ensureLocalUser(opened.database.pool, schema)
+      await use(new ThreadRepository(opened.database.pool, schema), ownerId)
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -53,7 +47,7 @@ if (url === undefined) {
         expect(thread.autoTitleEntryId).toBeNull()
         expect(thread.projectId).toBeNull()
         expect(thread.agentId).toBe(DEFAULT_AGENT_ID)
-        expect(thread.overrides).toEqual({ credentialId: null, modelId: null, thinkingLevel: null })
+        expect(thread.overrides).toEqual({ modelId: null, thinkingLevel: null })
         await expect(threads.find(thread.id)).resolves.toMatchObject({ id: thread.id })
         await expect(threads.list(ownerId)).resolves.toHaveLength(1)
       })
@@ -64,10 +58,10 @@ if (url === undefined) {
         const thread = await threads.create(ownerId, 8, TARGET)
 
         const changed = await threads.updateRunSettings(thread.id, { modelId: 'kimi-k3', thinkingLevel: 'high' })
-        expect(changed?.overrides).toEqual({ credentialId: null, modelId: 'kimi-k3', thinkingLevel: 'high' })
+        expect(changed?.overrides).toEqual({ modelId: 'kimi-k3', thinkingLevel: 'high' })
 
         const cleared = await threads.updateRunSettings(thread.id, { modelId: null })
-        expect(cleared?.overrides).toEqual({ credentialId: null, modelId: null, thinkingLevel: 'high' })
+        expect(cleared?.overrides).toEqual({ modelId: null, thinkingLevel: 'high' })
         await expect(threads.updateRunSettings(thread.id, {})).resolves.toEqual(cleared)
       })
     })
@@ -177,19 +171,5 @@ if (url === undefined) {
         await expect(threads.find(thread.id)).resolves.toBeUndefined()
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) {
-        const drop = `DROP TABLE IF EXISTS ${table} CASCADE`
-        await client.query(drop)
-      }
-    } finally {
-      await client.end()
-    }
   })
 }

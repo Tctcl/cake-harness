@@ -33,14 +33,18 @@ agent profile has its own model, key, prompt and tool grants.
   into a shell — and a rule for writes outside the tree. "Ask" holds the call
   durably, so a restart does not lose it; the chat card answers it once, for the
   conversation, or refuses it with a reason the model reads. Every decision is
-  recorded in the transcript ([`docs/approvals.md`](./docs/approvals.md)).
+  recorded in the transcript, and one switch per conversation (**Ask** / **YOLO**) skips the
+  prompts without widening a grant ([`docs/approvals.md`](./docs/approvals.md)).
 - Sub agents that an agent delegates to with one call. Calls in the same round run in
   parallel, and `mode: "verify"` gives the child only tools that can look: no write, no
   edit, no shell, no snapshot restore. A child can run in a fresh git worktree.
 - A todo list per conversation. The agent writes it with `todo_update`, and the only way to
   `done` is `todo_complete`, which runs the item's checks in the environment's container: exit
-  code, output contains, or regex, with a timeout up to ten minutes. The **Todos** panel
-  shows each item, its checks and the sub agents working under it.
+  code, output contains, or regex, with a timeout up to ten minutes. An item can be assigned to a
+  sub agent and then follows it — in progress while the child runs, blocked with its reason if it
+  fails — so several items move at once. The **Todos** panel shows each item's assignee with the
+  child's live status and elapsed time, its start and finish, every check with its output, and the
+  outcome note the completion leaves.
 - A snapshot after every turn that changed files. A shadow git store in the container takes a
   commit each time; the whole tree or single paths go back from the `snapshots` tool or from
   **Conversation info → Snapshots**. A restore stores an undo point first.
@@ -62,6 +66,10 @@ agent profile has its own model, key, prompt and tool grants.
   reminder and its instructions load on demand through the `skill` tool; a granted MCP server's
   tools appear as `mcp__<server>__<tool>`, called from the backend for an endpoint and run inside
   the environment's container for a command.
+- Share links, for one conversation or one artifact, with a link that needs no account and
+  shows exactly the parts the person chose — messages always, tool calls, sub agents and files
+  by choice. A pasted link previews as a card in chat clients, because the Open Graph tags are
+  in the HTML the page answers with ([`docs/sharing.md`](./docs/sharing.md)).
 
 ## Try it
 
@@ -113,7 +121,7 @@ Requirements are pinned: Node.js `26.13.1` (`.node-version`) and pnpm `12.16.1` 
 corepack enable
 pnpm install      # installs every workspace and the git hooks
 pnpm dev          # backend and frontend, through turbo
-pnpm typecheck && pnpm lint && pnpm test && pnpm build
+pnpm typecheck && pnpm lint && pnpm test:changed   # before a commit; CI runs the full gates
 ```
 
 | Path | What it is |
@@ -126,7 +134,8 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 | `docs/` | Deployment, architecture notes, use cases, screenshot plan |
 | `site/` | The pages published on tctcl.de/apps/cake |
 
-`pnpm typecheck && pnpm lint && pnpm test && pnpm build` has to pass before a commit;
+`pnpm typecheck && pnpm lint && pnpm test:changed` has to pass before a commit and the full
+gates (`pnpm test`, `pnpm build`) in CI before a merge;
 [CONTRIBUTING.md](./CONTRIBUTING.md) describes the workflow and
 [AGENTS.md](./AGENTS.md) the conventions. [docs/use-cases.md](./docs/use-cases.md) walks
 through what a person actually does in the UI, and what would prove each flow works.

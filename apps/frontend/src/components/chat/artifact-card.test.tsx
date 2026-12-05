@@ -68,7 +68,7 @@ describe('ArtifactCard', () => {
     expect(await screen.findByText('all checks passed')).toBeInTheDocument()
   })
 
-  it('names a PDF instead of embedding it, and says nothing extra for a type it cannot draw', () => {
+  it('offers a PDF as a download instead of embedding it, and says nothing extra for a type it cannot draw', () => {
     stubFetch()
 
     const { unmount } = render(
@@ -76,7 +76,10 @@ describe('ArtifactCard', () => {
         artifact={artifactOf({ id: 'a-pdf', name: 'report.pdf', kind: 'pdf', mimeType: 'application/pdf' })}
       />,
     )
-    expect(screen.getByRole('link', { name: 'Open the PDF' })).toHaveAttribute('href', '/artifacts/a-pdf/content')
+    const pdf = screen.getByRole('link', { name: 'Download the PDF' })
+    expect(pdf).toHaveAttribute('href', '/artifacts/a-pdf/content')
+    // The route answers a PDF as an attachment, so the card offers the download rather than a tab that would be blank.
+    expect(pdf).toHaveAttribute('download', 'report.pdf')
     unmount()
 
     render(<ArtifactCard artifact={artifactOf({ id: 'a-zip', name: 'bundle.zip', kind: 'other', mimeType: 'application/zip' })} />)

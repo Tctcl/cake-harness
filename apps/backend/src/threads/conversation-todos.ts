@@ -13,6 +13,8 @@ export const TODO_CHECK_NAME_LIMIT = 60
 export const TODO_COMMAND_LIMIT = 1_000
 /** How much of one check's output is kept: enough to name the failure, not the whole build log. */
 export const TODO_OUTPUT_LIMIT = 4_096
+/** A short note on how an item ended: the person reads it in the panel, so it stays a couple of sentences. */
+export const TODO_OUTCOME_LIMIT = 500
 /** A check that does not say otherwise gets this long, and never more than the maximum, whatever it asks for. */
 export const TODO_CHECK_TIMEOUT_SECONDS = 60
 export const TODO_CHECK_TIMEOUT_MAX_SECONDS = 600
@@ -77,6 +79,17 @@ export interface TodoItem {
   readonly verifiedEntry: number | null
   /** When the item last became done, or null while it has not. */
   readonly verifiedAt: number | null
+  /**
+   * The delegation this item belongs to, or null when the agent works on it itself. The delegation names the sub agent,
+   * so this one column is the whole assignee, and it follows the sub agent's state rather than a copy of it.
+   */
+  readonly delegationId: string | null
+  /** When the item first became in progress, or null while it has not started. */
+  readonly startedAt: number | null
+  /** When the item became done, or null while it is not. */
+  readonly finishedAt: number | null
+  /** The short note `todo_complete` records, or the reason a failed sub agent blocked the item. Empty when there is none. */
+  readonly outcome: string
 }
 
 /** One item as `todo_update` submits it: the whole list is replaced, so the ids here are the ones it keeps. */
@@ -88,14 +101,29 @@ export interface TodoItemDraft {
   /** `done` is only accepted for an item that is already done and whose checks are unchanged. */
   readonly status: TodoStatus
   readonly checks?: readonly TodoCheck[] | undefined
+  /** The delegation this item belongs to; omitted or null leaves the item on the agent's own list. */
+  readonly delegationId?: string | null | undefined
 }
 
-/** What `todo_complete` records: the run's results, and the status they earned. */
+/** What `todo_complete` records: the run's results, the status they earned, and the note the agent left with it. */
 export interface TodoCompletion {
   readonly status: 'in_progress' | 'done'
   readonly results: Readonly<Record<string, TodoCheckResult>>
   readonly verifiedEntry: number | null
   readonly verifiedAt: number | null
+  /** The outcome note, when this completion carries one. Omitted keeps the note the item already has. */
+  readonly outcome?: string | undefined
+}
+
+/**
+ * Handing an item to a sub agent, or taking it back. The status is part of the write because an assignment and the
+ * state it implies are one fact: an item the harness says a running child owns is in progress, not pending.
+ */
+export interface TodoAssignment {
+  readonly delegationId: string | null
+  readonly status: TodoStatus
+  /** Why it is where it is: a failed sub agent's reason, clipped. Omitted keeps the note the item already has. */
+  readonly outcome?: string | undefined
 }
 
 export interface ConversationTodosRepository {
@@ -105,6 +133,11 @@ export interface ConversationTodosRepository {
   replace(conversationId: number, items: readonly TodoItemDraft[]): Promise<readonly TodoItem[]>
   /** Record one item's check run. Answers undefined when the item no longer exists. */
   record(conversationId: number, itemId: number, completion: TodoCompletion): Promise<TodoItem | undefined>
+  /**
+   * Put one item under a sub agent, or write the state a delegation reached. Never touches a done item: completion is
+   * `todo_complete`'s to give. Answers undefined when the item is gone or already done.
+   */
+  assign(conversationId: number, itemId: number, assignment: TodoAssignment): Promise<TodoItem | undefined>
 }
 
 interface TodoRow extends QueryResultRow {
@@ -117,9 +150,14 @@ interface TodoRow extends QueryResultRow {
   readonly results: Readonly<Record<string, TodoCheckResult>>
   readonly verified_entry: string | null
   readonly verified_at: Date | null
+  readonly delegation_id: string | null
+  readonly started_at: Date | null
+  readonly finished_at: Date | null
+  readonly outcome_note: string
 }
 
-const COLUMNS = `item_id, position, title, detail, status, checks, results, verified_entry, verified_at`
+const COLUMNS = `item_id, position, title, detail, status, checks, results, verified_entry, verified_at,
+  delegation_id, started_at, finished_at, outcome_note`
 
 const toItem = (row: TodoRow): TodoItem => ({
   id: Number(row.item_id),
@@ -131,6 +169,10 @@ const toItem = (row: TodoRow): TodoItem => ({
   results: row.results,
   verifiedEntry: row.verified_entry === null ? null : Number(row.verified_entry),
   verifiedAt: row.verified_at === null ? null : row.verified_at.getTime(),
+  delegationId: row.delegation_id,
+  startedAt: row.started_at === null ? null : row.started_at.getTime(),
+  finishedAt: row.finished_at === null ? null : row.finished_at.getTime(),
+  outcome: row.outcome_note,
 })
 
 /** One expectation as an ordered tuple: jsonb stores object keys sorted, so comparing serialized specs would lie. */
@@ -224,8 +266,11 @@ export class PostgresConversationTodos implements ConversationTodosRepository {
 
         await client.query(
           `INSERT INTO ${this.#schema.tables.conversationTodoItems}
-            (conversation_id, item_id, position, title, detail, status, checks, results, verified_entry, verified_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10)
+            (conversation_id, item_id, position, title, detail, status, checks, results, verified_entry, verified_at,
+             delegation_id, started_at, finished_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11,
+             CASE WHEN $6 IN ('in_progress', 'done') THEN now() END,
+             CASE WHEN $6 = 'done' THEN now() END)
            ON CONFLICT (conversation_id, item_id) DO UPDATE SET
              position = EXCLUDED.position,
              title = EXCLUDED.title,
@@ -235,6 +280,10 @@ export class PostgresConversationTodos implements ConversationTodosRepository {
              results = EXCLUDED.results,
              verified_entry = EXCLUDED.verified_entry,
              verified_at = EXCLUDED.verified_at,
+             delegation_id = EXCLUDED.delegation_id,
+             -- A rewrite may change a status, never the moment the work actually began or ended.
+             started_at = COALESCE(${this.#schema.tables.conversationTodoItems}.started_at, EXCLUDED.started_at),
+             finished_at = COALESCE(${this.#schema.tables.conversationTodoItems}.finished_at, EXCLUDED.finished_at),
              updated_at = now()`,
           [
             conversationId,
@@ -247,6 +296,7 @@ export class PostgresConversationTodos implements ConversationTodosRepository {
             JSON.stringify(results),
             verified.entry,
             verified.at === null ? null : new Date(verified.at),
+            draft.delegationId ?? null,
           ],
         )
       }
@@ -275,7 +325,11 @@ export class PostgresConversationTodos implements ConversationTodosRepository {
   ): Promise<TodoItem | undefined> {
     const result = await this.#pool.query<TodoRow>(
       `UPDATE ${this.#schema.tables.conversationTodoItems}
-        SET status = $3, results = $4::jsonb, verified_entry = $5, verified_at = $6, updated_at = now()
+        SET status = $3, results = $4::jsonb, verified_entry = $5, verified_at = $6,
+          started_at = CASE WHEN $3 IN ('in_progress', 'done') THEN COALESCE(started_at, now()) ELSE started_at END,
+          finished_at = CASE WHEN $3 = 'done' THEN COALESCE(finished_at, now()) ELSE finished_at END,
+          outcome_note = COALESCE($7, outcome_note),
+          updated_at = now()
         WHERE conversation_id = $1 AND item_id = $2
         RETURNING ${COLUMNS}`,
       [
@@ -285,6 +339,35 @@ export class PostgresConversationTodos implements ConversationTodosRepository {
         JSON.stringify(completion.results),
         completion.verifiedEntry,
         completion.verifiedAt === null ? null : new Date(completion.verifiedAt),
+        completion.outcome === undefined ? null : completion.outcome.slice(0, TODO_OUTCOME_LIMIT),
+      ],
+    )
+
+    const row = result.rows[0]
+
+    return row === undefined ? undefined : toItem(row)
+  }
+
+  async assign(
+    conversationId: number,
+    itemId: number,
+    assignment: TodoAssignment,
+  ): Promise<TodoItem | undefined> {
+    const result = await this.#pool.query<TodoRow>(
+      `UPDATE ${this.#schema.tables.conversationTodoItems}
+        SET delegation_id = $3, status = $4,
+          started_at = CASE WHEN $4 IN ('in_progress', 'done') THEN COALESCE(started_at, now()) ELSE started_at END,
+          finished_at = CASE WHEN $4 = 'done' THEN COALESCE(finished_at, now()) ELSE finished_at END,
+          outcome_note = COALESCE($5, outcome_note),
+          updated_at = now()
+        WHERE conversation_id = $1 AND item_id = $2 AND status <> 'done'
+        RETURNING ${COLUMNS}`,
+      [
+        conversationId,
+        itemId,
+        assignment.delegationId,
+        assignment.status,
+        assignment.outcome === undefined ? null : assignment.outcome.slice(0, TODO_OUTCOME_LIMIT),
       ],
     )
 

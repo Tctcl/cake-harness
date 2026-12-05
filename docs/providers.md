@@ -124,10 +124,29 @@ account, in the order the accounts were added. `single` is a tier of one, enforc
    past its reported allowance and whether it is on is a console setting Cake cannot read. If that attempt succeeds the call
    is logged as served past an allowance; only if it also fails is the call exhausted. An account inside its 15-minute
    refusal backoff is not spent again.
+6. An account whose stored reset is a **throttle** — exhausted, resetting within two minutes — is `paused`: it is skipped in
+   step 1 and it earns no Extra-Usage attempt either, because the provider asked for a pause and a request sent anyway is the
+   one that keeps the pause going.
 
-Everything exhausted is not swallowed: the turn fails with the sentence `outOfAllowance()` composes (model, account count,
-the earliest reset in hours and minutes), the stop reason is `exhausted` (`threads/stop-reason.ts`), and the banner offers a
-retry. Starting a run on a model with no live attempt is refused before the turn with `409 PROVIDER_EXHAUSTED`.
+### A throttle is not an exhausted allowance
+
+A `429` is two different refusals, and treating both as "allowance gone" once killed every session of an install at the same
+time: six sessions on one OpenCode Go key, a `429 rate_limit_error` with a reset 45 s away, and all six turns failed with
+`is out of allowance` although the plan had plenty left.
+
+`providers/rate-limit.ts` therefore waits instead of refusing. On `stream`, when every account is blocked or every attempt
+was refused before it produced anything, the call asks `waitFor()`: when the refusal was a rate limit (or, with only a stored
+row to go on, when its reset is within two minutes), it sleeps until that reset **plus a jitter** — so sessions refused
+together do not come back in lockstep — and routes again. Three limits keep it honest: the total wait per call is capped at
+five minutes, the rounds at ten, and the sleep ends as soon as the caller's abort signal fires (the call then ends `aborted`,
+not as a refusal). Nothing is pushed into the stream while it waits, so a wait never looks like an answer.
+
+Everything else is still refused, and the sentence says which it was: `outOfAllowance()` composes
+`<model> is out of allowance on <account> — the <account> account resets in <wait>`, `rateLimited()` composes
+`<model> is rate-limited on <account> — retry in <wait>`, and `isOutOfAllowance()` recognises both so the stop reason stays
+`exhausted` (`threads/stop-reason.ts`) and the banner offers a retry either way. Starting a run on a model with no live
+attempt is refused before the turn with `409 PROVIDER_EXHAUSTED`, unless the only block is such a throttle: the run starts and
+its first call waits, which is what `routingOf()` answers by asking the same decision as of the moment the throttle lifts.
 
 ### The seam
 
@@ -158,10 +177,26 @@ account_quota (account_id, model_key text NOT NULL DEFAULT '' /* '' = the accoun
 
 `providers/quota.ts` reads what a response says: `retry-after`, `<vendor>-ratelimit-<bucket>-remaining: 0` (with its
 `-reset`), `x-ratelimit-remaining-<bucket>: 0`, and the 429/402 statuses. Per-minute buckets are not exhaustion; only a
-`retry-after`, an empty bucket or a refusal is written. A refusal with no reset hint sets the **15-minute backoff**, so the
-router does not spend one 429 per message. A subscription that reports nothing is `unknown`, never `ok` — usable, but not
-proof. An expired window needs no write: the skew treats it as open, and the next observation overwrites the row. Reads are
-on demand (the Providers page, the router's decision), not a polling loop.
+`retry-after`, an empty bucket or a refusal is written. A subscription that reports nothing is `unknown`, never `ok` — usable,
+but not proof. An expired window needs no write: the skew treats it as open, and the next observation overwrites the row.
+Reads are on demand (the Providers page, the router's decision), not a polling loop.
+
+Each refusal also carries its **kind** (`QuotaObservation.refusal`), because the two are the same row and not the same
+problem:
+
+| what the provider said | kind | block |
+| --- | --- | --- |
+| `402`, `GoUsageLimitError`, `FreeUsageLimitError`, a body saying usage/quota/allowance/limit reached/billing | `quota` | its reset, or **15 minutes** with no hint |
+| `429` whose body says rate limit / too many requests, or whose reset is within 2 minutes | `rate-limit` | its reset, or **60 seconds** with no hint |
+| an empty bucket or a `retry-after` whose reset is within 2 minutes | `rate-limit` | its reset |
+| a meter at 100 % | `quota` | its reset, or 15 minutes |
+
+The body wins where it names one, so a `GoUsageLimitError` with a short hint is still the plan; the reset decides only when
+the body says nothing. Nothing is stored about the kind: a rate limit's *short reset* is the record of it, which is why the
+wait and the sentence decide from the same distance rule that classified the refusal in the first place. The one gap that
+buys: a quota refusal carrying a short reset is waited out once by another session before it refuses again, in the right
+words. A served call **clears** the row it was blocked by (`routing.clear`), so a throttle never outlives the reset it named
+and never blocks the next message.
 
 ## Cost
 
@@ -189,6 +224,33 @@ refused by are what the router journal keeps in memory and the recorder claims b
 only, never replayed into a prompt. Budgets are unchanged in behaviour: `project_budgets` per project, UTC month, 80 % warning,
 `409 BUDGET_EXCEEDED`, and the banner names how much of the spend is estimated.
 
+### What one account spent
+
+The same ledger read along its other column: `GET /provider-accounts/spend` groups this month's `usage_calls` by
+`account_id` and answers `{ accountId, provider, label, calls, costUsd, estimatedCostUsd, pricedCalls }` per account. It is
+a query, not a counter, and it is owner-scoped by joining `provider_accounts` rather than by trusting the column: a call
+whose account is null — one whose account was removed, or one written before the column existed — is nobody's spend and
+appears under no account. `estimatedCostUsd` is the part of `costUsd` the `estimated` flag marked, so the Accounts tab can
+say "$1.50 this month · $0.50 of it estimated" without a second request.
+
+`PUT /provider-accounts/:accountId` renames an account: `{ label }` only. The row's other columns, and the key with them,
+are untouched, and the Accounts tab edits the label inline.
+
+### Migration 48
+
+```sql
+ALTER TABLE agents DROP COLUMN IF EXISTS credential_id;
+ALTER TABLE chat_threads DROP COLUMN IF EXISTS credential_id;
+ALTER TABLE oauth_flows ADD CONSTRAINT oauth_flows_account_id_fkey
+  FOREIGN KEY (account_id) REFERENCES provider_accounts (id) ON DELETE CASCADE;
+```
+
+Migration 42 moved the keys into `provider_accounts` and left two columns holding an id nothing reads: which account pays
+is the model's route, so an agent and a conversation no longer name one, and both `credentialId` fields left the API with
+them. The constraint is the opposite fix — a flow writes the account it created, so the row must go when that account does
+instead of outliving it as a dangling uuid. `providers/model-id.ts` went with the legacy `provider/model` key shape it
+existed for; the merged list is keyed `vendor:slug` (`providers/model-list.ts`).
+
 ## Tests
 
 - `providers/model-list.test.ts` — five providers one row, the punctuation pair, the aggregator strip, two vendors apart,
@@ -196,11 +258,20 @@ only, never replayed into a prompt. Budgets are unchanged in behaviour: `project
 - `providers/routing.test.ts` — default policy, skip exhausted, skew, unknown never blocks, advance only when a whole tier is
   dead, `single` stops, round-robin wrap, one Extra-Usage attempt, backoff, the exhaustion payload.
 - `providers/router-models.test.ts` — the facade is a `Models` to durable's type; a 429 before the first delta yields one
-  continuous stream from account two; after a delta nothing is spliced; 401 does not fall over; the refusal sentence.
-- `providers/quota.test.ts` — header families, `retry-after`, meters, the backoff, `unknown` stays unknown.
+  continuous stream from account two; after a delta nothing is spliced; 401 does not fall over; the refusal sentence; six
+  parallel sessions on one throttled account all answer after waiting the reset out; a served call clears the row.
+- `providers/rate-limit.test.ts` — when a reset is worth waiting for, the cap and the rounds, the jitter's bound, the
+  accounts a wait skips, and `pause()` ending on an abort.
+- `providers/quota.test.ts` — header families, `retry-after`, meters, the backoff, `unknown` stays unknown, and the
+  rate-limit/quota classification.
+- `providers/router-models.postgres.test.ts` — the same router against a live `account_quota`: a throttle is stored, waited
+  out, served and cleared; `GoUsageLimitError` refuses without a wait; an abort ends the call; a throttle that never lifts is
+  refused once the cap is spent.
 - `providers/prices.test.ts` — the Go table against the installed catalog.
 - `routes/providers.test.ts` — add by key, no secret on the wire, the merged list, activation, the route round trip, removal,
-  sign-in shapes.
+  sign-in shapes, renaming an account without touching its key.
+- `routes/account-spend.test.ts` — this month per account against a real server: the estimated split, an empty month, and a
+  call whose account was removed.
 - `usage/accounting.test.ts`, `usage/usage-repository.test.ts` — the estimated split and the new columns.
 
 ## Sources

@@ -1,20 +1,22 @@
-import type { ArtifactApi, ArtifactSummary } from '../artifacts/api.js'
+import type { ArtifactApi } from '../artifacts/api.js'
 import { AppError } from '../errors.js'
+import type { ConversationShareSource } from './conversation-share.js'
+import type { ShareScope, ShareScopeInput } from './scope.js'
+import { checkedScope, ShareScopeError } from './scope.js'
 import type {
   ShareKind,
   ShareLink,
+  ShareLinkPatch,
   ShareLinkRepository,
   ShareLinkView,
 } from './share-link-repository.js'
 import { isShareToken } from './share-token.js'
 import type { SharedMessage } from './shared-message.js'
+import type { SharedArtifact, SharedSubagent, SharedToolCall } from './shared-transcript.js'
 
 /** The longest a link may live, and the shortest: a minute is enough to test one, a year is enough to forget one. */
 export const SHARE_EXPIRY_MAX_HOURS = 24 * 365
 export const SHARE_EXPIRY_MIN_HOURS = 1 / 60
-
-/** How many lines one conversation share may name. Beyond that the whole conversation is the smaller answer. */
-export const SHARE_ENTRY_LIMIT = 500
 
 /** A link as the app shows it: the token to copy, and what it opens. */
 export interface ShareLinkViewResponse {
@@ -23,7 +25,7 @@ export interface ShareLinkViewResponse {
   readonly kind: ShareKind
   readonly targetId: string
   readonly targetName: string | null
-  readonly entryIds: readonly number[] | null
+  readonly scope: ShareScope
   readonly createdAt: string
   readonly expiresAt: string | null
   readonly revokedAt: string | null
@@ -42,6 +44,15 @@ export type PublicShare =
       readonly kind: 'conversation'
       readonly title: string | null
       readonly messages: readonly SharedMessage[]
+      /** Present only when the link's scope includes tool calls. */
+      readonly tools?: readonly SharedToolCall[] | undefined
+      /** Present only when the link's scope includes sub agents. */
+      readonly subagents?: readonly SharedSubagent[] | undefined
+      /**
+       * Present only when the link's scope includes files, and never holding one the link excluded. Each carries the id the
+       * content route needs, which is the one id a conversation share may name: a file whose bytes this very link serves.
+       */
+      readonly artifacts?: readonly SharedArtifact[] | undefined
       /** True when the conversation outgrew the page ceiling and its oldest lines were not read. */
       readonly truncated: boolean
     }
@@ -49,41 +60,44 @@ export type PublicShare =
 export interface CreateShareInput {
   readonly kind: ShareKind
   readonly targetId: string
-  /** For a conversation: the entries to share, or `null` for all of them. Ignored for an artifact. */
-  readonly entryIds?: readonly number[] | null
+  /** What the link may show besides the conversation's words; absent means words only. */
+  readonly scope?: unknown
   /** Hours until the link stops working; `null` keeps it until it is revoked. */
+  readonly expiresInHours?: number | null
+}
+
+export interface EditShareInput {
+  /** The new scope, or absent to leave it as it is. */
+  readonly scope?: unknown
+  /** The new expiry in hours, `null` for none, or absent to leave it as it is. */
   readonly expiresInHours?: number | null
 }
 
 export interface ShareApi {
   create(input: CreateShareInput): Promise<ShareLinkViewResponse>
   list(): Promise<ShareLinkViewResponse[]>
+  /** Answers `undefined` when the link is unknown, another owner's, or already revoked. */
+  edit(id: string, input: EditShareInput): Promise<ShareLinkViewResponse | undefined>
   /** Answers `false` when the link is unknown, another owner's, or already revoked. */
   revoke(id: string): Promise<boolean>
   /** The public view a token opens, or `undefined` for unknown, revoked and expired tokens alike. */
   resolve(token: string): Promise<PublicShare | undefined>
   /**
-   * The bytes an artifact token opens. Separate from `resolve`, which never names an id: the content route has only the
-   * token, and the row it leads to is not something a page is told about.
+   * The bytes an artifact token opens, or — under a conversation token — the bytes of one artifact that token's scope
+   * includes. Separate from `resolve`, which never names an id of an artifact share: the content route has only the token.
    */
-  artifactContent(token: string): Promise<Uint8Array | undefined>
+  artifactContent(token: string, artifactId?: string): Promise<Uint8Array | undefined>
 }
 
 export interface ShareApiOptions {
   readonly ownerId: string
-  readonly links: Pick<ShareLinkRepository, 'create' | 'list' | 'revoke' | 'findByToken'>
-  readonly artifacts: Pick<ArtifactApi, 'find' | 'content'>
+  readonly links: Pick<ShareLinkRepository, 'create' | 'list' | 'update' | 'revoke' | 'findByToken'>
+  readonly artifacts: Pick<ArtifactApi, 'find' | 'findInThread' | 'list' | 'content'>
   /** The owner of a thread, so somebody else's conversation cannot be shared; `undefined` when the thread is gone. */
   readonly threadOwner: (threadId: string) => Promise<string | undefined>
   readonly threadTitle: (threadId: string) => Promise<string | null | undefined>
-  /**
-   * The transcript of one conversation, reduced to what a share may carry. `entryIds` null reads all of it; an array reads
-   * only those entries, and an id the conversation does not have simply does not appear.
-   */
-  readonly messages: (
-    threadId: string,
-    entryIds: readonly number[] | null,
-  ) => Promise<{ readonly messages: readonly SharedMessage[]; readonly truncated: boolean }>
+  /** One conversation reduced to everything a link could show; the scope decides what of it leaves. */
+  readonly conversation: (threadId: string) => Promise<ConversationShareSource>
   readonly now?: (() => number) | undefined
 }
 
@@ -95,19 +109,14 @@ const targetNotFound = (): AppError =>
 const invalidSelection = (message: string): AppError =>
   new AppError(message, { statusCode: 400, code: 'SHARE_SELECTION_INVALID' })
 
-const checkedEntryIds = (entryIds: readonly number[] | null | undefined): readonly number[] | null => {
-  if (entryIds === undefined || entryIds === null) return null
-  if (entryIds.length === 0) throw invalidSelection('choose at least one message to share')
-  if (entryIds.length > SHARE_ENTRY_LIMIT) {
-    throw invalidSelection(`choose at most ${String(SHARE_ENTRY_LIMIT)} messages, or share the whole conversation`)
+/** The scope as the request asked for it, with the shape nonsense turned into the refusal that names it. */
+const checkedScopeOf = (input: unknown): ShareScope => {
+  try {
+    return checkedScope(input as ShareScopeInput | undefined)
+  } catch (error) {
+    if (error instanceof ShareScopeError) throw invalidSelection(error.message)
+    throw error
   }
-  const unique = new Set<number>()
-  for (const id of entryIds) {
-    if (!Number.isSafeInteger(id) || id <= 0) throw invalidSelection('an entry id must be a positive integer')
-    unique.add(id)
-  }
-
-  return [...unique].toSorted((left, right) => left - right)
 }
 
 const checkedExpiry = (hours: number | null | undefined, now: number): Date | null => {
@@ -127,7 +136,7 @@ const toResponse = (link: ShareLink, targetName: string | null): ShareLinkViewRe
   kind: link.kind,
   targetId: link.targetId,
   targetName,
-  entryIds: link.entryIds,
+  scope: link.scope,
   createdAt: link.createdAt.toISOString(),
   expiresAt: link.expiresAt === null ? null : link.expiresAt.toISOString(),
   revokedAt: link.revokedAt === null ? null : link.revokedAt.toISOString(),
@@ -139,7 +148,12 @@ const toViewResponse = (view: ShareLinkView): ShareLinkViewResponse => toRespons
 const isLive = (link: ShareLink, now: number): boolean =>
   link.revokedAt === null && (link.expiresAt === null || link.expiresAt.getTime() > now)
 
-const publicArtifact = (artifact: ArtifactSummary): PublicShare => ({
+const publicArtifact = (artifact: {
+  readonly name: string
+  readonly mimeType: string
+  readonly size: number
+  readonly createdAt: string
+}): PublicShare => ({
   kind: 'artifact',
   name: artifact.name,
   mimeType: artifact.mimeType,
@@ -147,13 +161,35 @@ const publicArtifact = (artifact: ArtifactSummary): PublicShare => ({
   createdAt: artifact.createdAt,
 })
 
+/** The conversation, filtered by what the link was allowed to show. Absent flags are absent keys, never empty arrays. */
+const publicConversation = (
+  title: string | null,
+  source: ConversationShareSource,
+  scope: ShareScope,
+): PublicShare => {
+  const excluded = new Set(scope.excludedArtifactIds)
+
+  return {
+    kind: 'conversation',
+    title,
+    messages: source.messages,
+    ...(scope.toolCalls ? { tools: source.tools } : {}),
+    ...(scope.subagents ? { subagents: source.subagents } : {}),
+    ...(scope.artifacts
+      ? { artifacts: source.artifacts.filter((artifact) => !excluded.has(artifact.id.toLowerCase())) }
+      : {}),
+    truncated: source.truncated,
+  }
+}
+
 /**
  * Share links, and what one opens.
  *
  * Creating a link validates the target's ownership first: an artifact is looked up through the owner-scoped repository, so
  * another person's file is "not found" rather than "not yours", and a conversation is checked against its thread's owner.
  * Resolving a token is the only read that does not name an owner — that is the point of the link — so it returns the
- * smallest view that still answers the question: an artifact's metadata, or a conversation's title and chosen lines.
+ * smallest view that still answers the question: an artifact's metadata, or a conversation's title, its words and exactly
+ * the parts of it the link's scope allows.
  */
 export const createShareApi = (options: ShareApiOptions): ShareApi => {
   const now = options.now ?? Date.now
@@ -170,6 +206,7 @@ export const createShareApi = (options: ShareApiOptions): ShareApi => {
     async create(input) {
       const at = now()
       const expiresAt = checkedExpiry(input.expiresInHours, at)
+      const scope = checkedScopeOf(input.scope)
 
       if (input.kind === 'artifact') {
         if (!UUID.test(input.targetId)) throw targetNotFound()
@@ -193,11 +230,10 @@ export const createShareApi = (options: ShareApiOptions): ShareApi => {
           code: 'SHARE_TARGET_FORBIDDEN',
         })
       }
-      const entryIds = checkedEntryIds(input.entryIds)
       const link = await options.links.create(options.ownerId, {
         kind: 'conversation',
         targetId: input.targetId,
-        entryIds,
+        scope,
         expiresAt,
       })
 
@@ -206,6 +242,20 @@ export const createShareApi = (options: ShareApiOptions): ShareApi => {
 
     async list() {
       return (await options.links.list(options.ownerId)).map(toViewResponse)
+    },
+
+    async edit(id, input) {
+      if (!UUID.test(id)) return undefined
+      const patch: ShareLinkPatch = {
+        ...(input.scope === undefined ? {} : { scope: checkedScopeOf(input.scope) }),
+        ...(input.expiresInHours === undefined
+          ? {}
+          : { expiresAt: checkedExpiry(input.expiresInHours, now()) }),
+      }
+      const updated = await options.links.update(options.ownerId, id, patch)
+      if (updated === undefined) return undefined
+
+      return toResponse(updated, await options.threadTitle(updated.targetId) ?? null)
     },
 
     async revoke(id) {
@@ -226,16 +276,28 @@ export const createShareApi = (options: ShareApiOptions): ShareApi => {
 
       const title = await options.threadTitle(link.targetId)
       if (title === undefined) return undefined
-      const shared = await options.messages(link.targetId, link.entryIds)
+      const source = await options.conversation(link.targetId)
 
-      return { kind: 'conversation', title, messages: shared.messages, truncated: shared.truncated }
+      return publicConversation(title, source, link.scope)
     },
 
-    async artifactContent(token) {
+    async artifactContent(token, artifactId) {
       const link = await liveLink(token)
-      if (link === undefined || link.kind !== 'artifact') return undefined
+      if (link === undefined) return undefined
 
-      return await options.artifacts.content(link.targetId)
+      if (link.kind === 'artifact') {
+        // An artifact link opens one file: a second id in the path is not one of its URLs.
+        if (artifactId !== undefined) return undefined
+
+        return await options.artifacts.content(link.targetId)
+      }
+      if (artifactId === undefined || !link.scope.artifacts) return undefined
+      if (link.scope.excludedArtifactIds.includes(artifactId.toLowerCase())) return undefined
+      // The conversation is the authority on what its ids are: a file of another conversation is not found here.
+      const artifact = await options.artifacts.findInThread(link.targetId, artifactId)
+      if (artifact === undefined) return undefined
+
+      return await options.artifacts.content(artifact.id)
     },
   }
 }

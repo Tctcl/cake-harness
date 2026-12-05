@@ -86,7 +86,7 @@ export function BackgroundModelSettings({
     if (modelId === undefined) return
     setSaved(false)
     // No account: which one pays for a background job is the model's route, exactly as for a turn.
-    setDraft((current) => [...current, { credentialId: '', modelId, thinkingLevel: 'off' }])
+    setDraft((current) => [...current, { modelId, thinkingLevel: 'off' }])
   }
 
   return (

@@ -76,6 +76,11 @@ export interface RouteInput {
   readonly pointers?: Readonly<Record<string, string>>
   /** Accounts whose last refusal is still inside the Extra-Usage backoff, so they are not spent a second time. */
   readonly backedOff?: ReadonlySet<string>
+  /**
+   * Accounts a call is about to wait a throttle out. They are skipped rather than tried: the provider asked for a pause,
+   * and a request sent anyway is the one that keeps the pause going.
+   */
+  readonly paused?: ReadonlySet<string>
 }
 
 /**
@@ -88,10 +93,12 @@ export interface RouteInput {
  * plan may still honour a request past its reported allowance, unless that account is inside the refusal backoff.
  */
 export const route = (input: RouteInput): Routing => {
-  const { route: modelRoute, quota, now, pointers = {}, backedOff } = input
+  const { route: modelRoute, quota, now, pointers = {}, backedOff, paused } = input
 
   for (const [tier, entry] of modelRoute.tiers.entries()) {
-    const liveAccounts = entry.accountIds.filter((accountId) => live(accountId, quota, now))
+    const liveAccounts = entry.accountIds.filter(
+      (accountId) => paused?.has(accountId) !== true && live(accountId, quota, now),
+    )
     if (liveAccounts.length === 0) {
       // A `single` tier is a wall, not a preference: when its one account is out, the call stops with the reason instead of
       // quietly moving to the next tier, which is what "this account only" asked for.
@@ -115,16 +122,22 @@ export const route = (input: RouteInput): Routing => {
     }
   }
 
-  const exhausted = modelRoute.tiers.flatMap((entry) =>
+  // The refusal's sentence and the extra-usage candidate read the same list, and an account inside the refusal backoff
+  // still counts for the wait it names: it is blocked, whoever asked.
+  const blocked = modelRoute.tiers.flatMap((entry) =>
     entry.accountIds.flatMap((accountId) => {
       const state = quota.get(accountId)
       if (state === undefined || state.state !== 'exhausted') return []
-      if (backedOff?.has(accountId) === true) return []
 
       return [{ accountId, tier: 0, resetsAt: state.resetsAt }]
     }),
   )
-  const earliest = exhausted
+  // An account inside its refusal backoff, or one the call is about to wait a throttle out, is not spent for an
+  // Extra-Usage attempt either: the answer would be the same refusal, and it would keep the provider's pause going.
+  const exhausted = blocked.filter(
+    (entry) => backedOff?.has(entry.accountId) !== true && paused?.has(entry.accountId) !== true,
+  )
+  const earliest = blocked
     .map((entry) => entry.resetsAt)
     .filter((entry): entry is Date => entry !== null)
     .sort((left, right) => left.getTime() - right.getTime())[0]

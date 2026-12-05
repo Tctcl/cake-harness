@@ -2,6 +2,8 @@ import type { FastifyPluginAsync } from 'fastify'
 
 import type { Agent, StopWatch, ThreadUpdate } from '../agent.js'
 import { THINKING_LEVELS } from '../agents/agent-repository.js'
+import { PERMISSION_MODES } from '../approvals/permission-mode.js'
+import type { PermissionMode } from '../approvals/permission-mode.js'
 import type { RunSettingsPatch } from '../agents/run-settings.js'
 import { AppError } from '../errors.js'
 import { cakeEvents } from '../events/bus.js'
@@ -141,7 +143,6 @@ const revertResultSchema = {
 } as const
 
 const overrideProperties = {
-  credentialId: { anyOf: [{ type: 'string', pattern: uuid }, { type: 'null' }] },
   modelId: { anyOf: [{ type: 'string', minLength: 1, maxLength: 200 }, { type: 'null' }] },
   thinkingLevel: { anyOf: [{ type: 'string', enum: [...THINKING_LEVELS] }, { type: 'null' }] },
 } as const
@@ -149,7 +150,7 @@ const overrideProperties = {
 const overridesSchema = {
   type: 'object',
   properties: overrideProperties,
-  required: ['credentialId', 'modelId', 'thinkingLevel'],
+  required: ['modelId', 'thinkingLevel'],
   additionalProperties: false,
 } as const
 
@@ -161,6 +162,7 @@ const threadProperties = {
   projectId: { type: ['string', 'null'] },
   areaId: { type: ['string', 'null'] },
   environmentId: { type: ['string', 'null'] },
+  permissionMode: { type: 'string', enum: [...PERMISSION_MODES] },
   overrides: overridesSchema,
   archivedAt: { type: ['string', 'null'] },
   createdAt: { type: 'string' },
@@ -175,6 +177,7 @@ const threadRequired = [
   'projectId',
   'areaId',
   'environmentId',
+  'permissionMode',
   'overrides',
   'archivedAt',
   'createdAt',
@@ -194,7 +197,7 @@ const agentSwitchSchema = {
     ...threadProperties,
     clearedOverrides: {
       type: 'array',
-      items: { type: 'string', enum: ['credentialId', 'modelId', 'thinkingLevel'] },
+      items: { type: 'string', enum: ['modelId', 'thinkingLevel'] },
     },
   },
   required: [...threadRequired, 'clearedOverrides'],
@@ -238,6 +241,23 @@ const switchAgentBody = {
   additionalProperties: false,
 } as const
 
+const permissionModeBody = {
+  type: 'object',
+  properties: { mode: { type: 'string', enum: [...PERMISSION_MODES] } },
+  required: ['mode'],
+  additionalProperties: false,
+} as const
+
+// A switch answers the thread it changed plus what it let through, so the client can say so without guessing.
+const permissionModeSchema = {
+  type: 'object',
+  properties: {
+    ...threadProperties,
+    autoApproved: { type: 'integer' },
+  },
+  required: [...threadRequired, 'autoApproved'],
+} as const
+
 const textBlockSchema = {
   type: 'object',
   properties: { type: { type: 'string', const: 'text' }, text: { type: 'string' } },
@@ -279,7 +299,10 @@ const messageSchema = {
   type: 'object',
   properties: {
     id: { type: 'number' },
-    role: { type: 'string', enum: ['user', 'assistant', 'compaction', 'reset', 'context', 'switch', 'job', 'check'] },
+    role: {
+      type: 'string',
+      enum: ['user', 'assistant', 'compaction', 'reset', 'context', 'switch', 'job', 'check', 'approval', 'permission'],
+    },
     text: { type: 'string' },
     blocks: {
       type: 'array',
@@ -631,6 +654,10 @@ interface TodoItemParams extends ThreadIdParams {
   itemId: string
 }
 
+interface PermissionModeBody {
+  mode: PermissionMode
+}
+
 interface ThreadListQuery {
   /** `null` asks for the conversations filed under no project. */
   projectId?: string
@@ -713,6 +740,7 @@ const toThread = (thread: ChatThread) => ({
   projectId: thread.projectId,
   areaId: thread.areaId,
   environmentId: thread.environmentId,
+  permissionMode: thread.permissionMode,
   overrides: thread.overrides,
   archivedAt: thread.archivedAt === null ? null : thread.archivedAt.toISOString(),
   createdAt: thread.createdAt.toISOString(),
@@ -813,6 +841,21 @@ const todoResultSchema = {
   additionalProperties: false,
 } as const
 
+const todoAssigneeSchema = {
+  type: 'object',
+  properties: {
+    delegationId: { type: 'string' },
+    subagentId: { type: 'string' },
+    name: { type: 'string' },
+    status: { type: 'string', enum: ['running', 'done', 'failed'] },
+    startedAt: { type: 'integer' },
+    finishedAt: { type: ['integer', 'null'] },
+    summary: { type: ['string', 'null'] },
+  },
+  required: ['delegationId', 'subagentId', 'name', 'status', 'startedAt', 'finishedAt', 'summary'],
+  additionalProperties: false,
+} as const
+
 const todoItemSchema = {
   type: 'object',
   properties: {
@@ -824,8 +867,15 @@ const todoItemSchema = {
     checks: { type: 'array', items: todoCheckSchema },
     results: { type: 'object', additionalProperties: todoResultSchema },
     verifiedAt: { type: ['integer', 'null'] },
+    assignee: { anyOf: [todoAssigneeSchema, { type: 'null' }] },
+    startedAt: { type: ['integer', 'null'] },
+    finishedAt: { type: ['integer', 'null'] },
+    outcome: { type: 'string' },
   },
-  required: ['id', 'position', 'title', 'detail', 'status', 'checks', 'results', 'verifiedAt'],
+  required: [
+    'id', 'position', 'title', 'detail', 'status', 'checks', 'results', 'verifiedAt', 'assignee', 'startedAt',
+    'finishedAt', 'outcome',
+  ],
   additionalProperties: false,
 } as const
 
@@ -955,6 +1005,18 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
       threadListChanged()
 
       return { ...toThread(switched.thread), clearedOverrides: switched.clearedOverrides }
+    },
+  )
+
+  // Ask, or do not ask: the switch under the composer. Read by the gate before every call, so it decides the next one.
+  server.patch<{ Params: ThreadIdParams; Body: PermissionModeBody }>(
+    '/threads/:threadId/permission-mode',
+    { schema: { params: threadIdParams, body: permissionModeBody, response: { 200: permissionModeSchema } } },
+    async (request) => {
+      const switched = await options.agent.setThreadPermissionMode(request.params.threadId, request.body.mode)
+      if (switched === undefined) throw notFound()
+
+      return { ...toThread(switched.thread), autoApproved: switched.autoApproved }
     },
   )
 
