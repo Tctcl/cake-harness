@@ -117,7 +117,7 @@ Right panel **+** opens a view. Several can sit in tabs or a split.
 | --- | --- |
 | Conversation info | The conversation, its **Snapshots**, the environment and its SSH details |
 | Insights | Context composition, tokens and cost over the turns, spend per model and per agent, tool time |
-| Sub agents | The children of this conversation: model, status, output so far |
+| Sub agents | The children of this conversation: one row each with model, status and elapsed time, finished ones folded at the bottom |
 | Todos | The task list, each item's checks and results, the children working under it |
 | Terminal | A PTY inside the environment container |
 | Provider usage | The providers this project reaches. The counters still read zero: nothing records usage yet |

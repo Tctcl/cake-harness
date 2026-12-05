@@ -100,8 +100,11 @@ What a `delegate` call does:
 - A child never receives `ask_user` or `delegate`: it cannot ask you a question and cannot start
   further children. Its prompt tells it the same.
 
-The **Sub agents** panel of a conversation lists its children with their model, status, and
-output so far, next to the parent's transcript.
+The **Sub agents** panel of a conversation lists its children next to the parent's transcript: one
+row per child with its name, model, status and how long it has been working. A running child ticks
+its duration in place, and a child parked on your approval or your answer says `waiting`. A row opens
+to the child's own chat; children that have finished fold into a **Finished** section at the bottom,
+so what is still working stays on top.
 
 Each child is its own model call, paid for by whatever account its model routes to. A verify child on a
 cheaper model is the cheap way to get a second pair of eyes; it costs what that model costs.

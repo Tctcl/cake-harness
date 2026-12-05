@@ -118,7 +118,7 @@ Container. Das Tool `snapshots` listet diese Turns und holt einen davon zurück;
 | --- | --- |
 | Conversation info | Die Unterhaltung, ihre **Snapshots**, die Umgebung und ihre SSH-Daten |
 | Insights | Zusammensetzung des Kontexts, Tokens und Kosten über die Turns, Verbrauch pro Modell und Agent, Tool-Zeit |
-| Sub agents | Die Kinder dieser Unterhaltung: Modell, Status, bisherige Ausgabe |
+| Sub agents | Die Kinder dieser Unterhaltung: je eine Zeile mit Modell, Status und Laufzeit, fertige unten eingeklappt |
 | Todos | Die Aufgabenliste, die Checks und Ergebnisse jedes Items, die Kinder darunter |
 | Terminal | Ein PTY im Container des Environments |
 | Provider usage | Die Provider, die dieses Projekt erreicht. Die Zähler stehen noch auf null: bisher schreibt nichts Usage mit |
