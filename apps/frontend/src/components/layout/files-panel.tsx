@@ -475,9 +475,9 @@ export function FilesPanel({ environmentId, target }: { environmentId: string; t
     }
 
     if (chosen.kind === 'pdf') {
-      return (
-        <iframe title={chosen.path} src={fileUrl(environmentId, chosen.path)} className="min-h-0 w-full flex-1" />
-      )
+      // The raw route answers a PDF as an attachment under a sandbox policy, so no frame here could draw it: the bar
+      // above is the download, and this says why there is no preview.
+      return <p className="text-xs text-muted-foreground">A PDF is served as a download rather than drawn here.</p>
     }
 
     const note = chosen.kind === 'symlink'

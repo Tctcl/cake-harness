@@ -4,14 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PublicShare } from '../../lib/share-api.ts'
 import { SharePage } from './share-page.tsx'
 
-const stubFetch = (body: unknown, ok = true) => {
+const stubFetch = (body: unknown, ok = true, text = '') => {
   const fetch = vi.fn((input: RequestInfo | URL) =>
     Promise.resolve({
       requested: String(input),
       ok,
       status: ok ? 200 : 404,
       json: () => Promise.resolve(body),
-      text: () => Promise.resolve(''),
+      text: () => Promise.resolve(text),
     }),
   )
   vi.stubGlobal('fetch', fetch)
@@ -133,7 +133,7 @@ describe('SharePage', () => {
     expect(screen.queryByText(/Tool call/)).not.toBeInTheDocument()
   })
 
-  it('offers a PDF as a link rather than an embed', async () => {
+  it('offers a PDF as a download, because a sandboxed page cannot draw one everywhere', async () => {
     stubFetch({
       kind: 'artifact',
       name: 'report.pdf',
@@ -144,9 +144,32 @@ describe('SharePage', () => {
 
     render(<SharePage token={tokenOf('D')} />)
 
-    const open = await screen.findByRole('link', { name: 'Open the PDF' })
+    const download = await screen.findByRole('link', { name: 'download report.pdf' })
 
-    expect(open).toHaveAttribute('href', `/s/${tokenOf('D')}/content`)
+    expect(download).toHaveAttribute('href', `/s/${tokenOf('D')}/content`)
+    expect(download).toHaveAttribute('download', 'report.pdf')
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
+  })
+
+  it('shows a shared HTML file as its source text, never as a document of this origin', async () => {
+    stubFetch(
+      {
+        kind: 'artifact',
+        name: 'report.html',
+        mimeType: 'text/html',
+        size: 41,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      true,
+      '<h1>Hello</h1><script>alert(1)</script>',
+    )
+
+    render(<SharePage token={tokenOf('H')} />)
+
+    const source = await screen.findByText('<h1>Hello</h1><script>alert(1)</script>')
+
+    // The file's own text, in a `pre`: nothing in it became part of this page.
+    expect(source.tagName).toBe('PRE')
+    expect(screen.queryByRole('heading', { name: 'Hello' })).not.toBeInTheDocument()
   })
 })
