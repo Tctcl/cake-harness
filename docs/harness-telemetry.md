@@ -22,7 +22,7 @@ between identical runs.
 | turn | one user message and everything the agent does until it stops; `turn` counts from 1 per conversation |
 | step | one model call plus the tool calls it requested |
 | session | one conversation, first message to last activity |
-| edit-bearing turn | a turn in which a tool changed a file in the workspace |
+| edit-bearing turn | a turn in which a tool changed a file in the project |
 | verified turn | an edit-bearing turn whose last edit was followed by a check that exited 0 |
 | digest turn | a turn whose reminder was the shortened "unchanged since your last turn" form |
 
@@ -55,7 +55,7 @@ Written to `harness_events` (§ Storage), append-only, best-effort.
 | `tool.result.truncated` | original bytes, kept bytes, strategy |
 | `check.run` | source, name, exit code, durationMs, phase (`before`/`after`), todoId, trigger |
 | `check.gate` | todoId, failed checks, attempt |
-| `edit.applied` | path (workspace-relative), isTestFile, added, removed, attribution |
+| `edit.applied` | path (project-relative), isTestFile, added, removed, attribution |
 | `context.compaction` | reason, tokens before/after, dropped entries, whether the pinned block survived |
 | `context.restore` | boot instant, restored since last message |
 | `delegation.start` / `.finish` | role, worktree, task length, has paths, has acceptance criteria, child turns/tokens, parent read after |
@@ -64,13 +64,12 @@ Written to `harness_events` (§ Storage), append-only, best-effort.
 
 ## Storage
 
-Two tiers: raw events expire, rollups do not.
+Raw events expire; rollups do not.
 
 ```sql
 CREATE TABLE harness_events (
-  id            bigserial,
+  id            bigserial PRIMARY KEY,
   at            timestamptz NOT NULL DEFAULT now(),
-  workspace_id  uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
   project_id    uuid,
   conversation_id bigint,
   agent_id      uuid,
@@ -84,12 +83,15 @@ CREATE TABLE harness_events (
   bytes_in      integer,
   bytes_out     integer,
   payload       jsonb NOT NULL DEFAULT '{}'::jsonb
-) PARTITION BY RANGE (at);
+);
+
+CREATE INDEX harness_events_conversation ON harness_events (conversation_id, turn);
+CREATE INDEX harness_events_at ON harness_events (at);
 
 CREATE TABLE turn_metrics (
   conversation_id bigint NOT NULL,
   turn            integer NOT NULL,
-  workspace_id    uuid NOT NULL,
+  project_id      uuid,
   agent_id        uuid,
   started_at      timestamptz NOT NULL,
   ended_at        timestamptz NOT NULL,
@@ -122,10 +124,11 @@ CREATE TABLE turn_metrics (
 ```
 
 No foreign key on `conversation_id`: a conversation may be reset while the record of what happened stays useful, the
-same reasoning `usage_calls` already uses. `workspace_id` cascades, which is the only deletion path a person needs.
+same reasoning `usage_calls` already uses. `project_id` carries no foreign key either, for the same reason.
 
-Raw events: monthly partitions, dropped at 90 days. `turn_metrics`: 24 months. Everything older survives as a monthly
-rollup.
+Cake is single-user, so the volume is one person's traffic: a plain table is enough. Raw events older than 90 days are
+deleted by a periodic sweep; `turn_metrics` is kept. Partitioning and rollups wait until a real
+install shows the table is too large to delete from.
 
 ## What is not collected
 
@@ -141,6 +144,13 @@ Two proposals in `docs/prompts.md` are conditional on numbers that do not exist 
 | --- | --- | --- |
 | constraint carousel | `digest_rate` | under ~10% of turns digest → do not build the carousel |
 | observation masking | shares of sessions that compact, p90 context share | under ~5% of sessions compact → defer indefinitely |
+
+## What telemetry cannot decide
+
+The gates above are descriptive: they ask how often something happens, and one person's traffic answers that.
+Whether a prompt change *helps* is a different question. Its effect is in the low single digits and one task in eight
+flips between identical runs (`[S-08]`), so a comparison needs paired, repeated runs on fixed tasks — the benchmark
+(#114, `eval_runs`) — not production turns. Telemetry says where to look; the benchmark says whether a change worked.
 
 ## Instrumentation points
 

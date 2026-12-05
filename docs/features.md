@@ -5,7 +5,7 @@ the feature issues build against.
 
 ## Why
 
-Cake's value is being pointed at your own work, so a research workspace and an ops workspace should not receive the same
+Cake's value is being pointed at your own work, so a research project and an ops project should not receive the same
 instructions, checks or tools. But a prompt assembled from forty switches produces bugs nobody can reproduce, so the
 goal is not "everything configurable" — it is **a prompt that is data with provenance**: every sentence has an owner, a
 cost, a test and an off-switch.
@@ -28,7 +28,7 @@ not a first migration.
 ```
 { id, layer, title, summary,
   fragment, tokens,            // the text, and its measured cost
-  defaultOn, scopes,           // install | workspace | project | agent | conversation
+  defaultOn, scopes,           // install | project | agent | conversation
   parameters, grants,          // typed knobs; tool or extension contributions
   requires, conflicts, cond,   // coherence and automatic enablement
   telemetry, test,             // how it is measured and how it is proven
@@ -52,7 +52,7 @@ The resolver also **prunes**: a section whose feature is off is removed from the
 ## Resolution and precedence
 
 ```
-install  <  workspace  <  project  <  agent  <  conversation
+install  <  project  <  agent  <  conversation
 ```
 
 Most specific wins. Three-state values, because "unset" and "off" differ:
@@ -77,7 +77,7 @@ A change to L0–L2 mid-conversation is announced in one line and recorded as `p
 
 ```
 L1 charter.build     default (Coding preset)       326 tok
-L2 practices.repo    AGENTS.md @ workspace/ci      1,204 tok
+L2 practices.repo    AGENTS.md @ project/ci        1,204 tok
 L4 offer.routing     default                        30 tok
 L4 offer.subagents   disabled: agent sets off        —
 M  checks.compiler   on: .cake/checks.json found     —
@@ -109,20 +109,19 @@ no telemetry.
 
 ```sql
 CREATE TABLE feature_settings (
-  scope         text NOT NULL CHECK (scope IN ('install','workspace','project','agent','conversation')),
+  scope         text NOT NULL CHECK (scope IN ('install','project','agent','conversation')),
   scope_id      text NOT NULL,
   feature_id    text NOT NULL,
   state         text NOT NULL CHECK (state IN ('on','off','inherit')),
   parameters    jsonb NOT NULL DEFAULT '{}'::jsonb,
   text_override text,
   override_note text,
-  updated_by    uuid REFERENCES users (id),
   updated_at    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (scope, scope_id, feature_id)
 );
 ```
 
-A workspace's configuration exports to one JSON file and imports back, dry-run by default: the import prints the
+The install's configuration exports to one JSON file and imports back, dry-run by default: the import prints the
 resolution diff and the token delta before writing anything.
 
 ## Risks
