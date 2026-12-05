@@ -32,7 +32,11 @@ export interface ChatMessage {
     | 'job'
     | 'check'
     | 'approval'
-  /** The line's text; on a `switch` line it is the name of the agent the conversation moved to. */
+    | 'permission'
+  /**
+   * The line's text; on a `switch` line it is the name of the agent the conversation moved to, and on a `permission`
+   * line what the conversation's auto-approve setting now does.
+   */
   readonly text: string
   readonly blocks: readonly ChatBlock[]
   readonly stopReason: string | null
@@ -64,11 +68,11 @@ export interface ChatMessage {
     | undefined
   /** What a `check` line reports: the harness-run checks that decided an item's completion. */
   readonly check?: ChatTodoCheckLine | undefined
-  /** What an `approval` line reports: one decision a person made at a tool call's gate. */
+  /** What an `approval` line reports: one decision made at a tool call's gate, by a person or by the mode. */
   readonly approval?:
     | {
         readonly tool: string
-        readonly decision: 'once' | 'conversation' | 'deny'
+        readonly decision: 'once' | 'conversation' | 'deny' | 'yolo'
         readonly reason: string | null
       }
     | undefined
@@ -290,6 +294,12 @@ export interface RunSettingsOverrides {
 
 export type RunSettingsPatch = Partial<RunSettingsOverrides>
 
+/**
+ * How much the conversation asks before a tool call runs. `ask` obeys the approval policy and prompts when a call needs
+ * it; `yolo` runs every call that would need an approval without asking, without widening what the agent may use.
+ */
+export type PermissionMode = 'ask' | 'yolo'
+
 export interface ChatThread {
   readonly id: string
   readonly title: string | null
@@ -300,6 +310,8 @@ export interface ChatThread {
   readonly areaId: string | null
   /** Where a project-less conversation runs; a conversation in a project reads the project's environment instead. */
   readonly environmentId: string | null
+  /** Whether this conversation asks before a call runs, or lets the ones that would ask run. */
+  readonly permissionMode: PermissionMode
   readonly overrides: RunSettingsOverrides
 }
 
@@ -412,6 +424,30 @@ export const switchThreadAgent = async (id: string, agentId: string): Promise<Ag
   const { clearedOverrides, ...thread } = switched
 
   return { thread, clearedOverrides }
+}
+
+/** A conversation whose permission mode changed, and how many waiting calls the switch let through. */
+export interface PermissionModeSwitch {
+  readonly thread: ChatThread
+  readonly autoApproved: number
+}
+
+/**
+ * Ask more, or ask nothing, for this conversation alone. `yolo` also answers the calls it was already waiting on, and
+ * `autoApproved` says how many ran unasked because of it.
+ */
+export const setThreadPermissionMode = async (
+  id: string,
+  mode: PermissionMode,
+): Promise<PermissionModeSwitch> => {
+  const switched = await request<ChatThread & { autoApproved: number }>(`/threads/${id}/permission-mode`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ mode }),
+  })
+  const { autoApproved, ...thread } = switched
+
+  return { thread, autoApproved }
 }
 
 /** Without an agent the default one answers: the project's own if it has one, the global default otherwise. */

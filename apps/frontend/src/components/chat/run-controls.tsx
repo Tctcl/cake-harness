@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { ChevronDownIcon } from 'lucide-react'
 
-import type { ChatAgent, ChatThread, RunSettingsOverrideKey, RunSettingsPatch } from '../../lib/chat-api.ts'
+import type { ChatAgent, ChatThread, PermissionMode, RunSettingsOverrideKey, RunSettingsPatch } from '../../lib/chat-api.ts'
 import {
   DEFAULT_MODEL_ID,
   THINKING_LEVELS,
+  setThreadPermissionMode,
   switchThreadAgent,
   updateThreadRunSettings,
 } from '../../lib/chat-api.ts'
@@ -30,6 +31,24 @@ const OVERRIDE_LABELS: Record<RunSettingsOverrideKey, string> = {
   modelId: 'model',
   thinkingLevel: 'thinking level',
 }
+
+/** What each mode is called, and what it does, in the menu that switches it. */
+const PERMISSION_MODES: readonly { readonly mode: PermissionMode; readonly label: string; readonly hint: string }[] = [
+  {
+    mode: 'ask',
+    label: 'Ask',
+    hint: 'A tool call that needs approval waits for your answer.',
+  },
+  {
+    mode: 'yolo',
+    label: 'YOLO',
+    hint: 'Every tool call that would need approval runs without asking. Grants still decide what the agent may use.',
+  },
+]
+
+/** Amber, because YOLO means calls run unasked: the switch has to be impossible to miss in a screenshot of the box. */
+const yoloTriggerClass =
+  'border border-amber-500/60 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300'
 
 const triggerClass =
   'flex h-7 min-w-0 max-w-[11rem] items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50 disabled:hover:bg-transparent'
@@ -57,6 +76,7 @@ export function RunControls({
 }) {
   const { thread, agent, agents, choices } = value
   const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
 
   const defaultModelId = agent.modelId ?? DEFAULT_MODEL_ID
   const modelMissing =
@@ -81,6 +101,35 @@ export function RunControls({
       (failure: unknown) => {
         onChange({ thread: previous, agent })
         onError(failure instanceof Error ? failure.message : 'the run settings could not be saved')
+        setBusy(false)
+      },
+    )
+  }
+
+  const setMode = (mode: PermissionMode): void => {
+    // The current mode is already checked in the menu: picking it writes nothing, so no divider is recorded.
+    if (mode === thread.permissionMode) return
+
+    const previous = thread
+    setBusy(true)
+    onError(null)
+    setNotice(null)
+    // Optimistic, like the overrides: the menu closes on a name that is about to be right.
+    onChange({ thread: { ...thread, permissionMode: mode }, agent })
+
+    void setThreadPermissionMode(thread.id, mode).then(
+      (switched) => {
+        onChange({ thread: switched.thread, agent })
+        setNotice(
+          switched.autoApproved === 0
+            ? null
+            : `${String(switched.autoApproved)} waiting call${switched.autoApproved === 1 ? '' : 's'} ran unasked.`,
+        )
+        setBusy(false)
+      },
+      (failure: unknown) => {
+        onChange({ thread: previous, agent })
+        onError(failure instanceof Error ? failure.message : 'the permission mode could not be saved')
         setBusy(false)
       },
     )
@@ -118,6 +167,33 @@ export function RunControls({
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5" aria-label="Conversation settings">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            className={`${triggerClass} ${thread.permissionMode === 'yolo' ? yoloTriggerClass : ''}`}
+            aria-label={`Approvals: ${thread.permissionMode === 'yolo' ? 'YOLO' : 'Ask'} — ${thread.permissionMode === 'yolo' ? 'tool calls run without asking' : 'tool calls that need approval ask'}`}
+            disabled={busy}
+          >
+            <span className="truncate font-medium">{thread.permissionMode === 'yolo' ? 'YOLO' : 'Ask'}</span>
+            <ChevronDownIcon className="size-3 shrink-0" aria-hidden />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-72">
+          <DropdownMenuLabel>Approvals</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={thread.permissionMode} onValueChange={(next) => setMode(next === 'yolo' ? 'yolo' : 'ask')}>
+            {PERMISSION_MODES.map((choice) => (
+              <DropdownMenuRadioItem key={choice.mode} value={choice.mode} className="items-start">
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate font-medium">{choice.label}</span>
+                  <span className="text-xs whitespace-normal text-muted-foreground">{choice.hint}</span>
+                </span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className={triggerClass} aria-label={`Agent: ${agent.name}`} disabled={busy}>
@@ -204,6 +280,8 @@ export function RunControls({
 
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {notice === null ? null : <output className="text-xs text-muted-foreground">{notice}</output>}
     </div>
   )
 }

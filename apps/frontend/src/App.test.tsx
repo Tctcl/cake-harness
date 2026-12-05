@@ -61,6 +61,7 @@ const threads = [
     projectId: GENERAL_ID,
     areaId: null,
     environmentId: null,
+    permissionMode: 'ask',
     overrides: { modelId: null, thinkingLevel: null },
   },
   {
@@ -71,6 +72,7 @@ const threads = [
     projectId: OTHER_ID,
     areaId: null,
     environmentId: null,
+    permissionMode: 'ask',
     overrides: { modelId: null, thinkingLevel: null },
   },
 ]
@@ -208,6 +210,7 @@ function stubBackend() {
         projectId: body.projectId ?? null,
         areaId: null,
         environmentId: body.environmentId ?? null,
+        permissionMode: 'ask',
         overrides: { modelId: null, thinkingLevel: null },
       })
     }
