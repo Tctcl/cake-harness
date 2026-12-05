@@ -12,7 +12,6 @@ const agent = {
   allowAll: true,
   systemPromptAppend: '',
   instructions: '',
-  credentialId: null,
   modelId: null,
   thinkingLevel: 'low' as const,
   approvalPolicy: { tools: {}, commands: [] },

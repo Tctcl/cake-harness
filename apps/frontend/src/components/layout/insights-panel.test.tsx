@@ -37,7 +37,7 @@ const thread: ChatThread = {
   agentId: 'agent-1',
   areaId: null,
   environmentId: null,
-  overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+  overrides: { modelId: null, thinkingLevel: null },
 }
 
 const NO_LIVE = { blocks: [], tools: [], turns: 0, compacting: 0, failure: null }

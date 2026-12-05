@@ -17,7 +17,7 @@ vi.mock('../../lib/chat-api.ts', async (importOriginal) => {
       areaId: null,
       environmentId: null,
       agentId: '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f',
-      overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+      overrides: { modelId: null, thinkingLevel: null },
     }),
     listAgents: async () => [
       {
@@ -29,7 +29,6 @@ vi.mock('../../lib/chat-api.ts', async (importOriginal) => {
         allowAll: true,
         systemPromptAppend: '',
         instructions: '',
-        credentialId: null,
         modelId: null,
         thinkingLevel: 'low',
       },
@@ -42,7 +41,6 @@ vi.mock('../../lib/chat-api.ts', async (importOriginal) => {
         allowAll: false,
         systemPromptAppend: '',
         instructions: '',
-        credentialId: null,
         modelId: 'deepseek:kimi-k3',
         thinkingLevel: 'low',
       },
@@ -111,7 +109,7 @@ vi.mock('../../lib/provider-api.ts', () => ({
 
 const THREAD_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
 const REVIEWER_ID = '5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80'
-const OVERRIDES = { credentialId: null, modelId: null, thinkingLevel: null }
+const OVERRIDES = { modelId: null, thinkingLevel: null }
 
 /** The stream the pane opens: the store only needs a listener table and an explicit frame emitter. */
 class FakeStream {
@@ -1148,7 +1146,6 @@ describe('ChatPane', () => {
       return reply({
         ...threadResponse(null),
         overrides: {
-          credentialId: body['credentialId'] === undefined ? 'key-2' : body['credentialId'],
           modelId: body['modelId'] === undefined ? 'deepseek:kimi-k3' : body['modelId'],
           thinkingLevel: body['thinkingLevel'] === undefined ? 'high' : body['thinkingLevel'],
         },

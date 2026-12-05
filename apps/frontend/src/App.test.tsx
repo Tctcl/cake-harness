@@ -26,7 +26,6 @@ const project = (id: string, name: string, slug: string, position: number) => ({
   environmentId: null,
   remoteUrl: null,
   defaultBranch: 'main',
-  credentialId: null,
   approvalPolicy: null,
   archivedAt: null,
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -62,7 +61,7 @@ const threads = [
     projectId: GENERAL_ID,
     areaId: null,
     environmentId: null,
-    overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+    overrides: { modelId: null, thinkingLevel: null },
   },
   {
     id: 'b1',
@@ -72,7 +71,7 @@ const threads = [
     projectId: OTHER_ID,
     areaId: null,
     environmentId: null,
-    overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+    overrides: { modelId: null, thinkingLevel: null },
   },
 ]
 
@@ -209,7 +208,7 @@ function stubBackend() {
         projectId: body.projectId ?? null,
         areaId: null,
         environmentId: body.environmentId ?? null,
-        overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+        overrides: { modelId: null, thinkingLevel: null },
       })
     }
     if (init?.method === 'PATCH') {

@@ -280,7 +280,6 @@ export interface ChatUpdate {
 }
 
 export interface RunSettingsOverrides {
-  readonly credentialId: string | null
   readonly modelId: string | null
   readonly thinkingLevel: ThinkingLevel | null
 }
@@ -312,8 +311,6 @@ export interface ChatAgent {
   readonly allowAll: boolean
   readonly systemPromptAppend: string
   readonly instructions: string
-  /** The stored key it runs with, or `null` for the owner's newest linked key. */
-  readonly credentialId: string | null
   /** The model id, or `null` for the platform default. */
   readonly modelId: string | null
   readonly thinkingLevel: ThinkingLevel
