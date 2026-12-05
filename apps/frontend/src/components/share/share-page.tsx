@@ -37,11 +37,14 @@ function ArtifactShare({ share, token }: { share: Extract<PublicShare, { kind: '
         <img src={source} alt={share.name} className="max-w-full rounded-md border object-contain" />
       ) : null}
       {share.mimeType === 'application/pdf' ? (
+        // A sandboxed page cannot draw a PDF in every browser, so the file is served as an attachment: this link is the
+        // download, and the sentence says why there is no preview.
         <p className="text-sm text-muted-foreground">
-          <a href={source} className="underline">
-            Open the PDF
-          </a>{' '}
-          or download it above.
+          A PDF downloads rather than previews:{' '}
+          <a href={source} download={share.name} className="underline">
+            download {share.name}
+          </a>
+          .
         </p>
       ) : null}
       {share.mimeType.startsWith('text/') || share.mimeType === 'application/json' ? (

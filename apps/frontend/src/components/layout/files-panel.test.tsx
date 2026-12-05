@@ -21,7 +21,12 @@ const pages: Record<string, DirectoryPage> = {
   [ROOT]: {
     path: ROOT,
     done: true,
-    entries: [entry('src', 'directory', 0), entry('README.md', 'file', 120), entry('shot.png', 'file', 2048)],
+    entries: [
+      entry('src', 'directory', 0),
+      entry('README.md', 'file', 120),
+      entry('shot.png', 'file', 2048),
+      entry('report.pdf', 'file', 900),
+    ],
   },
   src: {
     path: 'src',
@@ -52,6 +57,7 @@ const previews: Record<string, FilePreview> = {
     truncated: false,
   },
   'shot.png': { kind: 'image', path: 'shot.png', size: 2048, mediaType: 'image/png' },
+  'report.pdf': { kind: 'pdf', path: 'report.pdf', size: 900, mediaType: 'application/pdf' },
 }
 
 const json = (body: unknown, status = 200) =>
@@ -146,6 +152,22 @@ describe('FilesPanel', () => {
     expect(image).toHaveAttribute(
       'src',
       `/environments/${ENVIRONMENT_ID}/files/raw?path=shot.png`,
+    )
+  })
+
+  it('previews a PDF as a download rather than a frame the sandbox would leave blank', async () => {
+    const { stub } = stubBackend()
+    vi.stubGlobal('fetch', stub)
+    renderPanel()
+
+    const tree = await screen.findByRole('tree', { name: 'Workspace files' })
+    fireEvent.click(within(tree).getByRole('treeitem', { name: /report\.pdf/ }))
+
+    expect(await screen.findByText('A PDF is served as a download rather than drawn here.')).toBeInTheDocument()
+    expect(screen.queryByTitle('report.pdf')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute(
+      'href',
+      `/environments/${ENVIRONMENT_ID}/files/raw?path=report.pdf&download=true`,
     )
   })
 
