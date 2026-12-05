@@ -3,6 +3,7 @@ import {
   BoxesIcon,
   FingerprintIcon,
   KeyRoundIcon,
+  LibraryBigIcon,
   LinkIcon,
   MessageSquareTextIcon,
   PaletteIcon,
@@ -23,6 +24,7 @@ export type SectionId =
   | 'appearance'
   | 'application'
   | 'shared-links'
+  | 'library'
 
 export interface Section {
   readonly id: SectionId
@@ -90,6 +92,14 @@ export const SECTIONS = [
     title: 'Agents & prompts',
     description:
       'The profiles every project shares, the prompts every agent starts from, and the commit trailer agents write.',
+  },
+  {
+    id: 'library',
+    label: 'Library',
+    icon: LibraryBigIcon,
+    title: 'Library',
+    description:
+      'Agents, sub agents, skills and MCP servers published by the pantry. Installing one makes it a Cake object of your own; the Library keeps track of what it installed and when a newer version is out.',
   },
   {
     id: 'appearance',

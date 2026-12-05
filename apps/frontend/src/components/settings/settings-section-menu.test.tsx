@@ -45,6 +45,7 @@ describe('SettingsSectionMenu', () => {
       'Environments',
       'SSH',
       'Agents & prompts',
+      'Library',
       'Appearance',
       'Application',
       'Shared links',

@@ -5,6 +5,7 @@ import { AppearanceSection } from './appearance-section.tsx'
 import { ApplicationSection } from './application-section.tsx'
 import { CredentialsPage } from './credentials-page.tsx'
 import { EnvironmentsSection } from './environments-section.tsx'
+import { LibraryPage } from './library-page.tsx'
 import { McpPage } from './mcp-page.tsx'
 import { ProvidersPage } from './providers-page.tsx'
 import { SharedLinksPage } from './shared-links-page.tsx'
@@ -38,6 +39,8 @@ function SectionBody({
       return <SshSection />
     case 'agents':
       return <AgentsPromptsSection onOpenProviders={() => onSectionChange('providers')} />
+    case 'library':
+      return <LibraryPage />
     case 'appearance':
       return <AppearanceSection />
     case 'application':
