@@ -11,8 +11,9 @@ import { AppError } from '../errors.js'
 import { AccountRepository } from '../providers/accounts.js'
 import type { GlobalModel } from '../providers/model-list.js'
 import { buildServer } from '../server.js'
-import { createPool } from '../storage/postgres/db.js'
-import { CURRENT_SCHEMA_VERSION, createSchema, migrate } from '../storage/postgres/schema.js'
+import { CURRENT_SCHEMA_VERSION } from '../storage/postgres/schema.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import type { TodoItem } from '../threads/conversation-todos.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
 import { assigneesOf, todoViewOf } from '../threads/todo-view.js'
@@ -213,20 +214,18 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const pools: ReturnType<typeof createPool>[] = []
+  // One database per case, dropped when the file is done with it.
+  const databases: TestDatabase[] = []
 
   afterAll(async () => {
-    await Promise.all(pools.map((pool) => pool.end()))
+    await Promise.all(databases.map((database) => database.dispose()))
   })
 
   const serve = async () => {
-    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-    const pool = createPool(url, { max: 2 })
-    pools.push(pool)
-    const schema = createSchema(`thread${run}_${caseIndex++}_`)
-    await migrate(pool, schema)
+    const opened = await openTestDatabase({ max: 2 })
+    databases.push(opened)
+    const { pool, schema } = opened.database
+    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
 
     const threads = new ThreadRepository(pool, schema)
     const agents = new AgentRepository(pool, schema)

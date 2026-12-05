@@ -1,15 +1,14 @@
 import { randomUUID } from 'node:crypto'
 
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { PostgresStopReasons } from './stop-reason-repository.js'
 
 /**
  * Runs against a real server like the other repository suites: `DATABASE_URL` must point at a disposable database, and
- * each case gets its own table prefix. Without the variable the file reports nothing instead of failing, because the
- * gates must pass on a machine with no Postgres.
+ * each case gets a database of its own, copied from the run's migrated template. Without the variable the file reports
+ * nothing instead of failing, because the gates must pass on a machine with no Postgres.
  */
 const url = process.env['DATABASE_URL']
 
@@ -18,19 +17,14 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
 
   const withReasons = async (use: (reasons: PostgresStopReasons) => Promise<void>): Promise<void> => {
-    const prefix = `t${run}_${caseIndex++}_`
-    // Opening the database applies the migrations, so the case needs no DDL of its own.
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(createSchema(prefix).tables))
+    // The template is already migrated, so the case needs no DDL of its own.
+    const opened = await openTestDatabase()
     try {
-      await use(new PostgresStopReasons(database.pool, database.schema))
+      await use(new PostgresStopReasons(opened.database.pool, opened.database.schema))
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -69,19 +63,5 @@ if (url === undefined) {
         await expect(reasons.clear(thread)).resolves.toBeUndefined()
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) {
-        const drop = `DROP TABLE IF EXISTS ${table} CASCADE`
-        await client.query(drop)
-      }
-    } finally {
-      await client.end()
-    }
   })
 }

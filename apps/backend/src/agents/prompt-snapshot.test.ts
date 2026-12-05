@@ -1,15 +1,15 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { AgentRepository } from '../agents/agent-repository.js'
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ProjectRepository } from '../projects/project-repository.js'
 import { PromptSnapshotRepository } from './prompt-snapshot.js'
 
 /**
  * Runs against a real server like the other repository suites: `DATABASE_URL` must point at a disposable database, and
- * each case gets its own table prefix. Without the variable the file reports nothing instead of failing.
+ * each case gets a database of its own, copied from the run's migrated template. Without the variable the file reports
+ * nothing instead of failing.
  */
 const url = process.env['DATABASE_URL']
 
@@ -18,10 +18,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   interface Repos {
     readonly snapshots: PromptSnapshotRepository
     readonly agents: AgentRepository
@@ -30,35 +26,20 @@ if (url === undefined) {
   }
 
   const withSnapshots = async (use: (repos: Repos) => Promise<void>): Promise<void> => {
-    const prefix = `p${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    const { schema } = database
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
+    const { schema } = opened.database
     try {
-      const ownerId = await ensureLocalUser(database.pool, schema)
+      const ownerId = await ensureLocalUser(opened.database.pool, schema)
       await use({
-        snapshots: new PromptSnapshotRepository(database.pool, schema),
-        agents: new AgentRepository(database.pool, schema),
-        projects: new ProjectRepository(database.pool, schema),
+        snapshots: new PromptSnapshotRepository(opened.database.pool, schema),
+        agents: new AgentRepository(opened.database.pool, schema),
+        projects: new ProjectRepository(opened.database.pool, schema),
         ownerId,
       })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) {
-        await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-      }
-    } finally {
-      await client.end()
-    }
-  })
 
   describe('PromptSnapshotRepository', () => {
     it('keeps the text a conversation started with after the setting changes', async () => {

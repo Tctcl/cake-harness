@@ -1,15 +1,14 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { PostgresConversationTodos } from './conversation-todos.js'
 import type { TodoCommandCheck, TodoItemDraft, TodoRepoCheck } from './conversation-todos.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 
 /**
  * Runs against a real server like the other repository suites: `DATABASE_URL` must point at a disposable database, and
- * each case gets its own table prefix. Without the variable the file reports nothing instead of failing, because the
- * gates must pass on a machine with no Postgres.
+ * each case gets a database of its own, copied from the run's migrated template. Without the variable the file reports
+ * nothing instead of failing, because the gates must pass on a machine with no Postgres.
  */
 const url = process.env['DATABASE_URL']
 
@@ -18,20 +17,15 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
 
   const withTodos = async (
     use: (todos: PostgresConversationTodos, schema: PostgresSchema) => Promise<void>,
   ): Promise<void> => {
-    const prefix = `todo${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
     try {
-      await use(new PostgresConversationTodos(database.pool, database.schema), database.schema)
+      await use(new PostgresConversationTodos(opened.database.pool, opened.database.schema), opened.database.schema)
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -164,19 +158,5 @@ if (url === undefined) {
         expect((await todos.read(6)).map((item) => item.title)).toEqual(['Yours'])
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) {
-        const drop = `DROP TABLE IF EXISTS ${table} CASCADE`
-        await client.query(drop)
-      }
-    } finally {
-      await client.end()
-    }
   })
 }

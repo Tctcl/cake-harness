@@ -7,8 +7,8 @@ import { AuthService } from '../auth/service.js'
 import { DEFAULT_SETTINGS } from '../auth/settings-repository.js'
 import { loadConfig } from '../config.js'
 import { buildServer } from '../server.js'
-import { createPool } from '../storage/postgres/db.js'
-import { createSchema, migrate } from '../storage/postgres/schema.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import type { ProviderApi } from '../providers/api.js'
 
 /**
@@ -27,12 +27,11 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const pools: ReturnType<typeof createPool>[] = []
+  // One database per case, dropped when the file is done with it.
+  const databases: TestDatabase[] = []
 
   afterAll(async () => {
-    await Promise.all(pools.map((pool) => pool.end()))
+    await Promise.all(databases.map((database) => database.dispose()))
   })
 
   /** A fresh install per case: its own tables, migrated, and the seeded owner with no password yet. */
@@ -41,11 +40,15 @@ if (url === undefined) {
     now: () => number = Date.now,
     providers: Pick<ProviderApi, 'loginMethods' | 'models'> = { loginMethods: () => [], models: async () => [] },
   ) => {
-    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key', ...environment })
-    const pool = createPool(url, { max: 2 })
-    pools.push(pool)
-    const schema = createSchema(`auth${run}_${caseIndex++}_`)
-    await migrate(pool, schema)
+    const opened = await openTestDatabase({ max: 2 })
+    databases.push(opened)
+    const { pool, schema } = opened.database
+    const config = loadConfig({
+      NODE_ENV: 'test',
+      DATABASE_URL: opened.url,
+      SECRET_KEY: 'a-test-secret-key',
+      ...environment,
+    })
     const auth = new AuthService({ pool, schema, secrets: config.secrets }, now)
     // The catalog routes look up their two text catalogs while registering; nothing here calls them.
     const agent = { auth, capabilities: { skills: {} }, providers } as unknown as Agent

@@ -1,8 +1,7 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { createSecretBox } from '../auth/secret-box.js'
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { CredentialRepository } from './credential-repository.js'
 
@@ -14,10 +13,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   const secrets = createSecretBox('a-test-secret-key')
 
   const withCredentials = async (
@@ -27,10 +22,9 @@ if (url === undefined) {
       read: (sql: string) => Promise<unknown[]>,
     ) => Promise<void>,
   ): Promise<void> => {
-    const prefix = `k${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
+    const opened = await openTestDatabase()
+    const database = opened.database
     const { schema } = database
-    created.push(...Object.values(createSchema(prefix).tables))
     try {
       const ownerId = await ensureLocalUser(database.pool, schema)
       await use(
@@ -39,7 +33,7 @@ if (url === undefined) {
         async (sql) => (await database.pool.query(sql.replaceAll('{credentials}', schema.tables.userCredentials))).rows,
       )
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 
@@ -149,19 +143,5 @@ if (url === undefined) {
         ).rejects.toThrow()
       })
     })
-  })
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) {
-        const drop = `DROP TABLE IF EXISTS ${table} CASCADE`
-        await client.query(drop)
-      }
-    } finally {
-      await client.end()
-    }
   })
 }

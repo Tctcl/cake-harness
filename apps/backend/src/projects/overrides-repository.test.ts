@@ -1,17 +1,19 @@
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { AgentRepository } from '../agents/agent-repository.js'
 import { SkillRepository } from '../capabilities/text-repository.js'
 import { createSecretBox } from '../auth/secret-box.js'
 import { McpServerAuthRepository } from '../mcp/auth-repository.js'
 import { McpServerRepository } from '../mcp/server-repository.js'
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ProjectRepository } from './project-repository.js'
 import { ProjectOverridesRepository } from './overrides-repository.js'
 
-/** Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets a prefix. */
+/**
+ * Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets one of its own,
+ * copied from the run's migrated template.
+ */
 const url = process.env['DATABASE_URL']
 
 if (url === undefined) {
@@ -19,10 +21,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   const withWorld = async (
     use: (world: {
       overrides: ProjectOverridesRepository
@@ -36,12 +34,12 @@ if (url === undefined) {
       otherProjectId: string
     }) => Promise<void>,
   ): Promise<void> => {
-    const prefix = `o${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(createSchema(prefix).tables))
+    const opened = await openTestDatabase()
+    const database = opened.database
     try {
       const { pool, schema } = database
-      const secretsKey = `an-overrides-test-secret-key-${prefix.trim()}0123456789`
+      // The key only has to parse: nothing here reaches the network, and two cases never share a database anyway.
+      const secretsKey = 'an-overrides-test-secret-key-0123456789'
       const ownerId = await ensureLocalUser(pool, schema)
       const projects = new ProjectRepository(pool, schema)
       const project = await projects.create(ownerId, { name: 'Alpha' })
@@ -58,20 +56,9 @@ if (url === undefined) {
         otherProjectId: other.id,
       })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      for (const table of created) await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-    } finally {
-      await client.end()
-    }
-  })
 
   describe('ProjectOverridesRepository', () => {
     it('records and clears one exclusion per catalog, and reads them back by project', async () => {
