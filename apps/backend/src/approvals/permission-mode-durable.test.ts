@@ -131,7 +131,12 @@ if (url === undefined) {
     /** Wait until the turn's first call is parked at its gate. */
     readonly waitForPark: (id: ConversationId) => Promise<void>
     /** Switch the thread's mode the way the composer does, through the same module the service uses. */
-    readonly switchTo: (thread: ChatThread, mode: 'ask' | 'yolo') => Promise<number>
+    readonly switchTo: (
+      thread: ChatThread,
+      mode: 'ask' | 'yolo',
+      /** The child conversations a sub agent's calls wait in, which the switch answers as well. */
+      children?: readonly ConversationId[],
+    ) => Promise<number>
   }
 
   let shared: Promise<Fixture> | undefined
@@ -218,7 +223,7 @@ if (url === undefined) {
 
         throw new Error('the call never parked at its gate')
       },
-      switchTo: async (thread, mode) => {
+      switchTo: async (thread, mode, children = []) => {
         const switched = await switchPermissionMode(
           {
             threads,
@@ -235,7 +240,7 @@ if (url === undefined) {
             approvePending: async (changed) =>
               await autoApprovePending(
                 harness,
-                [idFromNumber<ConversationId>(changed.durableConversationId)],
+                [idFromNumber<ConversationId>(changed.durableConversationId), ...children],
                 CONTEXT,
               ),
           },
@@ -316,6 +321,28 @@ if (url === undefined) {
       await submitted.then(async (submission) => await submission.wait(CONTEXT))
       expect(ran).toEqual(['bash: git push origin main'])
       const entries = await ready.entriesOf(id)
+      expect(entries.filter((entry) => entry.kind === 'cake.tool-approval').map((entry) => entry.data)).toEqual([
+        { callId: 'call-1', tool: 'bash', decision: 'yolo' },
+      ])
+    }, 120_000)
+
+    it('answers a sub agent’s waiting call too, which is the rest of the conversation tree', async () => {
+      const ready = await fixture()
+      const { thread } = await ready.conversationOf(DEFAULT_APPROVAL_POLICY)
+      // A sub agent's call waits in a child conversation, whose own row nothing carries: the switch is handed both.
+      const child = await ready.conversationOf(DEFAULT_APPROVAL_POLICY)
+      const childConversation = await ready.conversation(child.id)
+      ran.length = 0
+
+      ready.respond(pushTurn())
+      const submitted = childConversation.submit({ type: 'input', content: 'push it' }, CONTEXT)
+      await ready.waitForPark(child.id)
+      expect(ran).toEqual([])
+
+      expect(await ready.switchTo(thread, 'yolo', [child.id])).toBe(1)
+      await submitted.then(async (submission) => await submission.wait(CONTEXT))
+      expect(ran).toEqual(['bash: git push origin main'])
+      const entries = await ready.entriesOf(child.id)
       expect(entries.filter((entry) => entry.kind === 'cake.tool-approval').map((entry) => entry.data)).toEqual([
         { callId: 'call-1', tool: 'bash', decision: 'yolo' },
       ])
