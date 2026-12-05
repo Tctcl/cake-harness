@@ -42,8 +42,16 @@ Die Steuerelemente der Unterhaltung schalten schnell um:
 | Agent | Mit einem anderen Profil antworten, das das Projekt sieht — global oder eigenes |
 | Modell | Ein anderes Modell aus der Liste der Installation nutzen |
 | Thinking-Level | Das Reasoning-Level für diesen Chat ändern |
+| Approvals | **Ask** fragt, wenn ein Tool-Call eine Freigabe braucht; **YOLO** lässt solche Calls ohne Nachfrage laufen |
 
 Diese Steuerelemente ändern die Unterhaltung, ohne das wiederverwendbare Agent-Profil neu zu definieren. Sie fügen keine Tool-Grants hinzu und ändern nicht, welches Konto zahlt: Ein Konto gehört zur Installation, und die Route des Modells entscheidet. Profile richtest du also unter **Settings → Agents & prompts** ein, Konten unter **Settings → Providers**.
+
+**YOLO** ist eine Freigabe-Abkürzung, kein Grant: Ein Tool, das der Agent nie hatte, fehlt weiterhin in seinem
+Schema, Projekt-Ausschlüsse bleiben in Kraft, und ein `deny` der Policy lehnt weiterhin ab. Übersprungen
+werden nur die Rückfragen. Der Schalter steht in Warnfarbe, jede Änderung
+erscheint als Kontext-Zeile im Transcript, und jeder so durchgelassene Call steht als *auto-approved* im
+Approvals-Record. Beim Umschalten auf YOLO werden die in dieser Unterhaltung bereits wartenden Freigaben
+beantwortet; Sub agents, die aus einer YOLO-Unterhaltung gestartet werden, erben den Modus.
 
 ## Stoppen, Steuern, Pinnen
 
