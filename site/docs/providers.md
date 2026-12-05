@@ -6,7 +6,7 @@ sidebar:
   label: Providers
 ---
 
-Cake talks to model providers through `@earendil-works/pi-ai`, and offers every provider that library ships. You add an account once in **Settings → Providers** — a key or a sign-in — and its models join the install's one list. Which account pays for a call is decided by that model's route, not by a workspace.
+Cake talks to model providers through `@earendil-works/pi-ai`, and offers every provider that library ships. You add an account once in **Settings → Providers** — a key or a sign-in — and its models join the install's one list. Which account pays for a call is decided by that model's route, not by a project.
 
 ## What can be added
 
@@ -45,4 +45,4 @@ pi-ai also knows subscription sign-ins — Claude Pro/Max, ChatGPT, SuperGrok, G
 
 ## What usage shows
 
-The usage panel lists one row per provider and billing kind. Two keys on one provider are two logins, so they share a row; a subscription allowance and a pay-per-token key never share one, because a plan’s dollars and a key’s list price are different currencies. The counters are summed from the usage ledger, which records one row per model call; before a workspace has spent anything they read zero, and a zero means “not recorded”, never “free”.
+The usage panel lists one row per provider and billing kind. Two keys on one provider are two logins, so they share a row; a subscription allowance and a pay-per-token key never share one, because a plan’s dollars and a key’s list price are different currencies. The counters are summed from the usage ledger, which records one row per model call; before a project has spent anything they read zero, and a zero means “not recorded”, never “free”.

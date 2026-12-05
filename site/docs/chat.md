@@ -10,7 +10,7 @@ Cake's chat is a live view of a durable Pi conversation. It is designed to show 
 
 ## Starting and returning to a conversation
 
-Select **+** beside a workspace and choose an agent when asked. The conversation belongs to that workspace and starts with the selected agent profile. A conversation started outside a project is also asked **Run in** — pick an environment, or **Nowhere** for a chat that needs only the tools that run without a container.
+Select **+** beside a project and choose an agent when asked. The conversation belongs to that project and starts with the selected agent profile. A conversation started outside a project is also asked **Run in** — pick an environment, or **Nowhere** for a chat that needs only the tools that run without a container.
 
 Enter sends the composer; Shift+Enter adds a line break. Rename a conversation from its top bar. Returning to the thread or reloading the browser rejoins the stored transcript.
 
@@ -31,7 +31,7 @@ Tool-call arguments and results are clipped to 4,000 characters in the stream. E
 
 When a decision blocks progress, the agent can call `ask_user`. The run pauses with a question card in the transcript until you choose an option or enter a free-text answer; the answer becomes the tool result and the run continues. This pause is durable and remains available after a backend restart.
 
-Tool location depends on where the conversation runs. In an environment's container, file and shell calls run there through pi-env. In General, only the environment-free tools are available and private addresses are refused. A conversation started with **Run in → Nowhere** has no shell or files at all. See [Tools](../tools/).
+Tool location depends on where the conversation runs. In an environment's container, file and shell calls run there through pi-env. Without one, only the environment-free tools are available and private addresses are refused. A conversation started with **Run in → Nowhere** has no shell or files at all. See [Tools](../tools/).
 
 ## Per-conversation controls
 
@@ -39,7 +39,7 @@ The conversation controls provide a quick switch for:
 
 | Control | Effect |
 | --- | --- |
-| Agent | Answer with another profile the workspace sees, global or its own |
+| Agent | Answer with another profile the project sees, global or its own |
 | Model | Use another model from the install's list |
 | Thinking level | Change the reasoning level for this chat |
 
@@ -104,9 +104,9 @@ section of **Conversation info** does the same by hand.
 
 - A restore stores the current tree as its own turn first, so it can be undone by restoring that
   turn.
-- `paths` restores a subtree instead of the whole tree. A path that leaves the workspace or is a
+- `paths` restores a subtree instead of the whole tree. A path that leaves the project or is a
   symlink out of it is refused.
-- Nothing outside `/home/dev/workspace` is snapshotted, and the General workspace has no tree to
+- Nothing outside `/home/dev/workspace` is snapshotted, and a conversation with no environment has no tree to
   snapshot.
 
 ## The panels
@@ -119,13 +119,13 @@ Right panel **+** opens a view. Several can sit in tabs or a split.
 | Insights | Context composition, tokens and cost over the turns, spend per model and per agent, tool time |
 | Sub agents | The children of this conversation: model, status, output so far |
 | Todos | The task list, each item's checks and results, the children working under it |
-| Terminal | A PTY inside the workspace container |
-| Provider usage | The providers this workspace reaches. The counters still read zero: nothing records usage yet |
+| Terminal | A PTY inside the environment container |
+| Provider usage | The providers this project reaches. The counters still read zero: nothing records usage yet |
 
 ## Live updates and durability
 
 The browser receives the run as it happens. Thinking, tool activity, and compaction remain visible in the transcript rather than disappearing when the final response arrives.
 
-Postgres is the durable store. This is different from a terminal's in-memory scrollback and different from a workspace container's filesystem: chat history can survive a restart even when a live terminal attachment cannot. So do the todo list, the pinned state block, and an `ask_user` question that is still waiting. A run that a restart interrupted is not resumed.
+Postgres is the durable store. This is different from a terminal's in-memory scrollback and different from a environment container's filesystem: chat history can survive a restart even when a live terminal attachment cannot. So do the todo list, the pinned state block, and an `ask_user` question that is still waiting. A run that a restart interrupted is not resumed.
 
 A granted skill's instructions and a granted MCP server's tools reach the run: skills are read with the `skill` tool, and a server's tools appear under `mcp__<server>__<tool>`.

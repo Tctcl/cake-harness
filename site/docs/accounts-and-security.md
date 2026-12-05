@@ -36,7 +36,7 @@ TOTP secrets are encrypted with AES-256-GCM using the key derived from `SECRET_K
 
 ## Provider accounts
 
-Provider secrets are validated before storage and encrypted at rest. Accounts are install-wide: one added under **Settings → Providers** can pay for a call in any workspace, and each model's route decides which account pays. Nothing is copied into a workspace or a profile. GitHub, MCP and web search keys are different things and live under **Settings → Keys**.
+Provider secrets are validated before storage and encrypted at rest. Accounts are install-wide: one added under **Settings → Providers** can pay for a call in any project, and each model's route decides which account pays. Nothing is copied into a project or a profile. GitHub, MCP and web search keys are different things and live under **Settings → Keys**.
 
 The same `SECRET_KEY` protects stored provider secrets. Losing or rotating it without a migration makes them unreadable. Back up the installation environment securely and restrict access to it.
 
@@ -63,6 +63,6 @@ Write the resulting value as `CIPHERGATE_TOKEN` in `.env`, then restart `app`.
 
 ## Docker access is root-equivalent
 
-Only the two socket proxies mount `/var/run/docker.sock`. Traefik gets a read-only view; the backend gets the container, exec, image, volume, and network operations needed to provision workspaces. Neither proxy joins the public edge or workspace networks.
+Only the two socket proxies mount `/var/run/docker.sock`. Traefik gets a read-only view; the backend gets the container, exec, image, volume, and network operations needed to provision projects. Neither proxy joins the public edge or environment networks.
 
-This narrows accidental and unrelated API use. It is **not** a host isolation boundary: the backend can create containers by design, and Docker container creation is root-equivalent. Workspace containers cannot reach the proxies through their normal networks, but anyone who controls the backend's Docker API access can affect the host. Rootless Docker is not part of this install.
+This narrows accidental and unrelated API use. It is **not** a host isolation boundary: the backend can create containers by design, and Docker container creation is root-equivalent. Environment containers cannot reach the proxies through their normal networks, but anyone who controls the backend's Docker API access can affect the host. Rootless Docker is not part of this install.

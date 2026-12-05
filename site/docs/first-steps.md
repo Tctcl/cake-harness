@@ -1,6 +1,6 @@
 ---
 title: First steps
-description: Sign in, add a provider account, create a workspace and an environment, and start your first Cake conversation.
+description: Sign in, add a provider account, create a project and an environment, and start your first Cake conversation.
 sidebar:
   order: 4
   label: First steps
@@ -18,15 +18,15 @@ For another factor, open **Settings → Account**, enrol an authenticator with t
 
 Open **Settings → Providers** and add an account. Cake offers every provider `pi-ai` ships — Anthropic, OpenAI, Google, OpenRouter, Bedrock, OpenCode and the rest — and proves a key against its provider before storing it, then loads the models it serves. A rejected or uncovered key is refused rather than saved; where a provider offers no read that can prove a key, it is stored unverified and says so. A provider without an API key at all — OpenAI Codex, GitHub Copilot — is added by signing in instead. See [Providers](../providers/) for the settings some providers need.
 
-Secrets are encrypted before they reach the database, and no route returns them. Accounts are install-wide: every workspace can spend every account, and which one pays is decided by the model's route.
+Secrets are encrypted before they reach the database, and no route returns them. Accounts are install-wide: every project can spend every account, and which one pays is decided by the model's route.
 
 GitHub, MCP and web search keys are not provider accounts. They live under **Settings → Keys**.
 
-## 3. Create a workspace
+## 3. Create a project
 
-Use **New workspace…** in the sidebar. Cake creates the workspace itself; it seeds nothing else. **Build**, **Plan** and **Explore** exist once for the install already, and every workspace sees them, so a conversation here can start at once.
+Use **New project…** in the sidebar. Cake creates the project itself; it seeds nothing else. **Build**, **Plan** and **Explore** exist once for the install already, and every project sees them, so a conversation here can start at once.
 
-The built-in **General** workspace is different. Its environment is reserved for skills, MCP servers and user terminals; its agent has only environment-free tools and no shell or file tools. Use another workspace for agent-driven project reads, edits, or shell commands.
+A conversation with no environment is different. Its environment is reserved for skills, MCP servers and user terminals; its agent has only environment-free tools and no shell or file tools. Use another project for agent-driven project reads, edits, or shell commands.
 
 ## 4. Create an environment
 
@@ -36,15 +36,15 @@ Choosing no environment is a real answer too: the conversation works, it just ha
 
 ## 5. Review agent tools
 
-**Build**, the global allow-all default, and **Plan**, which has exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` and `project_link`, are seeded once for the install. The workspace's **Agents** tab lists them read-only beside the workspace's own profiles; **Settings → Agents & prompts** is where a global one is edited. The tool catalog is synchronized automatically at startup.
+**Build**, the global allow-all default, and **Plan**, which has exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` and `project_link`, are seeded once for the install. The project's **Agents** tab lists them read-only beside the project's own profiles; **Settings → Agents & prompts** is where a global one is edited. The tool catalog is synchronized automatically at startup.
 
-To change a profile's tools, leave **All tools available here** on for a normal coding agent, or turn it off and select only the tools that profile should use. There is no workspace tool ceiling to configure first.
+To change a profile's tools, leave **All tools available here** on for a normal coding agent, or turn it off and select only the tools that profile should use. There is no project tool ceiling to configure first.
 
 The [Plan agent example](../agents/#example-a-plan-agent) explains the read-only grants and includes planning instructions.
 
 ## 6. Configure an agent
 
-On the workspace's **Agents** tab, set:
+On the project's **Agents** tab, set:
 
 - a model from the install's list;
 - a thinking level (`off`, `low`, `medium`, `high`, `xhigh`, or `max`);
@@ -55,7 +55,7 @@ Cake rejects an unknown model or a model no account can pay for instead of savin
 
 ## 7. Start a conversation
 
-Select **+** beside the workspace. A conversation started outside a project has no environment unless it names one, so Cake asks **Run in** first and you pick an environment — or **Nowhere**, which offers only the tools that need no container. If more than one agent is available, choose which profile should answer. Enter sends a message; Shift+Enter inserts a newline.
+Select **+** beside the project. A conversation started outside a project has no environment unless it names one, so Cake asks **Run in** first and you pick an environment — or **Nowhere**, which offers only the tools that need no container. If more than one agent is available, choose which profile should answer. Enter sends a message; Shift+Enter inserts a newline.
 
 While the answer streams, the transcript shows thinking, tool calls and results within the turn, and compaction lines. Use the conversation controls to switch model or thinking level for this chat without editing the underlying profile.
 

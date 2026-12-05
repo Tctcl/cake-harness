@@ -36,7 +36,7 @@ TOTP-Secrets sind mit AES-256-GCM verschlüsselt, mit dem aus `SECRET_KEY` abgel
 
 ## Provider-Konten
 
-Provider-Secrets werden vor dem Speichern validiert und im Ruhezustand verschlüsselt. Konten gelten für die ganze Installation: eines, das du unter **Settings → Providers** hinzufügst, kann einen Aufruf in jedem Workspace bezahlen, und die Route jedes Modells entscheidet, welches Konto zahlt. In einen Workspace oder ein Profil wird nichts kopiert. GitHub-, MCP- und Web-Search-Keys sind etwas anderes und liegen unter **Settings → Keys**.
+Provider-Secrets werden vor dem Speichern validiert und im Ruhezustand verschlüsselt. Konten gelten für die ganze Installation: eines, das du unter **Settings → Providers** hinzufügst, kann einen Aufruf in jedem Projekt bezahlen, und die Route jedes Modells entscheidet, welches Konto zahlt. In einen Projekt oder ein Profil wird nichts kopiert. GitHub-, MCP- und Web-Search-Keys sind etwas anderes und liegen unter **Settings → Keys**.
 
 Derselbe `SECRET_KEY` schützt die gespeicherten Provider-Secrets. Geht er verloren oder rotierst du ihn ohne Migration, werden sie unlesbar. Sichere die Umgebungsdatei der Installation und beschränke den Zugriff darauf.
 
@@ -63,6 +63,6 @@ Schreibe den erhaltenen Wert als `CIPHERGATE_TOKEN` in die `.env` und starte dan
 
 ## Docker-Zugriff ist gleichwertig zu root
 
-Nur die beiden Socket-Proxies mounten `/var/run/docker.sock`. Traefik bekommt eine rein lesende Sicht; das Backend bekommt die Container-, Exec-, Image-, Volume- und Netzwerk-Operationen, die es braucht, um Workspaces bereitzustellen. Keiner der beiden Proxies tritt dem öffentlichen Edge-Netz oder den Workspace-Netzen bei.
+Nur die beiden Socket-Proxies mounten `/var/run/docker.sock`. Traefik bekommt eine rein lesende Sicht; das Backend bekommt die Container-, Exec-, Image-, Volume- und Netzwerk-Operationen, die es braucht, um Projekte bereitzustellen. Keiner der beiden Proxies tritt dem öffentlichen Edge-Netz oder das Projekt-Netzen bei.
 
-Das verringert versehentliche und unpassende API-Nutzung. Es ist **keine** Isolationsgrenze zum Host: Das Backend kann bewusst Container anlegen, und das Anlegen von Docker-Containern ist gleichwertig zu root. Workspace-Container erreichen die Proxies über ihre normalen Netze nicht, aber wer den Docker-API-Zugriff des Backends steuert, kann den Host beeinflussen. Rootless Docker gehört nicht zu dieser Installation.
+Das verringert versehentliche und unpassende API-Nutzung. Es ist **keine** Isolationsgrenze zum Host: Das Backend kann bewusst Container anlegen, und das Anlegen von Docker-Containern ist gleichwertig zu root. Projekt-Container erreichen die Proxies über ihre normalen Netze nicht, aber wer den Docker-API-Zugriff des Backends steuert, kann den Host beeinflussen. Rootless Docker gehört nicht zu dieser Installation.

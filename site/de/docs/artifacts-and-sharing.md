@@ -22,7 +22,7 @@ artifact_send { content: "# Wochenbericht\n\nAlle Checks sind grün.", name: "wo
 - Ein Pfad wird über dieselbe Umgebung gelesen wie bei den anderen Datei-Tools und muss innerhalb von `/home/dev/workspace` bleiben. Die Bytes werden kopiert; eine spätere Änderung an der Datei ändert nicht, was in der Unterhaltung liegt.
 - Ein Artefakt fasst **höchstens 25 MiB**. Eine größere Datei wird mit dem Limit und der tatsächlichen Größe in der Meldung abgelehnt, damit der Agent sie verkleinern oder aufteilen kann, statt es einfach erneut zu versuchen.
 - Der Typ kommt aus der Signatur der Datei, wo sie bekannt ist — PNG, JPEG, GIF, WebP, PDF — und sonst aus der Endung. Er entscheidet über die Vorschau.
-- Das Tool wird nur in einem Workspace mit Container angeboten. General hat keinen Workspace-Baum und deshalb auch kein `artifact_send`.
+- Das Tool wird nur in einer Unterhaltung mit Container angeboten: ohne ihn gibt es keinen Baum zum Lesen und deshalb auch kein `artifact_send`.
 
 Zweimal senden erzeugt zwei Artefakte. Nichts wird überschrieben.
 
@@ -50,14 +50,14 @@ Wähle die Freigabe-Schaltfläche auf der Karte eines Artefakts, entscheide, wie
 - **Die ganze Unterhaltung** — jede Nachricht, die sie enthält.
 - **Nachrichten auswählen** — das Transcript zeigt dann an jeder Zeile ein Kästchen, und eine Leiste zählt mit, was du ausgewählt hast. Mit **N teilen** entsteht der Link genau für diese Nachrichten.
 
-Eine geteilte Unterhaltung enthält nur die Worte: deine Nachrichten und die Antworten des Agenten, als Text. Sie enthält kein Thinking, keine Tool-Aufrufe und deren Ausgaben, keine Compaction-Zeilen, keine Ergebnisse von Hintergrund-Jobs, nicht den System-Prompt, nicht die angebotenen Tools, nicht den Workspace-Namen, nicht den Agenten und nicht das Modell. Genau das wäre eine Beschreibung deiner Installation statt der Unterhaltung.
+Eine geteilte Unterhaltung enthält nur die Worte: deine Nachrichten und die Antworten des Agenten, als Text. Sie enthält kein Thinking, keine Tool-Aufrufe und deren Ausgaben, keine Compaction-Zeilen, keine Ergebnisse von Hintergrund-Jobs, nicht den System-Prompt, nicht die angebotenen Tools, nicht das Projekt-Namen, nicht den Agenten und nicht das Modell. Genau das wäre eine Beschreibung deiner Installation statt der Unterhaltung.
 
 ## Was eine Freigabeseite ist
 
 Eine Freigabeseite ist ein Dokument, keine Sitzung:
 
 - sie wird ausgeliefert, ohne dass ein Sitzungs-Cookie gelesen wird, und setzt `X-Robots-Tag: noindex` sowie eine strikte `Content-Security-Policy`;
-- sie verlinkt nirgendwohin zurück: keine Unterhaltungsliste, kein Workspace, keine Einstellungen, kein Weg zu einer anderen Freigabe;
+- sie verlinkt nirgendwohin zurück: keine Unterhaltungsliste, kein Projekt, keine Einstellungen, kein Weg zu einer anderen Freigabe;
 - Anfragen darauf werden pro Client-Adresse begrenzt, sechzig pro Minute;
 - ein widerrufener Token, ein abgelaufener und einer, den es nie gab, antworten mit demselben 404. Eine Seite „dieser Link wurde widerrufen“ lässt sich also nicht von „diesen Link gibt es nicht“ unterscheiden.
 

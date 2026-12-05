@@ -1,6 +1,6 @@
 ---
 title: Architecture
-description: Reference Cake's Compose services, Docker networks, workspace tool path, images, and on-disk state.
+description: Reference Cake's Compose services, Docker networks, project tool path, images, and on-disk state.
 sidebar:
   order: 17
   label: Architecture
@@ -30,7 +30,7 @@ internet ------------------>|  Traefik  |
                  |                             |
           cake_api-rw                    cake-workspaces
                  |                             |
-       read-write socket proxy          workspace containers
+       read-write socket proxy          environment containers
                  |                        pi-env tool daemon
                  v                        browser terminals
        /var/run/docker.sock
@@ -61,12 +61,12 @@ The app has no CORS or second route table to maintain because its browser interf
 | `db` | `cake_db` | App and Postgres; `internal: true` |
 | `api-ro` | `cake_api-ro` | Traefik and its read-only Docker proxy |
 | `api-rw` | `cake_api-rw` | App and its read-write Docker proxy |
-| `workspaces` | `cake-workspaces` | App and dynamically created workspace containers |
+| `workspaces` | `cake-workspaces` | App and dynamically created environment containers |
 | `secrets` | `cake_secrets` | App and secrets store; `internal: true` |
 
-A workspace joins `cake-workspaces`, where it can reach the app. It does not join `db`, either Docker API network, or `secrets`.
+A container joins `cake-workspaces`, where it can reach the app. It does not join `db`, either Docker API network, or `secrets`.
 
-Compose sets both `WORKSPACE_NETWORK=cake-workspaces` and `WORKSPACE_BACKEND_URL=http://app:8080`. The backend rejects a configuration with only one of them. The workspace uses this connection for its backend document flow; tool execution still happens locally through pi-env.
+Compose sets both `WORKSPACE_NETWORK=cake-workspaces` and `WORKSPACE_BACKEND_URL=http://app:8080`. The backend rejects a configuration with only one of them. The container uses this connection for its backend document flow; tool execution still happens locally through pi-env.
 
 Traefik's Docker provider is explicitly pinned to `cake-edge`. Container labels opt services into routing, and the app rule matches `Host(${DOMAIN})` on the HTTPS entrypoint.
 
@@ -74,7 +74,7 @@ Traefik's Docker provider is explicitly pinned to `cake-edge`. Container labels 
 
 The read-only proxy allows only the reads Traefik needs. The read-write proxy enables containers, exec, images, volumes, networks, info, events, `POST`, and start/stop/restart. Swarm, secrets, configs, plugins, nodes, sessions, and system endpoints remain off.
 
-Neither socket proxy is on `edge` or `cake-workspaces`. This keeps Docker API access away from workspace containers. The read-write capability is nevertheless root-equivalent on the host; endpoint filtering is not a replacement for rootless Docker or a privileged-container isolation boundary.
+Neither socket proxy is on `edge` or `cake-workspaces`. This keeps Docker API access away from environment containers. The read-write capability is nevertheless root-equivalent on the host; endpoint filtering is not a replacement for rootless Docker or a privileged-container isolation boundary.
 
 ## State and code on the host
 
@@ -116,7 +116,7 @@ Three first-party images are published for `linux/amd64`:
 
 ```text
 ghcr.io/tctcl/cake-harness             product: Fastify + product browser interface
-ghcr.io/tctcl/cake-harness/workspace   workspace tools and pi-env environment
+ghcr.io/tctcl/cake-harness/workspace   project tools and pi-env environment
 ghcr.io/tctcl/cake-harness/ciphergate  secrets store
 ```
 

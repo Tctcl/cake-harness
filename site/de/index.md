@@ -1,14 +1,14 @@
 ---
 title: Cake
-description: Eine selbst gehostete Weboberfläche für Coding-Agents auf Basis von Pi, in der jeder Workspace in einem eigenen Docker-Container läuft und mehrere Agent-Profile enthält.
+description: Eine selbst gehostete Weboberfläche für Coding-Agents auf Basis von Pi, in der jedas Projekt in einem eigenen Docker-Container läuft und mehrere Agent-Profile enthält.
 ---
 
 Cake ist eine Weboberfläche für Coding-Agents auf Basis von [Pi](https://pi.dev) von Earendil.
 Pi gibt dir einen Agent im Terminal. Cake bringt ihn in den Browser, gibt jeder Aufgabe ihren
-eigenen Docker-Container, und ein Workspace kann mehrere Agent-Profile mit eigenem Modell, Key,
+eigenen Docker-Container, und ein Projekt kann mehrere Agent-Profile mit eigenem Modell, Key,
 Prompt und eigenen Tools halten.
 
-<!-- screenshot pending (../assets/landing-chat.png): Eine Cake-Unterhaltung mitten im Turn in einem Workspace mit Container, daneben das Todo-Panel -->
+<!-- screenshot pending (../assets/landing-chat.png): Eine Cake-Unterhaltung mitten im Turn in einem Projekt mit Container, daneben das Todo-Panel -->
 
 Der Container ist die Grenze: `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls` und `git`
 laufen darin über einen pi-env-Daemon, ohne veröffentlichten Port pro Tool, und derselbe
@@ -20,7 +20,7 @@ in Postgres, nicht im Container — ein Neustart nimmt das Transcript also nicht
 - Einen Chat, der den Turn streamt: Thinking, jeden Tool-Aufruf mit Ergebnis, die Kontext-Zeilen,
   die das Modell bekommen hat, und Compaction-Zeilen. Du kannst einen Run stoppen oder ihn
   mitten in der Arbeit mit einer Nachricht in eine andere Richtung schicken.
-- Agent-Profile pro Workspace. **Build** startet mit allen Tools, **Plan** mit den rein lesenden.
+- Agent-Profile pro Projekt. **Build** startet mit allen Tools, **Plan** mit den rein lesenden.
   Jedes Profil setzt Modell, Provider-Key, Thinking-Level, Prompt-Append, Instructions und
   Tool-Grants selbst.
 - Sub Agents, an die ein Agent delegiert. Aufrufe in einer Runde laufen parallel, und der Modus
@@ -73,18 +73,18 @@ du verlieren kannst.
 browser ──── HTTP/WS ────► Cake-App (Fastify liefert API und React-SPA, ein Origin)
                              ├── Postgres: pi-durable-Unterhaltungen, Todos, Cakes Tabellen
                              ├── CipherGate: Secrets der Installation, in einem internen Netz
-                             └── Socket-Proxy ──► Workspace-Container
+                             └── Socket-Proxy ──► Projekt-Container
                                                     └── pi-env-Daemon: Datei-/Shell-Tools, Terminals
 ```
 
-Ein Compose-Projekt pro Installation, eine Domain, ein Postgres. Die Workspace-Container legt
+Ein Compose-Projekt pro Installation, eine Domain, ein Postgres. Die Projekt-Container legt
 das Backend über einen Socket-Proxy selbst an; sie hängen in einem Netz mit der App und sonst
 nichts — keine Datenbank, kein Secrets-Store, kein Docker-Socket. Keine gehostete Control
 Plane, kein Vendor-Account.
 
 ## Wo du weiterliest
 
-[Workspaces](./docs/workspaces/) erklärt Container, Terminal und persistente Tooling-Pakete.
+[Projekte](./docs/projects/) erklärt Container, Terminal und persistente Tooling-Pakete.
 [Agents](./docs/agents/) beschreibt Profile, das Plan-Beispiel und Sub Agents. [Chat](./docs/chat/)
 ist das Transcript, die Panels und das, was einen Neustart übersteht. [Tools](./docs/tools/) sagt,
 welches Tool wo läuft. [Architecture](./docs/architecture/) zeigt Services, Netze und den Stand

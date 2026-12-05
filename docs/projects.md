@@ -11,8 +11,9 @@ separate, later phases.
 ## The entity
 
 ```text
-projects        id, owner_id, workspace_id, environment_id, name, slug, folder, remote_url,
-                default_branch, credential_id, archived_at, created_at, updated_at
+projects        id, owner_id, position, environment_id, name, slug, folder, remote_url,
+                default_branch, credential_id, approval_policy jsonb, archived_at,
+                created_at, updated_at
 project_areas   id, project_id, name, slug, path, created_at
 project_items   id, project_id, area_id, kind, status, title, body, thread_id,
                 external_url, metadata jsonb, created_by_agent_id,
@@ -22,8 +23,11 @@ chat_threads    + project_id, + area_id                        (both nullable)
 
 - **`folder` is the slug.** It is environment-relative
   (`<environment.folder>/<folder>`, `/home/dev/workspace/<folder>` by default) and unique per
-  workspace, because the folder *is* the project's address in the container. Nothing else names
-  it, so an area path or a rename never moves a checkout.
+  owner, because the folder *is* the project's address in the container. Nothing else names it,
+  so an area path or a rename never moves a checkout. An empty `folder` (`''`) means the project
+  *is* the environment's folder, which is what a project converted from the old grouping gets.
+- **`position` is the sidebar's order**, one integer per owner, rewritten by `PUT /projects`
+  when a project heading is dragged.
 - **`environment_id` is the place it runs.** It is nullable, and a project without one is
   readable and runs nowhere: its conversations keep their page, their items and the
   environment-free tools, and they get no shell or files. An environment a project names
@@ -44,7 +48,7 @@ chat_threads    + project_id, + area_id                        (both nullable)
 
 ## Creating one
 
-`POST /workspaces/:workspaceId/projects` with `{name, environmentId, mode, remoteUrl?,
+`POST /projects` with `{name, environmentId, mode, remoteUrl?,
 defaultBranch?, slug?, areaHint?}`, where `mode` is one of:
 
 | mode | what it does |
@@ -148,8 +152,8 @@ thing is offered at all. The four tables at migration 45 carry that:
 
 `skills`, `mcp_servers` and `agents` each gained a nullable `project_id`: one owner writes the
 shared rows (`project_id IS NULL`), and a row filed under a project belongs to it alone. A
-row is global only when `workspace_id IS NULL AND project_id IS NULL` for agents, and
-`project_id IS NULL` for skills and servers.
+row is global only when `project_id IS NULL`, for agents, skills and servers alike: one
+`isGlobal` predicate decides it.
 
 What a turn sees is the shared rows the project did not exclude, plus the project's own
 (`availableInProject` in `apps/backend/src/projects/overrides.ts`). A conversation filed under
@@ -167,9 +171,9 @@ is only the default for the agents that name none.
 `GET /projects/:projectId/overview` is one read, no live infrastructure: the project's meta and
 areas, its conversations with the same live status the chat pane shows (`idle`, `running`, or
 `waiting` for a parked `ask_user`), their todo and sub-agent counts, and the six lanes of
-items. In the frontend, **Workspace settings → Projects** lists the projects of a workspace,
-creates them and shows the selected project's page; the conversation list groups by project
-inside each workspace, with project-less conversations directly under the workspace as before.
+items. In the frontend, the sidebar's project headings open that project's page, and
+**Projects** in the sidebar's project menu — or the `+` on a heading — creates one; the conversation list groups by project
+in the owner's order, with a "No project" group last.
 
 ## The project page
 

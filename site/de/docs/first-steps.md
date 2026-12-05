@@ -1,6 +1,6 @@
 ---
 title: Erste Schritte
-description: Anmelden, ein Provider-Konto hinzufügen, einen Workspace und ein Environment anlegen und die erste Unterhaltung in Cake starten.
+description: Anmelden, ein Provider-Konto hinzufügen, einen Projekt und ein Environment anlegen und die erste Unterhaltung in Cake starten.
 sidebar:
   order: 4
   label: Erste Schritte
@@ -18,15 +18,15 @@ Für einen zweiten Faktor öffnest du **Settings → Account**, richtest einen A
 
 Öffne **Settings → Providers** und füge ein Konto hinzu. Cake bietet jeden Provider an, den `pi-ai` mitbringt — Anthropic, OpenAI, Google, OpenRouter, Bedrock, OpenCode und weitere — und prüft einen Key gegen seinen Provider, bevor es ihn speichert, und lädt danach die Modelle, die er anbietet. Ein abgelehnter Key und ein Key ohne Abdeckung werden abgelehnt statt gespeichert; wo ein Provider keinen Lesezugriff bietet, der einen Key beweisen kann, wird er ungeprüft gespeichert und sagt das auch. Einen Provider ganz ohne API-Key — OpenAI Codex, GitHub Copilot — fügst du stattdessen per Anmeldung hinzu. Welche Einstellungen manche Provider brauchen, steht unter [Provider](../providers/).
 
-Secrets werden verschlüsselt, bevor sie in die Datenbank gelangen, und keine Route gibt sie zurück. Konten gelten für die ganze Installation: jeder Workspace kann jedes Konto ausgeben, und welches zahlt, entscheidet die Route des Modells.
+Secrets werden verschlüsselt, bevor sie in die Datenbank gelangen, und keine Route gibt sie zurück. Konten gelten für die ganze Installation: jedas Projekt kann jedes Konto ausgeben, und welches zahlt, entscheidet die Route des Modells.
 
 GitHub-, MCP- und Web-Search-Keys sind keine Provider-Konten. Sie liegen unter **Settings → Keys**.
 
-## 3. Einen Workspace anlegen
+## 3. Einen Projekt anlegen
 
-Nutze **New workspace…** in der Seitenleiste. Cake legt nur den Workspace selbst an. **Build**, **Plan** und **Explore** existieren bereits einmal für die Installation, und jeder Workspace sieht sie, eine Unterhaltung kann hier also sofort starten.
+Nutze **New project…** in der Seitenleiste. Cake legt nur das Projekt selbst an. **Build**, **Plan** und **Explore** existieren bereits einmal für die Installation, und jedas Projekt sieht sie, eine Unterhaltung kann hier also sofort starten.
 
-Der mitgelieferte Workspace **General** ist anders. Sein Environment ist für Skills, MCP-Server und Benutzer-Terminals reserviert; sein Agent hat nur Tools ohne Umgebung und keine Shell- oder Datei-Tools. Für projektbezogenes Lesen, Ändern oder Shell-Befehle durch den Agent nimmst du einen anderen Workspace.
+Eine Unterhaltung ohne Environment ist anders: sie bekommt nur Tools ohne Umgebung und hat keine Shell- und Datei-Tools. Für projektbezogenes Lesen, Ändern oder Shell-Befehle durch den Agent nimmst du ein Projekt, das ein Environment nennt.
 
 ## 4. Ein Environment anlegen
 
@@ -36,15 +36,15 @@ Kein Environment zu wählen ist auch eine gültige Antwort: Die Unterhaltung fun
 
 ## 5. Tools der Agents prüfen
 
-**Build**, der globale Standard-Agent mit allen Tools, und **Plan**, der genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` und `project_link` hat, werden einmal für die Installation angelegt. Der Tab **Agents** des Workspace listet sie nur lesend neben den eigenen Profilen des Workspace; unter **Settings → Agents & prompts** bearbeitest du ein globales. Der Tool-Katalog wird beim Start automatisch synchronisiert.
+**Build**, der globale Standard-Agent mit allen Tools, und **Plan**, der genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` und `project_link` hat, werden einmal für die Installation angelegt. Der Tab **Agents** des Projekts listet sie nur lesend neben den eigenen Profilen des Projekt; unter **Settings → Agents & prompts** bearbeitest du ein globales. Der Tool-Katalog wird beim Start automatisch synchronisiert.
 
-Lass **All tools available here** für einen normalen Coding-Agent eingeschaltet oder schalte es aus und wähle nur die Tools, die das Profil nutzen soll. Eine Tool-Obergrenze im Workspace musst du vorher nicht konfigurieren.
+Lass **All tools available here** für einen normalen Coding-Agent eingeschaltet oder schalte es aus und wähle nur die Tools, die das Profil nutzen soll. Eine Tool-Obergrenze im Projekt musst du vorher nicht konfigurieren.
 
 Das [Beispiel für einen Plan-Agent](../agents/#beispiel-ein-plan-agent) erklärt die rein lesenden Grants und enthält Anweisungen zum Planen.
 
 ## 6. Einen Agent einrichten
 
-Im Tab **Agents** des Workspace legst du fest:
+Im Tab **Agents** des Projekts legst du fest:
 
 - ein Modell aus der Liste der Installation;
 - ein Thinking-Level (`off`, `low`, `medium`, `high`, `xhigh` oder `max`);
@@ -55,7 +55,7 @@ Cake lehnt ein unbekanntes Modell ab — oder eines, das kein Konto bezahlen kan
 
 ## 7. Eine Unterhaltung starten
 
-Wähle **+** neben dem Workspace. Eine Unterhaltung außerhalb eines Projekts hat kein Environment, solange sie keines nennt, deshalb fragt Cake zuerst nach **Run in** und du wählst ein Environment — oder **Nowhere**, was nur die Tools anbietet, die keinen Container brauchen. Wenn mehr als ein Agent verfügbar ist, wählst du, welches Profil antworten soll. Enter schickt eine Nachricht ab, Shift+Enter fügt einen Zeilenumbruch ein.
+Wähle **+** neben dem Projekt. Eine Unterhaltung außerhalb eines Projekts hat kein Environment, solange sie keines nennt, deshalb fragt Cake zuerst nach **Run in** und du wählst ein Environment — oder **Nowhere**, was nur die Tools anbietet, die keinen Container brauchen. Wenn mehr als ein Agent verfügbar ist, wählst du, welches Profil antworten soll. Enter schickt eine Nachricht ab, Shift+Enter fügt einen Zeilenumbruch ein.
 
 Während die Antwort streamt, zeigt das Transcript Thinking, Tool-Aufrufe mit Ergebnissen innerhalb des Turns und Compaction-Zeilen. Mit den Steuerelementen der Unterhaltung wechselst du für diesen Chat Modell oder Thinking-Level, ohne das zugrunde liegende Profil zu ändern.
 

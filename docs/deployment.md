@@ -14,9 +14,9 @@ Cake 0.1.0 runs in two documented ways:
 | Deployment mode | `CAKE_DEPLOYMENT=compose` | `CAKE_DEPLOYMENT=coolify` |
 
 Both are the same stack — the product image, Postgres, the CipherGate secrets store
-and one Docker socket proxy — and in **both** the backend creates its workspace
+and one Docker socket proxy — and in **both** the backend creates its environment
 containers itself, through that proxy. There is no Coolify API client: Coolify
-deploys the stack, and Cake deploys its workspaces.
+deploys the stack, and Cake deploys its environments.
 
 ## Requirements
 
@@ -28,11 +28,11 @@ deploys the stack, and Cake deploys its workspaces.
   own machine.
 - Outbound HTTPS to `ghcr.io`, `github.com` and `api.github.com` (images, releases),
   Docker Hub (Postgres, Traefik and the socket proxy are upstream images), the model
-  providers a workspace spends, and whatever a workspace installs from the network.
+  providers an environment spends, and whatever an environment installs from the network.
 
 Sizing: 2 vCPU, 4 GB RAM and 20 GB of disk is the floor for the stack plus one
-workspace. Each further workspace adds roughly 1–2 GB of RAM (the agent process, the
-tools in the workspace image) and a few GB of disk for its home volume. Postgres and
+environment. Each further environment adds roughly 1–2 GB of RAM (the agent process, the
+tools in the environment image) and a few GB of disk for its home volume. Postgres and
 the secrets store are small; the containers are what grows.
 
 Ports, all inbound:
@@ -41,7 +41,7 @@ Ports, all inbound:
 | --- | --- | --- |
 | 80, 443 | bundled proxy only | Traefik and the ACME challenge |
 | one HTTP port, 8080 by default | no bundled proxy | the app, addressed by `CAKE_BIND:CAKE_HTTP_PORT` |
-| 22000–22999/tcp | always, if you want workspace SSH | one host port per workspace, published by Docker directly |
+| 22000–22999/tcp | always, if you want environment SSH | one host port per environment, published by Docker directly |
 
 In Coolify mode the app takes no host port at all: Coolify's proxy reaches it on the
 compose network. The SSH range still applies, because those ports are published by
@@ -64,7 +64,7 @@ What that means in practice:
   access to Cake as access to the machine.
 - **Coolify, on a shared server:** the same, plus everything else on it. Every other
   application, database and volume on that Docker daemon is reachable by a
-  compromised Cake — a workspace can be created with any image and any bind mount.
+  compromised Cake — an environment can be created with any image and any bind mount.
   If that is not acceptable, give Cake its own server (and its own Coolify, or no
   Coolify at all), or do not run it.
 
@@ -91,7 +91,7 @@ second factors, and the CipherGate keyfile decrypts every stored secret. Details
 | `socket-proxy-ro` *(profile `proxy`)* | what Traefik may read, and nothing else |
 
 Networks are private and narrow: Postgres and the store are on `internal` networks,
-each proxy is on a network only its one consumer joins, and workspace containers are
+each proxy is on a network only its one consumer joins, and environment containers are
 on `cake-workspaces` with the backend and nothing else.
 
 ### Install with the installer
@@ -268,15 +268,15 @@ one `.env`, one rollback unit, and internal hostnames (`cake-postgres`, `cake-ci
 because `app` is also on Coolify's network, where Coolify's own database already
 answers to `postgres`.
 
-Workspace containers join the stack's own network, `cake-workspaces`, not Coolify's
-`coolify` network: a workspace reaches `app` and nothing else on the server. See
+Environment containers join the stack's own network, `cake-workspaces`, not Coolify's
+`coolify` network: a container reaches `app` and nothing else on the server. See
 [Workspace network](#workspace-network) for why that network has a fixed name.
 
 ### Step by step
 
 1. **Check the host.** Coolify 4 or newer on Docker Engine 27+ with Compose v2, and
-   enough disk for the workspaces (`/var/lib/docker` grows by a few GB per
-   workspace). The stack is one compose resource; nothing here uses Coolify's API.
+   enough disk for the environments (`/var/lib/docker` grows by a few GB per
+   environment). The stack is one compose resource; nothing here uses Coolify's API.
 2. **Create the secrets store's directory and keyfile** on the Coolify server. The
    store refuses to start without its keyfile, and the directory has to exist before
    the first deploy because it is a bind mount:
@@ -327,7 +327,7 @@ Workspace containers join the stack's own network, `cake-workspaces`, not Coolif
    | `POSTGRES_PASSWORD` | `openssl rand -hex 32` |
    | `SECRET_KEY` | `openssl rand -hex 32`, and never again |
    | `CIPHERGATE_TOKEN` | the reader key from step 3 |
-   | `CAKE_SSH_HOST` | the hostname or IP workspaces are SSHed into |
+   | `CAKE_SSH_HOST` | the hostname or IP environments are SSHed into |
    | `CAKE_DOCKER_NETWORK` | only if Coolify's destination network is not `coolify` |
    | `CAKE_STATE_DIR` | only if the store is not under `/data/cake` |
 
@@ -347,12 +347,12 @@ Workspace containers join the stack's own network, `cake-workspaces`, not Coolif
    schema migrations on start. The build log should end with the resource running;
    `GET https://your.host/health` answers `{"status":"ok"}`.
 
-8. **Create the first workspace** and check three things in order: the container appears
+8. **Create the first environment** and check three things in order: the container appears
    (`docker ps --filter label=cake.managed=true`), a terminal attaches in the UI, and
    `bash` runs inside it. If the container is up and the terminal fails, the exec path
    through the socket proxy is the thing to look at.
 
-9. **Firewall:** allow the workspace SSH range (22000–22999 by default) if you use SSH.
+9. **Firewall:** allow the environment SSH range (22000–22999 by default) if you use SSH.
    Those ports are published by the Docker daemon, not proxied by Coolify, so they
    work unchanged — and Coolify knows nothing about them, which is why there is no
    button for them in its UI.
@@ -361,7 +361,7 @@ Workspace containers join the stack's own network, `cake-workspaces`, not Coolif
 
 Coolify's server settings include a scheduled "Docker cleanup": it stops and recreates
 what it manages, removes stopped containers, and prunes images, volumes and networks
-depending on three switches. Cake's workspace containers and volumes are **not**
+depending on three switches. Cake's environment containers and volumes are **not**
 Coolify resources — they are created by the backend through the API, carry
 `cake.managed=true` and no `coolify.*` labels — so the settings to think about are the
 ones that reach past Coolify's own resources. In Coolify's API these are
@@ -370,25 +370,25 @@ ones that reach past Coolify's own resources. In Coolify's API these are
 (`GET /api/v1/servers/{uuid}/docker-cleanup`).
 
 - **`delete_unused_networks`: leave it off.** A cleanup runs `docker network prune`,
-  which removes `cake-workspaces` as soon as no workspace container is attached to it.
+  which removes `cake-workspaces` as soon as no environment container is attached to it.
   The backend passes that network name to Docker when it creates a container and never
-  creates the network itself, so the next workspace start fails with *network
+  creates the network itself, so the next environment start fails with *network
   cake-workspaces not found*. If it happens anyway, redeploying the resource recreates
   the network.
-- **`delete_unused_volumes`: leave it off.** Cake's workspace data lives in named
+- **`delete_unused_volumes`: leave it off.** Cake's environment data lives in named
   volumes (`cake-env-<id>-home`, `cake-env-<id>-ssh`). `docker volume prune` on Docker
   23 and newer removes only *anonymous* volumes, so a named one survives — but the
   setting exists to reclaim space, and turning it on with an older engine, or with
   anything else on that host that stores data anonymously, is how a cleanup deletes
   data nobody meant to delete. If you need the disk back, prune deliberately:
-  `docker volume rm cake-env-<id>-home` after deleting that workspace in Cake.
-- **Container pruning:** Cake creates workspace containers with
+  `docker volume rm cake-env-<id>-home` after deleting that environment in Cake.
+- **Container pruning:** Cake creates environment containers with
   `restart: unless-stopped` and never stops them itself, so a stopped Cake container
   only exists after a crash or a manual stop; a cleanup takes it away, and the volume
   remains for the next start. Nothing to do here.
 - **`disable_application_image_retention`:** leave it at its default. Retention prunes
-  old *application* images, which Cake's workspace image is not. If any prune does
-  remove the workspace image, the next workspace start pulls it again — the backend
+  old *application* images, which Cake's environment image is not. If any prune does
+  remove the environment image, the next start pulls it again — the backend
   pulls on a 404 at create (`apps/backend/src/environments/container-runtime.ts`).
 - **`force_docker_cleanup` / `docker_cleanup_threshold`:** these decide *when* a cleanup
   runs (threshold: disk usage percent, forced: regardless). On a shared server the
@@ -415,7 +415,7 @@ environment variables for Coolify. Only three values are required.
 | `CAKE_VERSION` | none (`latest` for the image tag) | the release this install runs; also what the update check compares against. Empty on a staging install, which follows a moving tag |
 | `CAKE_CHANNEL` | `production` | `production` or `staging`; decides whether the update check compares anything |
 | `CAKE_IMAGE` | `ghcr.io/tctcl/cake-harness:$CAKE_VERSION` | the product image |
-| `CAKE_WORKSPACE_IMAGE` | `ghcr.io/tctcl/cake-harness/workspace:$CAKE_VERSION` | what a new workspace container is created from |
+| `CAKE_WORKSPACE_IMAGE` | `ghcr.io/tctcl/cake-harness/workspace:$CAKE_VERSION` | what a new environment container is created from |
 | `CAKE_CIPHERGATE_IMAGE` | `ghcr.io/tctcl/cake-harness/ciphergate:$CAKE_VERSION` | the secrets store |
 | `CAKE_DEPLOYMENT` | `compose` | `compose` or `coolify`; the compose files set it, and nothing but the update notice's wording reads it |
 | `UPDATE_CHECK_INTERVAL_MS` | `900000` | how often to ask GitHub for the latest release; `0` turns the check off |
@@ -433,7 +433,7 @@ environment variables for Coolify. Only three values are required.
 | `CAKE_PROXY_HTTP_PORT` / `CAKE_PROXY_HTTPS_PORT` | `80` / `443` | host ports for the bundled proxy |
 | `CAKE_STACK_NAME` | `cake` | compose project name, so two stacks on one host keep their networks and volumes apart |
 | `CAKE_EDGE_NETWORK` | `cake-edge` | Docker name of the network the bundled proxy uses |
-| `CAKE_WORKSPACE_NETWORK` | `cake-workspaces` | Docker name of the network workspace containers join; the backend passes it to Docker |
+| `CAKE_WORKSPACE_NETWORK` | `cake-workspaces` | Docker name of the network environment containers join; the backend passes it to Docker |
 | `CAKE_DOCKER_NETWORK` | `coolify` | Coolify only: the destination network its proxy routes over |
 
 ### State and storage
@@ -449,8 +449,8 @@ environment variables for Coolify. Only three values are required.
 
 | variable | default | meaning |
 | --- | --- | --- |
-| `CAKE_SSH_HOST` | `DOMAIN`, else the Docker API host | the hostname a workspace's SSH port is reached on. Set it: with `DOCKER_HOST` pointing at the socket proxy, that fallback is the proxy's hostname, which nothing outside the stack can resolve |
-| `CAKE_SSH_PORT_RANGE` | `22000-22999` | host ports available to workspaces, one permanently each |
+| `CAKE_SSH_HOST` | `DOMAIN`, else the Docker API host | the hostname an environment's SSH port is reached on. Set it: with `DOCKER_HOST` pointing at the socket proxy, that fallback is the proxy's hostname, which nothing outside the stack can resolve |
+| `CAKE_SSH_PORT_RANGE` | `22000-22999` | host ports available to environments, one permanently each |
 
 ## Updating
 
@@ -503,8 +503,8 @@ sudo cp "$STATE/ciphergate/gateway.key" /somewhere/else/cake-gateway.key
 - `gateway.db` is worthless without `gateway.key`, and the keyfile is worthless as a
   backup in the same place as the database — one leak then reads every credential.
   Keep them apart, and treat the keyfile as the thing that has to survive.
-- Workspace files live in the named volumes `cake-env-<id>-home`. They are not part of
-  an install's state: a workspace is disposable, its repository is wherever you pushed
+- Environment files live in the named volumes `cake-env-<id>-home`. They are not part of
+  an install's state: an environment is disposable, its repository is wherever you pushed
   it from. Copy them with `docker run --rm -v cake-env-<id>-home:/data -v "$PWD":/out
   alpine tar czf /out/home.tgz -C /data .` if you want them anyway.
 
@@ -513,8 +513,8 @@ directory via Coolify's terminal, or with `docker exec` against the Postgres con
 
 ## Secrets
 
-Every credential the stack needs at run time — the GitHub token a workspace's `gh`
-uses, an npm publish token, the Model Context Protocol API keys, each workspace's
+Every credential the stack needs at run time — the GitHub token an environment's `gh`
+uses, an npm publish token, the Model Context Protocol API keys, each environment's
 `CAKE_ENV_*` values — comes out of a CipherGate instance instead of out of `.env`.
 `.env` keeps the bootstrap only: the Postgres password and the reader key that opens
 the store.
@@ -524,7 +524,7 @@ provisioning   install.sh (or the Coolify steps above) generates the keyfile, ru
                `gateway init` (which prints the admin key once and stores nothing),
                creates the backend's reader consumer and writes its key into .env
 network        the `secrets` network is `internal: true`, and only the backend and
-               the store are on it: a workspace cannot reach the store even if it
+               the store are on it: a container cannot reach the store even if it
                learns the address
 port           nothing is published on the host; the UI listener stays off and
                the REST API answers on the docker network alone
@@ -549,16 +549,16 @@ that only its one consumer joins:
 | `socket-proxy-rw` | the backend | containers, exec, images, volumes, networks, info, events; `POST` on; start/stop/restart | always |
 
 Swarm, secrets, configs, plugins, nodes and the system endpoints are off on both.
-Neither proxy is on the `edge` network, so a workspace container cannot reach the
+Neither proxy is on the `edge` network, so an environment container cannot reach the
 Docker API even if it learns the address. Both proxies are version-pinned
 (`tecnativa/docker-socket-proxy:v0.5.0`); the floating tag is not used.
 
 This is the setting that makes the warning at the top of this page true. It is also
-not optional: without container creation Cake cannot create a workspace.
+not optional: without container creation Cake cannot create an environment.
 
 ## Workspace network
 
-A workspace container is created by the backend, not by compose, so its network is
+An environment container is created by the backend, not by compose, so its network is
 passed to Docker as a name: `WORKSPACE_NETWORK` in the backend's environment, and
 `networks.workspaces.name` in the compose file pinned to the same string
 (`cake-workspaces` by default). The backend also passes `WORKSPACE_BACKEND_URL`
@@ -567,7 +567,7 @@ Both variables are set together or not at all: a container without them boots on
 image's floor and is never told anything, which is the intended state for a deployment
 that has not wired one.
 
-On `cake-workspaces` a workspace reaches `app` and nothing else. It is not on `db`,
+On `cake-workspaces` a container reaches `app` and nothing else. It is not on `db`,
 `api-rw`, `secrets` or `coolify`, so the database, the Docker API, the store and the
 rest of a shared Coolify server stay out of reach even though the manifest the backend
 serves is derived from all three.

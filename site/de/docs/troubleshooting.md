@@ -57,13 +57,13 @@ Verwandte Fehler:
 | `MODEL_NO_ACCOUNT` | Kein verbundenes Konto bietet das gewählte Modell mehr an |
 | `MODEL_UNKNOWN` | Die Modellliste der Installation kennt das gewählte Modell nicht |
 | `MODEL_DEACTIVATED` | Das Modell ist unter Settings → Providers → Models deaktiviert |
-| `CAPABILITY_NOT_ALLOWED` | Ein Agent nennt einen Skill oder MCP-Server, den dieser Workspace nicht verknüpft |
+| `CAPABILITY_NOT_ALLOWED` | Ein Agent nennt einen Skill oder MCP-Server, den dieses Projekt nicht verknüpft |
 
 ## Ein Agent kann ein Tool nicht nutzen
 
-Ein neuer Workspace braucht keinen Sync: Der Katalog wird beim Start aus der Registry gefüllt, und das globale **Build** startet mit allen Tools, die dort laufen können, wo die Unterhaltung läuft, während das globale **Plan** mit seinen rein lesenden Grants startet. Prüfe die Grants des Profils unter **Agents**: entweder ist **All tools available here** an, oder die einzelnen Tools sind angehakt.
+Ein neuer Projekt braucht keinen Sync: Der Katalog wird beim Start aus der Registry gefüllt, und das globale **Build** startet mit allen Tools, die dort laufen können, wo die Unterhaltung läuft, während das globale **Plan** mit seinen rein lesenden Grants startet. Prüfe die Grants des Profils unter **Agents**: entweder ist **All tools available here** an, oder die einzelnen Tools sind angehakt.
 
-Wenn du `read`, `write`, `edit` oder `bash` erwartest, prüfe zuerst, ob die Unterhaltung überhaupt in einem Environment läuft — ein Chat, der mit **Run in → Nowhere** gestartet wurde oder unter einem Projekt ohne Environment liegt, bietet nur die Tools ohne Umgebung. Nutze ein Projekt, das ein Environment nennt, oder starte die Unterhaltung auf einem. Der Agent von General hat keine Shell- und Datei-Tools, obwohl sein Environment existiert; URLs mit privaten Adressen lehnt `web_fetch` dort und überall sonst ab.
+Wenn du `read`, `write`, `edit` oder `bash` erwartest, prüfe zuerst, ob die Unterhaltung überhaupt in einem Environment läuft — ein Chat, der mit **Run in → Nowhere** gestartet wurde oder unter einem Projekt ohne Environment liegt, bietet nur die Tools ohne Umgebung. Nutze ein Projekt, das ein Environment nennt, oder nenne eines über **Run in**, wenn die Unterhaltung kein Projekt hat. URLs mit privaten Adressen lehnt `web_fetch` überall ab.
 
 Tool-Aufrufe erscheinen im Transcript. Sieh dir den fehlgeschlagenen Aufruf an, statt seinen Ort aus der endgültigen Antwort zu schließen.
 
@@ -84,7 +84,7 @@ Führe das Konto-Bootstrap nicht als Passwort-Reset aus: Ein Owner, der bereits 
 | `409 TERMINAL_LIMIT_REACHED` | Der Container hat bereits `TERMINAL_MAX_SESSIONS` Sessions (Standard 8) |
 | `409 TERMINAL_BUSY` oder Close-Code `4409` | Ein anderer Client ist mit dieser Session verbunden |
 | Close-Code `4404` | Die Session ist weg, meist weil das Backend neu gestartet ist |
-| Keine Umgebung für General verbunden | Starte das Backend neu, damit der Start die Umgebung von General repariert |
+| Ein Projekt nennt ein Environment, das es nicht mehr gibt | Richte das Projekt in seinem Settings-Tab auf ein anderes Environment oder lege jenes neu an |
 
 Öffne für einen zweiten Browser-Tab eine weitere Session. Verbinde dich erneut, um den aufbewahrten Scrollback wieder auszugeben. Dauerhafte Chats bedeuten keine dauerhaften Terminal-Sessions.
 

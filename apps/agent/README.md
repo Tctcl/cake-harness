@@ -108,7 +108,7 @@ Each shim resolves the directory git would have used without it — a repo-local
 top level) when one is set, else the common git directory's `hooks` — and executes the same-named hook there with every
 argument, stdin and the exit code, so a project's checks still run and still decide the outcome. `prepare-commit-msg` is
 the one with work of its own: it adds `Co-Authored-By: $CAKE_CO_AUTHOR` first, and only when the backend put that
-variable in the environment. The address itself is not in the image; `docs/workspaces.md` describes the setting and its
+variable in the environment. The address itself is not in the image; `docs/agents.md` describes the setting and its
 default.
 
 `git interpret-trailers --if-exists addIfDifferent` is what keeps an amend from adding the line twice, and what keeps a

@@ -24,7 +24,7 @@ That is the only account operation there is. Recovering a lost password means
 resetting the row and running `bootstrap-admin.js` again, which is why the
 installer keeps the file root-only.
 
-Ownership is a column, not a permission: `workspaces`, `chat_threads`, `agents`,
+Ownership is a column, not a permission: `projects`, `chat_threads`, `agents`,
 `environments`, `user_credentials` and the rest carry an `owner_id`. The
 column stays even though there is one owner, because it is cheap and it keeps
 every row attributable.
@@ -165,4 +165,4 @@ How it is kept narrow:
 
 The share page itself is a route of the SPA, not a second build: `main.tsx` reads
 the path and loads the page instead of the app shell, so a visitor without a
-session never mounts the conversation list, the workspaces or the panels.
+session never mounts the conversation list, the projects or the panels.

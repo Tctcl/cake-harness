@@ -10,24 +10,26 @@ conventions do not have to be retrofitted later.
 ## The project
 
 Cake is an agent harness built on top of Pi, the coding agent by Earendil
-(`pi-durable`, `pi-ai`, `pi-env`). It adds a web interface, workspaces that each
-run in an isolated Docker container, and multiple agent profiles per workspace.
-Each profile has its own model, thinking level, key, prompt and tool grants.
+(`pi-durable`, `pi-ai`, `pi-env`). It adds a web interface, environments that each
+run in an isolated Docker container, projects that each name one folder inside an
+environment, and multiple agent profiles. Each profile has its own model, thinking
+level, key, prompt and tool grants.
 
 This pnpm + turbo monorepo contains a Node/TypeScript backend, a React frontend
 and a long-running agent process, plus shared TypeScript and lint configuration.
 It is MIT licensed and intended to be developed in public.
 
 **Current state:** early, and every API here is expected to change. `apps/agent`
-holds the workspace development image and its bootstrap
+holds the environment development image and its bootstrap
 (`docs/remote-development.md`). `apps/backend` serves the slice: sign-in to a
-single-user install (`docs/auth.md`), workspaces, agents and their capability
-grants (`docs/workspaces.md`), the containers those agents run in, the workspace's
-files (`docs/files.md`), terminals attached to one (`docs/terminals.md`), the MCP
-catalog (`docs/mcp.md`), the LLM provider accounts and the one routed model list
-(`docs/providers.md`), and the durable chat (`docs/durable.md`).
-`apps/frontend` renders the chat, the workspace settings and the terminal over
-those routes. `deploy/` holds the two documented stacks — `compose.yaml` for a
+single-user install (`docs/auth.md`), projects and the agents, skills and MCP
+servers they own or hide (`docs/projects.md`, `docs/agents.md`), the environments
+those projects run in and the files of one (`docs/files.md`), terminals attached to
+one (`docs/terminals.md`), the MCP catalog (`docs/mcp.md`), the LLM provider
+accounts and the one routed model list (`docs/providers.md`), snapshots
+(`docs/snapshots.md`) and the durable chat (`docs/durable.md`).
+`apps/frontend` renders the chat, the project pages, the settings and the terminal
+over those routes. `deploy/` holds the two documented stacks — `compose.yaml` for a
 Docker host, `coolify/compose.yaml` for a Coolify resource — and the installer
 (`docs/deployment.md`). The root `Dockerfile` builds the product image — Fastify
 serving the compiled SPA — and `.github/workflows/images.yml` publishes it on two

@@ -1,33 +1,33 @@
 ---
-title: Workspaces
-description: Understand Cake workspaces, the environments conversations run in, provider accounts, and browser terminals.
+title: Projects
+description: Understand Cake projects, the environments conversations run in, provider accounts, and browser terminals.
 sidebar:
   order: 5
-  label: Workspaces
+  label: Projects
 ---
 
-A workspace is the boundary around a piece of work. It groups conversations and agent profiles, keeps its own spend cap, and names the projects a conversation can be filed under. A place to run is not part of it: that is an environment, named by a project or by a conversation.
+A project is what a conversation is about: one folder, inside an environment, with its own conversations, its own agent profiles, its own spend cap and its own view of the shared skill and MCP catalogue. A place to run is not part of it: that is an environment, named by the project or by a conversation that has none.
 
-## Workspaces, environments and the built-in General
+## A project, and a conversation with none
 
-| | General | A workspace you create |
+| | A conversation with no project | A project |
 | --- | --- | --- |
-| Container | Its own environment, for skills, MCP servers and user access | None of its own; a conversation runs in the environment its project (or the conversation itself) names |
-| File and shell tools | Not available to the agent | Run through pi-env inside that environment |
+| Container | Only if the conversation named **Run in → an environment**; then that one | The environment its project names |
+| File and shell tools | Only with an environment | Run through pi-env inside that environment |
 | Environment-free tools | `web_fetch`, `web_search`, `codemode`, `ask_user` | Available when granted |
-| Browser terminal | PTY inside General's environment | PTY inside the environment a conversation runs in |
-| Provider setup | Install-wide: every account and model is available here too | Install-wide: accounts and models are not per workspace |
-| Agents | **General**, allow-all (environment-free tools only), plus the global profiles | The global **Build**, **Plan** and **Explore**, plus any profile made in this workspace |
+| Browser terminal | In the environment the conversation named | In the environment the project names |
+| Provider setup | Install-wide: every account and model is available here too | Install-wide: accounts and models are not per project |
+| Agents | Every global profile, plus any the conversation picks | The global **Build**, **Plan** and **Explore**, plus the project's own |
 
-`web_fetch` retrieves public HTTP(S) resources and refuses private addresses; `web_search` searches the web through the backend chosen in Settings, so neither one turns General into a shell on the host.
+`web_fetch` retrieves public HTTP(S) resources and refuses private addresses; `web_search` searches the web through the backend chosen in Settings, so neither one turns a conversation into a shell on the host.
 
 ## An environment's container
 
-Outside General, `read`, `write`, `edit`, and `bash` execute through a pi-env daemon in the environment's Docker container. General's environment is reserved for skills, MCP servers and user terminals; its agent has no shell or file tools. No per-tool or per-environment host ports are opened. The agent harness asks the daemon to perform the operation; tools are not silently executed in the backend process.
+In a conversation with an environment, `read`, `write`, `edit`, and `bash` execute through a pi-env daemon in its Docker container. Without one there is no shell and no files: only the environment-free tools are offered. No per-tool or per-environment host ports are opened. The agent harness asks the daemon to perform the operation; tools are not silently executed in the backend process.
 
-The container joins the `cake-workspaces` Docker network. On that network it can reach the Cake app, but it does not join the database, Docker API, or secrets networks. This keeps those services out of the workspace's normal network reach.
+The container joins the `cake-workspaces` Docker network. On that network it can reach the Cake app, but it does not join the database, Docker API, or secrets networks. This keeps those services out of the project's normal network reach.
 
-The workspace image comes from `WORKSPACE_IMAGE`. A production install sets it to the released `ghcr.io/tctcl/cake-harness/workspace` image at the same version as the app. Each environment records the image it was created with and the folder it works from.
+The environment image comes from `WORKSPACE_IMAGE`. A production install sets it to the released `ghcr.io/tctcl/cake-harness/workspace` image at the same version as the app. Each environment records the image it was created with and the folder it works from.
 
 **Settings → Environments** lists every environment with its kind, folder, the projects that name it and its container state. One environment's page reports running, stopped, or missing state; starts, stops, and restarts the container; samples CPU, memory, network, and disk use; opens its terminal; and provides SSH configuration, a VS Code Remote-SSH link, and a live list of listening development ports. SSH uses a stable host port assigned to the environment. The owner's public keys are written to the container when it starts and when keys are added or removed.
 
@@ -43,15 +43,15 @@ See [Connect with SSH and VS Code](../connect-with-ssh-and-vscode/) for setup st
 
 ## Tools belong to each agent
 
-The tool catalog syncs from the harness registry automatically at startup. On the workspace's **Agents** tab, each profile either enables **All tools available here** or selects exactly the tools it may use. There is no separate workspace tool ceiling.
+The tool catalog syncs from the harness registry automatically at startup. On the project's **Agents** tab, each profile either enables **All tools available here** or selects exactly the tools it may use. There is no separate project tool ceiling.
 
-**Build**, **Plan** and **Explore** exist once for the install, not once per workspace, and every workspace sees them:
+**Build**, **Plan** and **Explore** exist once for the install, not once per project, and every project sees them:
 
 - **Build** is the global default, with every available tool;
 - **Plan** is a read-only profile granted exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` and `project_link`;
 - **Explore** is a sub agent with read-only grants, callable by every agent without anyone creating a sub agent first.
 
-A new workspace is not seeded with a pair of its own, so a conversation there answers with the global **Build** until someone creates a profile for that workspace. Global profiles are edited in **Settings → Agents & prompts**, which is the one place they live; the workspace's tabs list them read-only and name the grants this workspace does not link. You can rename and reconfigure a workspace's own profiles or add others, such as a **Review** agent with only `read`. Tools that need a container are marked unavailable where the conversation runs nowhere. See [Agents](../agents/) for the profile fields and planning instructions.
+A new project is not seeded with a pair of its own, so a conversation there answers with the global **Build** until someone creates a profile for that project or picks another global one in the new-conversation dialog. Global profiles are edited in **Settings → Agents & prompts**, which is the one place they live; the project's tabs list them read-only and name the grants this project does not link. You can rename and reconfigure a project's own profiles or add others, such as a **Review** agent with only `read`. Tools that need a container are marked unavailable where the conversation runs nowhere. See [Agents](../agents/) for the profile fields and planning instructions.
 
 ## What a project hides
 
@@ -61,9 +61,9 @@ A project can also own rows of its own. **New agent** on its Agents tab files a 
 
 A conversation filed under no project sees the shared rows and nothing else.
 
-## Models and the workspace budget
+## Models and the project budget
 
-Which account pays for a call is not a workspace setting. Accounts and their models are install-wide: one list of models is served by every connected account, and each model's route decides which of them pays. An agent names a model of that list. **Settings → Providers** is the page — an **Accounts** tab and a **Models** tab. A workspace still carries its own spend cap.
+Which account pays for a call is not a project setting. Accounts and their models are install-wide: one list of models is served by every connected account, and each model's route decides which of them pays. An agent names a model of that list. **Settings → Providers** is the page — an **Accounts** tab and a **Models** tab. A project still carries its own spend cap.
 
 Secrets are encrypted with the installation's secret-box key and are never returned by the API, whether the account is a pasted key or a sign-in.
 

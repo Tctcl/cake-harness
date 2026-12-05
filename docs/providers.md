@@ -11,11 +11,11 @@ Every API in this area is expected to change; the project is pre-release.
 
 ## Why the shape is install-wide
 
-Cake is single-user (#133), so an account is the install's, not a workspace's. Which account pays is a property of the
-model a conversation runs, not of the workspace it runs in: the person says "use `gpt 6.1-luna`", and the route decides
-whether that is the ChatGPT account, the work Go key, or a fallback. Workspaces still exist and still carry a spend cap
-(`workspace_budgets`), because a budget is about a workspace; the per-workspace "which logins may this workspace spend"
-selection is gone, and with it `workspace_provider_logins`, `workspace_provider_models` and `allow_all_models`.
+Cake is single-user (#133), so an account is the install's, not a project's. Which account pays is a property of the
+model a conversation runs, not of the project it runs in: the person says "use `gpt 6.1-luna`", and the route decides
+whether that is the ChatGPT account, the work Go key, or a fallback. A project still carries a spend cap
+(`project_budgets`), because a budget is about a project; the per-group "which logins may this group spend" selection is
+gone, and with it its two link tables and `allow_all_models`.
 
 ## The account
 
@@ -186,7 +186,7 @@ ALTER TABLE usage_calls ADD COLUMN account_id uuid REFERENCES provider_accounts 
 
 A call is attributed by the provider id the committed message carries (`<provider>~<account id>`); the attempts a call was
 refused by are what the router journal keeps in memory and the recorder claims by (provider, model, time) — accounting
-only, never replayed into a prompt. Budgets are unchanged: `workspace_budgets` per workspace, UTC month, 80 % warning,
+only, never replayed into a prompt. Budgets are unchanged in behaviour: `project_budgets` per project, UTC month, 80 % warning,
 `409 BUDGET_EXCEEDED`, and the banner names how much of the spend is estimated.
 
 ## Tests

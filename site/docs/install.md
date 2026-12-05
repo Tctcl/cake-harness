@@ -59,10 +59,10 @@ Re-running the installer without `--channel` preserves the existing channel. A s
 Each step is idempotent:
 
 1. Validate the channel, version, domain, architecture, and privileges.
-2. Resolve the release and the product, workspace, and secrets-store images.
+2. Resolve the release and the product, project, and secrets-store images.
 3. Install Docker from Docker's apt repository when Compose is unavailable.
 4. Put the deployment bundle in `/opt/cake-harness`.
-5. Create `/var/lib/cake-harness` and its `traefik`, `workspaces`, and `backups` directories.
+5. Create `/var/lib/cake-harness` and its `traefik`, `projects`, and `backups` directories.
 6. Create the `cake-updater` group with gid `1001` and the `/run/cake` runtime directory.
 7. Write `/var/lib/cake-harness/.env` once, with generated database and encryption secrets. On later runs, update only the channel/version/image settings.
 8. Generate the secrets-store keyfile, initialise its database, and create the `cake-backend` reader consumer.

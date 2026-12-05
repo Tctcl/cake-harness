@@ -1,35 +1,35 @@
 ---
-title: Workspaces
-description: Cake-Workspaces, die Environments, in denen Unterhaltungen laufen, Provider-Konten und Browser-Terminals verstehen.
+title: Projekte
+description: Cake-Projekte, die Environments, in denen Unterhaltungen laufen, Provider-Konten und Browser-Terminals verstehen.
 sidebar:
   order: 5
-  label: Workspaces
+  label: Projekte
 ---
 
-Ein Workspace ist die Grenze um eine Aufgabe. Er bündelt Unterhaltungen und Agent-Profile, führt ein eigenes Ausgabenlimit und nennt die Projekte, unter denen eine Unterhaltung laufen kann. Ein Ort zum Laufen gehört nicht dazu: das ist ein Environment, das ein Projekt oder eine Unterhaltung nennt.
+Ein Projekt sagt, worum es in einer Unterhaltung geht: ein Ordner in einem Environment, mit eigenen Unterhaltungen, eigenen Agent-Profilen, eigenem Ausgabenlimit und eigener Sicht auf den geteilten Skill- und MCP-Katalog. Ein Ort zum Laufen gehört nicht dazu: das ist ein Environment, das das Projekt oder eine Unterhaltung ohne Projekt nennt.
 
-## Workspaces, Environments und das eingebaute General
+## Ein Projekt und eine Unterhaltung ohne Projekt
 
-| | General | Ein Workspace, den du anlegst |
+| | Eine Unterhaltung ohne Projekt | Ein Projekt |
 | --- | --- | --- |
-| Container | Ein eigenes Environment für Skills, MCP-Server und Benutzerzugang | Keines eigenes; eine Unterhaltung läuft in dem Environment, das ihr Projekt (oder sie selbst) nennt |
-| Datei- und Shell-Tools | Für den Agent nicht verfügbar | Laufen über pi-env in diesem Environment |
+| Container | Nur wenn die Unterhaltung **Run in → ein Environment** genannt hat; dann dieses | Das Environment, das sein Projekt nennt |
+| Datei- und Shell-Tools | Nur mit einem Environment | Laufen über pi-env in diesem Environment |
 | Tools ohne Umgebung | `web_fetch`, `web_search`, `codemode`, `ask_user` | Verfügbar, wenn sie gewährt sind |
-| Browser-Terminal | PTY im Environment von General | PTY in dem Environment, in dem eine Unterhaltung läuft |
-| Provider-Einrichtung | Installationsweit: jedes Konto und jedes Modell ist auch hier verfügbar | Installationsweit: Konten und Modelle sind nicht pro Workspace |
-| Agents | **General**, alle Tools erlaubt (nur Tools ohne Umgebung), plus die globalen Profile | Die globalen **Build**, **Plan** und **Explore**, plus jedes in diesem Workspace angelegte Profil |
+| Browser-Terminal | In dem Environment, das die Unterhaltung genannt hat | In dem Environment, das das Projekt nennt |
+| Provider-Einrichtung | Installationsweit: jedes Konto und jedes Modell ist auch hier verfügbar | Installationsweit: Konten und Modelle sind nicht pro Projekt |
+| Agents | Jedes globale Profil, plus das, das die Unterhaltung wählt | Die globalen **Build**, **Plan** und **Explore**, plus die eigenen des Projekts |
 
-`web_fetch` ruft öffentliche HTTP(S)-Ressourcen ab und lehnt private Adressen ab; `web_search` sucht im Web über das in den Settings gewählte Backend. Beides macht General nicht zu einer Shell auf dem Host.
+`web_fetch` ruft öffentliche HTTP(S)-Ressourcen ab und lehnt private Adressen ab; `web_search` sucht im Web über das in den Settings gewählte Backend. Beides macht eine Unterhaltung nicht zu einer Shell auf dem Host.
 
 ## Der Container eines Environments
 
-Außerhalb von General laufen `read`, `write`, `edit` und `bash` über einen pi-env-Daemon im Docker-Container des Environments. Das Environment von General ist für Skills, MCP-Server und Benutzer-Terminals reserviert; sein Agent hat keine Shell- und Datei-Tools. Es werden keine Host-Ports pro Tool oder pro Environment geöffnet. Das Agent-Harness bittet den Daemon, die Operation auszuführen; Tools laufen nicht stillschweigend im Backend-Prozess.
+In einer Unterhaltung mit Environment laufen `read`, `write`, `edit` und `bash` über einen pi-env-Daemon im Docker-Container dieses Environments. Ohne Environment gibt es keine Shell und keine Dateien: angeboten werden nur die Tools ohne Umgebung. Es werden keine Host-Ports pro Tool oder pro Environment geöffnet. Das Agent-Harness bittet den Daemon, die Operation auszuführen; Tools laufen nicht stillschweigend im Backend-Prozess.
 
-Der Container tritt dem Docker-Netz `cake-workspaces` bei. Dort erreicht er die Cake-App, nicht aber die Netze von Datenbank, Docker-API oder Secrets. So bleiben diese Dienste außerhalb der normalen Netzreichweite des Workspace.
+Der Container tritt dem Docker-Netz `cake-workspaces` bei. Dort erreicht er die Cake-App, nicht aber die Netze von Datenbank, Docker-API oder Secrets. So bleiben diese Dienste außerhalb der normalen Netzreichweite des Projekt.
 
-Das Workspace-Image kommt aus `WORKSPACE_IMAGE`. Eine Production-Installation setzt es auf das veröffentlichte Image `ghcr.io/tctcl/cake-harness/workspace` in derselben Version wie die App. Jedes Environment merkt sich das Image, mit dem es angelegt wurde, und den Ordner, in dem es arbeitet.
+Das Projekt-Image kommt aus `WORKSPACE_IMAGE`. Eine Production-Installation setzt es auf das veröffentlichte Image `ghcr.io/tctcl/cake-harness/workspace` in derselben Version wie die App. Jedes Environment merkt sich das Image, mit dem es angelegt wurde, und den Ordner, in dem es arbeitet.
 
-**Settings → Environments** listet jedes Environment mit Art, Ordner, den Projekten, die es nennen, und dem Zustand seines Containers. Die Seite eines Environments meldet, ob der Container läuft, gestoppt oder nicht vorhanden ist, startet, stoppt und startet ihn neu, misst CPU-, Speicher-, Netzwerk- und Plattenlast, öffnet sein Terminal und liefert die SSH-Konfiguration, einen VS-Code-Remote-SSH-Link sowie eine laufend aktualisierte Liste der lauschenden Development-Ports. SSH nutzt einen festen Host-Port, der dem Environment zugewiesen ist. Die öffentlichen Keys des Owners werden in den Container geschrieben, wenn er startet und wenn Keys hinzugefügt oder entfernt werden.
+**Settings → Environments** listet jedes Environment mit Art, Ordner, das Projekten, die es nennen, und dem Zustand seines Containers. Die Seite eines Environments meldet, ob der Container läuft, gestoppt oder nicht vorhanden ist, startet, stoppt und startet ihn neu, misst CPU-, Speicher-, Netzwerk- und Plattenlast, öffnet sein Terminal und liefert die SSH-Konfiguration, einen VS-Code-Remote-SSH-Link sowie eine laufend aktualisierte Liste der lauschenden Development-Ports. SSH nutzt einen festen Host-Port, der dem Environment zugewiesen ist. Die öffentlichen Keys des Owners werden in den Container geschrieben, wenn er startet und wenn Keys hinzugefügt oder entfernt werden.
 
 ## Dauerhaft installierte Tools
 
@@ -43,15 +43,15 @@ Die Einrichtung und das Port-Forwarding stehen unter [Mit SSH und VS Code verbin
 
 ## Tools gehören zum jeweiligen Agent
 
-Der Tool-Katalog wird beim Start automatisch aus der Harness-Registry synchronisiert. Im Tab **Agents** des Workspace aktiviert jedes Profil entweder **All tools available here** oder wählt genau die Tools, die es nutzen darf. Eine eigene Tool-Obergrenze im Workspace gibt es nicht.
+Der Tool-Katalog wird beim Start automatisch aus der Harness-Registry synchronisiert. Im Tab **Agents** des Projekts aktiviert jedes Profil entweder **All tools available here** oder wählt genau die Tools, die es nutzen darf. Eine eigene Tool-Obergrenze im Projekt gibt es nicht.
 
-Jeder neue Workspace startet nicht mit einem eigenen Paar:
+Jeder neue Projekt startet nicht mit einem eigenen Paar:
 
 - **Build** ist das globale Standard-Profil mit allen verfügbaren Tools;
 - **Plan** ist ein rein lesendes Profil mit genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` und `project_link`;
 - **Explore** ist ein Sub Agent mit rein lesenden Grants, den jeder Agent aufrufen kann, ohne vorher einen Sub Agent anzulegen.
 
-Diese drei werden einmal pro Installation angelegt, und jeder Workspace sieht sie. Du kannst die eigenen Profile eines Workspace umbenennen und neu konfigurieren oder weitere hinzufügen, etwa einen Agent **Review**, der nur `read` hat. Globale Profile bearbeitest du unter **Settings → Agents & prompts**; der Tab des Workspace listet sie nur lesend und nennt die Grants, die dieser Workspace nicht verknüpft. Tools, die einen Container brauchen, sind dort als nicht verfügbar markiert, wo die Unterhaltung nirgends läuft. Die Felder eines Profils und die Anweisungen zum Planen stehen unter [Agents](../agents/).
+Diese drei werden einmal pro Installation angelegt, und jedas Projekt sieht sie. Du kannst die eigenen Profile eines Projekts umbenennen und neu konfigurieren oder weitere hinzufügen, etwa einen Agent **Review**, der nur `read` hat. Globale Profile bearbeitest du unter **Settings → Agents & prompts**; der Tab des Projekts listet sie nur lesend und nennt die Grants, die dieses Projekt nicht verknüpft. Tools, die einen Container brauchen, sind dort als nicht verfügbar markiert, wo die Unterhaltung nirgends läuft. Die Felder eines Profils und die Anweisungen zum Planen stehen unter [Agents](../agents/).
 
 ## Was ein Projekt ausblendet
 
@@ -61,9 +61,9 @@ Ein Projekt kann außerdem eigene Einträge besitzen. **New agent** im Tab Agent
 
 Eine Unterhaltung, die unter keinem Projekt läuft, sieht die geteilten Einträge und sonst nichts.
 
-## Modelle und das Workspace-Budget
+## Modelle und das Projekt-Budget
 
-Welches Konto einen Aufruf bezahlt, ist keine Einstellung des Workspace. Konten und ihre Modelle gelten für die ganze Installation: eine Modellliste wird von allen verbundenen Konten bedient, und die Route jedes Modells entscheidet, welches davon zahlt. Ein Agent nennt ein Modell aus dieser Liste. Die Seite ist **Settings → Providers** — ein Tab **Accounts** und einer **Models**. Ein Workspace führt weiterhin sein eigenes Ausgabenlimit.
+Welches Konto einen Aufruf bezahlt, ist keine Einstellung des Projekt. Konten und ihre Modelle gelten für die ganze Installation: eine Modellliste wird von allen verbundenen Konten bedient, und die Route jedes Modells entscheidet, welches davon zahlt. Ein Agent nennt ein Modell aus dieser Liste. Die Seite ist **Settings → Providers** — ein Tab **Accounts** und einer **Models**. Ein Projekt führt weiterhin sein eigenes Ausgabenlimit.
 
 Secrets sind mit dem Secret-Box-Key der Installation verschlüsselt, und die API gibt sie nie zurück — egal, ob das Konto ein eingefügter Key oder eine Anmeldung ist.
 

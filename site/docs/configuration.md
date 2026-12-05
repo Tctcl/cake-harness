@@ -20,8 +20,8 @@ The installer rewrites the channel, version, and three image values whenever it 
 | `INSTALL_DIR` | `/opt/cake-harness` | Deployment files; replaced by upgrades |
 | `STATE_DIR` | `/var/lib/cake-harness` | Mutable state; preserved by upgrades |
 | `DOMAIN` | Required on first install | Hostname in Traefik's routing rule and certificate |
-| `CAKE_SSH_HOST` | `DOMAIN` | Public hostname clients use to SSH into workspace containers |
-| `CAKE_SSH_PORT_RANGE` | `22000-22999` | Inclusive TCP host-port range allocated to workspace SSH |
+| `CAKE_SSH_HOST` | `DOMAIN` | Public hostname clients use to SSH into environment containers |
+| `CAKE_SSH_PORT_RANGE` | `22000-22999` | Inclusive TCP host-port range allocated to project SSH |
 | `ACME_EMAIL` | `admin@$DOMAIN` | Let's Encrypt contact |
 | `POSTGRES_DB` | `cake` | Database name |
 | `POSTGRES_USER` | `cake` | Database user |
@@ -29,7 +29,7 @@ The installer rewrites the channel, version, and three image values whenever it 
 | `CAKE_CHANNEL` | `production` | `production` or `staging`; rewritten by the installer |
 | `CAKE_VERSION` | Concrete release, empty on staging | Version used for update comparison; rewritten by the installer |
 | `CAKE_IMAGE` | `ghcr.io/tctcl/cake-harness:<tag>` | Product image; rewritten by the installer |
-| `CAKE_WORKSPACE_IMAGE` | `ghcr.io/tctcl/cake-harness/workspace:<tag>` | Workspace image; rewritten by the installer |
+| `CAKE_WORKSPACE_IMAGE` | `ghcr.io/tctcl/cake-harness/workspace:<tag>` | Environment image; rewritten by the installer |
 | `CAKE_CIPHERGATE_IMAGE` | `ghcr.io/tctcl/cake-harness/ciphergate:<tag>` | Secrets-store image; rewritten by the installer |
 | `UPDATE_CHECK_INTERVAL_MS` | `900000` | Release-check interval; `0` disables it |
 | `CIPHERGATE_TOKEN` | Generated for consumer `cake-backend` | Backend's reader key into the secrets store |
@@ -57,9 +57,9 @@ The shared **System prompt** is edited in **Settings → Agents & prompts**, not
 | `DATABASE_POOL_SIZE` | `10` | Integer from 1 through 100 |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | `unix:///path` or `tcp://host:port`; Compose uses the read-write socket proxy |
 | `WORKSPACE_IMAGE` | `cake/dev-env:dev` | Image used for new environments unless one records another |
-| `WORKSPACE_BACKEND_URL` | Unset | HTTP(S) URL a workspace uses to reach the backend; trailing slashes are stripped |
-| `WORKSPACE_NETWORK` | Unset | Docker network a workspace joins; set both this and `WORKSPACE_BACKEND_URL`, or neither |
-| `CAKE_SSH_HOST` | `DOMAIN`, then the Docker host | Public hostname clients use for workspace SSH |
+| `WORKSPACE_BACKEND_URL` | Unset | HTTP(S) URL a project uses to reach the backend; trailing slashes are stripped |
+| `WORKSPACE_NETWORK` | Unset | Docker network a project joins; set both this and `WORKSPACE_BACKEND_URL`, or neither |
+| `CAKE_SSH_HOST` | `DOMAIN`, then the Docker host | Public hostname clients use for project SSH |
 | `CAKE_SSH_PORT_RANGE` | `22000-22999` | Inclusive `FIRST-LAST` range of host ports published for SSH; must fit within 1–65535 |
 | `CAKE_CHANNEL` | `production` | `production` or `staging`; staging has no fixed version to compare |
 | `CAKE_VERSION` | Unset | `X.Y.Z`; an empty string is treated as unset |

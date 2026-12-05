@@ -20,7 +20,7 @@ list to capture, not a claim that the shot is taken.
 
 - Use a throwaway install, not the one with real keys. Do not show a real domain, a real
   provider key, an email address or a customer repository.
-- Seed a workspace from a public repository (for example `cli/cli`), so the file names in
+- Seed a project from a public repository (for example `cli/cli`), so the file names in
   the transcript are recognisable and not private.
 - Fixed width: 1440 CSS px for the browser window (1600 for the hero), device pixel ratio
   2, so the PNG is 2880 px wide. Crop the browser chrome off: the shot is the app, not the
@@ -36,12 +36,12 @@ list to capture, not a claim that the shot is taken.
 
 ### 1. `landing-chat.png` — the hero
 
-- View: a conversation in a container-backed workspace, scrolled to the middle of a turn.
+- View: a conversation in a project that runs in a container, scrolled to the middle of a turn.
 - State: the Build agent is working on a small change; one `bash` call is streaming test
   output, an earlier `read` and `edit` are collapsed above it, the assistant's thinking is
   open.
 - Panels: **Todos** open on the right, three items with the middle one in progress.
-  Left sidebar shows two workspaces and three conversations.
+  Left sidebar shows two project groups, "No project" last, and three conversations.
 - Window: 1600×1000. Dark.
 
 ### 2. `subagents-verify.png` — delegation and verify mode
@@ -73,7 +73,7 @@ list to capture, not a claim that the shot is taken.
 
 ### 5. `agent-profile.png` — what a profile is
 
-- View: workspace → **Agents** → the **Build** profile open in the editor.
+- View: **Settings → Agents & prompts** → the **Build** profile open in the editor.
 - State: model and thinking level set, a short system prompt append and two lines of
   instructions; **All tools available here** off, with `read`, `write`, `edit`, `bash`,
   `todo_update`, `todo_complete` and `delegate` checked. The **Plan** profile is visible in
