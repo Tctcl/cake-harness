@@ -30,7 +30,6 @@ const agent = (id: string, name: string, projectId: string | null): ChatAgent =>
   allowAll: false,
   systemPromptAppend: '',
   instructions: '',
-  credentialId: null,
   modelId: null,
   thinkingLevel: 'low',
   approvalPolicy: { tools: {}, commands: [] },

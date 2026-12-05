@@ -27,7 +27,6 @@ const AGENT_DEFAULT = 'agent-default'
 
 /** How a dropped override is named to the reader: the column name is the backend's, not theirs. */
 const OVERRIDE_LABELS: Record<RunSettingsOverrideKey, string> = {
-  credentialId: 'key',
   modelId: 'model',
   thinkingLevel: 'thinking level',
 }

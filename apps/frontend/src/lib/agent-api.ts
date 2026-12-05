@@ -9,7 +9,6 @@ export interface AgentDraft {
   readonly allowAll: boolean
   readonly systemPromptAppend: string
   readonly instructions: string
-  readonly credentialId: string | null
   readonly modelId: string | null
   readonly thinkingLevel: ThinkingLevel
   /** What this agent's tool calls may do once their grants allowed them; an empty layer leaves the defaults alone. */
