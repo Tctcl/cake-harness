@@ -14,10 +14,13 @@ export function ApprovalCard({
   threadId,
   callId,
   card,
+  agentName,
 }: {
   threadId: string
   callId: string
   card: ChatApprovalCard
+  /** The sub agent whose call this is, when the card is shown outside its own transcript. */
+  agentName?: string
 }) {
   const [reason, setReason] = useState('')
   const [sending, setSending] = useState(false)
@@ -47,13 +50,15 @@ export function ApprovalCard({
 
   return (
     <section
-      aria-label={`Approval needed for ${card.tool}`}
+      aria-label={`Approval needed ${agentName === undefined ? 'for' : `from ${agentName} for`} ${card.tool}`}
       className="flex flex-col gap-3 rounded-sm border border-amber-500/40 bg-amber-500/5 px-3 py-3"
     >
       <div className="flex items-center gap-2 text-sm font-medium">
         <ShieldAlertIcon className="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
         <span>
-          {card.tool} is waiting for your approval
+          {agentName === undefined
+            ? `${card.tool} is waiting for your approval`
+            : `${agentName} is waiting for your approval of ${card.tool}`}
         </span>
       </div>
       <p className="text-xs text-muted-foreground">Stopped because it {card.reason}.</p>

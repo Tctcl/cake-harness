@@ -394,3 +394,45 @@ describe('a child parked on a person', () => {
     expect(within(card).getByText('waiting', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
   })
 })
+
+describe('a sub agent’s approval in the panel', () => {
+  it('is answered through the thread’s approval route once the child is opened', async () => {
+    const posts: { url: string; body: unknown }[] = []
+    const reads = vi.mocked(fetch).getMockImplementation()
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (init?.method !== 'POST') return reads?.(input, init)
+      posts.push({ url, body: init.body === undefined ? undefined : JSON.parse(String(init.body)) })
+
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ approved: true, decision: 'once' }) })
+    }))
+    await show([
+      delegation('running', 'Runner', 'running', {
+        live: {
+          ...NO_LIVE,
+          tools: [{
+            id: 'call-1',
+            name: 'bash',
+            status: 'sleeping',
+            output: null,
+            droppedBytes: 0,
+            droppedLines: 0,
+            diagnostics: [],
+            question: null,
+            approval: { tool: 'bash', arguments: '{"command":"git push"}', reason: 'pushes to a remote' },
+          }],
+        },
+      }),
+    ])
+
+    fireEvent.click(await screen.findByRole('button', { name: /Runner/ }))
+    const card = screen.getByRole('region', { name: 'Delegation to Runner' })
+    // The card is inside the child's own transcript, unlabelled: the panel already says whose call it is.
+    const approval = within(card).getByRole('region', { name: 'Approval needed for bash' })
+    fireEvent.click(within(approval).getByRole('button', { name: 'Approve once' }))
+
+    await waitFor(() => expect(posts).toEqual([
+      { url: '/threads/thread-1/approvals/call-1', body: { decision: 'once' } },
+    ]))
+  })
+})
