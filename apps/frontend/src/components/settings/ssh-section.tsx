@@ -36,7 +36,7 @@ function InstallSsh() {
       <div>
         <h2 className="font-medium">This install</h2>
         <p className="text-xs text-muted-foreground">
-          Every workspace container is reachable here, one port each. A workspace&rsquo;s own Environment tab builds the
+          Every environment container is reachable here, one port each. An environment&rsquo;s own page builds the
           block for it.
         </p>
       </div>

@@ -1,7 +1,7 @@
 import type { ApprovalPolicyLayer } from './approval-policy.ts'
 import { request } from './http.ts'
 
-/** The identity block above the workspace picker reads this: who the sessions belong to. */
+/** The identity block above the new conversation dialog reads this: who the sessions belong to. */
 export interface CurrentUser {
   readonly id: string
   readonly name: string
@@ -83,7 +83,7 @@ export type ChatTodoExpectation =
   | { readonly kind: 'contains'; readonly text: string }
   | { readonly kind: 'regex'; readonly pattern: string; readonly flags: string }
 
-/** One acceptance check: a command the harness runs in the workspace container, and what its result must show. */
+/** One acceptance check: a command the harness runs in the container, and what its result must show. */
 export interface ChatTodoCheck {
   /** `repo` names a check the repository declares in `.cake/checks.json`, which completion resolves from the file. */
   readonly kind: 'command' | 'repo'
@@ -291,7 +291,6 @@ export interface ChatThread {
   readonly id: string
   readonly title: string | null
   readonly titleSource: 'user' | 'auto'
-  readonly workspaceId: string
   readonly agentId: string
   /** The project the conversation is about, and the area of it it works in; both null for a project-less one. */
   readonly projectId: string | null
@@ -301,25 +300,11 @@ export interface ChatThread {
   readonly overrides: RunSettingsOverrides
 }
 
-/** A whole workspace row: the ceiling its agents narrow. */
-export interface WorkspaceSummary {
-  readonly id: string
-  readonly name: string
-  readonly description: string
-  readonly isDefault: boolean
-  /** Whether the workspace reaches every capability, including ones added later. */
-  readonly allowAll: boolean
-  /** Where the workspace sits in the user's list, 0 at the top. The order is arranged by dragging, not by recency. */
-  readonly position: number
-  /** The layer this workspace puts over its agents' approval policies; empty leaves them alone. */
-  readonly approvalPolicy: ApprovalPolicyLayer
-}
-
-/** One profile inside a workspace: what a conversation gets, and the text that steers it. */
+/** One profile: what a conversation gets, and the text that steers it. */
 export interface ChatAgent {
   readonly id: string
-  /** `null` is a global definition: seeded once per owner and offered in every workspace. */
-  readonly workspaceId: string | null
+  /** The project that owns it, or `null` for a global definition offered to every project. */
+  readonly projectId: string | null
   readonly name: string
   readonly description: string
   readonly isDefault: boolean
@@ -327,7 +312,7 @@ export interface ChatAgent {
   readonly allowAll: boolean
   readonly systemPromptAppend: string
   readonly instructions: string
-  /** The stored key it runs with, or `null` for the workspace's newest linked key. */
+  /** The stored key it runs with, or `null` for the owner's newest linked key. */
   readonly credentialId: string | null
   /** The model id, or `null` for the platform default. */
   readonly modelId: string | null
@@ -358,56 +343,19 @@ const send = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-export const listWorkspaces = async (): Promise<WorkspaceSummary[]> =>
-  (await request<{ workspaces: WorkspaceSummary[] }>('/workspaces')).workspaces
-
-export const getWorkspace = async (id: string): Promise<WorkspaceSummary> =>
-  await request<WorkspaceSummary>(`/workspaces/${id}`)
-
 /** The seeded local user. Until sign-in exists this is the only identity the backend can name. */
 export const getMe = async (): Promise<CurrentUser> => await request<CurrentUser>('/me')
 
-/** Every live agent of a workspace: the right sidebar names the one a conversation runs with. */
-export const listAgents = async (workspaceId: string): Promise<ChatAgent[]> =>
-  (await request<{ agents: ChatAgent[] }>(`/workspaces/${workspaceId}/agents`)).agents
-
-export const createWorkspace = async (
-  name: string,
-  description: string,
-): Promise<WorkspaceSummary> => await request<WorkspaceSummary>('/workspaces', send({ name, description }))
-
-/** Archived, not destroyed: a workspace that sessions still point at cannot be removed outright. */
-export const archiveWorkspace = async (id: string): Promise<WorkspaceSummary> =>
-  await request<WorkspaceSummary>(`/workspaces/${id}/archive`, send({}))
-
-/** One partial edit of a workspace; the fields left out keep their value. */
-export const updateWorkspace = async (
-  id: string,
-  patch: {
-    readonly name?: string
-    readonly description?: string
-    readonly allowAll?: boolean
-    readonly approvalPolicy?: ApprovalPolicyLayer
-  },
-): Promise<WorkspaceSummary> =>
-  await request<WorkspaceSummary>(`/workspaces/${id}`, {
-    method: 'PATCH',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(patch),
-  })
-
 /**
- * Rewrite the whole list order, top first. The ids have to be exactly the live workspaces: the backend refuses anything
- * else rather than renumbering a subset onto positions the remaining rows already hold.
+ * Every live agent a conversation may run with: the global ones for `null`, one project's own otherwise. The right
+ * sidebar names the one this conversation uses.
  */
-export const reorderWorkspaces = async (ids: readonly string[]): Promise<WorkspaceSummary[]> =>
+export const listAgents = async (projectId: string | null): Promise<ChatAgent[]> =>
   (
-    await request<{ workspaces: WorkspaceSummary[] }>('/workspaces/order', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ order: ids }),
-    })
-  ).workspaces
+    await request<{ agents: ChatAgent[] }>(
+      projectId === null ? '/agents' : `/projects/${projectId}/agents`,
+    )
+  ).agents
 
 /** Set a conversation's title; null drops it back to the untitled default. */
 export const renameThread = async (id: string, title: string | null): Promise<ChatThread> =>
@@ -420,8 +368,8 @@ export const renameThread = async (id: string, title: string | null): Promise<Ch
 export const readThread = async (id: string): Promise<ChatThread> =>
   await request<ChatThread>(`/threads/${id}`)
 
-export const listThreads = async (workspaceId: string | null): Promise<ChatThread[]> => {
-  const query = workspaceId === null ? '' : `?workspaceId=${encodeURIComponent(workspaceId)}`
+export const listThreads = async (projectId: string | null): Promise<ChatThread[]> => {
+  const query = projectId === null ? '' : `?projectId=${encodeURIComponent(projectId)}`
 
   return (await request<{ threads: ChatThread[] }>(`/threads${query}`)).threads
 }
@@ -446,7 +394,7 @@ export interface AgentSwitch {
   readonly clearedOverrides: readonly RunSettingsOverrideKey[]
 }
 
-/** Run this conversation with another agent of its workspace, from its next message on. */
+/** Run this conversation with another agent of its project, from its next message on. */
 export const switchThreadAgent = async (id: string, agentId: string): Promise<AgentSwitch> => {
   const switched = await request<ChatThread & { clearedOverrides: RunSettingsOverrideKey[] }>(
     `/threads/${id}/agent`,
@@ -461,9 +409,8 @@ export const switchThreadAgent = async (id: string, agentId: string): Promise<Ag
   return { thread, clearedOverrides }
 }
 
-/** Without an agent the workspace's default agent answers. */
+/** Without an agent the default one answers: the project's own if it has one, the global default otherwise. */
 export const createThread = async (
-  workspaceId: string,
   agentId?: string,
   /** The project the new conversation is about, so its tools start in that folder. */
   projectId?: string | null,
@@ -471,7 +418,6 @@ export const createThread = async (
   environmentId?: string | null,
 ): Promise<ChatThread> =>
   await request<ChatThread>('/threads', send({
-    workspaceId,
     ...(agentId === undefined ? {} : { agentId }),
     ...(projectId === undefined || projectId === null ? {} : { projectId }),
     ...(environmentId === undefined || environmentId === null ? {} : { environmentId }),

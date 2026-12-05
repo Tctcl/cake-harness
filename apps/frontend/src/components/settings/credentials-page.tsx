@@ -18,7 +18,7 @@ const KINDS: readonly { readonly id: CredentialKind; readonly label: string; rea
   {
     id: 'github-token',
     label: 'GitHub tokens',
-    description: 'Tokens delivered to workspace containers for gh and Git HTTPS authentication.',
+    description: 'Tokens delivered to environment containers for gh and Git HTTPS authentication.',
   },
   {
     id: 'brave-search',

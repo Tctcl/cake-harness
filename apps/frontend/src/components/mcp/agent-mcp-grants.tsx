@@ -1,29 +1,26 @@
 import { useEffect, useState } from 'react'
 
 import type { AgentMcpLink, McpServer, McpServerAuth } from '../../lib/mcp-api.ts'
-import { mcpAuthApi, mcpServerApi, workspaceMcpApi } from '../../lib/mcp-api.ts'
+import { mcpAuthApi, mcpServerApi } from '../../lib/mcp-api.ts'
 import { Spinner } from '../ui/spinner.tsx'
 
-/** One server this workspace enables, with the auth methods a run may use on it. */
+/** One server the install catalogs, with the auth methods a run may use on it. */
 interface Available {
   readonly server: McpServer
   readonly auths: readonly McpServerAuth[]
-  readonly defaultAuthId: string | null
 }
 
 const messageOf = (failure: unknown, fallback: string): string => (failure instanceof Error ? failure.message : fallback)
 
 /**
- * What of this workspace's enabled MCP servers one agent may use, and which auth method its runs spend on each. The
- * servers themselves are described in Settings → MCP; a workspace enables them there, and this is the agent's own
- * selection on top.
+ * What of the install's MCP servers one agent may use, and which auth method its runs spend on each. The servers
+ * themselves are described in Settings → MCP, and a project may hide one from its agents; this is the agent's own
+ * selection on top of that.
  */
 export function AgentMcpGrants({
-  workspaceId,
   links,
   onChange,
 }: {
-  workspaceId: string
   links: readonly AgentMcpLink[]
   onChange: (links: AgentMcpLink[]) => void
 }) {
@@ -32,37 +29,32 @@ export function AgentMcpGrants({
 
   useEffect(() => {
     let cancelled = false
-    void Promise.all([
-      workspaceMcpApi.list(workspaceId),
-      mcpServerApi.list(false),
-      mcpServerApi.list(true),
-    ]).then(
-      async ([enabled, live, gone]) => {
-        const byId = new Map([...live, ...gone].map((server) => [server.id, server]))
+    void Promise.all([mcpServerApi.list(false), mcpServerApi.list(true)]).then(
+      async ([live, gone]) => {
+        const servers = [...live, ...gone]
         const resolved = await Promise.all(
-          enabled.map(async (link): Promise<Available | undefined> => {
-            const server = byId.get(link.serverId)
-            if (server === undefined) return undefined
+          servers.map(async (server): Promise<Available> => {
+            const auths = await mcpAuthApi.list(server.id)
 
-            return { server, auths: await mcpAuthApi.list(link.serverId), defaultAuthId: link.defaultAuthId }
+            return { server, auths }
           }),
         )
 
-        return resolved.filter((entry): entry is Available => entry !== undefined)
+        return resolved
       },
     ).then(
       (loaded) => {
         if (!cancelled) setAvailable(loaded)
       },
       (failure: unknown) => {
-        if (!cancelled) setError(messageOf(failure, 'the workspace’s MCP servers could not be read'))
+        if (!cancelled) setError(messageOf(failure, 'the MCP servers could not be read'))
       },
     )
 
     return () => {
       cancelled = true
     }
-  }, [workspaceId])
+  }, [])
 
   if (error !== null) {
     return (
@@ -98,17 +90,17 @@ export function AgentMcpGrants({
       <div>
         <h3 className="font-medium">MCP servers</h3>
         <p className="text-xs text-muted-foreground">
-          The servers this workspace enables. An auth method is what the run spends; left empty, the workspace&rsquo;s
-          default is used.
+          The servers this agent may use. An auth method is what the run spends; left empty, the project&rsquo;s choice
+          decides, and then the server&rsquo;s own.
         </p>
       </div>
       {available.length === 0 ? (
         <p className="text-muted-foreground">
-          This workspace enables no MCP server yet. Servers are described and enabled in Settings → MCP.
+          No MCP server is catalogued yet. Servers are described in Settings → MCP.
         </p>
       ) : (
         <ul className="flex flex-col gap-2">
-          {available.map(({ server, auths, defaultAuthId }) => {
+          {available.map(({ server, auths }) => {
             const link = chosen.get(server.id)
             return (
               <li key={server.id} className="flex flex-wrap items-center gap-2">
@@ -131,9 +123,7 @@ export function AgentMcpGrants({
                     value={link.authId ?? ''}
                     onChange={(event) => setAuth(server.id, event.target.value)}
                   >
-                    <option value="">
-                      {defaultAuthId === null ? 'the server’s only auth, if it has one' : 'the workspace default'}
-                    </option>
+                    <option value="">the project&rsquo;s choice, else the server&rsquo;s own</option>
                     {auths.map((auth) => (
                       <option key={auth.id} value={auth.id}>
                         {auth.label}

@@ -1,8 +1,8 @@
 import { GitBranchIcon, LoaderCircleIcon, WrenchIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import type { ChatDelegation, ChatMessage, ChatThread, WorkspaceSummary } from '../../lib/chat-api.ts'
-import { listWorkspaceSubagents } from '../../lib/subagent-api.ts'
+import type { ChatDelegation, ChatMessage, ChatThread } from '../../lib/chat-api.ts'
+import { listSubagents } from '../../lib/subagent-api.ts'
 import { useThreadSnapshot } from '../../lib/use-thread-snapshot.ts'
 import { Badge } from '../ui/badge.tsx'
 import { ScrollArea } from '../ui/scroll-area.tsx'
@@ -16,32 +16,28 @@ const oneLine = (value: string): string => value.replaceAll(/\s+/g, ' ').trim()
 /** The conversation's throwaway children, dense enough to scan while the parent continues working. */
 export function DelegationsPanel({
   thread,
-  workspace,
   onWatchRun,
 }: {
   readonly thread: ChatThread | null
-  readonly workspace: WorkspaceSummary | null
   /** Opens the agent terminal on one of a child's running commands: a sub agent's shell is worth watching too. */
   readonly onWatchRun?: ((runId: string) => void) | undefined
 }) {
   const state = useThreadSnapshot(thread?.id ?? null)
   const [models, setModels] = useState<{
-    readonly workspaceId: string
+    readonly projectId: string
     readonly bySubagent: ReadonlyMap<string, string>
   } | null>(null)
-  const [modelError, setModelError] = useState<{ readonly workspaceId: string; readonly message: string } | null>(null)
+  const [modelError, setModelError] = useState<{ readonly projectId: string; readonly message: string } | null>(null)
 
   useEffect(() => {
-    if (workspace === null) return
+    const projectId = thread?.projectId ?? null
+    if (projectId === null) return
     let cancelled = false
-    void Promise.all([
-      listWorkspaceSubagents(workspace.id),
-      listWorkspaceSubagents(workspace.id, true),
-    ]).then(
+    void Promise.all([listSubagents(), listSubagents(true)]).then(
       ([live, archived]) => {
         if (cancelled) return
         setModels({
-          workspaceId: workspace.id,
+          projectId,
           bySubagent: new Map([...archived, ...live].map((subagent) => [subagent.id, subagent.modelId])),
         })
         setModelError(null)
@@ -49,7 +45,7 @@ export function DelegationsPanel({
       (failure: unknown) => {
         if (!cancelled) {
           setModelError({
-            workspaceId: workspace.id,
+            projectId,
             message: failure instanceof Error ? failure.message : 'the sub agent models failed to load',
           })
         }
@@ -59,10 +55,11 @@ export function DelegationsPanel({
     return () => {
       cancelled = true
     }
-  }, [workspace])
+  }, [thread?.projectId])
 
-  const modelMap = models !== null && models.workspaceId === workspace?.id ? models.bySubagent : EMPTY_MODELS
-  const visibleModelError = modelError !== null && modelError.workspaceId === workspace?.id ? modelError.message : null
+  const projectId = thread?.projectId ?? null
+  const modelMap = models !== null && models.projectId === projectId ? models.bySubagent : EMPTY_MODELS
+  const visibleModelError = modelError !== null && modelError.projectId === projectId ? modelError.message : null
   const delegations = [...state.delegations].reverse()
 
   return (

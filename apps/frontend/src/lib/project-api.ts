@@ -1,7 +1,8 @@
+import type { ApprovalPolicyLayer } from './approval-policy.ts'
 import { request } from './http.ts'
 
 /**
- * Projects: what a conversation is about. One project is one git repository inside a workspace's container, the areas
+ * Projects: what a conversation is about. One project is one git repository inside an environment, the areas
  * that label a subtree of it, and the items tracked against it — goals, backlog, ideas, notes, releases and test results
  * in one typed list. The overview is one read of all of it, because a page that has to chase six endpoints is a page that
  * shows half of itself while it loads.
@@ -29,11 +30,12 @@ export const STATUSES_OF: Readonly<Record<ItemKind, readonly ItemStatus[]>> = {
 
 export interface Project {
   readonly id: string
-  readonly workspaceId: string
   /** The place its conversations run in, or `null` when it names none: readable, but with environment-free tools only. */
   readonly environmentId: string | null
   readonly name: string
   readonly slug: string
+  /** Where the sidebar lists it, 0 at the top. The order is arranged by dragging, not by recency. */
+  readonly position: number
   /** Environment-relative: the default directory of every conversation in the project. */
   readonly folder: string
   readonly remoteUrl: string | null
@@ -121,27 +123,37 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-export const listProjects = async (workspaceId: string): Promise<Project[]> =>
-  (await request<{ projects: Project[] }>(`/workspaces/${workspaceId}/projects`)).projects
+export const listProjects = async (archived = false): Promise<Project[]> =>
+  (
+    await request<{ projects: Project[] }>(`/projects${archived ? '?archived=true' : ''}`)
+  ).projects
 
-export const createProject = async (
-  workspaceId: string,
-  input: {
-    readonly name: string
-    readonly mode: ProjectMode
-    readonly remoteUrl?: string
-    readonly defaultBranch?: string
-    readonly areaHint?: string
-    /** The environment to clone into: a project has nowhere to run without one. */
-    readonly environmentId: string
-  },
-): Promise<Project> => await request<Project>(`/workspaces/${workspaceId}/projects`, json('POST', input))
+export const createProject = async (input: {
+  readonly name: string
+  readonly slug?: string
+  readonly mode: ProjectMode
+  readonly remoteUrl?: string
+  readonly defaultBranch?: string
+  readonly areaHint?: string
+  /** The environment to clone into: a project has nowhere to run without one. */
+  readonly environmentId: string
+}): Promise<Project> => await request<Project>('/projects', json('POST', input))
 
 /** Point a project at an environment, or at none; the folder stays where the clone already is. */
 export const updateProject = async (
   projectId: string,
-  patch: { readonly environmentId?: string | null },
+  patch: {
+    readonly name?: string
+    readonly environmentId?: string | null
+    readonly approvalPolicy?: ApprovalPolicyLayer
+  },
 ): Promise<Project> => await request<Project>(`/projects/${projectId}`, json('PATCH', patch))
+
+/** Rewrite the sidebar's order, top first. The ids have to be exactly the live projects. */
+export const reorderProjects = async (ids: readonly string[]): Promise<Project[]> =>
+  (
+    await request<{ projects: Project[] }>('/projects/order', json('PUT', { order: ids }))
+  ).projects
 
 export const archiveProject = async (projectId: string): Promise<Project> =>
   await request<Project>(`/projects/${projectId}/archive`, json('POST', {}))

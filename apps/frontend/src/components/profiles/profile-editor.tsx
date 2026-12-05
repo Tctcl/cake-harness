@@ -8,10 +8,10 @@ import type { CatalogTool, ChatAgentGrants } from '../../lib/capability-api.ts'
 import { getAgentGrants, listTools, setAgentGrants } from '../../lib/capability-api.ts'
 import { agentMcpApi } from '../../lib/mcp-api.ts'
 import type { AgentMcpLink } from '../../lib/mcp-api.ts'
-import type { ChatAgent, WorkspaceSummary } from '../../lib/chat-api.ts'
+import type { ChatAgent } from '../../lib/chat-api.ts'
 import { DEFAULT_MODEL_ID, THINKING_LEVELS } from '../../lib/chat-api.ts'
 import type { ChatSubagent } from '../../lib/subagent-api.ts'
-import type { Choices } from '../../lib/workspace-choices.ts'
+import type { Choices } from '../../lib/model-choices.ts'
 import { ApprovalPolicySection } from './approval-policy-section.tsx'
 import { Button } from '../ui/button.tsx'
 import { Input } from '../ui/input.tsx'
@@ -27,7 +27,7 @@ export interface ProfileEditorDraft extends AgentDraft {
   readonly allowedModels: readonly string[]
   readonly callableByAll: boolean
   readonly callableBy: readonly string[]
-  /** Only an agent has one; a sub agent's calls follow the workspace layer and the defaults. */
+  /** Only an agent has one; a sub agent's calls follow the project's layer and the defaults. */
   readonly approvalPolicy: ApprovalPolicyLayer
 }
 
@@ -36,7 +36,6 @@ const messageOf = (failure: unknown, fallback: string): string => (failure insta
 const selectClass =
   'h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30'
 
-const ENVIRONMENT_TOOLS: ReadonlySet<string> = new Set(['read', 'write', 'edit', 'bash'])
 const SUBAGENT_EXCLUDED_TOOLS: ReadonlySet<string> = new Set(['ask_user', 'delegate'])
 
 const emptyDraft = (kind: ProfileKind, choices: Choices): ProfileEditorDraft => {
@@ -73,11 +72,10 @@ const draftOf = (profile: EditableProfile): ProfileEditorDraft => ({
   approvalPolicy: 'approvalPolicy' in profile ? approvalPolicyOf(profile.approvalPolicy) : EMPTY_APPROVAL_POLICY,
 })
 
-/** Create or edit either profile kind. Saving validates against the workspace on the server, which names what is wrong. */
+/** Create or edit either profile kind. Saving validates against the project on the server, which names what is wrong. */
 export function ProfileEditor({
   kind,
   profile,
-  workspace,
   choices,
   callableAgents,
   delegatesTo,
@@ -88,8 +86,6 @@ export function ProfileEditor({
 }: {
   readonly kind: ProfileKind
   readonly profile: EditableProfile | undefined
-  /** The workspace whose ceiling bounds this profile, or `null` for a global one, which has no workspace of its own. */
-  readonly workspace: WorkspaceSummary | null
   readonly choices: Choices
   readonly callableAgents: readonly ChatAgent[]
   readonly delegatesTo: readonly string[]
@@ -274,7 +270,7 @@ export function ProfileEditor({
             The default is always allowed. A parent should choose another model only when the task needs it.
           </p>
           {modelOptions.length === 0 ? (
-            <p className="text-muted-foreground">No models reach this workspace.</p>
+            <p className="text-muted-foreground">No models are available.</p>
           ) : (
             <div className="grid gap-2 sm:grid-cols-2">
               {modelOptions.map((model) => {
@@ -331,16 +327,14 @@ export function ProfileEditor({
         {!draft.allowAll && visibleTools !== null ? (
           <div className="flex flex-col gap-2">
             {visibleTools.map((tool) => {
-              const unavailable = workspace !== null && workspace.isDefault && ENVIRONMENT_TOOLS.has(tool.name)
               const id = `${kind}-tool-${tool.id}`
               return (
-                <div key={tool.id} className={`flex items-start gap-3 ${unavailable ? 'opacity-50' : ''}`}>
+                <div key={tool.id} className="flex items-start gap-3">
                   <input
                     id={id}
                     type="checkbox"
                     className="mt-0.5 size-4 shrink-0 accent-foreground"
                     checked={selectedTools.includes(tool.id)}
-                    disabled={unavailable}
                     onChange={() =>
                       setSelectedTools((current) =>
                         current.includes(tool.id) ? current.filter((id) => id !== tool.id) : [...current, tool.id],
@@ -350,9 +344,6 @@ export function ProfileEditor({
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <Label htmlFor={id}>{tool.name}</Label>
                     <span className="break-words text-xs text-muted-foreground">{tool.description}</span>
-                    {unavailable ? (
-                      <span className="text-xs text-muted-foreground">Unavailable to General’s agent</span>
-                    ) : null}
                   </div>
                 </div>
               )
@@ -386,7 +377,7 @@ export function ProfileEditor({
               checked={draft.callableByAll}
               onChange={(event) => set('callableByAll', event.target.checked)}
             />
-            Every agent in every workspace (a global sub agent callable without a caller row)
+            Every agent in every project (a global sub agent callable without a caller row)
           </label>
           {callableAgents.length === 0 ? <p className="text-muted-foreground">No live agents to choose from.</p> : null}
           {callableAgents.map((agent) => {
@@ -442,14 +433,7 @@ export function ProfileEditor({
         </span>
       </div>
 
-      {workspace === null ? (
-        <p className="rounded-md border border-dashed p-3 text-muted-foreground">
-          MCP servers are chosen per workspace: this global profile&rsquo;s grants apply wherever a workspace enables the
-          server, so its editor does not pick servers here.
-        </p>
-      ) : (
-        <AgentMcpGrants workspaceId={workspace.id} links={mcpLinks} onChange={(next) => setMcpLinks(next)} />
-      )}
+      <AgentMcpGrants links={mcpLinks} onChange={(next) => setMcpLinks(next)} />
 
       {error === null ? null : (
         <p role="alert" className="text-destructive">

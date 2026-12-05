@@ -6,7 +6,7 @@ import { ProjectDetail } from './project-detail.tsx'
 
 const project: Project = {
   id: 'project-a',
-  workspaceId: 'workspace-1',
+  position: 0,
   environmentId: 'env-1',
   name: 'Chord',
   slug: 'chord',
@@ -32,21 +32,11 @@ const overview: ProjectOverview = {
   areas: [],
 }
 
-const workspace = {
-  id: 'workspace-1',
-  name: 'General',
-  description: '',
-  isDefault: true,
-  allowAll: true,
-  position: 0,
-  approvalPolicy: { tools: {}, commands: [] },
-}
-
 /** A shared row, one this project hid, one of this project's own, and one from another project. */
 const capabilities = {
   agents: [
-    { id: 'agent-shared', projectId: null, workspaceId: null, name: 'Build', description: '', allowAll: true, archivedAt: null, excluded: false, owned: false },
-    { id: 'agent-own', projectId: 'project-a', workspaceId: 'workspace-1', name: 'Chord review', description: '', allowAll: false, archivedAt: null, excluded: false, owned: true },
+    { id: 'agent-shared', projectId: null, environmentId: null, name: 'Build', description: '', allowAll: true, archivedAt: null, excluded: false, owned: false },
+    { id: 'agent-own', projectId: 'project-a', environmentId: 'workspace-1', name: 'Chord review', description: '', allowAll: false, archivedAt: null, excluded: false, owned: true },
   ],
   skills: [
     { id: 'skill-shared', projectId: null, name: 'deploy', description: '', archivedAt: null, excluded: true, owned: false },
@@ -101,7 +91,6 @@ const renderPage = (calls: Call[]) => {
       project={{ ...overview.project, environmentId: project.environmentId }}
       overview={overview}
       environments={[{ id: 'env-1', name: 'General', folder: 'general' } as never]}
-      workspace={workspace}
       onChanged={() => {}}
       onOpenThread={() => {}}
       onOpenProviders={() => {}}
@@ -155,7 +144,7 @@ describe('project page tabs', () => {
     })
   })
 
-  it('picks which auth a shared MCP server uses in this project, and clears it back to the workspace default', async () => {
+  it('picks which auth a shared MCP server uses in this project, and clears it back to the install default', async () => {
     const calls: Call[] = []
     renderPage(calls)
     fireEvent.click(screen.getByRole('tab', { name: 'MCP' }))

@@ -148,7 +148,7 @@ export function ConversationShare({ threadId, messages }: { threadId: string; me
           <div className="flex flex-col gap-4 p-4 text-sm">
             <p className="text-muted-foreground">
               A shared conversation carries only the messages: no system prompt, no tool calls and nothing about the
-              workspace or the agent.
+              project or the agent.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Button onClick={() => setSharing('full')}>The whole conversation</Button>

@@ -9,7 +9,7 @@ afterEach(() => {
 })
 
 describe('EnvironmentSsh', () => {
-  it('renders the workspace config, VS Code link, and remembers an edited identity file', async () => {
+  it('renders the environment config, VS Code link, and remembers an edited identity file', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((input: RequestInfo | URL) => {

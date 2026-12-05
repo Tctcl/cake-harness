@@ -13,22 +13,16 @@ vi.mock('../../lib/chat-api.ts', async (importOriginal) => {
     readThread: async () => ({
       id: '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f',
       title: 'First',
-      workspaceId: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
+      projectId: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
+      areaId: null,
+      environmentId: null,
       agentId: '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f',
       overrides: { credentialId: null, modelId: null, thinkingLevel: null },
-    }),
-    getWorkspace: async () => ({
-      id: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
-      name: 'General',
-      description: '',
-      isDefault: false,
-      allowAll: false,
-      position: 0,
     }),
     listAgents: async () => [
       {
         id: '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f',
-        workspaceId: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
+        projectId: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
         name: 'General',
         description: '',
         isDefault: true,
@@ -41,7 +35,7 @@ vi.mock('../../lib/chat-api.ts', async (importOriginal) => {
       },
       {
         id: '5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80',
-        workspaceId: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
+        projectId: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
         name: 'Reviewer',
         description: 'Reviews one focused change',
         isDefault: false,
@@ -57,13 +51,13 @@ vi.mock('../../lib/chat-api.ts', async (importOriginal) => {
 })
 
 vi.mock('../../lib/subagent-api.ts', () => ({
-  listWorkspaceSubagents: async () => [],
+  listSubagents: async () => [],
 }))
 
-/** The budget banner reads the workspace's month; without a cap it draws nothing, which the transcript cases want. */
+/** The budget banner reads the project's month; without a cap it draws nothing, which the transcript cases want. */
 vi.mock('../../lib/usage-api.ts', () => ({
-  readWorkspaceUsage: async () => ({
-    workspaceId: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
+  readProjectUsage: async () => ({
+    projectId: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
     since: '2026-05-01T00:00:00.000Z',
     totals: {
       calls: 0,
@@ -80,7 +74,7 @@ vi.mock('../../lib/usage-api.ts', () => ({
     budget: null,
     assessment: { level: 'none', kind: null, limit: null, used: 0, share: null },
   }),
-  setWorkspaceBudget: async () => {
+  setProjectBudget: async () => {
     throw new Error('the transcript does not set a budget')
   },
 }))
@@ -169,7 +163,7 @@ const chatMessage = (
 const threadResponse = (thinkingLevel: 'high' | null) => ({
   id: THREAD_ID,
   title: 'First',
-  workspaceId: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
+  projectId: '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e',
   agentId: '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f',
   overrides: { ...OVERRIDES, thinkingLevel },
 })

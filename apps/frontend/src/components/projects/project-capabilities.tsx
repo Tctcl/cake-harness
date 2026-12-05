@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import type { AgentDraft } from '../../lib/agent-api.ts'
-import type { ChatAgent, WorkspaceSummary } from '../../lib/chat-api.ts'
+import type { ChatAgent } from '../../lib/chat-api.ts'
 import { listProviderModels } from '../../lib/provider-api.ts'
 import type { OverrideKind, ProjectCapabilities, ProjectMcpRow } from '../../lib/project-overrides-api.ts'
 import {
@@ -15,11 +15,11 @@ import {
   setProjectMcpAuth,
   updateProjectAgent,
 } from '../../lib/project-overrides-api.ts'
-import { choicesOf } from '../../lib/workspace-choices.ts'
-import type { Choices } from '../../lib/workspace-choices.ts'
+import { choicesOf } from '../../lib/model-choices.ts'
+import type { Choices } from '../../lib/model-choices.ts'
 import { NEW_SELECTION } from '../layout/master-detail.tsx'
-import type { ProfileEditorDraft } from '../workspaces/profile-editor.tsx'
-import { ProfileEditor } from '../workspaces/profile-editor.tsx'
+import type { ProfileEditorDraft } from '../profiles/profile-editor.tsx'
+import { ProfileEditor } from '../profiles/profile-editor.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
 import { Input } from '../ui/input.tsx'
@@ -142,11 +142,9 @@ function CapabilityRow({ id, name, description, owned, excluded, busy, onToggle,
  */
 export function ProjectAgentsPane({
   projectId,
-  workspace,
   onOpenProviders,
 }: {
   readonly projectId: string
-  readonly workspace: WorkspaceSummary
   readonly onOpenProviders: () => void
 }) {
   const { data, error, busy, toggle, reload } = useCapabilities(projectId)
@@ -219,7 +217,6 @@ export function ProjectAgentsPane({
       <ProfileEditor
         kind="agent"
         profile={editable ?? undefined}
-        workspace={workspace}
         choices={choices}
         callableAgents={[]}
         delegatesTo={[]}
@@ -375,7 +372,7 @@ function AuthChoice({
       disabled={busy}
       onChange={(event) => onPick(event.target.value === '' ? null : event.target.value)}
     >
-      <option value="">Workspace default</option>
+      <option value="">The project’s choice</option>
       {server.auths.map((auth) => (
         <option key={auth.id} value={auth.id}>
           {auth.label}
@@ -411,7 +408,7 @@ export function ProjectMcpPane({ projectId }: { readonly projectId: string }) {
     <div className="flex flex-col gap-2">
       <PaneHeading title="MCP servers">
         Reached by this project&rsquo;s runs. A hidden server is still granted to the agents that name it — they are told
-        it is unavailable rather than losing it — and its auth can differ from the workspace&rsquo;s default
+        it is unavailable rather than losing it — and its auth can differ from the project&rsquo;s default
         here.
       </PaneHeading>
       <Failure error={error} />

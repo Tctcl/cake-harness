@@ -5,7 +5,7 @@ import { TriggersPanel } from './triggers-panel.tsx'
 
 const agent = {
   id: 'agent-build',
-  workspaceId: null,
+  projectId: null,
   name: 'Build',
   description: '',
   isDefault: true,
@@ -20,8 +20,8 @@ const agent = {
 
 const project = {
   id: 'project-1',
-  workspaceId: 'workspace-1',
   environmentId: null,
+  position: 0,
   name: 'Cake',
   slug: 'cake',
   folder: 'cake',
@@ -103,8 +103,8 @@ const serve = (calls: Call[], options: { readonly triggers?: readonly unknown[] 
             },
           ],
         }
-      } else if (url === '/agents') result = { agents: [agent] }
-      else if (url === '/workspaces/workspace-1/projects') result = { projects: [project] }
+      } else if (url.startsWith('/agents')) result = { agents: [agent] }
+      else if (url.startsWith('/projects')) result = { projects: [project] }
       else if (url.startsWith('/triggers/')) result = { ...schedule }
 
       return Promise.resolve(
@@ -121,7 +121,7 @@ describe('TriggersPanel', () => {
   it('lists every trigger with its kind, its project and what it is waiting for', async () => {
     const calls: Call[] = []
     serve(calls)
-    render(<TriggersPanel workspaceId="workspace-1" />)
+    render(<TriggersPanel />)
 
     expect(await screen.findByText('Nightly upstream check')).toBeDefined()
     expect(screen.getByText('Release hook')).toBeDefined()
@@ -129,13 +129,14 @@ describe('TriggersPanel', () => {
     expect(screen.getByText('Cake')).toBeDefined()
     expect(screen.getByText('No project')).toBeDefined()
     expect(screen.getByText('calls the webhook')).toBeDefined()
-    expect(calls.some((call) => call.url === '/workspaces/workspace-1/projects')).toBe(true)
+    // The archive is read too: a trigger of an archived project still runs, so its row still names it.
+    expect(calls.some((call) => call.url === '/projects?archived=true')).toBe(true)
   })
 
   it('turns a trigger off with the rest of its own fields, which a patch carries whole', async () => {
     const calls: Call[] = []
     serve(calls)
-    render(<TriggersPanel workspaceId="workspace-1" />)
+    render(<TriggersPanel />)
 
     const row = (await screen.findByText('Nightly upstream check')).closest('li')
     if (row === null) throw new Error('the row is not there')
@@ -154,7 +155,7 @@ describe('TriggersPanel', () => {
   it('shows the secret and the delivery URL once, on the answer that created the webhook', async () => {
     const calls: Call[] = []
     serve(calls, { triggers: [] })
-    render(<TriggersPanel workspaceId="workspace-1" />)
+    render(<TriggersPanel />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'New trigger' }))
     const form = await screen.findByRole('form', { name: 'New trigger' })
@@ -172,7 +173,7 @@ describe('TriggersPanel', () => {
   it('shows the run history of one trigger, with the reason a run failed', async () => {
     const calls: Call[] = []
     serve(calls)
-    render(<TriggersPanel workspaceId="workspace-1" />)
+    render(<TriggersPanel />)
 
     const row = (await screen.findByText('Nightly upstream check')).closest('li')
     if (row === null) throw new Error('the row is not there')

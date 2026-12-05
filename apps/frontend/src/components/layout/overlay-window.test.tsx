@@ -46,12 +46,12 @@ describe('OverlayWindow', () => {
   it('closes from its close control', () => {
     const onClose = vi.fn()
     render(
-      <OverlayWindow title="Workspaces" label="Workspaces" onClose={onClose}>
+      <OverlayWindow title="Projects" label="Projects" onClose={onClose}>
         <p>Window body</p>
       </OverlayWindow>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close Workspaces' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close Projects' }))
 
     expect(onClose).toHaveBeenCalledOnce()
   })

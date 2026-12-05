@@ -85,7 +85,7 @@ export function ApprovalPolicySection({
       </div>
 
       <div className="flex items-center justify-between gap-3">
-        <Label htmlFor={`${idPrefix}-outside`}>Writes outside the workspace</Label>
+        <Label htmlFor={`${idPrefix}-outside`}>Writes outside the environment folder</Label>
         <select
           id={`${idPrefix}-outside`}
           className={selectClass}

@@ -2,8 +2,8 @@
  * Triggers: work that arrives without a person. A webhook delivery, a cron line, a release poll — each one puts a
  * message into a conversation as the agent the trigger names.
  *
- * A trigger belongs to a project or, with no project, to the owner's default workspace, which is why nothing here names
- * a workspace: the backend resolves where the conversation runs when the trigger fires.
+ * A trigger belongs to a project or, with no project, to the owner, which is why nothing here names a workspace: the
+ * backend resolves where the conversation runs when the trigger fires.
  */
 
 import { request } from './http.ts'

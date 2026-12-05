@@ -1,4 +1,4 @@
-import type { ChatThread, WorkspaceSummary } from '../../lib/chat-api.ts'
+import type { ChatThread } from '../../lib/chat-api.ts'
 import {
   PANEL_KINDS,
   PANEL_KIND_LABEL,
@@ -12,7 +12,8 @@ import type { FileTarget } from './files-panel.tsx'
 import { InsightsPanel } from './insights-panel.tsx'
 import { ScrollArea } from '../ui/scroll-area.tsx'
 import { PANEL_KIND_ICON } from './panel-kinds.tsx'
-import { WorkspaceUsagePanel } from '../workspaces/workspace-usage.tsx'
+import type { Project } from '../../lib/project-api.ts'
+import { ProjectUsagePanel } from '../usage/project-usage.tsx'
 import { TerminalPanel } from './terminal-panel.tsx'
 import { TodosPanel } from './todos-panel.tsx'
 import { TriggersPanel } from '../triggers/triggers-panel.tsx'
@@ -21,7 +22,8 @@ import { ThreadInfoSidebar } from './thread-info.tsx'
 type PanelBodyProps = {
   tab: PanelTab
   thread: ChatThread | null
-  workspace: WorkspaceSummary | null
+  /** The open conversation's project, which is what the usage tab and the info tab read. */
+  project: Project | null
   /**
    * Where the open conversation runs, resolved by the shell from its project or from its own environment. A tab may
    * pin one; the others follow the chat, and a conversation that runs nowhere says so.
@@ -39,13 +41,13 @@ type PanelBodyProps = {
 }
 
 /**
- * What one tab holds. The tab's own kind decides, and a terminal may pin the workspace it was opened for; the others
+ * What one tab holds. The tab's own kind decides, and a terminal may pin the environment it was opened for; the others
  * follow the open conversation, which is why they are singletons and a terminal is not.
  */
 export function PanelBody({
   tab,
   thread,
-  workspace,
+  project,
   environmentId,
   onRenamed,
   agentRun,
@@ -74,7 +76,7 @@ export function PanelBody({
           <div className="flex flex-col p-3">
             <ThreadInfoSidebar
               thread={thread}
-              workspace={workspace}
+              project={project}
               environmentId={environmentId}
               onRenamed={onRenamed}
             />
@@ -90,7 +92,7 @@ export function PanelBody({
         </ScrollArea>
       )
     case 'subagents':
-      return <DelegationsPanel thread={thread} workspace={workspace} onWatchRun={onWatchRun} />
+      return <DelegationsPanel thread={thread} onWatchRun={onWatchRun} />
     case 'todos':
       return (
         <ScrollArea className="min-h-0 flex-1">
@@ -103,17 +105,17 @@ export function PanelBody({
       return (
         <ScrollArea className="min-h-0 flex-1">
           <div className="flex flex-col p-3">
-            {workspace === null ? (
-              <p className="text-xs text-muted-foreground">Open a conversation to see what its workspace spends.</p>
+            {project === null ? (
+              <p className="text-xs text-muted-foreground">Open a conversation in a project to see what it spends.</p>
             ) : (
-              <WorkspaceUsagePanel workspaceId={workspace.id} />
+              <ProjectUsagePanel projectId={project.id} />
             )}
           </div>
         </ScrollArea>
       )
     case 'triggers':
       // Triggers are owner-level, not conversation-level: the tab lists every one of them, not this thread's.
-      return <TriggersPanel workspaceId={workspace?.id ?? null} />
+      return <TriggersPanel />
     case 'terminal': {
       // A tab that pinned an environment keeps it; one opened from the launcher follows the conversation, and a
       // conversation that runs nowhere has no container to attach to.

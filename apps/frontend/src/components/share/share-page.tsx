@@ -125,7 +125,7 @@ function ConversationShare({ share }: { share: Extract<PublicShare, { kind: 'con
  * What `/s/:token` renders: the shared target and nothing else.
  *
  * The page never mounts the app: it makes one request, draws what it was given, and offers a download. There is no
- * navigation into Cake, no workspace or agent name, and no way to reach another conversation from here — a share is a
+ * navigation into Cake, no project or agent name, and no way to reach another conversation from here — a share is a
  * document, not a signed-in session with parts hidden.
  */
 export function SharePage({ token }: { token: string }) {

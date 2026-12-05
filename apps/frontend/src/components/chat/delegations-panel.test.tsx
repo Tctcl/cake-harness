@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ChatDelegation, ChatLive, ChatMessage, ChatThread, WorkspaceSummary } from '../../lib/chat-api.ts'
+import type { ChatDelegation, ChatLive, ChatMessage, ChatThread } from '../../lib/chat-api.ts'
 import { openThread, resetThreads, STREAM_EVENT } from '../../lib/chat-store.ts'
 import { DelegationsPanel } from './delegations-panel.tsx'
 
@@ -28,23 +28,12 @@ class FakeStream {
   }
 }
 
-const workspace: WorkspaceSummary = {
-  id: 'workspace-1',
-  name: 'Platform',
-  description: '',
-  isDefault: false,
-  allowAll: true,
-  position: 0,
-  approvalPolicy: { tools: {}, commands: [] },
-}
-
 const thread: ChatThread = {
   id: 'thread-1',
   title: 'Parent',
   titleSource: 'user',
-  workspaceId: workspace.id,
+  projectId: '11111111-1111-4111-8111-111111111111',
   agentId: 'agent-1',
-  projectId: null,
   areaId: null,
   environmentId: null,
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
@@ -88,7 +77,6 @@ const frame = (delegations: readonly ChatDelegation[]) => ({
 
 const subagent = (id: string, modelId: string) => ({
   id,
-  workspaceId: workspace.id,
   name: id,
   description: '',
   allowAll: true,
@@ -111,9 +99,9 @@ beforeEach(() => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     let result: unknown = {}
     if (url.startsWith('/threads/thread-1/messages')) result = { messages: [], nextCursor: null }
-    else if (url === '/workspaces/workspace-1/subagents?archived=true') {
+    else if (url === '/agents/subagents?archived=true') {
       result = { subagents: [subagent('subagent-failed', 'model-3')] }
-    } else if (url === '/workspaces/workspace-1/subagents') {
+    } else if (url === '/agents/subagents') {
       result = { subagents: [subagent('subagent-running', 'model-1'), subagent('subagent-done', 'model-2')] }
     }
 
@@ -130,7 +118,7 @@ describe('the watch button in the sub agents panel', () => {
   it('offers the agent terminal on a child’s running bash call, and names its run', async () => {
     openThread(thread.id)
     const onWatchRun = vi.fn()
-    render(<DelegationsPanel thread={thread} workspace={workspace} onWatchRun={onWatchRun} />)
+    render(<DelegationsPanel thread={thread} onWatchRun={onWatchRun} />)
     await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
 
     const live: ChatLive = {
@@ -162,7 +150,7 @@ describe('the watch button in the sub agents panel', () => {
 describe('DelegationsPanel', () => {
   it('renders running live activity, committed done and failed messages, models and worktrees newest first', async () => {
     openThread(thread.id)
-    render(<DelegationsPanel thread={thread} workspace={workspace} />)
+    render(<DelegationsPanel thread={thread} />)
     await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
 
     const running = delegation('running', 'Runner', 'running')

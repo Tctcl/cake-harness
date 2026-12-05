@@ -11,21 +11,21 @@ import {
 import type { ChatAgent } from '../../lib/chat-api.ts'
 import { listProviderModels } from '../../lib/provider-api.ts'
 import {
-  createGlobalSubagent,
-  deleteGlobalSubagent,
-  listGlobalSubagents,
-  setGlobalSubagentArchived,
-  updateGlobalSubagent,
+  createSubagent,
+  deleteSubagent,
+  listSubagents,
+  setSubagentArchived,
+  updateSubagent,
 } from '../../lib/subagent-api.ts'
 import type { ChatSubagent, SubagentDraft } from '../../lib/subagent-api.ts'
-import { choicesOf } from '../../lib/workspace-choices.ts'
-import type { Choices } from '../../lib/workspace-choices.ts'
+import { choicesOf } from '../../lib/model-choices.ts'
+import type { Choices } from '../../lib/model-choices.ts'
 import { MasterDetail } from '../layout/master-detail.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
 import { Spinner } from '../ui/spinner.tsx'
-import type { ProfileEditorDraft, ProfileKind } from '../workspaces/profile-editor.tsx'
-import { ProfileEditor } from '../workspaces/profile-editor.tsx'
+import type { ProfileEditorDraft, ProfileKind } from '../profiles/profile-editor.tsx'
+import { ProfileEditor } from '../profiles/profile-editor.tsx'
 
 interface Data {
   readonly agents: readonly ChatAgent[]
@@ -38,8 +38,8 @@ interface Data {
 const messageOf = (failure: unknown, fallback: string): string => (failure instanceof Error ? failure.message : fallback)
 
 /**
- * The install's own profiles: Build, Plan and Explore are seeded once per owner and visible in every workspace, and a
- * global profile a person adds is the same shape. Editing here changes it everywhere, which is why a workspace's tab
+ * The install's own profiles: Build, Plan and Explore are seeded once per owner and visible in every project, and a
+ * global profile a person adds is the same shape. Editing here changes it everywhere, which is why a project's tab
  * shows these read-only: there is one copy, so there is one place to edit it.
  */
 export function GlobalAgentsSection({ onOpenProviders }: { readonly onOpenProviders: () => void }) {
@@ -55,8 +55,8 @@ export function GlobalAgentsSection({ onOpenProviders }: { readonly onOpenProvid
     void Promise.all([
       listGlobalAgents(),
       listGlobalAgents(true),
-      listGlobalSubagents(),
-      listGlobalSubagents(true),
+      listSubagents(),
+      listSubagents(true),
       listProviderModels(),
     ]).then(
       ([agents, archivedAgents, subagents, archivedSubagents, models]) => {
@@ -122,8 +122,8 @@ export function GlobalAgentsSection({ onOpenProviders }: { readonly onOpenProvid
       callableBy: draft.callableBy,
     }
     const saved = current === undefined
-      ? await createGlobalSubagent(subagent)
-      : await updateGlobalSubagent(current.id, subagent)
+      ? await createSubagent(subagent)
+      : await updateSubagent(current.id, subagent)
     return saved.id
   }
 
@@ -142,7 +142,7 @@ export function GlobalAgentsSection({ onOpenProviders }: { readonly onOpenProvid
               onClick={() =>
                 void (kind === 'agent'
                   ? setGlobalAgentArchived(profile.id, false)
-                  : setGlobalSubagentArchived(profile.id, false)
+                  : setSubagentArchived(profile.id, false)
                 ).then(reload, (failure: unknown) =>
                   setError(messageOf(failure, `the ${noun} could not be restored`)),
                 )
@@ -156,7 +156,7 @@ export function GlobalAgentsSection({ onOpenProviders }: { readonly onOpenProvid
               className="text-destructive"
               onClick={() => {
                 if (!window.confirm(`Delete ${profile.name} for good?`)) return
-                void (kind === 'agent' ? deleteGlobalAgent(profile.id) : deleteGlobalSubagent(profile.id))
+                void (kind === 'agent' ? deleteGlobalAgent(profile.id) : deleteSubagent(profile.id))
                   .then(reload, (failure: unknown) => setError(messageOf(failure, `the ${noun} could not be deleted`)))
               }}
             >
@@ -173,8 +173,8 @@ export function GlobalAgentsSection({ onOpenProviders }: { readonly onOpenProvid
       <div className="flex flex-col gap-1">
         <h2 id="global-agents-heading" className="font-medium">Global agents</h2>
         <p className="text-sm text-muted-foreground">
-          One copy for the whole install: every workspace sees these profiles, and their tools resolve against whatever
-          that workspace links when a conversation runs. Workspaces show them read-only.
+          One copy for the whole install: every project sees these profiles, and their tools resolve against whatever
+          that project enables when a conversation runs. Projects show them read-only.
         </p>
       </div>
       {error === null ? null : <p role="alert" className="text-destructive">{error}</p>}
@@ -216,14 +216,13 @@ export function GlobalAgentsSection({ onOpenProviders }: { readonly onOpenProvid
             key={`${kind}-${editing}-${loaded}`}
             kind={kind}
             profile={current}
-            workspace={null}
             choices={data.choices}
             callableAgents={data.agents}
             delegatesTo={current === undefined ? [] : data.subagents
               .filter((subagent) => subagent.callableByAll || subagent.callableBy.includes(current.id))
               .map((subagent) => subagent.name)}
             onOpenProviders={onOpenProviders}
-            onDone={(savedId) => {
+            onDone={(savedId?: string) => {
               setEditing(savedId ?? null)
               reload()
             }}
@@ -231,7 +230,7 @@ export function GlobalAgentsSection({ onOpenProviders }: { readonly onOpenProvid
             onArchive={async () => {
               if (current === undefined) return
               if (kind === 'agent') await setGlobalAgentArchived(current.id, true)
-              else await setGlobalSubagentArchived(current.id, true)
+              else await setSubagentArchived(current.id, true)
             }}
           />
         )}

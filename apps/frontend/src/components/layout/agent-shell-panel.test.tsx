@@ -11,10 +11,9 @@ const threadOf = (): ChatThread => ({
   id: THREAD_ID,
   title: 'Build the thing',
   titleSource: 'user',
-  workspaceId: '7d3a2b44-8c1e-4f60-9a05-3b2c1d4e5f60',
+  projectId: '7d3a2b44-8c1e-4f60-9a05-3b2c1d4e5f60',
   agentId: '9e4b3c22-1d0f-4a66-8b77-2c3d4e5f6a70',
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
-  projectId: null,
   areaId: null,
   environmentId: null,
 })

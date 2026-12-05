@@ -5,14 +5,14 @@ import type { ReactNode } from 'react'
 import type { ChatAgent, ChatMessage, ChatThread, ChatToolCall } from '../../lib/chat-api.ts'
 import { listAgents, readThread } from '../../lib/chat-api.ts'
 import { listProviderModels } from '../../lib/provider-api.ts'
-import { listWorkspaceSubagents } from '../../lib/subagent-api.ts'
+import { listSubagents } from '../../lib/subagent-api.ts'
 import { useThreadSnapshot } from '../../lib/use-thread-snapshot.ts'
 import type { TurnChangeMap } from '../../lib/use-turn-changes.ts'
 import { useTurnChanges } from '../../lib/use-turn-changes.ts'
 import { TodoProgress } from './todo-progress.tsx'
 import { useNow } from '../../lib/use-now.ts'
-import { choicesOf } from '../../lib/workspace-choices.ts'
-import type { Choices } from '../../lib/workspace-choices.ts'
+import { choicesOf } from '../../lib/model-choices.ts'
+import type { Choices } from '../../lib/model-choices.ts'
 import type { PendingInput, StreamStatus, ThreadSnapshot } from '../../lib/chat-store.ts'
 import {
   KEY_PROBLEMS,
@@ -55,7 +55,7 @@ import { TurnChanges } from './turn-changes.tsx'
 interface RunControlState {
   readonly thread: ChatThread
   readonly agent: ChatAgent
-  /** Every live agent of the workspace, so the composer can switch between them without another request. */
+  /** Every live agent the conversation may use, so the composer can switch between them without another request. */
   readonly agents: readonly ChatAgent[]
   readonly choices: Choices
   readonly subagentNames: ReadonlyMap<string, string>
@@ -84,7 +84,7 @@ export function ChatPane({
   agentShellOpen = false,
 }: {
   threadId: string | null
-  /** Where the fix for a missing key or model lives: the workspace manager. */
+  /** Where the fix for a missing key or model lives: Settings → Providers. */
   onSetUpKeys?: (() => void) | undefined
   /** Opens (or focuses) the Todos tab without moving the chat. */
   onOpenTodos?: (() => void) | undefined
@@ -122,10 +122,10 @@ export function ChatPane({
     const load = async (): Promise<void> => {
       const thread = await readThread(threadId)
       const [agents, models, subagents, archivedSubagents] = await Promise.all([
-        listAgents(thread.workspaceId),
+        listAgents(thread.projectId),
         listProviderModels(),
-        listWorkspaceSubagents(thread.workspaceId),
-        listWorkspaceSubagents(thread.workspaceId, true),
+        listSubagents(),
+        listSubagents(true),
       ])
       const agent = agents.find((candidate) => candidate.id === thread.agentId)
       if (agent === undefined) throw new Error('the conversation’s agent could not be loaded')
@@ -213,7 +213,7 @@ export function ChatPane({
       <TodoProgress threadId={threadId} onOpen={onOpenTodos} />
 
       <BudgetBanner
-        workspaceId={visibleRunControls?.thread.workspaceId ?? null}
+        projectId={visibleRunControls?.thread.projectId ?? null}
         running={streaming}
         refused={refusedBudget !== undefined}
         onContinue={refusedBudget === undefined
@@ -793,7 +793,7 @@ function NoConversation() {
       <EmptyHeader>
         <EmptyTitle>No conversation open</EmptyTitle>
         <EmptyDescription>
-          Open one from the conversation list, or start a new one with the + next to a workspace. Agents answer through a
+          Open one from the conversation list, or start a new one with the + next to a project. Agents answer through a
           provider account: add one in Settings → Providers if you have not yet.
         </EmptyDescription>
       </EmptyHeader>

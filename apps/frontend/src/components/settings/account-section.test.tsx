@@ -58,7 +58,7 @@ describe('AccountSection', () => {
     expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument()
   })
 
-  it('saves the git identity delivered to workspace containers', async () => {
+  it('saves the git identity delivered to environment containers', async () => {
     const { fetch, posted } = backend({ session: session(), totp: false })
     vi.stubGlobal('fetch', fetch)
     render(<AccountSection />)

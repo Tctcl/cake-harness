@@ -1,7 +1,7 @@
 /**
  * The lists every client keeps fresh.
  *
- * A client loads the conversation list and the workspace list once. Another client — another tab, the phone — creating,
+ * A client loads the conversation list and the project list once. Another client — another tab, the phone — creating,
  * renaming, archiving or moving something never reaches the first one, so the two disagree until a reload. The backend
  * publishes an invalidation on `GET /events` for each such write (`apps/backend/src/events/bus.ts`), and this module turns
  * those into another read of the lists the shell already has a loader for. The event carries no data on purpose: the list
@@ -16,12 +16,12 @@ const RECONNECT_BASE_MS = 1000
 const RECONNECT_MAX_MS = 30_000
 
 /** The two lists an invalidation can name; the backend's event types are named after them. */
-export type LiveList = 'threads' | 'workspaces'
+export type LiveList = 'threads' | 'projects'
 
 /** What to do when one of them is out of date. Both are the shell's existing loaders. */
 export interface LiveListHandlers {
   readonly threads: () => void
-  readonly workspaces: () => void
+  readonly projects: () => void
 }
 
 /**
@@ -78,11 +78,11 @@ export const connectLiveLists = (handlers: LiveListHandlers): (() => void) => {
     stream.addEventListener('open', () => {
       attempt = 0
       // A re-open followed a gap: the events of that gap are gone, so the lists are read again.
-      if (opened) queue('threads', 'workspaces')
+      if (opened) queue('threads', 'projects')
       opened = true
     })
     stream.addEventListener('threads', () => queue('threads'))
-    stream.addEventListener('workspaces', () => queue('workspaces'))
+    stream.addEventListener('projects', () => queue('projects'))
     stream.addEventListener('error', () => {
       // The browser retries only a socket that dropped, and it retries without a backoff. Closing here makes a non-200
       // answer (a backend restarting, a proxy in front of it) the same case, and the timer decides when to try again.
@@ -93,7 +93,7 @@ export const connectLiveLists = (handlers: LiveListHandlers): (() => void) => {
   }
 
   const wake = (): void => {
-    queue('threads', 'workspaces')
+    queue('threads', 'projects')
     // A tab that was asleep through the backoff should not serve the rest of it: its own list is what is stale.
     if (source === undefined) {
       if (retry !== undefined) clearTimeout(retry)
