@@ -35,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu.tsx'
 import { ScrollArea } from '../ui/scroll-area.tsx'
+import { FileViewer } from './file-viewer.tsx'
 
 /** A path a link asked for: `nonce` makes the same path asked for twice open twice. */
 export interface FileTarget {
@@ -116,8 +117,6 @@ export function FilesPanel({ environmentId, target }: { environmentId: string; t
   const [confirmedFor, setConfirmedFor] = useState<string | null>(null)
   const deferredFilter = useDeferredValue(filter)
   const loaded = useRef(new Set<string>())
-  // A `#L42` link scrolls once, not on every render: the ref callback runs again whenever the list redraws.
-  const scrolledTo = useRef<string | null>(null)
 
   /**
    * One listing per folder, always with the dot files in it: hiding them is a filter the panel applies, so toggling it
@@ -204,7 +203,6 @@ export function FilesPanel({ environmentId, target }: { environmentId: string; t
   useEffect(() => {
     if (selected === null) return
     let cancelled = false
-    scrolledTo.current = null
 
     void previewFile(environmentId, selected.path, { line: selected.line }).then(
       (value) => {
@@ -231,7 +229,6 @@ export function FilesPanel({ environmentId, target }: { environmentId: string; t
   useEffect(() => {
     if (target === undefined || target === null) return
     let cancelled = false
-    scrolledTo.current = null
     const ancestors = parentsOf(target.path)
     // A file in the root needs no folder listed first; anything deeper lists the folders on the way.
     const folders = ancestors.length === 0 ? [ROOT] : ancestors
@@ -465,49 +462,7 @@ export function FilesPanel({ environmentId, target }: { environmentId: string; t
     if (outcome?.ok === false) return <p role="alert" className="text-xs text-destructive">{outcome.message}</p>
     if (chosen === null) return <p className="text-xs text-muted-foreground">Loading…</p>
 
-    if (chosen.kind === 'text') {
-      const first = chosen.firstLine
-
-      return (
-        <div className="flex min-h-0 flex-col">
-          <p className="pb-1 text-xs text-muted-foreground">
-            {chosen.truncated
-              ? `lines ${String(first)}–${String(first + chosen.lines.length - 1)} of ${String(chosen.totalLines)}`
-              : `${String(chosen.totalLines)} ${chosen.totalLines === 1 ? 'line' : 'lines'}`}
-          </p>
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="font-mono text-xs">
-              {chosen.lines.map((line, index) => {
-                const number = first + index
-                const current = selected.line === number
-
-                return (
-                  <div
-                    key={number}
-                    data-line={number}
-                    aria-current={current ? 'true' : undefined}
-                    ref={current ? (node) => {
-                      const key = `${selected.path}:${String(number)}`
-                      if (node === null || scrolledTo.current === key) return
-                      scrolledTo.current = key
-                      // jsdom has no layout, so the call is optional: a test asserts the row, not the scroll.
-                      node.scrollIntoView?.({ block: 'center' })
-                    } : undefined}
-                    className={[
-                      'flex gap-2 whitespace-pre-wrap break-words px-2',
-                      current ? 'bg-accent text-accent-foreground' : '',
-                    ].join(' ')}
-                  >
-                    <span className="w-8 shrink-0 select-none text-end text-muted-foreground">{number}</span>
-                    <span className="min-w-0 flex-1">{line === '' ? '\u00A0' : line}</span>
-                  </div>
-                )
-              })}
-            </div>
-          </ScrollArea>
-        </div>
-      )
-    }
+    if (chosen.kind === 'text') return <FileViewer preview={chosen} currentLine={selected.line} />
 
     if (chosen.kind === 'image') {
       return (
