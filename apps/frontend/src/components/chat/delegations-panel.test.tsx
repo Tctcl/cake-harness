@@ -263,7 +263,11 @@ describe('the sub agents panel', () => {
   })
 
   it('keeps a child open when it finishes and moves into the finished section', async () => {
-    await show([delegation('running', 'Runner', 'running', { live: { ...NO_LIVE, blocks: [{ type: 'text', text: 'live child answer' }] } })])
+    await show([
+      delegation('running', 'Runner', 'running', {
+        live: { ...NO_LIVE, blocks: [{ type: 'text', text: 'live child answer' }] },
+      }),
+    ])
 
     const row = await screen.findByRole('button', { name: /Runner/ })
     fireEvent.click(row)

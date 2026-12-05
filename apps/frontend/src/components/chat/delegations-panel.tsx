@@ -119,7 +119,10 @@ export function DelegationsPanel({
                 <button
                   type="button"
                   aria-expanded={finishedOpen}
-                  className="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium text-muted-foreground hover:bg-accent/40"
+                  className={
+                    'flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs ' +
+                    'font-medium text-muted-foreground hover:bg-accent/40'
+                  }
                   onClick={() => setFinishedOpen((open) => !open)}
                 >
                   <ChevronRightIcon
