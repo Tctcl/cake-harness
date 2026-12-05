@@ -9,7 +9,6 @@ import { listSubagents } from '../../lib/subagent-api.ts'
 import { useThreadSnapshot } from '../../lib/use-thread-snapshot.ts'
 import type { TurnChangeMap } from '../../lib/use-turn-changes.ts'
 import { useTurnChanges } from '../../lib/use-turn-changes.ts'
-import { TodoProgress } from './todo-progress.tsx'
 import { useNow } from '../../lib/use-now.ts'
 import { choicesOf } from '../../lib/model-choices.ts'
 import type { Choices } from '../../lib/model-choices.ts'
@@ -210,8 +209,6 @@ export function ChatPane({
       {/* A sub agent's call waiting at its gate is answerable here: its card is in its own transcript too, which is not
           where somebody reading the chat is looking. */}
       <PendingApprovals threadId={threadId} delegations={state.delegations} />
-
-      <TodoProgress threadId={threadId} onOpen={onOpenTodos} />
 
       <BudgetBanner
         projectId={visibleRunControls?.thread.projectId ?? null}

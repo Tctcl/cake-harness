@@ -1221,6 +1221,51 @@ describe('ChatPane', () => {
     expect(screen.getByRole('button', { name: 'Agent: General' })).toBeInTheDocument()
   })
 
+  it('keeps the todo list out of the chat: the panel is the one place it is read', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => {
+      expect(FakeStream.opened).toHaveLength(1)
+    })
+
+    stream()?.emit(STREAM_EVENT, {
+      ...frame([chatMessage(4, 'assistant', 'the list is over there')]),
+      todos: {
+        items: [{
+          id: 2,
+          position: 0,
+          title: 'Fix ERC wiring',
+          detail: '',
+          status: 'in_progress',
+          checks: [],
+          results: {},
+          verifiedAt: null,
+          assignee: {
+            delegationId: 'delegation-1',
+            subagentId: 'subagent-1',
+            name: 'Build',
+            status: 'running',
+            startedAt: 1_000,
+            finishedAt: null,
+            summary: null,
+          },
+          startedAt: 1_000,
+          finishedAt: null,
+          outcome: '',
+        }],
+        done: 0,
+        total: 1,
+        failingChecks: 0,
+      },
+    })
+
+    expect(await screen.findByText('the list is over there')).toBeInTheDocument()
+    // What the strip above the composer used to say, and the way into the tab it offered.
+    expect(screen.queryByText(/0\/1 done/)).not.toBeInTheDocument()
+    expect(screen.queryByTitle('Open the Todos tab')).not.toBeInTheDocument()
+  })
+
   it('asks for no conversation when no thread is selected', () => {
     render(<ChatPane threadId={null} />)
 
