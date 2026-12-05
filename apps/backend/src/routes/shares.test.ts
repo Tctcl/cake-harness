@@ -9,6 +9,7 @@ import { createArtifactApi } from '../artifacts/api.js'
 import { ArtifactRepository } from '../artifacts/artifact-repository.js'
 import { AuthService } from '../auth/service.js'
 import { loadConfig } from '../config.js'
+import { SANDBOXED_FILE_CONTENT_SECURITY_POLICY } from '../files/served-file.js'
 import type { DelegationRecord } from '../delegations/delegation-repository.js'
 import { buildServer } from '../server.js'
 import { createShareApi } from '../sharing/api.js'
@@ -461,6 +462,27 @@ if (url === undefined) {
         const data = await fixture.publicly(`/s/${token}/data`)
         expect(data.json()).toMatchObject({ title: 'Another conversation' })
         expect(data.body).not.toContain('Build the thing')
+      } finally {
+        await fixture.close()
+      }
+    })
+
+    it('serves the owner’s own artifact bytes sandboxed, so a file cannot act as the app', async () => {
+      const fixture = await serve()
+      try {
+        const image = await fixture.get(`/artifacts/${fixture.artifact.id}/content`)
+
+        expect(image.statusCode).toBe(200)
+        expect(image.headers['content-type']).toBe('image/png')
+        expect(image.headers['content-disposition']).toContain('inline; filename="build.png"')
+        expect(image.headers['content-security-policy']).toBe(SANDBOXED_FILE_CONTENT_SECURITY_POLICY)
+        expect(image.headers['content-security-policy']).not.toContain('script-src')
+        expect(Buffer.from(image.rawPayload)).toEqual(Buffer.from([1, 2, 3, 4]))
+
+        // The same route answers a text file: the policy is the route's, not the type's.
+        const log = await fixture.get(`/artifacts/${fixture.log.id}/content`)
+        expect(log.headers['content-type']).toBe('text/plain')
+        expect(log.headers['content-security-policy']).toBe(SANDBOXED_FILE_CONTENT_SECURITY_POLICY)
       } finally {
         await fixture.close()
       }

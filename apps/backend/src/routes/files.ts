@@ -8,6 +8,7 @@ import type { Agent } from '../agent.js'
 import { listDirectory, openDownload, previewFile } from '../files/browse.js'
 import type { FileEnvironment } from '../files/browse.js'
 import { gitStatusOf } from '../files/git-status.js'
+import { SANDBOXED_FILE_CONTENT_SECURITY_POLICY, servedFileDisposition } from '../files/served-file.js'
 import { fileChunks } from '../files/stream.js'
 import { AppError } from '../errors.js'
 
@@ -195,7 +196,8 @@ export const fileRoutes: FastifyPluginAsync<FileRoutesOptions> = async (server, 
       const env = await requireEnvironment(request.params.environmentId, context)
       const download = await openDownload(env, request.query.path, { large: request.query.large === 'true' }, context)
       const name = download.path.split('/').at(-1) ?? download.path
-      const inline = download.inline && request.query.download !== 'true'
+      const disposition = servedFileDisposition(download.mediaType)
+      const inline = download.inline && disposition === 'inline' && request.query.download !== 'true'
 
       reply
         .code(200)
@@ -205,6 +207,9 @@ export const fileRoutes: FastifyPluginAsync<FileRoutesOptions> = async (server, 
         .header('cache-control', 'private, no-store')
         // The browser must not second-guess the type we sniffed; without this a text file named `.html` is a script.
         .header('x-content-type-options', 'nosniff')
+        // An SVG or a PDF is still a document, and this origin holds the session: the sandbox policy is what stops one
+        // from acting as the app. A PDF is an attachment for that reason, so the preview offers a download.
+        .header('content-security-policy', SANDBOXED_FILE_CONTENT_SECURITY_POLICY)
 
       request.raw.once('close', cancel)
 
