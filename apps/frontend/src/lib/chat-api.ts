@@ -243,6 +243,10 @@ export interface ChatDelegation {
   readonly subagentId: string
   readonly subagentName: string
   readonly status: 'running' | 'done' | 'failed'
+  /** When the child started, epoch milliseconds: the row's elapsed time is measured from it. */
+  readonly startedAt: number
+  /** When the child finished, epoch milliseconds, or null while it still runs. */
+  readonly finishedAt: number | null
   readonly worktreePath: string | null
   readonly worktreeBranch: string | null
   /** The parent item this delegation was started for, or null when it was started without one. */

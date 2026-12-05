@@ -46,6 +46,8 @@ const delegation = (id: string, status: ChatDelegation['status']): ChatDelegatio
   subagentId: `subagent-${id}`,
   subagentName: id,
   status,
+  startedAt: Date.UTC(2026, 0, 1),
+  finishedAt: status === 'running' ? null : Date.UTC(2026, 0, 1, 0, 2),
   worktreePath: null,
   worktreeBranch: null,
   todoItemId: null,
