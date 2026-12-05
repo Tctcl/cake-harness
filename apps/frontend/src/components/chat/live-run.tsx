@@ -50,10 +50,11 @@ const oneLine = (value: string, max: number) => {
 }
 
 const CallLine = ({ name, arguments: args }: { name: string; arguments: string }) => (
-  <div className="flex items-baseline gap-2 font-mono text-xs text-muted-foreground">
+  <div className="flex min-w-0 items-baseline gap-2 font-mono text-xs text-muted-foreground">
     <WrenchIcon className="size-3 shrink-0 self-center" aria-hidden />
     <span className="text-foreground">{name}</span>
-    <span className="truncate">{oneLine(args, 100)}</span>
+    {/* A call still being written can carry a long path or URL; `min-w-0` is what lets the row cut it short. */}
+    <span className="min-w-0 flex-1 truncate">{oneLine(args, 100)}</span>
   </div>
 )
 
