@@ -22,7 +22,6 @@ export interface SubagentProfile {
   readonly callableByAll: boolean
   readonly systemPromptAppend: string
   readonly instructions: string
-  readonly credentialId: string | null
   /** The model a delegation uses unless its parent deliberately selects another allowed model. */
   readonly modelId: string
   readonly thinkingLevel: ThinkingLevel
@@ -40,7 +39,6 @@ export interface SubagentInput {
   readonly callableByAll?: boolean
   readonly systemPromptAppend?: string
   readonly instructions?: string
-  readonly credentialId?: string | null
   readonly modelId: string
   readonly thinkingLevel?: ThinkingLevel
   readonly allowedModels: readonly string[]
@@ -59,7 +57,6 @@ interface SubagentRow extends QueryResultRow {
   readonly callable_by_all: boolean
   readonly system_prompt_append: string
   readonly instructions: string
-  readonly credential_id: string | null
   readonly model_id: string
   readonly thinking_level: ThinkingLevel
   readonly allowed_models: string[]
@@ -78,7 +75,6 @@ const SUBAGENT_COLUMNS = [
   'callable_by_all',
   'system_prompt_append',
   'instructions',
-  'credential_id',
   'model_id',
   'thinking_level',
   'allowed_models',
@@ -102,7 +98,6 @@ const toSubagent = (row: SubagentRow, callableBy: readonly string[]): SubagentPr
   callableByAll: row.callable_by_all,
   systemPromptAppend: row.system_prompt_append,
   instructions: row.instructions,
-  credentialId: row.credential_id,
   modelId: row.model_id,
   thinkingLevel: row.thinking_level,
   allowedModels: row.allowed_models,
@@ -199,8 +194,8 @@ export class SubagentRepository {
     await this.#select(
       `INSERT INTO ${this.#schema.tables.agents}
         (id, owner_id, project_id, kind, name, description, allow_all, callable_by_all, system_prompt_append,
-         instructions, credential_id, model_id, thinking_level, allowed_models)
-       VALUES ($1, $2, $3, 'subagent', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+         instructions, model_id, thinking_level, allowed_models)
+       VALUES ($1, $2, $3, 'subagent', $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         id,
         scope.ownerId,
@@ -211,7 +206,6 @@ export class SubagentRepository {
         input.callableByAll ?? false,
         input.systemPromptAppend ?? '',
         input.instructions ?? '',
-        input.credentialId ?? null,
         input.modelId,
         input.thinkingLevel ?? 'low',
         [...input.allowedModels],
@@ -244,7 +238,6 @@ export class SubagentRepository {
     if (patch.callableByAll !== undefined) assign('callable_by_all', patch.callableByAll)
     if (patch.systemPromptAppend !== undefined) assign('system_prompt_append', patch.systemPromptAppend)
     if (patch.instructions !== undefined) assign('instructions', patch.instructions)
-    if (patch.credentialId !== undefined) assign('credential_id', patch.credentialId)
     if (patch.modelId !== undefined) assign('model_id', patch.modelId)
     if (patch.thinkingLevel !== undefined) assign('thinking_level', patch.thinkingLevel)
     if (patch.allowedModels !== undefined) assign('allowed_models', [...patch.allowedModels])

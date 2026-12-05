@@ -194,7 +194,7 @@ if (url === undefined) {
           thinkingLevel: 'high',
         })
 
-        expect(edited).toMatchObject({ name: 'Assistant', modelId: 'kimi-k3', thinkingLevel: 'high', credentialId: null })
+        expect(edited).toMatchObject({ name: 'Assistant', modelId: 'kimi-k3', thinkingLevel: 'high' })
         // null hands the model back to the default.
         await expect(agents.update(DEFAULT_AGENT_ID, { modelId: null })).resolves.toMatchObject({ modelId: null })
       })

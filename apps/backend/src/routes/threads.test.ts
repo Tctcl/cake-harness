@@ -389,13 +389,17 @@ if (url === undefined) {
   }
 
   describe('thread run settings routes', () => {
-    it('applies migration 19 with nullable override columns', async () => {
+    it('keeps the run settings columns nullable and drops the account one', async () => {
       const { server, pool, schema } = await serve()
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(19)
+        expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(48)
         await expect(
-          pool.query(`SELECT credential_id, model_id, thinking_level FROM ${schema.tables.chatThreads} LIMIT 0`),
+          pool.query(`SELECT model_id, thinking_level FROM ${schema.tables.chatThreads} LIMIT 0`),
         ).resolves.toMatchObject({ rowCount: 0 })
+        // 48 dropped it: a conversation no longer names the account that pays for it.
+        await expect(pool.query(`SELECT credential_id FROM ${schema.tables.chatThreads} LIMIT 0`)).rejects.toThrow(
+          /credential_id/,
+        )
       } finally {
         await server.close()
       }
@@ -425,23 +429,32 @@ if (url === undefined) {
     })
 
     it('sets and clears each override independently', async () => {
-      const { server, thread, key } = await serve()
+      const { server, thread } = await serve()
       try {
         const changed = await server.inject({
           method: 'PATCH',
           url: `/threads/${thread.id}/run-settings`,
-          payload: { credentialId: key.id, modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' },
+          payload: { modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' },
         })
 
         expect(changed.statusCode).toBe(200)
         expect(changed.json()).toMatchObject({
-          overrides: { credentialId: key.id, modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' },
+          overrides: { modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' },
         })
 
+        // Which account pays is the model's route now: the field that used to name one is not part of the body, and
+        // the schema that strips unknown properties does not let it through.
+        const namedAccount = await server.inject({
+          method: 'PATCH',
+          url: `/threads/${thread.id}/run-settings`,
+          payload: { credentialId: 'anything', modelId: null },
+        })
+        expect(namedAccount.statusCode).toBe(200)
+        expect(namedAccount.json<{ overrides: Record<string, unknown> }>().overrides).not.toHaveProperty('credentialId')
+
         for (const [field, expected] of [
-          ['credentialId', { credentialId: null, modelId: DEFAULT_MODEL_KEY, thinkingLevel: 'high' }],
-          ['modelId', { credentialId: null, modelId: null, thinkingLevel: 'high' }],
-          ['thinkingLevel', { credentialId: null, modelId: null, thinkingLevel: null }],
+          ['modelId', { modelId: null, thinkingLevel: 'high' }],
+          ['thinkingLevel', { modelId: null, thinkingLevel: null }],
         ] as const) {
           const cleared = await server.inject({
             method: 'PATCH',
@@ -526,7 +539,7 @@ if (url === undefined) {
         expect(switched.statusCode).toBe(200)
         expect(switched.json()).toMatchObject({
           agentId: reviewer.id,
-          overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+          overrides: { modelId: null, thinkingLevel: null },
           clearedOverrides: ['modelId'],
         })
       } finally {
@@ -668,7 +681,7 @@ if (url === undefined) {
         expect(refused.statusCode).toBe(400)
         expect(refused.json()).toMatchObject({ error: { code: 'MODEL_UNKNOWN' } })
         await expect(threads.find(thread.id)).resolves.toMatchObject({
-          overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+          overrides: { modelId: null, thinkingLevel: null },
         })
       } finally {
         await server.close()

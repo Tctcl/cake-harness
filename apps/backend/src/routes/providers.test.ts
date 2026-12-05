@@ -104,7 +104,7 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
       // A `200` is a proven key: this suite is about what is stored, not about each provider's probe.
       checkKey: async () => ({ ok: true, verified: true }),
     })
-    const agent = { auth, providers, capabilities: { skills: { list: async () => [], create: async () => undefined, update: async () => undefined, archive: async () => undefined, remove: async () => false } } } as unknown as Agent
+    const agent = { auth, providers, accountSpend: { accounts: async () => [] }, capabilities: { skills: { list: async () => [], create: async () => undefined, update: async () => undefined, archive: async () => undefined, remove: async () => false } } } as unknown as Agent
 
     const server = buildServer(config, { agent })
 
@@ -138,6 +138,34 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
         // The one list is sorted by name, which is what the page shows without sorting again.
         const names = models.json<{ models: { name: string }[] }>().models.map((model) => model.name)
         expect([...names].sort((left, right) => left.localeCompare(right, 'en', { sensitivity: 'base' }))).toEqual(names)
+      } finally {
+        await server.close()
+      }
+    })
+
+    it('renames an account in place and answers with the new label', async () => {
+      const { server, accounts } = await serve()
+      try {
+        const created = await server.inject({
+          method: 'POST',
+          url: '/provider-accounts',
+          payload: { provider: 'opencode-go', label: 'Work', key: 'sk-renamed-later' },
+        })
+        const account = created.json<{ id: string }>()
+
+        const renamed = await server.inject({
+          method: 'PUT',
+          url: `/provider-accounts/${account.id}`,
+          payload: { label: 'Side project' },
+        })
+        expect(renamed.statusCode).toBe(200)
+        expect(renamed.json()).toMatchObject({ id: account.id, label: 'Side project' })
+        // A rename does not touch the key, and the answer never carries it either way.
+        expect(renamed.body).not.toContain('sk-renamed-later')
+        await expect(accounts.secrets(account.id)).resolves.toMatchObject({ secret: 'sk-renamed-later' })
+
+        const listed = await server.inject({ method: 'GET', url: '/provider-accounts' })
+        expect(listed.json()).toMatchObject({ accounts: [{ id: account.id, label: 'Side project' }] })
       } finally {
         await server.close()
       }
@@ -177,7 +205,9 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
         log: { warn: () => undefined, error: () => undefined },
         checkKey: async () => ({ ok: false, problem: 'invalid', message: 'the provider rejected the key' }),
       })
-      const built = buildServer(config, { agent: { auth, providers, capabilities: { skills: {} } } as unknown as Agent })
+      const built = buildServer(config, {
+        agent: { auth, providers, accountSpend: { accounts: async () => [] }, capabilities: { skills: {} } } as unknown as Agent,
+      })
       const server = signedIn(built, await install(built, auth))
       try {
         const refused = await server.inject({

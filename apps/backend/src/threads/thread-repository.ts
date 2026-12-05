@@ -58,7 +58,6 @@ interface ThreadRow {
   readonly environment_id: string | null
   readonly durable_conversation_id: string
   readonly tool_allowlist: string[] | null
-  readonly credential_id: string | null
   readonly model_id: string | null
   readonly thinking_level: ThinkingLevel | null
   readonly archived_at: Date | null
@@ -80,7 +79,6 @@ const toThread = (row: ThreadRow): ChatThread => ({
   durableConversationId: Number(row.durable_conversation_id),
   toolAllowlist: row.tool_allowlist,
   overrides: {
-    credentialId: row.credential_id,
     modelId: row.model_id,
     thinkingLevel: row.thinking_level,
   },
@@ -90,7 +88,7 @@ const toThread = (row: ThreadRow): ChatThread => ({
 })
 
 const COLUMNS = `id, title, title_source, auto_title_entry_id, agent_id, project_id, area_id,
-  environment_id, durable_conversation_id, tool_allowlist, credential_id, model_id, thinking_level, archived_at,
+  environment_id, durable_conversation_id, tool_allowlist, model_id, thinking_level, archived_at,
   created_at, updated_at`
 
 const notArchived = (): AppError =>
@@ -216,7 +214,6 @@ export class ThreadRepository {
       assignments.push(`${column} = $${values.length}`)
     }
 
-    if (patch.credentialId !== undefined) assign('credential_id', patch.credentialId)
     if (patch.modelId !== undefined) assign('model_id', patch.modelId)
     if (patch.thinkingLevel !== undefined) assign('thinking_level', patch.thinkingLevel)
     if (assignments.length === 0) return existing

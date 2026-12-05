@@ -28,7 +28,6 @@ const agent = (overrides: Partial<AgentProfile> = {}): AgentProfile => ({
   callableByAll: false,
   systemPromptAppend: '',
   instructions: '',
-  credentialId: null,
   modelId: null,
   thinkingLevel: 'low',
   approvalPolicy: EMPTY_APPROVAL_POLICY,
@@ -107,7 +106,7 @@ describe('resolveRunSettings', () => {
 describe('validateRunSettings', () => {
   it('accepts nothing to check and a model that can run', () => {
     expect(() => validateRunSettings({}, catalog)).not.toThrow()
-    expect(() => validateRunSettings({ credentialId: null, modelId: null }, catalog)).not.toThrow()
+    expect(() => validateRunSettings({ modelId: null }, catalog)).not.toThrow()
     expect(() => validateRunSettings({ modelId: 'deepseek:deepseek-v4.1-flash' }, catalog)).not.toThrow()
   })
 
@@ -132,23 +131,21 @@ describe('validateRunSettings', () => {
 
 describe('unusableOverrides', () => {
   it('does not clear a deactivated model: the person chose it and it still runs', () => {
-    expect(unusableOverrides({ credentialId: null, modelId: 'openai:gpt-6.1-sol', thinkingLevel: null }, catalog)).toEqual([])
+    expect(unusableOverrides({ modelId: 'openai:gpt-6.1-sol', thinkingLevel: null }, catalog)).toEqual([])
   })
 
   it('clears a model the catalog stopped serving, and a thinking level it does not know', () => {
     expect(
-      unusableOverrides({ credentialId: null, modelId: 'gone:model', thinkingLevel: 'enormous' as never }, catalog),
+      unusableOverrides({ modelId: 'gone:model', thinkingLevel: 'enormous' as never }, catalog),
     ).toEqual(['modelId', 'thinkingLevel'])
   })
 })
 
 describe('validateSubagentRunSettings', () => {
   const settings = (overrides: Partial<{ modelId: string; allowedModels: string[] }> = {}): {
-    credentialId: string | null
     modelId: string
     allowedModels: string[]
   } => ({
-    credentialId: null,
     modelId: 'deepseek:deepseek-v4.1-flash',
     allowedModels: ['deepseek:deepseek-v4.1-flash'],
     ...overrides,
