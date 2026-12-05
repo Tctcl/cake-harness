@@ -6,6 +6,9 @@ import { listAgents, renameThread } from '../../lib/chat-api.ts'
 import type { ChatAgentGrants } from '../../lib/capability-api.ts'
 import { getAgentGrants } from '../../lib/capability-api.ts'
 import { agentMcpApi } from '../../lib/mcp-api.ts'
+import type { ProviderAccount } from '../../lib/provider-api.ts'
+import { listAccounts } from '../../lib/provider-api.ts'
+import { providerLabelOf } from '../../lib/provider-label.ts'
 import { snapshotOf, subscribeToThread } from '../../lib/chat-store.ts'
 import type { DevEnvironment } from '../../lib/environment-api.ts'
 import { getEnvironment } from '../../lib/environment-api.ts'
@@ -127,7 +130,25 @@ export function ThreadInfoSidebar({ thread, project, environmentId, onRenamed }:
   const [grants, setGrants] = useState<ChatAgentGrants | null>(null)
   // MCP grants name an auth as well as a server, so they are read from their own route; only the count is shown here.
   const [mcpCount, setMcpCount] = useState<number | null>(null)
+  // A run reports the account's runtime id; the panel names the account instead. A failure leaves the raw id in place.
+  const [accounts, setAccounts] = useState<readonly ProviderAccount[]>([])
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void listAccounts().then(
+      (loaded) => {
+        if (!cancelled) setAccounts(loaded)
+      },
+      () => {
+        if (!cancelled) setAccounts([])
+      },
+    )
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // The agents offered to this conversation are its project's: the project's own rows and the global ones it kept.
   const projectId = thread?.projectId ?? null
@@ -232,7 +253,9 @@ export function ThreadInfoSidebar({ thread, project, environmentId, onRenamed }:
             </>
           )}
           <Field label="Model">{state.run?.model ?? 'Not run yet'}</Field>
-          <Field label="Provider">{state.run?.provider ?? '—'}</Field>
+          <Field label="Provider">
+            {state.run === null || state.run === undefined ? '—' : providerLabelOf(state.run.provider, accounts)}
+          </Field>
           <Field label="Thinking">{state.run?.thinkingLevel ?? 'Off'}</Field>
           <Field label="Sub agents">
             {state.delegations.length === 0
