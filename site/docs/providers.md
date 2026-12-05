@@ -43,6 +43,12 @@ A model's key is `vendor:slug`, so two providers offering a model of the same na
 
 pi-ai also knows subscription sign-ins — Claude Pro/Max, ChatGPT, SuperGrok, GitHub Copilot, Kimi Code, OpenRouter and Radius among them. Cake starts the two flows the providers need: a **paste** flow (**Anthropic**, **OpenAI Codex**), where the page shows the authorize URL and you paste back the code the provider displays, and a **device** flow (**GitHub Copilot**, **xAI**), where the page shows a code to enter at the provider's address and polls until it answers. A flow expires after fifteen minutes and can be used once. A token the provider later stops honouring turns the account to **needs re-auth**; adding the account again clears it.
 
+## Renaming and spend
+
+An account's label is only a name for you: the pencil on its row renames it in place, and nothing else about the account changes with it — the key, its models and its route stay as they are.
+
+Each account's row also says what it was charged this month, read from the usage ledger: the total and how many calls it paid for. Where a subscription’s cost is the equivalent API price rather than a bill, the line adds how much of that total is estimated, so an exact figure and a guess are never presented as the same number.
+
 ## What usage shows
 
 The usage panel lists one row per provider and billing kind. Two keys on one provider are two logins, so they share a row; a subscription allowance and a pay-per-token key never share one, because a plan’s dollars and a key’s list price are different currencies. The counters are summed from the usage ledger, which records one row per model call; before a project has spent anything they read zero, and a zero means “not recorded”, never “free”.

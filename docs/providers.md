@@ -189,6 +189,33 @@ refused by are what the router journal keeps in memory and the recorder claims b
 only, never replayed into a prompt. Budgets are unchanged in behaviour: `project_budgets` per project, UTC month, 80 % warning,
 `409 BUDGET_EXCEEDED`, and the banner names how much of the spend is estimated.
 
+### What one account spent
+
+The same ledger read along its other column: `GET /provider-accounts/spend` groups this month's `usage_calls` by
+`account_id` and answers `{ accountId, provider, label, calls, costUsd, estimatedCostUsd, pricedCalls }` per account. It is
+a query, not a counter, and it is owner-scoped by joining `provider_accounts` rather than by trusting the column: a call
+whose account is null — one whose account was removed, or one written before the column existed — is nobody's spend and
+appears under no account. `estimatedCostUsd` is the part of `costUsd` the `estimated` flag marked, so the Accounts tab can
+say "$1.50 this month · $0.50 of it estimated" without a second request.
+
+`PUT /provider-accounts/:accountId` renames an account: `{ label }` only. The row's other columns, and the key with them,
+are untouched, and the Accounts tab edits the label inline.
+
+### Migration 48
+
+```sql
+ALTER TABLE agents DROP COLUMN IF EXISTS credential_id;
+ALTER TABLE chat_threads DROP COLUMN IF EXISTS credential_id;
+ALTER TABLE oauth_flows ADD CONSTRAINT oauth_flows_account_id_fkey
+  FOREIGN KEY (account_id) REFERENCES provider_accounts (id) ON DELETE CASCADE;
+```
+
+Migration 42 moved the keys into `provider_accounts` and left two columns holding an id nothing reads: which account pays
+is the model's route, so an agent and a conversation no longer name one, and both `credentialId` fields left the API with
+them. The constraint is the opposite fix — a flow writes the account it created, so the row must go when that account does
+instead of outliving it as a dangling uuid. `providers/model-id.ts` went with the legacy `provider/model` key shape it
+existed for; the merged list is keyed `vendor:slug` (`providers/model-list.ts`).
+
 ## Tests
 
 - `providers/model-list.test.ts` — five providers one row, the punctuation pair, the aggregator strip, two vendors apart,
@@ -200,7 +227,9 @@ only, never replayed into a prompt. Budgets are unchanged in behaviour: `project
 - `providers/quota.test.ts` — header families, `retry-after`, meters, the backoff, `unknown` stays unknown.
 - `providers/prices.test.ts` — the Go table against the installed catalog.
 - `routes/providers.test.ts` — add by key, no secret on the wire, the merged list, activation, the route round trip, removal,
-  sign-in shapes.
+  sign-in shapes, renaming an account without touching its key.
+- `routes/account-spend.test.ts` — this month per account against a real server: the estimated split, an empty month, and a
+  call whose account was removed.
 - `usage/accounting.test.ts`, `usage/usage-repository.test.ts` — the estimated split and the new columns.
 
 ## Sources
