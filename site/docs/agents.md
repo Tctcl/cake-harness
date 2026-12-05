@@ -6,7 +6,7 @@ sidebar:
   label: Agents
 ---
 
-An agent is a reusable profile. It lives in one workspace, or — when it belongs to no workspace — it is **global**: seeded once for the install and visible in every workspace. **Build**, **Plan** and **Explore** are the global ones. Profiles let the same Pi harness act as a builder, reviewer, researcher, or planner. Every agent receives Cake's application-wide base system prompt first; edit it in **Settings → Agents & prompts**.
+An agent is a reusable profile. It lives in one project, or — when it belongs to no project — it is **global**: seeded once for the install and visible in every project. **Build**, **Plan** and **Explore** are the global ones. Profiles let the same Pi harness act as a builder, reviewer, researcher, or planner. Every agent receives Cake's application-wide base system prompt first; edit it in **Settings → Agents & prompts**.
 
 ## Profile settings
 
@@ -18,13 +18,13 @@ An agent is a reusable profile. It lives in one workspace, or — when it belong
 | System prompt append | Extra context or personality added after Cake's base system prompt |
 | Instructions | Standing instructions for its work |
 | Tool grants | Every available tool, or exactly the capabilities this profile may use |
-| Callable by (sub agents) | The agents that may name it in a `delegate` call; *every agent in every workspace* lifts that to everyone in reach |
+| Callable by (sub agents) | The agents that may name it in a `delegate` call; *every agent in every project* lifts that to everyone in reach |
 
 Which account pays for a call is not a profile setting. Accounts are install-wide and each model's route decides the payer, so an unknown model is the one thing a profile can get wrong here. If no account can pay for any model, add one in **Settings → Providers**; GitHub, MCP and web search keys belong under **Settings → Keys** instead.
 
 The base prompt is followed by the agent's system prompt append and instructions. New agents start with an empty append. Changing a profile does not rewrite earlier transcript messages; for a one-chat change, use the conversation's model and thinking-level controls instead.
 
-A global profile's grants are resolved per workspace at run time: `grant ∩ what the workspace links ∩ what the registry offers`. That is what lets **Build** work everywhere while a skill or MCP server one workspace never linked is simply dropped for that run. The workspace's tabs show such a profile read-only and name what is unavailable there.
+A global profile's grants are resolved per project at run time: `grant ∩ what the project links ∩ what the registry offers`. That is what lets **Build** work everywhere while a skill or MCP server one project never linked is simply dropped for that run. The project's tabs show such a profile read-only and name what is unavailable there.
 
 ## Example: a Plan agent
 
@@ -32,9 +32,9 @@ This profile inspects code and public documentation, then returns a plan. Its gr
 
 ### 1. Create the profile and select its tools
 
-**Plan** exists once for the install and every workspace sees it, with exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add`, and `project_link`. To make your own, open **Agents**, select **New agent**, and name it **Plan**. Turn off **All tools available here**, then grant only those eleven tools. Do not grant `write`, `edit`, `bash`, `codemode`, or the other `project_*` writes: a plan writes the list it plans, it does not close work it never did.
+**Plan** exists once for the install and every project sees it, with exactly `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add`, and `project_link`. To make your own, open **Agents**, select **New agent**, and name it **Plan**. Turn off **All tools available here**, then grant only those eleven tools. Do not grant `write`, `edit`, `bash`, `codemode`, or the other `project_*` writes: a plan writes the list it plans, it does not close work it never did.
 
-The registry's tool catalog is synchronized at startup, so there is no manual sync step. Other agents in the same workspace can independently keep editing and shell tools.
+The registry's tool catalog is synchronized at startup, so there is no manual sync step. Other agents in the same project can independently keep editing and shell tools.
 
 ### 2. Choose its run settings
 
@@ -48,7 +48,7 @@ The shared Cake base prompt already describes the harness and its boundaries. Pu
 You are Plan, a read-only software planning agent.
 
 Inspect the relevant code and configuration before proposing changes. Use read,
-grep, find, and ls to examine the workspace; use git only for status, history,
+grep, find, and ls to examine the project; use git only for status, history,
 diffs, file history, branches, and remotes; use web_fetch for specific public
 documentation URLs. Never modify files, run shell commands, or claim to have
 done so.
@@ -73,17 +73,17 @@ Start a conversation with **Plan** and ask for an implementation plan. The trans
 ## Sub agents
 
 A sub agent is a profile an agent hands work to. You do not start it in a conversation: the
-workspace's **Sub agents** tab defines it, an agent calls it with the `delegate` tool, and the
+project's **Sub agents** tab defines it, an agent calls it with the `delegate` tool, and the
 answer comes back as that tool's result.
 
 | Field | What it controls |
 | --- | --- |
-| Name and description | How the profile appears in the workspace and in the sub agent's own reminder |
+| Name and description | How the profile appears in the project and in the sub agent's own reminder |
 | Model and thinking level | What the child runs on, unless the call overrides both |
 | Allowed models | The models a `delegate` call may override to |
 | System prompt append, instructions | The child's own text, separate from the app prompt and from the calling agent's |
 | Tool grants | Every tool, or exactly the ones this child may use |
-| Callable by | Which agents may name it in a `delegate` call: global ones and the ones of the workspace the run happens in |
+| Callable by | Which agents may name it in a `delegate` call: global ones and the ones of the project the run happens in |
 
 What a `delegate` call does:
 

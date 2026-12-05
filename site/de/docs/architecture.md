@@ -1,6 +1,6 @@
 ---
 title: Architektur
-description: Referenz für die Compose-Dienste, Docker-Netze, den Tool-Pfad im Workspace, Images und den Zustand auf der Platte.
+description: Referenz für die Compose-Dienste, Docker-Netze, den Tool-Pfad im Projekt, Images und den Zustand auf der Platte.
 sidebar:
   order: 17
   label: Architektur
@@ -30,7 +30,7 @@ internet ------------------>|  Traefik  |
                  |                             |
           cake_api-rw                    cake-workspaces
                  |                             |
-       read-write socket proxy          workspace containers
+       read-write socket proxy          environment containers
                  |                        pi-env tool daemon
                  v                        browser terminals
        /var/run/docker.sock
@@ -61,12 +61,12 @@ Die App braucht kein CORS und keine zweite Routing-Tabelle, weil Browser-Oberfl�
 | `db` | `cake_db` | App und Postgres; `internal: true` |
 | `api-ro` | `cake_api-ro` | Traefik und sein rein lesender Docker-Proxy |
 | `api-rw` | `cake_api-rw` | App und ihr Docker-Proxy mit Schreibrechten |
-| `workspaces` | `cake-workspaces` | App und dynamisch angelegte Workspace-Container |
+| `projects` | `cake-workspaces` | App und dynamisch angelegte Projekt-Container |
 | `secrets` | `cake_secrets` | App und Secrets-Store; `internal: true` |
 
-Ein Workspace tritt `cake-workspaces` bei und erreicht dort die App. Weder `db` noch eines der Docker-API-Netze oder `secrets` kommt hinzu.
+Ein Projekt tritt `cake-workspaces` bei und erreicht dort die App. Weder `db` noch eines der Docker-API-Netze oder `secrets` kommt hinzu.
 
-Compose setzt sowohl `WORKSPACE_NETWORK=cake-workspaces` als auch `WORKSPACE_BACKEND_URL=http://app:8080`. Das Backend lehnt eine Konfiguration mit nur einem von beiden ab. Der Workspace nutzt diese Verbindung für seinen Backend-Dokumentfluss; die Ausführung von Tools passiert weiterhin lokal über pi-env.
+Compose setzt sowohl `WORKSPACE_NETWORK=cake-workspaces` als auch `WORKSPACE_BACKEND_URL=http://app:8080`. Das Backend lehnt eine Konfiguration mit nur einem von beiden ab. Das Projekt nutzt diese Verbindung für seinen Backend-Dokumentfluss; die Ausführung von Tools passiert weiterhin lokal über pi-env.
 
 Der Docker-Provider von Traefik ist ausdrücklich auf `cake-edge` gepinnt. Container-Labels nehmen Dienste ins Routing auf, und die Regel der App passt auf `Host(${DOMAIN})` am HTTPS-Einstiegspunkt.
 
@@ -74,7 +74,7 @@ Der Docker-Provider von Traefik ist ausdrücklich auf `cake-edge` gepinnt. Conta
 
 Der rein lesende Proxy erlaubt nur die Zugriffe, die Traefik braucht. Der Proxy mit Schreibrechten aktiviert containers, exec, images, volumes, networks, info, events, `POST` und start/stop/restart. Swarm, secrets, configs, plugins, nodes, sessions und system bleiben aus.
 
-Keiner der beiden Socket-Proxies liegt in `edge` oder `cake-workspaces`. So bleibt der Docker-API-Zugriff von den Workspace-Containern fern. Die Fähigkeit zum Schreiben ist auf dem Host trotzdem gleichwertig zu root; das Filtern von Endpunkten ersetzt weder Rootless Docker noch eine Isolationsgrenze für privilegierte Container.
+Keiner der beiden Socket-Proxies liegt in `edge` oder `cake-workspaces`. So bleibt der Docker-API-Zugriff von das Projekt-Containern fern. Die Fähigkeit zum Schreiben ist auf dem Host trotzdem gleichwertig zu root; das Filtern von Endpunkten ersetzt weder Rootless Docker noch eine Isolationsgrenze für privilegierte Container.
 
 ## Zustand und Code auf dem Host
 
@@ -92,7 +92,7 @@ Keiner der beiden Socket-Proxies liegt in `edge` oder `cake-workspaces`. So blei
   traefik/acme.json                Let's Encrypt state, mode 0600
   ciphergate/gateway.db            secrets-store database
   ciphergate/gateway.key           root of trust for stored secrets
-  workspaces/<id>/                 workspace container state
+  workspaces/<id>/                 environment container state
   backups/
   updater.log                      update helper output
   first-run-credentials            remove after saving the generated credentials
@@ -116,7 +116,7 @@ Drei eigene Images werden für `linux/amd64` veröffentlicht:
 
 ```text
 ghcr.io/tctcl/cake-harness             product: Fastify + product browser interface
-ghcr.io/tctcl/cake-harness/workspace   workspace tools and pi-env environment
+ghcr.io/tctcl/cake-harness/workspace   project tools and pi-env environment
 ghcr.io/tctcl/cake-harness/ciphergate  secrets store
 ```
 

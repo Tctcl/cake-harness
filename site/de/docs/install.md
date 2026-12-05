@@ -59,10 +59,10 @@ Wenn du den Installer ohne `--channel` erneut ausführst, bleibt der vorhandene 
 Jeder Schritt ist idempotent:
 
 1. Channel, Version, Domain, Architektur und Rechte prüfen.
-2. Release sowie Produkt-, Workspace- und Secrets-Store-Image auflösen.
+2. Release sowie Produkt-, Projekt- und Secrets-Store-Image auflösen.
 3. Docker aus dem apt-Repository von Docker installieren, wenn Compose nicht verfügbar ist.
 4. Das Deployment-Bundle nach `/opt/cake-harness` legen.
-5. `/var/lib/cake-harness` mit den Verzeichnissen `traefik`, `workspaces` und `backups` anlegen.
+5. `/var/lib/cake-harness` mit den Verzeichnissen `traefik`, `projects` und `backups` anlegen.
 6. Die Gruppe `cake-updater` mit gid `1001` und das Laufzeitverzeichnis `/run/cake` anlegen.
 7. `/var/lib/cake-harness/.env` einmalig schreiben, mit generierten Secrets für Datenbank und Verschlüsselung. Bei späteren Läufen nur die Einstellungen für Channel, Version und Images aktualisieren.
 8. Das Keyfile des Secrets-Store erzeugen, seine Datenbank initialisieren und den Reader-Consumer `cake-backend` anlegen.

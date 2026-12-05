@@ -20,7 +20,7 @@ Cake supports one fresh server running one Cake stack. It is not a cluster, a mu
 
 The installer checks `uname -m` and refuses architectures other than amd64. It reads `/etc/os-release` and warns on distributions other than Ubuntu; those systems may need a different Docker repository.
 
-No fixed disk minimum is declared. Allow room for the three first-party images, workspace files, Postgres, secrets, and logs. Code lives in `/opt/cake-harness`, mutable state in `/var/lib/cake-harness`, and Postgres in the named volume `cake_postgres-data`.
+No fixed disk minimum is declared. Allow room for the three first-party images, project files, Postgres, secrets, and logs. Code lives in `/opt/cake-harness`, mutable state in `/var/lib/cake-harness`, and Postgres in the named volume `cake_postgres-data`.
 
 ## Domain and DNS
 

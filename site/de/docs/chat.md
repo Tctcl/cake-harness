@@ -10,7 +10,7 @@ Der Chat in Cake ist eine Live-Ansicht einer dauerhaften Pi-Unterhaltung. Er ist
 
 ## Eine Unterhaltung starten und wieder öffnen
 
-Wähle **+** neben einem Workspace und wähle auf Nachfrage einen Agent. Die Unterhaltung gehört zu diesem Workspace und startet mit dem ausgewählten Agent-Profil. Liegt sie in keinem Projekt, fragt Cake zusätzlich nach **Run in** — wähle ein Environment oder **Nowhere** für einen Chat, der nur die Tools braucht, die ohne Container laufen.
+Wähle **+** neben einem Projekt und wähle auf Nachfrage einen Agent. Die Unterhaltung gehört zu diesem Projekt und startet mit dem ausgewählten Agent-Profil. Liegt sie in keinem Projekt, fragt Cake zusätzlich nach **Run in** — wähle ein Environment oder **Nowhere** für einen Chat, der nur die Tools braucht, die ohne Container laufen.
 
 Enter schickt das Eingabefeld ab, Shift+Enter fügt einen Zeilenumbruch ein. Eine Unterhaltung benennst du über ihre obere Leiste um. Wenn du zum Thread zurückkehrst oder den Browser neu lädst, verbindest du dich wieder mit dem gespeicherten Transcript.
 
@@ -31,7 +31,7 @@ Argumente und Ergebnisse von Tool-Aufrufen werden im Stream auf 4.000 Zeichen ge
 
 Wenn eine Entscheidung den Fortschritt blockiert, kann der Agent `ask_user` aufrufen. Der Run pausiert mit einer Fragekarte im Transcript, bis du eine Option wählst oder eine freie Antwort eingibst; die Antwort wird zum Tool-Ergebnis und der Run läuft weiter. Diese Pause ist dauerhaft und bleibt nach einem Neustart des Backends erhalten.
 
-Wo ein Tool läuft, hängt davon ab, wo die Unterhaltung läuft. Im Container eines Environments laufen Datei- und Shell-Aufrufe dort über pi-env. In General sind nur die Tools ohne Umgebung verfügbar, und private Adressen werden abgelehnt. Eine Unterhaltung, die mit **Run in → Nowhere** gestartet wurde, hat gar keine Shell und keine Dateien. Siehe [Tools](../tools/).
+Wo ein Tool läuft, hängt davon ab, wo die Unterhaltung läuft. Im Container eines Environments laufen Datei- und Shell-Aufrufe dort über pi-env. Ohne Environment sind nur die Tools ohne Umgebung verfügbar, und private Adressen werden abgelehnt. Eine Unterhaltung, die mit **Run in → Nowhere** gestartet wurde, hat gar keine Shell und keine Dateien. Siehe [Tools](../tools/).
 
 ## Steuerelemente pro Unterhaltung
 
@@ -39,7 +39,7 @@ Die Steuerelemente der Unterhaltung schalten schnell um:
 
 | Steuerelement | Wirkung |
 | --- | --- |
-| Agent | Mit einem anderen Profil antworten, das der Workspace sieht — global oder eigenes |
+| Agent | Mit einem anderen Profil antworten, das das Projekt sieht — global oder eigenes |
 | Modell | Ein anderes Modell aus der Liste der Installation nutzen |
 | Thinking-Level | Das Reasoning-Level für diesen Chat ändern |
 
@@ -105,9 +105,9 @@ Container. Das Tool `snapshots` listet diese Turns und holt einen davon zurück;
 
 - Ein Restore speichert den aktuellen Tree vorher als eigenen Turn, ist also durch das
   Zurückholen dieses Turns umkehrbar.
-- `paths` holt einen Teilbaum statt des ganzen Trees zurück. Ein Pfad, der den Workspace verlässt
+- `paths` holt einen Teilbaum statt des ganzen Trees zurück. Ein Pfad, der das Projekt verlässt
   oder ein Symlink nach draußen ist, wird abgelehnt.
-- Nichts außerhalb von `/home/dev/workspace` wird gesnapshottet, und der Workspace General hat
+- Nichts außerhalb von `/home/dev/workspace` wird gesnapshottet, und eine Unterhaltung ohne Environment hat
   keinen Tree dafür.
 
 ## Die Panels
@@ -121,7 +121,7 @@ Container. Das Tool `snapshots` listet diese Turns und holt einen davon zurück;
 | Sub agents | Die Kinder dieser Unterhaltung: Modell, Status, bisherige Ausgabe |
 | Todos | Die Aufgabenliste, die Checks und Ergebnisse jedes Items, die Kinder darunter |
 | Terminal | Ein PTY im Container des Environments |
-| Provider usage | Die Provider, die dieser Workspace erreicht. Die Zähler stehen noch auf null: bisher schreibt nichts Usage mit |
+| Provider usage | Die Provider, die dieses Projekt erreicht. Die Zähler stehen noch auf null: bisher schreibt nichts Usage mit |
 
 ## Live-Updates und Dauerhaftigkeit
 

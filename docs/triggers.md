@@ -11,16 +11,16 @@ implementation, `apps/frontend/src/components/triggers/` the panel, and
 
 ## What a trigger belongs to
 
-A trigger belongs to a **project**, or to a project-less place. It never belongs
-to a workspace: the same way a conversation in a project runs where that project
-runs, a trigger in a project fires into that project, and a trigger with no
-project names an environment of its own, or none.
+A trigger belongs to a **project**, or to a project-less place. The same way a
+conversation in a project runs where that project runs, a trigger in a project
+fires into that project, and a trigger with no project names an environment of its
+own, or none.
 
 | Column | Meaning |
 | --- | --- |
 | `project_id` | The project the work is about; `NULL` is a trigger with no project |
 | `environment_id` | Where a project-less trigger runs; ignored when there is a project |
-| `agent_id` | The agent a fire runs as; a global agent is fine, since agents are not workspace-owned |
+| `agent_id` | The agent a fire runs as; a global agent is fine, since a fire has no project of its own unless the trigger names one |
 
 Both reference rows that outlive the trigger only by cascade: a trigger of a
 deleted project goes with it, and one that names a deleted environment keeps

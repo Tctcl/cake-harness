@@ -1,10 +1,10 @@
 # Cake
 
 Cake is a self-hosted web interface for coding agents built on [Pi](https://pi.dev): every
-workspace is its own Docker container, and every agent profile in it has its own model, key,
-prompt and tool grants.
+environment is its own Docker container, every project is one folder inside one, and every
+agent profile has its own model, key, prompt and tool grants.
 
-<!-- screenshot pending (./docs/screenshots/landing-chat.png): A Cake conversation mid-turn in a container-backed workspace, with the todo panel open -->
+<!-- screenshot pending (./docs/screenshots/landing-chat.png): A Cake conversation mid-turn in a container-backed project, with the todo panel open -->
 
 
 > **Status: pre-1.0.** Routes, schemas and screens still move between minor releases. Follow a
@@ -15,20 +15,22 @@ prompt and tool grants.
 - A chat over a durable Pi conversation: thinking, every tool call with its result, the
   context rows the model was given, and compaction lines. A run can be stopped, or steered
   with a message while it is working.
-- A workspace is a Docker container. `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`
+- An environment is a Docker container, and a project is one folder inside it. `read`, `write`,
+  `edit`, `bash`, `grep`, `find`, `ls`
   and `git` run inside it through a pi-env daemon, and no port is published per tool. The
   same container has a browser terminal and an SSH port for VS Code Remote-SSH.
 - Web search and page fetch. `web_search` queries Brave's Search API or a self-hosted
   SearXNG instance, whichever is chosen in Settings, and answers a title, a URL and a snippet
   per result; `web_fetch` reads a page you already know.
-- As many agent profiles per workspace as the work needs: model, provider key, thinking
+- As many agent profiles as the work needs: model, provider key, thinking
   level, system prompt append, instructions, and either every tool or an explicit grant.
   **Build** (everything), **Plan** (read-only) and the **Explore** sub agent are global: seeded
-  once, visible in every workspace, with their grants resolved against the workspace a
-  conversation runs in.
+  once, visible in every project, with their grants resolved against the project a
+  conversation runs in. A project can also own profiles, skills and MCP servers, and hide
+  shared ones.
 - An approval policy on top of the grants: allow, ask or deny per tool, plus shell
   patterns for the shapes that destroy work — `rm -rf`, `git push`, a download piped
-  into a shell — and a rule for writes outside the workspace. "Ask" holds the call
+  into a shell — and a rule for writes outside the tree. "Ask" holds the call
   durably, so a restart does not lose it; the chat card answers it once, for the
   conversation, or refuses it with a reason the model reads. Every decision is
   recorded in the transcript ([`docs/approvals.md`](./docs/approvals.md)).
@@ -36,7 +38,7 @@ prompt and tool grants.
   parallel, and `mode: "verify"` gives the child only tools that can look: no write, no
   edit, no shell, no snapshot restore. A child can run in a fresh git worktree.
 - A todo list per conversation. The agent writes it with `todo_update`, and the only way to
-  `done` is `todo_complete`, which runs the item's checks in the workspace container: exit
+  `done` is `todo_complete`, which runs the item's checks in the environment's container: exit
   code, output contains, or regex, with a timeout up to ten minutes. The **Todos** panel
   shows each item, its checks and the sub agents working under it.
 - A snapshot after every turn that changed files. A shadow git store in the container takes a
@@ -59,7 +61,7 @@ prompt and tool grants.
 - Skills and MCP servers reach runs. A granted skill's name and one line ride in the turn's
   reminder and its instructions load on demand through the `skill` tool; a granted MCP server's
   tools appear as `mcp__<server>__<tool>`, called from the backend for an endpoint and run inside
-  the workspace container for a command.
+  the environment's container for a command.
 
 ## Try it
 
@@ -93,13 +95,13 @@ security model.
 browser ──── HTTP/WS ────► Cake app (Fastify serving the API and the React SPA, one origin)
                              ├── Postgres: pi-durable conversations, todos, Cake's tables
                              ├── CipherGate: environment secrets, on an internal network
-                             └── socket proxy ──► workspace containers (one per workspace)
+                             └── socket proxy ──► environment containers (one per environment)
                                                    └── pi-env daemon: file/shell tools, terminals
 ```
 
 The harness and the conversation live in the app; the container is where work happens. Tools
 are handed to the container's daemon, so stopping or restarting a container does not touch the
-transcript. Workspace containers join one network with the app and nothing else: no database,
+transcript. Environment containers join one network with the app and nothing else: no database,
 no secrets store, no Docker socket.
 
 ## Work on it
@@ -116,9 +118,9 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 
 | Path | What it is |
 | --- | --- |
-| `apps/backend` | Fastify service: auth, workspaces, agents, containers, terminals, providers, chat, tools |
-| `apps/frontend` | React + Vite client: chat, workspace settings, credentials, terminal |
-| `apps/agent` | Workspace image and its bootstrap (not part of `pnpm dev`) |
+| `apps/backend` | Fastify service: auth, projects, agents, environments, terminals, providers, chat, tools |
+| `apps/frontend` | React + Vite client: chat, project pages, settings, credentials, terminal |
+| `apps/agent` | Environment image and its bootstrap (not part of `pnpm dev`) |
 | `packages/*` | Shared TypeScript, oxlint and Vitest presets |
 | `deploy/` | The Compose stack, the Coolify variant, the installer |
 | `docs/` | Deployment, architecture notes, use cases, screenshot plan |

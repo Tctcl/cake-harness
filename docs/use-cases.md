@@ -5,23 +5,24 @@ starts from, the clicks, what should appear, and the checks that separate "the a
 worked" from "it worked". The checks are the point: they are written so a later pass — manual
 or scripted against the API and a Playwright run — can turn them into an acceptance test.
 
-Everything here runs against one install and one container-backed workspace. The **General**
-workspace is a different thing: no shell or file tools, so none of these flows work there.
+Everything here runs against one install with one container-backed environment. A conversation
+with no environment is a different thing: no shell or file tools, so none of these flows work
+there.
 
 ## The seed every case starts from
 
 1. Install Cake ([install](./deployment.md) or the tctcl.de pages), sign in as the owner.
 2. **Settings → Providers** → **Accounts**: add an OpenCode Go key. It is checked against
    the provider before it is stored.
-3. Sidebar: **New workspace…**, name it `demo`. Cake creates the workspace, its container
-   record, and two agents: **Build** (every tool) and **Plan** (read-only).
-4. `demo` → **Agents** → **Build**: choose a model and thinking level, then save. Which
+3. **Settings → Environments**: add one, then start it and wait for `running`.
+4. Sidebar: **+** on a project heading, or **New conversation** with no project, and pick
+   **Build**. A new conversation gets a project through the dialog's project select, and the
+   project names the environment it runs in.
+5. **Settings → Agents → Build**: choose a model and thinking level, then save. Which
    account pays for that model is the model's route (Settings → Providers → **Models**), not
-   a choice of this workspace.
-5. `demo` → **Environment**: start the container if it is not running, and wait for
-   `running`.
+   a choice of a project.
 
-The workspace container starts in `/home/dev/workspace`, with pnpm, ripgrep, `gh`, jq, `unzip`
+The environment's container starts in `/home/dev/workspace`, with pnpm, ripgrep, `gh`, jq, `unzip`
 and a C/C++ toolchain in the image. `/home/dev` is a volume, so clones and global tools
 survive a container restart.
 
@@ -136,7 +137,7 @@ profile is a grant set, not a prompt suggestion.
 
 **What proves it works**
 
-- Plan's transcript has no `write`, `edit` or `bash` call, and no file in the workspace changed
+- Plan's transcript has no `write`, `edit` or `bash` call, and no file in the tree changed
   (`git status` in the terminal), while its answer still names the real files.
 - Build's transcript applies the plan and its `todo_complete` checks pass.
 - The first turn of each conversation carries a context row with the prompt sections and the
@@ -246,7 +247,7 @@ finding out.
 
 **Known limits**
 
-- Checks run with the workspace container's shell, as `dev`, in `/home/dev/workspace`. A check
+- Checks run with the environment container's shell, as `dev`, in `/home/dev/workspace`. A check
   that needs a service the container does not have will fail no matter what the agent does.
 - The list belongs to one conversation and one agent. A sub agent keeps its own list.
 
@@ -286,7 +287,7 @@ people look first when something went wrong.
 **Known limits**
 
 - The store lives in `/home/dev/.cake/snapshots` inside the container and only tracks
-  `/home/dev/workspace`. Work outside the workspace, and the General workspace entirely, is not
+  `/home/dev/workspace`. Work outside that tree, and a conversation with no environment, is not
   snapshotted.
 - A path that leaves the work tree or is a symlink out of it is refused, not restored.
 
@@ -296,7 +297,7 @@ people look first when something went wrong.
 
 **Why this one:** it is the cheapest interaction in the product and the one people miss.
 
-**Setup:** any conversation with **Build** and a repository in the workspace.
+**Setup:** any conversation with **Build** and a repository in the environment.
 
 **Steps**
 
@@ -328,7 +329,7 @@ people look first when something went wrong.
 Planned, not measured. There are no numbers in this file on purpose: a comparison without a
 fixed task set, machine and model is noise, and I have not run one yet.
 
-The plan is to run the same six tasks from this file, each from a clean workspace at the same
+The plan is to run the same six tasks from this file, each from a clean environment at the same
 commit, on the same host, with the same model and thinking level:
 
 - **Task success** — did the task's own check pass (the `todo_complete` command, or the

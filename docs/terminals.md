@@ -31,7 +31,7 @@ running build, and reattaching must not start from a blank screen.
 All of them are mounted under
 `/environments/:environmentId/terminals` because a terminal is a use of an
 environment, not a thing of its own: it dies with the environment and inherits its
-identity. There is no workspace in the path — an environment is nobody's property
+identity. There is no project in the path — an environment is nobody's property
 but its owner's. The container id never crosses this
 boundary — a client names an environment and a session.
 

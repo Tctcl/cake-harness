@@ -8,7 +8,7 @@ sidebar:
 
 A trigger is work that arrives without a person. Something happens — a cron line comes round, a repository publishes a release, GitHub delivers a webhook — and Cake puts a message into a conversation as an agent, exactly as if you had typed it.
 
-A trigger belongs to a project, or to no project at all. It does not belong to a workspace: the conversation a trigger opens runs where that project runs, the same as a conversation you start yourself.
+A trigger belongs to a project, or to no project at all. It does not belong to a project: the conversation a trigger opens runs where that project runs, the same as a conversation you start yourself.
 
 ## The panel
 

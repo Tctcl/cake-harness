@@ -6,7 +6,7 @@ sidebar:
   label: Provider
 ---
 
-Cake spricht über `@earendil-works/pi-ai` mit Modell-Providern und bietet jeden Provider an, den diese Bibliothek mitbringt. Du fügst ein Konto einmal unter **Settings → Providers** hinzu — einen Key oder eine Anmeldung —, und seine Modelle landen in der einen Liste der Installation. Welches Konto einen Aufruf bezahlt, entscheidet die Route des Modells, nicht ein Workspace.
+Cake spricht über `@earendil-works/pi-ai` mit Modell-Providern und bietet jeden Provider an, den diese Bibliothek mitbringt. Du fügst ein Konto einmal unter **Settings → Providers** hinzu — einen Key oder eine Anmeldung —, und seine Modelle landen in der einen Liste der Installation. Welches Konto einen Aufruf bezahlt, entscheidet die Route des Modells, nicht ein Projekt.
 
 ## Was hinzugefügt werden kann
 
@@ -20,7 +20,7 @@ Ein Login besteht aus einem Namen, dem Key und — nur wo der Provider es verlan
 | --- | --- | --- |
 | Base URL | alle, bei Azure Pflicht | Anfragen dieses Logins an ein Gateway, einen Proxy oder einen regionalen Endpunkt schicken statt an die Adresse des Providers |
 | Region | Amazon Bedrock | Die AWS-Region, aus der die Modelle kommen |
-| Project, Location | Google Vertex | Google-Cloud-Projekt und Region |
+| Projekt, Location | Google Vertex | Google-Cloud-Projekt und Region |
 | Account ID | Cloudflare Workers AI und AI Gateway | Das Cloudflare-Konto |
 | Gateway ID | Cloudflare AI Gateway | Das AI Gateway, über das Anfragen laufen |
 | Deployment | Azure | Der Deployment-Name, wenn die Ressource für alle Modelle einen nutzt |
@@ -45,4 +45,4 @@ pi-ai kennt auch Abo-Anmeldungen — unter anderem Claude Pro/Max, ChatGPT, Supe
 
 ## Was die Usage-Anzeige zeigt
 
-Die Usage-Anzeige listet eine Zeile pro Provider und Abrechnungsart. Zwei Keys auf einem Provider sind zwei Logins und teilen sich eine Zeile; ein Abo-Kontingent und ein Key pro Token teilen sich nie eine Zeile, denn die Dollar eines Plans und der Listenpreis eines Keys sind verschiedene Währungen. Die Zähler werden aus dem Usage-Ledger summiert, das einen Eintrag pro Modellaufruf festhält; bevor ein Workspace etwas ausgegeben hat, stehen sie auf null, und eine Null heißt „nicht erfasst“, nie „kostenlos“.
+Die Usage-Anzeige listet eine Zeile pro Provider und Abrechnungsart. Zwei Keys auf einem Provider sind zwei Logins und teilen sich eine Zeile; ein Abo-Kontingent und ein Key pro Token teilen sich nie eine Zeile, denn die Dollar eines Plans und der Listenpreis eines Keys sind verschiedene Währungen. Die Zähler werden aus dem Usage-Ledger summiert, das einen Eintrag pro Modellaufruf festhält; bevor ein Projekt etwas ausgegeben hat, stehen sie auf null, und eine Null heißt „nicht erfasst“, nie „kostenlos“.

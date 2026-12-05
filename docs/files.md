@@ -80,7 +80,7 @@ explicit "download large file" press, and the route streams it then. It streams 
 is ever held in the backend's memory.
 
 `Content-Type` comes from the same sniffing; anything that is not text, an image or a PDF is served
-as `application/octet-stream` with `Content-Disposition: attachment`, because a workspace file
+as `application/octet-stream` with `Content-Disposition: attachment`, because a file in the tree
 served inline from the app's own origin would run as the app. Every response also carries
 `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
 
@@ -113,10 +113,10 @@ ours", so every other URL keeps the browser's behaviour (and Streamdown's link-s
 
 | Written | Means |
 | --- | --- |
-| `[app.ts](src/app.ts)` | a workspace file |
+| `[app.ts](src/app.ts)` | a file in the tree |
 | `[app.ts](src/app.ts#L10)` | that file, at line 10 |
 | `[install.sh](install.sh#L1-L20)` | that file, lines 1–20 |
-| `/src/app.ts` | the same file, from the workspace root |
+| `/src/app.ts` | the same file, from the environment's folder |
 | `[todo](cake://todo/12)` | the Todos panel |
 | `[call](cake://tool/<callId>)` | the tool call, if it is on screen |
 

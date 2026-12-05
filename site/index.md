@@ -1,14 +1,14 @@
 ---
 title: Cake
-description: A self-hosted web interface for coding agents built on Pi, where each workspace runs in its own Docker container and holds several agent profiles.
+description: A self-hosted web interface for coding agents built on Pi, where each project runs in its own Docker container and holds several agent profiles.
 ---
 
 Cake is a web interface for coding agents built on [Pi](https://pi.dev) by Earendil. Pi gives
 you an agent in a terminal. Cake puts it in the browser, gives every piece of work its own
-Docker container, and lets one workspace hold several agent profiles with their own model, key,
+Docker container, and lets one project hold several agent profiles with their own model, key,
 prompt and tools.
 
-<!-- screenshot pending (./assets/landing-chat.png): A Cake conversation mid-turn in a container-backed workspace, with the todo panel open -->
+<!-- screenshot pending (./assets/landing-chat.png): A Cake conversation mid-turn in a container-backed project, with the todo panel open -->
 
 The container is the boundary: `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls` and `git`
 run inside it through a pi-env daemon, with no port published per tool, and the same container
@@ -19,7 +19,7 @@ in the container, so a restart does not take the transcript with it.
 
 - A chat that streams the turn: thinking, every tool call with its result, the context rows the
   model was given, and compaction lines. Stop a run, or steer it with a message while it works.
-- Agent profiles per workspace. **Build** starts with every tool; **Plan** starts with the
+- Agent profiles per project. **Build** starts with every tool; **Plan** starts with the
   read-only ones. Each profile sets its own model, provider key, thinking level, prompt append,
   instructions and tool grants.
 - Sub agents an agent delegates to. Calls in one round run in parallel, and `verify` mode gives
@@ -67,17 +67,17 @@ willing to lose.
 browser ──── HTTP/WS ────► Cake app (Fastify serving the API and the React SPA, one origin)
                              ├── Postgres: pi-durable conversations, todos, Cake's tables
                              ├── CipherGate: environment secrets, on an internal network
-                             └── socket proxy ──► workspace containers
+                             └── socket proxy ──► environment containers
                                                    └── pi-env daemon: file/shell tools, terminals
 ```
 
-One Compose project per install, one domain, one Postgres. Workspace containers are created by
+One Compose project per install, one domain, one Postgres. Environment containers are created by
 the backend through a socket proxy and join one network with the app and nothing else — no
 database, no secrets store, no Docker socket. No hosted control plane, no vendor account.
 
 ## Where to look next
 
-[Workspaces](./docs/workspaces/) explains the container, the terminal and persistent tooling.
+[Projects](./docs/projects/) explains the container, the terminal and persistent tooling.
 [Agents](./docs/agents/) covers profiles, the Plan example and sub agents.
 [Chat](./docs/chat/) is the transcript, the panels and what survives a restart.
 [Tools](./docs/tools/) says which tool runs where. [Architecture](./docs/architecture/) maps

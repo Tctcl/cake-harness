@@ -15,7 +15,7 @@ change.
 
 **Where it stands:** there is no table, no route and nowhere to put bytes.
 `apps/backend/src/storage/postgres/schema.ts` defines Cake's tables (`users`,
-`chat_threads`, `workspaces`, `agents`) and pi-durable's log lives in the `cake_durable`
+`chat_threads`, `projects`, `agents`) and pi-durable's log lives in the `cake_durable`
 Postgres schema; none of them is about files.
 `apps/backend/src/routes/threads.ts` accepts `{ text }` only, and the backend has
 no multipart handling (`fastify` alone, no `@fastify/multipart`, no object-store
@@ -59,7 +59,7 @@ mapping (see [`docs/mcp.md`](./mcp.md)).
 
 **Where it stands:** the constants at the top of `apps/backend/src/agent.ts` —
 `MODEL = { provider: 'opencode-go', modelId: 'deepseek-v4.1-flash' }` and
-`THINKING_LEVEL = 'low'`. Neither is configurable per agent, per workspace or per
+`THINKING_LEVEL = 'low'`. Neither is configurable per agent, per project or per
 conversation, and the frontend has no selector.
 
 **What it would take:** columns or JSON on `agents` for model and thinking level,
@@ -79,7 +79,7 @@ title in place (`apps/frontend/src/components/layout/thread-info.tsx`), over
 or it is not settled" guard, so a live thread can never be removed by one
 request. Threads are still created with `title: null`, so an unnamed conversation
 reads "Untitled conversation" until someone renames it. All three list routes
-take `?archived=true` (`threads.ts:109-112`, `workspaces.ts`), and the frontend
+take `?archived=true` (`threads.ts:109-112`, `projects.ts`), and the frontend
 asks for none of them.
 
 **What it would take:** `DELETE /threads/:threadId` over the existing repository
@@ -96,13 +96,13 @@ screen (`apps/frontend/src/components/auth/auth-gate.tsx`) and the installer's
 owner step (`bootstrap-admin.js`, `docs/auth.md`) are in place, and the roles and
 permissions that once sat beside them were removed rather than left unused. What
 stands in the way of a second account is `apps/backend/src/agent.ts`: it closes
-over one `ownerId` from `ensureLocalUser`, so workspaces, agents, threads and
+over one `ownerId` from `ensureLocalUser`, so projects, agents, threads and
 environments all resolve to the seeded row whoever asks. Enrolling a second
 factor has no screen either.
 
 **What it would take:** threading the actor's id through the `Agent` API in place
-of the captured `ownerId` (workspaces, agents, threads, environments and the
-capability links that hang off workspaces), a user list and its routes, and some
+of the captured `ownerId` (projects, agents, threads, environments and the
+capability links that hang off them), a user list and its routes, and some
 model for what a person may do — roles, or something simpler. The three tables
 that did this before are dropped by migration 40, so it starts from the
 ownership question rather than from restoring them.
@@ -148,14 +148,14 @@ version, not accidentally so.
 **Missing:** Cake does not run the agent as a separate long-running
 process; the harness lives inside the backend.
 
-**Where it stands:** `apps/agent` holds the workspace bootstrap and its image (see
+**Where it stands:** `apps/agent` holds the environment bootstrap and its image (see
 `docs/remote-development.md`); the harness, the repositories and the routes all
 run in `apps/backend`, which is fine for one
 process and one user, and is the thing that will need revisiting when runs must
 outlive a backend restart or move to another machine.
 
 **What it would take:** an explicit architecture decision in `docs/` about what
-`apps/agent` is for — a worker consuming a queue, a supervisor for workspace
+`apps/agent` is for — a worker consuming a queue, a supervisor for environment
 containers, or nothing at all. Do not build it speculatively; decide
 first.
 
@@ -205,7 +205,7 @@ obscures a real diff. Until then the `.editorconfig` is the contract.
 ## 13. Documentation debt
 
 - `docs/postgres-adapter.md` and `docs/durable.md` predate Cake's tables
-  (`workspaces`, `agents`, capabilities, environments, auth, providers). Neither
+  (`projects`, `agents`, capabilities, environments, auth, providers). Neither
   describes them; `apps/backend/src/storage/postgres/schema.ts` and its migration
   list are the source of truth until they do.
 
@@ -255,7 +255,7 @@ reason this lands before the first real deployment.
 instead of the socket, with the endpoint list in `deploy/compose.yaml` and the
 caveat spelled out in `docs/deployment.md`. The filter keeps unrelated API
 surface out of reach; it does not stop a privileged container create, and
-`CONTAINERS` plus `POST` are exactly what provisioning a workspace needs.
+`CONTAINERS` plus `POST` are exactly what provisioning an environment needs.
 
 **What it would take:** rootless Docker on the host, or a provisioning path that
 never creates privileged containers and is enforced somewhere the backend cannot
@@ -267,15 +267,15 @@ edit. Both are architecture decisions, not follow-ups.
 
 **Where it stands:** the Files tab and its routes (`docs/files.md`) read. Every route is a `GET`, and the tab offers
 open, download, copy path, copy relative path and copy link. Writes are a different problem from reads: they need a
-confirmation step, an answer for a write that fails halfway, and a decision about scope — reading a workspace is what
+confirmation step, an answer for a write that fails halfway, and a decision about scope — reading a tree is what
 owning it already means, but writing one is a bigger grant to hand a conversation.
 
 **What it would take:** `PUT`/`DELETE` routes over the same `ExecutionEnv` (`writeFile`, `renameFile`, `remove` are all
-already there), a place to say which agents may write (today that is the workspace's tool grants, not a per-route
+already there), a place to say which agents may write (today that is the project's tool grants, not a per-route
 permission), and a confirmation UI for anything destructive. Git diff per file would need the porcelain status the tab already fetches plus
 one `git diff -- <path>` through `buildGitArgv`.
 
 **Also deferred in the same slice:** the remaining `cake://` targets — `snapshot/<turn>`, `subagent/<id>`,
 `run/<threadId>`, `file/<path>#L10` for a line *range* highlight — and "reveal in terminal", which needs a way to send a
-command to an open terminal session rather than a panel to switch to. A workspace-wide search belongs to
+command to an open terminal session rather than a panel to switch to. A project-wide search belongs to
 `ExecutionEnv.listFiles` and not to the `grep` tool; the tree's filter only searches what it has loaded.

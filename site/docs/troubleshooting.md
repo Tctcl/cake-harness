@@ -57,13 +57,13 @@ Related errors:
 | `MODEL_NO_ACCOUNT` | No connected account offers the selected model any more |
 | `MODEL_UNKNOWN` | The install's model list does not offer the selected model |
 | `MODEL_DEACTIVATED` | The model is deactivated in Settings → Providers → Models |
-| `CAPABILITY_NOT_ALLOWED` | An agent names a skill or MCP server this workspace does not link |
+| `CAPABILITY_NOT_ALLOWED` | An agent names a skill or MCP server this project does not link |
 
 ## An agent cannot use a tool
 
-A new workspace needs no sync: the catalog is filled from the registry at startup, and the global **Build** starts with every tool that can run where the conversation runs, while the global **Plan** starts with its read-only grants. Check the profile's grants under **Agents**: either **All tools available here** is on, or the individual tools are ticked.
+A new project needs no sync: the catalog is filled from the registry at startup, and the global **Build** starts with every tool that can run where the conversation runs, while the global **Plan** starts with its read-only grants. Check the profile's grants under **Agents**: either **All tools available here** is on, or the individual tools are ticked.
 
-If `read`, `write`, `edit`, or `bash` is expected, check that the conversation runs in an environment at all — a chat started with **Run in → Nowhere**, or one filed under a project with no environment, offers only the environment-free tools. Use a project that names an environment, or start the conversation on one. General's agent has no shell or file tools even though its environment exists; private-address URLs are refused by `web_fetch` there and anywhere else.
+If `read`, `write`, `edit`, or `bash` is expected, check that the conversation runs in an environment at all — a chat started with **Run in → Nowhere**, or one filed under a project with no environment, offers only the environment-free tools. Use a project that names an environment, or name one with **Run in** when the conversation has no project. Private-address URLs are refused by `web_fetch` everywhere.
 
 Tool calls appear in the transcript. Inspect the failed call rather than inferring its location from the final response.
 
@@ -80,11 +80,11 @@ Do not re-run account bootstrap as a password reset: an owner that already has a
 
 | Symptom | Cause |
 | --- | --- |
-| `409 ENVIRONMENT_STOPPED` | The workspace container is not running |
+| `409 ENVIRONMENT_STOPPED` | The environment container is not running |
 | `409 TERMINAL_LIMIT_REACHED` | The container already has `TERMINAL_MAX_SESSIONS` sessions (default 8) |
 | `409 TERMINAL_BUSY` or close code `4409` | Another client is attached to that session |
 | Close code `4404` | The session is gone, commonly because the backend restarted |
-| No environment attached for General | Restart the backend so startup repairs General's environment |
+| A project names an environment that is gone | Point the project at another environment in its Settings tab, or recreate that one |
 
 Create another session for a second browser tab. Reattach to replay retained scrollback. Chat durability does not imply terminal-session durability.
 

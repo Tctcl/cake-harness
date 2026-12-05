@@ -39,20 +39,20 @@ shapes that destroy work or leave the machine:
 
 Plus one path rule: a `write` or `edit` whose path leaves the directory the tools work in (an
 absolute path outside `/home/dev/workspace`, or one that climbs out with `..`) asks. Everything
-else — `ls`, `pnpm test`, `git commit`, an edit inside the workspace — runs untouched.
+else — `ls`, `pnpm test`, `git commit`, an edit inside the tree — runs untouched.
 
 ## Where a policy lives
 
 A policy is a **layer**: a per-tool map, an ordered list of command rules, and a decision for
-writes outside the workspace. Anything a layer leaves out is decided by the layer under it.
+writes outside the tree. Anything a layer leaves out is decided by the layer under it.
 
 ```
-built-in defaults  →  the agent's layer  →  the workspace's layer
+built-in defaults  →  the agent's layer  →  the project's layer
 ```
 
 The settings live on the agent profile (**Agents → a profile → Approvals**) and, for the wider
-scope, on the workspace (**Workspace → Approvals**). The workspace is the last word, so it can
-quiet or tighten every agent inside it; an agent's per-tool decision wins over the command list,
+scope, on the project (**Projects → a project → Approvals**). The project is the last word, so it
+can quiet or tighten every agent running in it; an agent's per-tool decision wins over the command list,
 which is how a person says "this agent may push, stop asking".
 
 Command rules are regular expressions tried in order against a `bash` command, case-insensitively.
@@ -60,7 +60,7 @@ A rule a layer adds is tried before the built-ins; a rule with the same id repla
 one. An unreadable pattern is refused when it is saved, and an unreadable stored policy falls back
 to the defaults rather than silently weakening itself.
 
-Sub agents take the workspace layer and the defaults: their profiles have no policy field in the
+Sub agents take the project layer and the defaults: their profiles have no policy field in the
 settings UI, so the layer they run under is the one around them. A sub agent's call that stops at
 a gate is answered from the thread that delegated it — its card is drawn in that thread's
 delegation panel, and the decision is recorded in the child conversation it decided, which is the
@@ -120,12 +120,12 @@ never lose the record.
   yet: it runs on its grant alone.
 - `apps/backend/src/live-activity.ts` — the slot's card in the live frame.
 - `apps/frontend/src/components/chat/approval-card.tsx` — the card and its three answers.
-- `apps/frontend/src/components/workspaces/approval-policy-section.tsx` — the editor both settings
+- `apps/frontend/src/components/profiles/approval-policy-section.tsx` — the editor both settings
   screens use.
 
 A tool cannot be gated by an extension `wrap`: pi-durable's wrappers may not park, and a park is
 exactly what "ask" is. The gate is therefore the tool's own `execute`, composed in the registry,
 which keeps the tool's name, schema, structured output and replay policy intact.
 
-Related: [`docs/workspaces.md`](./workspaces.md) (agents, grants and tools),
+Related: [`docs/agents.md`](./agents.md) (agents, grants and tools),
 [`docs/durable.md`](./durable.md) (the durable conversation the pause lives in).

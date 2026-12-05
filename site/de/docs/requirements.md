@@ -20,7 +20,7 @@ Cake ist für einen frischen Server mit einem Cake-Stack ausgelegt. Es ist kein 
 
 Der Installer prüft `uname -m` und lehnt andere Architekturen als amd64 ab. Er liest `/etc/os-release` und warnt bei anderen Distributionen als Ubuntu; diese Systeme brauchen unter Umständen ein anderes Docker-Repository.
 
-Eine feste Mindestgröße für die Platte gibt es nicht. Rechne mit Platz für die drei eigenen Images, Workspace-Dateien, Postgres, Secrets und Logs. Der Code liegt in `/opt/cake-harness`, veränderlicher Zustand in `/var/lib/cake-harness` und Postgres im benannten Volume `cake_postgres-data`.
+Eine feste Mindestgröße für die Platte gibt es nicht. Rechne mit Platz für die drei eigenen Images, Projekt-Dateien, Postgres, Secrets und Logs. Der Code liegt in `/opt/cake-harness`, veränderlicher Zustand in `/var/lib/cake-harness` und Postgres im benannten Volume `cake_postgres-data`.
 
 ## Domain und DNS
 

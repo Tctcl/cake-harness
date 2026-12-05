@@ -14,7 +14,7 @@ the shared base system prompt. Reads are paged (`GET /threads/:threadId/messages
 an opaque cursor). A run streams as server-sent events
 (`GET /threads/:threadId/stream`): each frame is the newest window of the
 transcript plus the live run (reasoning, partial text, tool slots) and the usage
-totals. `apps/agent` runs the workspace bootstrap, not the harness. MCP servers and
+totals. `apps/agent` runs the environment bootstrap, not the harness. MCP servers and
 skills are stored but are not wired into runs.
 
 `GET /threads/:threadId/insights` reads the transcript rather than any stored summary: every
@@ -137,7 +137,7 @@ Two tools own it. `todo_update` writes the whole ordered list atomically: omitte
 items are deleted, at most 40 exist, at most one is `in_progress` — parallel work goes
 through sub agents, which have their own lists — and `done` is refused with a message
 naming `todo_complete`. `todo_complete` is the only path to `done`: for an item with
-checks the harness runs them, sequentially and in the workspace container, and marks
+checks the harness runs them, sequentially and in the environment's container, and marks
 the item done only when every one passes; a failing run leaves it `in_progress` with
 the evidence, and the tool result is an error so the model cannot read it as success.
 An item with no checks is completed at the agent's word, which the result says
@@ -169,8 +169,8 @@ because a compaction removes the turn that carried it. A delegation started with
 show it as counts (`sub agent Build: 2/5 done`), never as the child's items.
 
 Staleness is not built in this version: a passed check stays evidence after the
-workspace moves on. Detecting that needs a tree identity per item, which is deferred
-until workspace snapshots are the normal way a turn starts.
+tree moves on. Detecting that needs a tree identity per item, which is deferred
+until snapshots are the normal way a turn starts.
 
 ### Repository checks
 
@@ -250,7 +250,7 @@ it is what an item writes in `{"use": "typecheck"}` and what a result is keyed b
 `todo_update` a check is either that reference or the spelled-out form it already took;
 the discriminator the item rows carry (`kind: command` or `kind: repo`) is written by
 the tool, so the model never has to say it. A reference is stored as a reference: at
-`todo_complete` the file is read through the workspace environment and the name is
+`todo_complete` the file is read through the conversation's environment and the name is
 resolved against it, so an item is held to the file as it is when it is completed, not
 as it was when the item was written.
 
@@ -269,11 +269,11 @@ cannot be used — …` — because otherwise the model references names that wi
 ## Switching the agent
 
 `PATCH /threads/:id/agent` points a conversation at another live agent of the
-same workspace. `chat_threads.agent_id` is the agent in use, so the switch is one
+same reach. `chat_threads.agent_id` is the agent in use, so the switch is one
 row write and takes effect from the next message: the agent is resolved per
 submission, so nothing interrupts a run in flight. A conversation's run-settings
 overrides (model, thinking level, key) stay with the conversation unless the
-workspace no longer honours one, which the response reports as
+model list no longer honours one, which the response reports as
 `clearedOverrides` so the client can say what it dropped.
 
 The switch also appends one display-only entry of kind `cake.agent-switch` to the
@@ -282,13 +282,13 @@ transcript renders it as a **Switched to <agent>** divider while the model never
 reads it: no fake user message, no second copy of anything the reminder already
 says.
 
-A conversation may name a global agent as well as one of its workspace's own: the
-boundary is "same workspace or global", so Build, Plan and a global sub agent answer
-in every workspace. A global agent has no workspace of its own, so the workspace a
-run happens in comes from the thread: its container, its tool and skill ceiling,
-its MCP enable list and its budget. The tool selection is resolved from those rows
-on every turn, which is what makes one global profile behave correctly in a
-workspace that links only some of what it was granted.
+A conversation may name a global agent as well as one of its project's own: the
+boundary is "same project or global", so Build, Plan and a global sub agent answer
+in every project. A global agent has no project of its own, so the project a run
+happens in comes from the thread: its container, the capabilities it does not
+exclude, its MCP auth choices and its budget. The tool selection is resolved from
+those rows on every turn, which is what makes one global profile behave correctly in
+a project that excludes part of what it was granted.
 
 Everything that can change between two turns is not in the system message. The
 agent's instructions and a compact account of the turn — its tools with a
@@ -303,7 +303,7 @@ words the person typed. A steer joins the run in flight and carries no reminder.
 Sub agents get the same shape — their instructions and their own tools, never
 `ask_user` or `delegate`. The reminder has two halves, which is what keeps it
 cheap: the offer (instructions, tools, sub agents, skills) is compared with the
-turn before, and only what moves — the container's state and what the workspace
+turn before, and only what moves — the container's state and what the tree
 became since the last reminder — is repeated every time. The snapshot store's
 commit is recorded on the turn's entry beside the reminder for the same reason:
 it is what "since your last turn" measures from.
@@ -357,8 +357,8 @@ as `sleeping` and survives a restart without being interrupted, and a task the s
 marked `abortReason: "restart"` aborts itself, so neither is a decision here. A queued submission
 with no live task is not a cut-off run either: it waits for the next input, as before.
 - **What is resumable.** Durable needs nothing from Cake to continue a run; Cake's side is
-`HarnessOptions.env`, which resolves conversation → thread → workspace → container on every tool
-call. So a conversation whose thread row is gone or archived, or whose workspace is, is **ended**
+`HarnessOptions.env`, which resolves conversation → thread → project → environment on every tool
+call. So a conversation whose thread row is gone or archived, or whose project is, is **ended**
 with `Conversation.abort()` — queued inputs withdrawn, the partial answer committed — and the
 reason is written to `thread_stop_reasons`. Everything else is resumed, including a sub agent's
 child conversation, which has no thread row of its own and is governed by the thread whose
@@ -434,7 +434,7 @@ The owner approved `@earendil-works/pi-env@1.8.0` as an exact backend dependency
 for this design. It supplies `RemoteExecutionEnv`, `Connection` and the packaged
 Linux daemon binaries; Cake does not reimplement durable's filesystem and
 shell semantics over individual Docker execs. The daemon is delivered at run time,
-so the workspace image does not contain a pi-env artifact.
+so the environment image does not contain a pi-env artifact.
 
 ## Tools, grants and the container transport
 
@@ -445,7 +445,7 @@ durable's, the backend's `readonly-tools` extension (`grep`, `find`, `ls`,
 env-free `web` extension (`web_fetch`, and `web_search` while a search backend is
 configured), pi-durable's `codemode` extension, the
 `snapshots` extension — whose `afterRun` hook stores one commit per turn and
-whose tool lists and restores them (`docs/workspaces.md`) —, the tasks a
+whose tool lists and restores them (`docs/agents.md`) —, the tasks a
 background job needs (see [Background jobs](#background-jobs)), and
 `capabilities/result-limits.ts`. The last one bounds what a result puts in the
 model's **context**, apart from the view: an `afterTool` hook on any result that
@@ -456,8 +456,8 @@ selection can only name what the process registry installed: a hook nobody
 installs is a hook that never runs, and the test suite builds this registry to
 say so. At startup the registry syncs into the tool catalog automatically.
 Before conversation creation and every submission, `agents/tool-selection.ts`
-removes every extension in `ENV_EXTENSIONS` when the workspace is General or has
-no environment. General does have a container for skills, MCP servers and user
+removes every extension in `ENV_EXTENSIONS` when the conversation has no
+environment. General does have a container for skills, MCP servers and user
 terminals; this exclusion keeps its agent's shell and file tools off
 deliberately, and it is why General is never snapshotted. Selection then gives an
 allow-all agent every remaining tool or a restricted agent exactly its available
@@ -468,7 +468,7 @@ output and time out after 30 seconds. `git` exposes only
 write/command-execution options; branch and remote arguments are restricted to
 read-only operations, and git pathspecs are canonicalized. `web_fetch` and
 `codemode` remain available in General when grants select them. New non-default
-workspaces seed an allow-all **Build** agent and a **Plan** agent granted exactly
+installs seed an allow-all **Build** agent and a **Plan** agent granted exactly
 `read`, `grep`, `find`, `ls`, `git`, and `web_fetch`; Plan is not granted `codemode`.
 
 `render` closes the loop the tools otherwise leave open: the agent writes an SVG, a schematic export, a chart or a PDF
@@ -491,14 +491,13 @@ out for General, and Cake disables code mode's optional model-call tools.
 the backend constructs `CodemodeSandbox` directly; pi-durable also depends on it
 transitively, but that does not make it an explicit dependency of Cake's code.
 
-For a container workspace, `HarnessOptions.env` resolves durable conversation id →
-chat thread → workspace → environment. `EnvironmentApi.start()` starts a stopped
+For a conversation with a container, `HarnessOptions.env` resolves durable conversation id →
+chat thread → project → environment. `EnvironmentApi.start()` starts a stopped
 or missing container and records the container id through the same path as the
 environments API. One `Connection` and `RemoteExecutionEnv` is cached per
 environment id, rooted at `/home/dev/workspace`; a lost connection is dropped and
-all connections close with the backend. General and a workspace without an
-environment return no `ExecutionEnv`: General's container runs skills and MCP
-servers, never the agent's own tools.
+all connections close with the backend. A conversation with no environment returns
+no `ExecutionEnv`, and so has none of the tools that need one.
 
 The product image has no Docker CLI. `Connection` instead spawns the compiled
 `environments/daemon-bridge` with Node. The bridge calls Docker through dockerode
@@ -532,7 +531,7 @@ be legitimate is the other end never answering again — a paused container, a
 restarted Docker daemon, a daemon whose process died while its pipe stayed open.
 `environments/liveness.ts` therefore asks a cheap question (`lstat` of `/`) every
 10 s and waits 5 s for the answer; after three unanswered probes the connection is
-closed and evicted from the cache, so the request in flight fails with `workspace
+closed and evicted from the cache, so the request in flight fails with `environment
 container stopped responding` and the next tool call reconnects instead of waiting
 forever. A connection that answers, however quiet its command is, is left alone.
 
@@ -602,7 +601,7 @@ a job keeps running and posts its result when it finishes.
 
 ### What a `bash` call runs in
 
-In a workspace container the command runs in a pty of the conversation's own pi-env daemon
+In a container the command runs in a pty of the conversation's own pi-env daemon
 (`openTerminal`, not a second `exec`), so its output can be watched while it happens. The pty
 is fixed at 120×32, `TERM=xterm-256color`, stdout and stderr merged as a tty does, and one
 `\x04` is written after start so stdin is at EOF exactly as a pipe left it — the tool
@@ -701,11 +700,11 @@ not reach into the container by magic — only through an `ExecutionEnv` or
 
 Container transport and registry wiring are answered above. An end-to-end run
 against a real container still needs to verify the packaged daemon's compatibility
-with the workspace image; unit tests do not replace that deployment check.
+with the environment image; unit tests do not replace that deployment check.
 
 ## Remaining runtime validation
 
-Validate in `apps/agent` (or a scratch workspace) — **not** `apps/backend`:
+Validate in `apps/agent` (or a scratch environment) — **not** `apps/backend`:
 
 - two conversations with per-conversation `cwd` + `env`, one of them with `env` set to
   a `RemoteExecutionEnv` over a container daemon;

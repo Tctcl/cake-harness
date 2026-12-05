@@ -8,7 +8,7 @@ sidebar:
 
 Ein Trigger ist Arbeit, die ohne Person ankommt. Etwas passiert — eine Cron-Zeile kommt an die Reihe, ein Repository veröffentlicht ein Release, GitHub liefert einen Webhook — und Cake legt eine Nachricht als Agent in eine Unterhaltung, genau als hättest du sie selbst getippt.
 
-Ein Trigger gehört zu einem Projekt, oder zu keinem. Er gehört nicht zu einem Workspace: Die Unterhaltung, die ein Trigger öffnet, läuft dort, wo dieses Projekt läuft, so wie eine Unterhaltung, die du selbst startest.
+Ein Trigger gehört zu einem Projekt, oder zu keinem. Er gehört nicht zu einem Projekt: Die Unterhaltung, die ein Trigger öffnet, läuft dort, wo dieses Projekt läuft, so wie eine Unterhaltung, die du selbst startest.
 
 ## Das Panel
 

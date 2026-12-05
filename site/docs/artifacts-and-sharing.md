@@ -22,7 +22,7 @@ artifact_send { content: "# Weekly report\n\nAll checks pass.", name: "weekly.md
 - A path is read through the same environment the other file tools use, and it must stay inside `/home/dev/workspace`. The bytes are copied; editing the file afterwards does not change what the conversation holds.
 - An artifact holds **at most 25 MiB**. A larger file is refused with the limit and the actual size in the message, so the agent can shrink or split it rather than retrying.
 - The type is recorded from the file's own signature where that is known — PNG, JPEG, GIF, WebP, PDF — and from the extension otherwise. That is what decides the preview.
-- The tool is only offered in a workspace that runs a container. General has no workspace tree, so it has no `artifact_send` either.
+- The tool is only offered in a conversation that runs a container: without one there is no tree to read from, so there is no `artifact_send` either.
 
 Sending twice makes two artifacts. Nothing is overwritten.
 
@@ -50,14 +50,14 @@ Select the share button on an artifact's card, choose how long the link should l
 - **The whole conversation** — every message it holds.
 - **Select messages** — the transcript then shows a checkbox on each line, with a bar counting what you picked. Choose **Share N** to create the link for exactly those messages.
 
-A shared conversation carries only the words: your messages and the agent's answers, as text. It does not carry thinking, tool calls or their output, compaction lines, background-job results, the system prompt, the offered tools, the workspace name, the agent, or the model. Those are exactly the parts that would describe your install rather than the conversation.
+A shared conversation carries only the words: your messages and the agent's answers, as text. It does not carry thinking, tool calls or their output, compaction lines, background-job results, the system prompt, the offered tools, the project name, the agent, or the model. Those are exactly the parts that would describe your install rather than the conversation.
 
 ## What a share page is
 
 A share page is a document, not a session:
 
 - it is served without a session cookie being read, and it sets `X-Robots-Tag: noindex` and a strict `Content-Security-Policy`;
-- it links back into nothing: no conversation list, no workspace, no settings, no way to another share;
+- it links back into nothing: no conversation list, no project, no settings, no way to another share;
 - requests to it are limited per client address, sixty a minute;
 - a token that was revoked, one that expired and one that never existed answer the same 404, so a page saying "this link was revoked" cannot be told from a page saying "there is no such link".
 

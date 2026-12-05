@@ -14,14 +14,14 @@ in-container agent message loop remain separate work tracked in
 Build a universal Docker image that serves as the development environment for the
 platform. The same environment is used by AI agents and by human developers.
 
-The goal is isolated, persistent, fully functional development workspaces that the
+The goal is isolated, persistent, fully functional development environments that the
 backend provisions on demand.
 
 ### 1. Environment concept
 
 An environment is its own row, created in Settings → Environments and named by a
 project (or by a conversation with no project). It is not a property of a
-workspace, and it is not a property of an agent.
+environment, and it is not a property of an agent.
 
 - Each environment runs in its own Docker container.
 - Environments are isolated from one another.
@@ -63,7 +63,7 @@ environment configuration.
 
 Each environment retrieves its tooling configuration from the backend during
 startup. Package entries name an installer (`apt` or `npm`), package name and version.
-Versions may be exact or `latest`; exact versions are preferable when a workspace
+Versions may be exact or `latest`; exact versions are preferable when an environment
 needs a reproducible toolchain.
 
 The container must:
@@ -134,7 +134,7 @@ The application backend manages the development environments. The backend:
 
 - Provisions and removes containers.
 - Starts, stops and restarts environments.
-- Manages workspace isolation.
+- Manages environment isolation.
 - Provides tooling configurations.
 - Integrates with CipherGate for secrets management.
 - Manages SSH access and credentials.
@@ -148,7 +148,7 @@ read-only instance of the same proxy (`docs/deployment.md`). Development contain
 receive neither the socket nor a route to either proxy.
 
 The backend and development containers communicate through private Docker
-networking. Workspace isolation must be maintained.
+networking. Environment isolation must be maintained.
 
 ### 7. Security and isolation
 
@@ -162,7 +162,7 @@ Requirements:
   Docker only through the restricted proxy, which narrows the API surface but is
   not an isolation boundary.
 - No unnecessary host filesystem mounts.
-- Workspace-level isolation.
+- Environment-level isolation.
 - SSH authentication through authorized keys.
 - Secrets supplied through CipherGate, never baked into images.
 - Appropriate resource limits.
@@ -177,7 +177,7 @@ Requirements:
 - SSH as the primary remote access mechanism.
 - Support for VS Code Remote Development.
 - Convenient local access to forwarded development ports.
-- Strong workspace isolation.
+- Strong environment isolation.
 - Keep the architecture extensible.
 
 ### 9. Credentials
@@ -196,7 +196,7 @@ Decisions taken:
   a half-configured window.
 - **The backend fetches and hands over.** CipherGate access never leaves the
   backend, so a development container never holds credentials for the secret
-  store itself. The container receives resolved values for the workspace it
+  store itself. The container receives resolved values for the environment it
   belongs to, and nothing else.
 
 Two channels, because env vars alone do not configure the tools that matter.
@@ -223,7 +223,7 @@ builds the manifest from CipherGate through `apps/backend/src/secrets/ciphergate
 and is served at `GET /environments/:id/manifest`; the container fetches it from
 `DEV_ENV_MANIFEST_URL` and materialises it. A credential whose secret the store
 will not hand over is left out of the manifest rather than failing the boot: a
-workspace without `GH_TOKEN` is usable, a workspace that refuses to start is not.
+environment without `GH_TOKEN` is usable, an environment that refuses to start is not.
 GitHub CLI receives `~/.config/gh/hosts.yml`; git receives `~/.gitconfig` with
 `user.name`, `user.email` and the `gh` credential helper from Account settings.
 The owner's newest GitHub-token credential takes precedence over a store-wide
@@ -256,5 +256,5 @@ and interactive non-login bash; dev's npm prefix is `/home/dev/.local`, so globa
 npm installs need neither root nor sudo and persist with the home volume.
 
 The outcome this is aiming at: a reusable remote development environment that
-feels like a full Linux development machine per workspace, reachable by both AI
+feels like a full Linux development machine per environment, reachable by both AI
 agents and human developers.

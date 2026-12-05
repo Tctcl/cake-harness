@@ -1,29 +1,30 @@
 # MCP servers, their auth methods, and Settings → MCP
 
 Cake speaks the Model Context Protocol over stdio and streamable http. What a
-grant means is in [`docs/workspaces.md`](./workspaces.md); this page is the
+grant means is in [`docs/agents.md`](./agents.md); this page is the
 catalog behind it: how a server is described, how it authenticates, and who may
 reach it.
 
 ## One catalog, three kinds of row
 
-A server is described **once for the install**, not once per workspace. Every
+A server is described **once for the install**, not once per project. Every
 container of an install runs the same image with the same `/workspace`, so a
 server's command, working directory and literal variables mean the same thing in
-each of them. Workspace-specific behaviour lives in the link tables instead.
+each of them. Which project may use which server lives in the link tables instead.
 
 | table | what a row is |
 | --- | --- |
 | `mcp_servers` | name, description, icon, transport, and either `command`/`args`/`cwd`/`env` (stdio) or `url` (http) |
 | `mcp_server_auths` | one way of authenticating one server: `none`, `key`, `bearer`, `oauth` or `env` |
-| `workspace_mcp_servers` | a workspace enabled a server, and the auth a run uses when the agent named none |
+| `project_mcp_exclusions` | a project hid a server from its own conversations |
+| `project_mcp_auths` | the auth a project's runs use when the agent named none |
 | `agent_mcp_servers` | an agent was granted a server, and the auth its runs use when it named one |
 
-An agent's grant is resolved against the workspace a run happens in: a server that
-workspace does not enable is not offered to that turn. A global agent (one with no
-workspace of its own) carries its server grants everywhere, so its editor stores
-them without a workspace check and each run intersects them with the enable list of
-the workspace the conversation is in.
+An agent's grant is resolved against the project a run happens in: a server that
+project excludes is not offered to that turn. A global agent (one with no project of
+its own) carries its server grants everywhere, so its editor stores them without a
+project check and each run intersects them with the servers of the project the
+conversation is in.
 
 `mcp_server_auths` holds no cleartext: the secret and the OAuth material are
 sealed with the install's `SECRET_KEY`, the same box `user_credentials` uses, and
@@ -31,10 +32,11 @@ a read over HTTP answers `hasSecret` rather than the value. A server is archived
 rather than deleted while anything still names it; the delete route refuses with
 `CAPABILITY_IN_USE`.
 
-The migration that introduced this shape (version 41) drops the older
-workspace-owned `workspace_mcp_servers` definition rather than converting it: its
-names were unique per workspace, the new table's are unique per owner, and MCP
-rows are staging data. `user_credentials` — including the GitHub token — is not
+The migration that introduced this shape (version 41) dropped the older
+per-group `mcp_servers` definition rather than converting it: its names were unique
+per group, the new table's are unique per owner, and MCP rows are staging data. The
+enable list followed the same route in version 47: a group's enablement became the
+project's exclusions, and its default auth became `project_mcp_auths`. `user_credentials` — including the GitHub token — is not
 touched.
 
 ## The five auth methods
@@ -57,7 +59,7 @@ this page cannot drift.
 First hit wins:
 
 1. the agent's `agent_mcp_servers.auth_id`;
-2. the workspace's `workspace_mcp_servers.default_auth_id` for that server;
+2. the project's `project_mcp_auths.auth_id` for that server;
 3. the server's only auth method;
 4. no auth at all.
 
@@ -99,10 +101,7 @@ Settings has real URLs: `/settings/<section>`, with `/settings` for the first.
 Settings → MCP is `/settings/mcp`, which is why an OAuth callback lands somewhere
 meaningful.
 
-The section lists the servers with their auth methods and a **Used by** block:
-every workspace with a checkbox and, for an enabled one, the default auth a run
-falls back to. An agent's own grant and its auth method are edited in the agent's
-editor, because they are part of that profile.
-
-The workspace window no longer has an MCP tab: servers are not per workspace, so
-describing them there would have meant describing the same server twice.
+The section lists the servers with their auth methods. An agent's own grant and its
+auth method are edited in the agent's editor, because they are part of that profile;
+a project's own view of the catalogue — what it excludes, and the auth its runs fall
+back to — is the MCP tab of that project's page.
