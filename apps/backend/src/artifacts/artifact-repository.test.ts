@@ -3,7 +3,6 @@ import { afterAll, describe, expect, it } from 'vitest'
 
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
-import { DEFAULT_WORKSPACE_ID } from '../workspaces/defaults.js'
 import { MAX_ARTIFACT_BYTES } from './artifact-kind.js'
 import { ArtifactRepository } from './artifact-repository.js'
 
@@ -39,7 +38,7 @@ if (url === undefined) {
     it('stores the metadata and the bytes together, and reads them back by owner', async () => {
       await withArtifacts(async (artifacts, ownerId) => {
         const stored = await artifacts.create(ownerId, {
-          workspaceId: DEFAULT_WORKSPACE_ID,
+          projectId: null,
           conversationId: 7,
           callId: 'call-1',
           createdBy: 'agent',
@@ -65,7 +64,7 @@ if (url === undefined) {
     it("does not answer another owner's artifact, by any read", async () => {
       await withArtifacts(async (artifacts, ownerId) => {
         const stored = await artifacts.create(ownerId, {
-          workspaceId: DEFAULT_WORKSPACE_ID,
+          projectId: null,
           conversationId: 7,
           createdBy: 'agent',
           name: 'secret.txt',
@@ -84,7 +83,7 @@ if (url === undefined) {
       await withArtifacts(async (artifacts, ownerId) => {
         for (const [name, conversationId] of [['a.txt', 7], ['b.txt', 7], ['c.txt', 8]] as const) {
           await artifacts.create(ownerId, {
-            workspaceId: DEFAULT_WORKSPACE_ID,
+            projectId: null,
             conversationId,
             createdBy: 'agent',
             name,
@@ -101,7 +100,7 @@ if (url === undefined) {
     it('takes a blob at the cap', async () => {
       await withArtifacts(async (artifacts, ownerId) => {
         const stored = await artifacts.create(ownerId, {
-          workspaceId: DEFAULT_WORKSPACE_ID,
+          projectId: null,
           conversationId: 9,
           createdBy: 'user',
           name: 'at-the-cap.bin',
@@ -120,7 +119,7 @@ if (url === undefined) {
     const client = new Client({ connectionString: url })
     await client.connect()
     try {
-      // Children first: a content row follows its artifact, which follows the workspace it names.
+      // Children first: a content row follows its artifact, which follows the project it names.
       for (const table of created.toReversed()) {
         await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
       }

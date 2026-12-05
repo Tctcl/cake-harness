@@ -23,14 +23,14 @@ const starterOf = (record: Partial<TaskRecord<JsonValue, JsonValue, JsonValue>> 
   createTask: async () => 9 as TaskId,
 }) as unknown as Starter
 
-let workspace = ''
+let project = ''
 
 beforeEach(async () => {
-  workspace = await mkdtemp(join(tmpdir(), 'cake-job-work-'))
+  project = await mkdtemp(join(tmpdir(), 'cake-job-work-'))
 })
 
 afterEach(async () => {
-  await rm(workspace, { recursive: true, force: true })
+  await rm(project, { recursive: true, force: true })
 })
 
 describe('calledByTool', () => {
@@ -54,7 +54,7 @@ describe('startJob', () => {
     )
 
     expect(result.isError).toBe(true)
-    expect(result.output).toMatchObject([{ text: expect.stringContaining('no workspace environment') }])
+    expect(result.output).toMatchObject([{ text: expect.stringContaining('no project environment') }])
   })
 
   it('answers with the job it started, not with the work', async () => {
@@ -80,11 +80,11 @@ describe('runJob', () => {
     )
 
     expect(outcome).toMatchObject({ failed: true })
-    expect(outcome.output).toContain('needs a workspace container')
+    expect(outcome.output).toContain('needs a project container')
   })
 
   it('turns a failed shell command into a failed job that still carries its output', async () => {
-    const env = new NodeExecutionEnv({ cwd: workspace })
+    const env = new NodeExecutionEnv({ cwd: project })
     const outcome = await runJob(
       { tool: 'bash', label: 'bash: exit 3', args: { command: 'printf trouble >&2; exit 3' } },
       { conversationId: 1, taskId: 9, env: async () => env },
@@ -96,7 +96,7 @@ describe('runJob', () => {
   })
 
   it('keeps a shell command that succeeded, with its output', async () => {
-    const env = new NodeExecutionEnv({ cwd: workspace })
+    const env = new NodeExecutionEnv({ cwd: project })
     const outcome = await runJob(
       { tool: 'bash', label: 'bash: printf hi', args: { command: 'printf hi' } },
       { conversationId: 1, taskId: 9, env: async () => env },
@@ -109,7 +109,7 @@ describe('runJob', () => {
 
 describe('the output a shell job keeps', () => {
   it('keeps the end of a long run, which is where a failure is', async () => {
-    const env = new NodeExecutionEnv({ cwd: workspace })
+    const env = new NodeExecutionEnv({ cwd: project })
     const outcome = await runJob(
       {
         tool: 'bash',

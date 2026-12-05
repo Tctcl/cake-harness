@@ -1,6 +1,8 @@
 import type { FastifyPluginAsync } from 'fastify'
 
 import type { Agent } from '../agent.js'
+import { cakeEvents } from '../events/bus.js'
+import { approvalPolicyBody } from './agent-schemas.js'
 import { AppError } from '../errors.js'
 import type { ProjectItem } from '../projects/item-repository.js'
 import { ITEM_BODY_LIMIT, ITEM_KINDS, ITEM_STATUSES, ITEM_TITLE_LIMIT, ITEM_URL_LIMIT } from '../projects/item-repository.js'
@@ -8,15 +10,9 @@ import type { ProjectOverview } from '../projects/overview.js'
 import type { Project, ProjectArea } from '../projects/project-repository.js'
 import { AREA_NAME_LIMIT, PROJECT_NAME_LIMIT } from '../projects/project-repository.js'
 import { PROVISION_MODES } from '../projects/provision.js'
+import { withPolicy } from './agent-schemas.js'
 
 const uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-
-const workspaceParams = {
-  type: 'object',
-  properties: { workspaceId: { type: 'string', pattern: uuid } },
-  required: ['workspaceId'],
-  additionalProperties: false,
-} as const
 
 const projectParams = {
   type: 'object',
@@ -58,11 +54,12 @@ const itemQuery = {
 
 const projectProperties = {
   id: { type: 'string' },
-  workspaceId: { type: 'string' },
   environmentId: { type: ['string', 'null'] },
   name: { type: 'string' },
   slug: { type: 'string' },
   folder: { type: 'string' },
+  /** Where the sidebar lists it: the position a reorder writes, so the client can draw the order it just asked for. */
+  position: { type: 'integer' },
   remoteUrl: { type: ['string', 'null'] },
   defaultBranch: { type: 'string' },
   archivedAt: { type: ['string', 'null'] },
@@ -72,11 +69,11 @@ const projectProperties = {
 
 const projectRequired = [
   'id',
-  'workspaceId',
   'environmentId',
   'name',
   'slug',
   'folder',
+  'position',
   'remoteUrl',
   'defaultBranch',
   'archivedAt',
@@ -270,6 +267,7 @@ const updateProjectBody = {
     remoteUrl: { type: 'string', maxLength: ITEM_URL_LIMIT },
     defaultBranch: { type: 'string', maxLength: 200 },
     environmentId: { anyOf: [{ type: 'string', pattern: uuid }, { type: 'null' }] },
+    approvalPolicy: approvalPolicyBody,
   },
   additionalProperties: false,
 } as const
@@ -314,9 +312,6 @@ const updateItemBody = {
   additionalProperties: false,
 } as const
 
-interface WorkspaceParams {
-  readonly workspaceId: string
-}
 interface ProjectParams {
   readonly projectId: string
 }
@@ -348,6 +343,7 @@ interface UpdateProjectBody {
   readonly defaultBranch?: string
   /** The place its conversations run in, or `null` for none: the project stays readable but runs nowhere. */
   readonly environmentId?: string | null
+  readonly approvalPolicy?: unknown
 }
 interface CreateAreaBody {
   readonly name: string
@@ -365,17 +361,25 @@ interface CreateItemBody {
 }
 type UpdateItemBody = Partial<Omit<CreateItemBody, 'kind'>> & { readonly threadId?: string | null }
 
+const orderBody = {
+  type: 'object',
+  // A repeated id would put one heading in two places, so the order is a set as much as a sequence.
+  properties: { order: { type: 'array', items: { type: 'string', pattern: uuid }, minItems: 1, uniqueItems: true } },
+  required: ['order'],
+  additionalProperties: false,
+} as const
+
 const notFound = (message: string, code: string): AppError =>
   new AppError(message, { statusCode: 404, code })
 
 /** Dates are numbers to a client; the routes format them once, so every payload agrees about the shape. */
 const toProject = (project: Project) => ({
   id: project.id,
-  workspaceId: project.workspaceId,
   environmentId: project.environmentId,
   name: project.name,
   slug: project.slug,
   folder: project.folder,
+  position: project.position,
   remoteUrl: project.remoteUrl,
   defaultBranch: project.defaultBranch,
   archivedAt: project.archivedAt === null ? null : project.archivedAt.toISOString(),
@@ -414,29 +418,45 @@ const toOverview = (overview: ProjectOverview) => ({ ...overview, areas: overvie
 
 /**
  * The project's state over HTTP: its row, its areas, the items tracked against it, and the overview page in one read.
- * Nothing here opens a container except `POST /workspaces/:workspaceId/projects`, which provisions the folder through
- * the workspace's own environment — see `projects/provision.ts`.
+ * Nothing here opens a container except `POST /projects`, which provisions the folder through the environment the
+ * project names — see `projects/provision.ts`.
  */
 export const projectRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, options) => {
-  server.get<{ Params: WorkspaceParams; Querystring: { archived?: string } }>(
-    '/workspaces/:workspaceId/projects',
-    { schema: { params: workspaceParams, querystring: archivedQuery, response: { 200: projectListSchema } } },
+  // The sidebar draws a heading per project and lists the conversations under it, so every change to a project's row or
+  // to where it sits is announced. Archiving one hides its conversations too, which is the second event.
+  const projectListChanged = (): void => cakeEvents.publish({ type: 'projects' })
+  const threadListChanged = (): void => cakeEvents.publish({ type: 'threads' })
+
+  server.get<{ Querystring: { archived?: string } }>(
+    '/projects',
+    { schema: { querystring: archivedQuery, response: { 200: projectListSchema } } },
     async (request) => {
-      const projects = await options.agent.projects.list(request.params.workspaceId, {
-        archived: request.query.archived === 'true',
-      })
+      const projects = await options.agent.projects.list({ archived: request.query.archived === 'true' })
 
       return { projects: projects.map(toProject) }
     },
   )
 
-  server.post<{ Params: WorkspaceParams; Body: CreateProjectBody }>(
-    '/workspaces/:workspaceId/projects',
-    { schema: { params: workspaceParams, body: createProjectBody, response: { 201: projectSchema } } },
+  server.post<{ Body: CreateProjectBody }>(
+    '/projects',
+    { schema: { body: createProjectBody, response: { 201: projectSchema } } },
     async (request, reply) => {
-      const created = await options.agent.projects.create(request.params.workspaceId, request.body)
+      const created = await options.agent.projects.create(request.body)
+      projectListChanged()
 
       return reply.code(201).send(toProject(created))
+    },
+  )
+
+  // The sidebar's order is the owner's arrangement: the ids it is given are the order it shows, top first.
+  server.put<{ Body: { order: string[] } }>(
+    '/projects/order',
+    { schema: { body: orderBody, response: { 200: projectListSchema } } },
+    async (request) => {
+      const projects = await options.agent.projects.reorder(request.body.order)
+      projectListChanged()
+
+      return { projects: projects.map(toProject) }
     },
   )
 
@@ -455,8 +475,9 @@ export const projectRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server
     '/projects/:projectId',
     { schema: { params: projectParams, body: updateProjectBody, response: { 200: projectSchema } } },
     async (request) => {
-      const project = await options.agent.projects.update(request.params.projectId, request.body)
+      const project = await options.agent.projects.update(request.params.projectId, withPolicy(request.body))
       if (project === undefined) throw notFound('the project does not exist', 'PROJECT_NOT_FOUND')
+      projectListChanged()
 
       return toProject(project)
     },
@@ -468,6 +489,8 @@ export const projectRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server
     async (request) => {
       const project = await options.agent.projects.archive(request.params.projectId)
       if (project === undefined) throw notFound('the project does not exist', 'PROJECT_NOT_FOUND')
+      projectListChanged()
+      threadListChanged()
 
       return toProject(project)
     },
@@ -479,6 +502,8 @@ export const projectRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server
     async (request) => {
       const project = await options.agent.projects.restore(request.params.projectId)
       if (project === undefined) throw notFound('the project does not exist', 'PROJECT_NOT_FOUND')
+      projectListChanged()
+      threadListChanged()
 
       return toProject(project)
     },

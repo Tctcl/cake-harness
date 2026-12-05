@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify'
 
 import type { Agent } from '../agent.js'
-import type { WorkspaceGrants, AgentGrants } from '../capabilities/capability-links.js'
+import type { AgentGrants } from '../capabilities/capability-links.js'
 import type { TextInput, TextPatch } from '../capabilities/text-repository.js'
 import { AppError } from '../errors.js'
 
@@ -16,7 +16,6 @@ const idParams = (name: string) =>
   }) as const
 
 const textIdParams = idParams('id')
-const workspaceIdParams = idParams('workspaceId')
 const agentIdParams = idParams('agentId')
 
 const archivedQuery = {
@@ -79,6 +78,8 @@ const toolSchema = {
   required: ['id', 'name', 'description', 'source', 'inputSchema', 'archivedAt', 'createdAt', 'updatedAt'],
 } as const
 
+// An agent grants itself skills and tools; MCP servers have their own routes, because a grant there names an auth
+// method beside the server.
 const agentGrantsBody = {
   type: 'object',
   properties: {
@@ -89,28 +90,10 @@ const agentGrantsBody = {
   additionalProperties: false,
 } as const
 
-// A workspace grants skills and each agent selects its own tools; MCP servers have their own routes, because a grant
-// there names an auth method beside the server.
-const workspaceGrantsBody = {
-  type: 'object',
-  properties: { skills: stringList },
-  required: ['skills'],
-  additionalProperties: false,
-} as const
-
 const agentGrantsSchema = {
   type: 'object',
   properties: agentGrantsBody.properties,
   required: agentGrantsBody.required,
-} as const
-
-const workspaceGrantsSchema = {
-  type: 'object',
-  properties: {
-    allowAll: { type: 'boolean' },
-    grants: workspaceGrantsBody,
-  },
-  required: ['allowAll', 'grants'],
 } as const
 
 const iso = (value: Date | null): string | null => (value === null ? null : value.toISOString())
@@ -206,18 +189,6 @@ export const capabilityRoutes: FastifyPluginAsync<{ agent: Agent }> = async (ser
   )
 
   textRoutes(server, 'skills', capabilities)
-
-  server.get<{ Params: { workspaceId: string } }>(
-    '/workspaces/:workspaceId/grants',
-    { schema: { params: workspaceIdParams, response: { 200: workspaceGrantsSchema } } },
-    async (request) => capabilities.workspaceGrants(request.params.workspaceId),
-  )
-
-  server.put<{ Params: { workspaceId: string }; Body: WorkspaceGrants }>(
-    '/workspaces/:workspaceId/grants',
-    { schema: { params: workspaceIdParams, body: workspaceGrantsBody, response: { 200: workspaceGrantsSchema } } },
-    async (request) => capabilities.setWorkspaceGrants(request.params.workspaceId, request.body),
-  )
 
   server.get<{ Params: { agentId: string } }>(
     '/agents/:agentId/grants',

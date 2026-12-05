@@ -6,16 +6,13 @@ import { Harness, LiveDoc, MemoryStorage, createRegistry } from '@earendil-works
 import type { Conversation, Storage, Submission } from '@earendil-works/pi-durable'
 import { describe, expect, it } from 'vitest'
 
-import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 import { silentLogger } from '../logger.js'
-import type { Workspace } from '../workspaces/workspace-repository.js'
 import { resumeInterruptedRuns } from './resume-runs.js'
 import type { StopRecord } from './stop-reason.js'
 import type { StopReasonRepository } from './stop-reason-repository.js'
 import type { ChatThread } from './thread-repository.js'
 
 const THREAD_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
-const WORKSPACE_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
 
 /**
  * Whether a run a restart cut off is picked up again, over a real pi-durable Harness: the run is started against a model
@@ -60,7 +57,6 @@ const thread = (conversationId: number): ChatThread => ({
   title: null,
   titleSource: 'auto',
   autoTitleEntryId: null,
-  workspaceId: WORKSPACE_ID,
   agentId: '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f',
   durableConversationId: conversationId,
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
@@ -72,18 +68,6 @@ const thread = (conversationId: number): ChatThread => ({
   updatedAt: new Date(0),
 })
 
-const workspace = (): Workspace => ({
-  id: WORKSPACE_ID,
-  name: 'Default',
-  description: '',
-  isDefault: true,
-  allowAll: false,
-  archivedAt: null,
-  position: 0,
-  approvalPolicy: EMPTY_APPROVAL_POLICY,
-  createdAt: new Date(0),
-  updatedAt: new Date(0),
-})
 
 const memoryOf = (records: { threadId: string; record: StopRecord }[]): StopReasonRepository => ({
   read: async () => undefined,
@@ -158,7 +142,6 @@ describe('resumeInterruptedRuns', () => {
           findByConversation: async (id) => (id === conversationId ? thread(conversationId) : undefined),
         },
         delegations: { findByChildConversation: async () => undefined },
-        workspaces: { find: async () => workspace() },
         stopReasons: memoryOf(fixture.records),
         log: silentLogger,
       })
@@ -188,7 +171,6 @@ describe('resumeInterruptedRuns', () => {
         harness,
         threads: { find: async () => undefined, findByConversation: async () => undefined },
         delegations: { findByChildConversation: async () => undefined },
-        workspaces: { find: async () => workspace() },
         stopReasons: memoryOf(fixture.records),
         log: silentLogger,
       })
@@ -221,7 +203,6 @@ describe('resumeInterruptedRuns', () => {
           findByConversation: async () => ({ ...thread(conversationId), archivedAt: new Date(0) }),
         },
         delegations: { findByChildConversation: async () => undefined },
-        workspaces: { find: async () => workspace() },
         stopReasons: memoryOf(fixture.records),
         log: silentLogger,
       })
@@ -246,7 +227,6 @@ describe('resumeInterruptedRuns', () => {
         // A child conversation has no thread row: only the delegation names the thread it belongs to.
         threads: { find: async () => thread(conversationId), findByConversation: async () => undefined },
         delegations: { findByChildConversation: async () => ({ parentThreadId: THREAD_ID }) },
-        workspaces: { find: async () => workspace() },
         stopReasons: memoryOf(fixture.records),
         log: silentLogger,
       })
@@ -278,7 +258,6 @@ describe('resumeInterruptedRuns', () => {
         harness: counting,
         threads: { find: async () => undefined, findByConversation: async () => undefined },
         delegations: { findByChildConversation: async () => undefined },
-        workspaces: { find: async () => undefined },
         stopReasons: memoryOf([]),
         log: silentLogger,
       })

@@ -65,11 +65,11 @@ export const switchThreadAgent = async (
   const agent = await stores.agents.find(agentId)
   // A sub agent answers a parent agent, never a person: it cannot own a conversation.
   if (agent === undefined || agent.kind !== 'agent') throw agentNotFound()
-  // The conversation's workspace or a global definition: the same boundary a new thread is filed under.
-  if (!agentInScope(agent, { workspaceId: thread.workspaceId, projectId: thread.projectId ?? undefined })) {
-    throw new AppError('the agent belongs to another workspace', {
+  // The conversation's project or a global definition: the same boundary a new thread is filed under.
+  if (!agentInScope(agent, { projectId: thread.projectId ?? undefined })) {
+    throw new AppError('the agent belongs to another project', {
       statusCode: 400,
-      code: 'AGENT_WORKSPACE_MISMATCH',
+      code: 'AGENT_PROJECT_MISMATCH',
     })
   }
   if (agent.archivedAt !== null) {

@@ -35,7 +35,7 @@ describe('worktreePlan', () => {
     expect(plan.repoPath).toBe('/home/dev/workspace/mono/apps/api')
   })
 
-  it('keeps repoPath relative to the workspace and rejects absolute or escaping paths', () => {
+  it('keeps repoPath relative to the project and rejects absolute or escaping paths', () => {
     expect(worktreePlan(DELEGATION_ID, undefined, 'service/api').repoPath).toBe('/home/dev/workspace/service/api')
     expect(() => worktreePlan(DELEGATION_ID, undefined, '/etc')).toThrow(/relative/)
     expect(() => worktreePlan(DELEGATION_ID, undefined, '../etc')).toThrow(/relative/)

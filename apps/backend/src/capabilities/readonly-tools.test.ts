@@ -12,7 +12,7 @@ const CONTEXT = BACKGROUND_CONTEXT
 const ROOT = '/home/dev/workspace'
 
 /**
- * A workspace environment that runs nothing: it echoes the argv it was given as its output, so a test can see which
+ * A project environment that runs nothing: it echoes the argv it was given as its output, so a test can see which
  * command a tool built without needing a container.
  */
 const environment = (): ReadonlyEnvironment => ({
@@ -52,7 +52,7 @@ const apiOf = (env: ReadonlyEnvironment | undefined): { api: ToolExecutionApi; s
 const outputText = (result: { readonly output?: ToolExecutionResult['output'] }): string =>
   (result.output ?? []).flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
 
-describe('the read-only workspace tools', () => {
+describe('the read-only project tools', () => {
   it('answers grep inline, with the command it ran', async () => {
     const { api, started } = apiOf(environment())
     const result = await grepTool.execute({ pattern: 'needle' }, api, CONTEXT)
@@ -86,7 +86,7 @@ describe('the read-only workspace tools', () => {
     expect(started).toEqual([])
   })
 
-  it('reports a conversation without a workspace environment', async () => {
+  it('reports a conversation without a project environment', async () => {
     const { api } = apiOf(undefined)
 
     for (const result of [
@@ -96,7 +96,7 @@ describe('the read-only workspace tools', () => {
       await gitTool.execute({ subcommand: 'status' }, api, CONTEXT),
     ]) {
       expect(result.isError).toBe(true)
-      expect(outputText(result)).toContain('This tool requires a workspace container')
+      expect(outputText(result)).toContain('This tool requires a project container')
     }
   })
 })

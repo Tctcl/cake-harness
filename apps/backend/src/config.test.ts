@@ -106,20 +106,20 @@ describe('loadConfig', () => {
     })
   })
 
-  it('wires a workspace to the backend only when both halves are configured', () => {
+  it('wires a project to the backend only when both halves are configured', () => {
     const wired = loadConfig({
       DATABASE_URL,
       WORKSPACE_BACKEND_URL: 'http://backend:8080/',
-      WORKSPACE_NETWORK: 'cake-workspaces',
+      WORKSPACE_NETWORK: 'cake-projects',
     })
 
     expect(wired.workspaceBackendUrl).toBe('http://backend:8080')
-    expect(wired.workspaceNetwork).toBe('cake-workspaces')
+    expect(wired.workspaceNetwork).toBe('cake-projects')
 
     expect(() => loadConfig({ DATABASE_URL, WORKSPACE_BACKEND_URL: 'http://backend:8080' })).toThrow(
       /WORKSPACE_NETWORK: required/,
     )
-    expect(() => loadConfig({ DATABASE_URL, WORKSPACE_NETWORK: 'cake-workspaces' })).toThrow(
+    expect(() => loadConfig({ DATABASE_URL, WORKSPACE_NETWORK: 'cake-projects' })).toThrow(
       /WORKSPACE_BACKEND_URL: required/,
     )
   })

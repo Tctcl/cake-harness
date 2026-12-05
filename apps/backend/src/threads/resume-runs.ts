@@ -3,7 +3,6 @@ import type { Conversation, ConversationId, Harness, HarnessInspection } from '@
 
 import type { DelegationRecord } from '../delegations/delegation-repository.js'
 import type { Logger } from '../logger.js'
-import type { Workspace } from '../workspaces/workspace-repository.js'
 import type { ChatThread } from './thread-repository.js'
 import type { StopReasonRepository } from './stop-reason-repository.js'
 
@@ -44,14 +43,9 @@ export const interruptedConversations = (inspection: HarnessInspection): Convers
  * either: `EnvironmentApi.start()` brings a stopped or removed one back before the first tool call, and a tool that
  * cannot reach one answers with an error result the model reads.
  */
-export const refusalOf = (
-  thread: Pick<ChatThread, 'archivedAt'> | undefined,
-  workspace: Pick<Workspace, 'archivedAt'> | undefined,
-): string | null => {
+export const refusalOf = (thread: Pick<ChatThread, 'archivedAt'> | undefined): string | null => {
   if (thread === undefined) return 'its thread is gone'
   if (thread.archivedAt !== null) return 'the thread was archived'
-  if (workspace === undefined) return 'its workspace is gone'
-  if (workspace.archivedAt !== null) return 'the workspace was archived'
 
   return null
 }
@@ -74,7 +68,6 @@ export interface ResumeDeps {
   readonly delegations: {
     findByChildConversation(conversationId: number): Promise<Pick<DelegationRecord, 'parentThreadId'> | undefined>
   }
-  readonly workspaces: { find(id: string): Promise<Workspace | undefined> }
   readonly stopReasons: StopReasonRepository
   readonly log: Logger
 }
@@ -101,14 +94,12 @@ export const resumeInterruptedRuns = async (deps: ResumeDeps): Promise<readonly 
   for (const conversationId of interrupted) {
     const id = Number(conversationId)
     // A sub agent's conversation has no thread of its own: the delegation says which thread it belongs to, and that
-    // thread's workspace is what its tool calls resolve. Nothing is recorded for it — its own pane reads the child's
+    // thread's project is what its tool calls resolve. Nothing is recorded for it — its own pane reads the child's
     // live state, and the reason table is one row per thread.
     const own = await deps.threads.findByConversation(id)
     const delegation = own === undefined ? await deps.delegations.findByChildConversation(id) : undefined
     const governing = own ?? (delegation === undefined ? undefined : await deps.threads.find(delegation.parentThreadId))
-    const workspace =
-      governing === undefined ? undefined : await deps.workspaces.find(governing.workspaceId)
-    const reason = refusalOf(governing, workspace)
+    const reason = refusalOf(governing)
     verdicts.push({
       conversation: await deps.harness.conversation(conversationId, CONTEXT),
       outcome: { conversationId: id, threadId: own?.id ?? null, resumed: reason === null, reason },

@@ -119,7 +119,7 @@ export const renderTool = defineTool({
   replay: 'safe',
   async execute(args, api, context) {
     const input = args as RenderInput
-    if (api.env === undefined) return failed('this conversation has no workspace environment')
+    if (api.env === undefined) return failed('this conversation has no project environment')
     const plan = planOf(input.path)
     if (plan === undefined) {
       return failed(`${input.path} is not something render can look at. It reads images, SVG and PDF; convert another`
@@ -165,7 +165,7 @@ const convert = async (
   const result = await env.exec(argv, { cwd: env.cwd, timeout: CONVERT_TIMEOUT_SECONDS }, context)
   if (!result.ok) {
     if (result.error.code === 'spawn_error') {
-      throw new Error(`${converter} is not installed in the workspace container. Install it (apt-get install -y`
+      throw new Error(`${converter} is not installed in the project container. Install it (apt-get install -y`
         + ` ${plan.package}) and call render again, or convert the file with a shell command and read the image it`
         + ' produces.')
     }

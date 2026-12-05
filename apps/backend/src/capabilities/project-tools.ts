@@ -87,7 +87,7 @@ const answer = (text: string, isError = false): ToolExecutionResult => ({
 /** The refusal a conversation without a project gets: a fact about where it runs, not a failure to retry. */
 const noProject = (): ToolExecutionResult =>
   answer(
-    'This conversation is not in a project, so it tracks nothing. A project is opened in the workspace window; a new'
+    'This conversation is not in a project, so it tracks nothing. A project is opened on its own page; a new'
       + ' conversation in one starts with its folder as the working directory.',
     true,
   )

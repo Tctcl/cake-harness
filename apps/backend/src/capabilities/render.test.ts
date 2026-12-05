@@ -25,7 +25,7 @@ interface FakeOptions {
   readonly exec?: (argv: readonly string[]) => ExecAnswer
 }
 
-/** A workspace environment that answers paths the way the container does, runs converters and hands back bytes. */
+/** A project environment that answers paths the way the container does, runs converters and hands back bytes. */
 const environmentOf = (options: FakeOptions = {}) => {
   const exec: string[][] = []
   const timeouts: (number | undefined)[] = []
@@ -167,7 +167,7 @@ describe('the render tool', () => {
     expect(imageOf(result)).toBeUndefined()
   })
 
-  it('refuses a path that leaves the workspace', async () => {
+  it('refuses a path that leaves the project', async () => {
     const fake = environmentOf()
 
     const result = await renderTool.execute({ path: '../../etc/shadow.png' }, apiOf(fake.env), CONTEXT)
@@ -212,6 +212,6 @@ describe('the render tool', () => {
     const result = await renderTool.execute({ path: 'board.png' }, apiOf(undefined), CONTEXT)
 
     expect(result.isError).toBe(true)
-    expect(textOf(result)).toContain('no workspace environment')
+    expect(textOf(result)).toContain('no project environment')
   })
 })

@@ -12,11 +12,11 @@ import { buildServer } from '../server.js'
 import { createPool } from '../storage/postgres/db.js'
 import { createSchema, migrate } from '../storage/postgres/schema.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
-import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
+import { ProjectRepository } from '../projects/project-repository.js'
 
 /**
  * The MCP routes over the real catalog and a real database: what the settings window sends, what comes back, and that a
- * stored secret never leaves the backend. MCP servers are owner-level, so nothing here names a workspace in the URL.
+ * stored secret never leaves the backend. MCP servers are owner-level, so nothing here names a project in the URL.
  */
 const url = process.env['DATABASE_URL']
 
@@ -68,39 +68,47 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
     const schema = createSchema(`mcpr${run}_${caseIndex++}_`)
     await migrate(pool, schema)
     const auth = new AuthService({ pool, schema, secrets: config.secrets })
-    const workspaces = new WorkspaceRepository(pool, schema)
+    const projects = new ProjectRepository(pool, schema)
     const agents = new AgentRepository(pool, schema)
     const mcp = createMcpCatalog({
       ownerId: LOCAL_USER_ID,
       servers: new McpServerRepository(pool, schema),
       auths: new McpServerAuthRepository(pool, schema, config.secrets),
-      readWorkspace: async (id) => {
-        const workspace = await workspaces.find(id)
-
-        return workspace === undefined
-          ? undefined
-          : { name: workspace.name, archivedAt: workspace.archivedAt }
-      },
       readAgent: async (id) => {
         const agent = await agents.find(id)
 
         return agent === undefined
           ? undefined
-          : { name: agent.name, workspaceId: agent.workspaceId, archivedAt: agent.archivedAt }
+          : { name: agent.name, projectId: agent.projectId, archivedAt: agent.archivedAt }
       },
     })
     // Single-user mode, as a fresh install is: every request is the owner. The catalogs are looked up at registration.
+    const project = await projects.create(LOCAL_USER_ID, { name: 'Platform', slug: 'platform' })
+    const reviewer = await agents.createForProject(project.id, { name: 'Reviewer' })
+
+    // The project page is not under test here: only the one write that names a server's auth for a project is.
+    const projectsApi = {
+      find: async (id: string) => (id === project.id ? project : undefined),
+    }
+    const projectOverrides = {
+      setMcpAuth: async (projectId: string, serverId: string, authId: string | null) => {
+        await pool.query(
+          `INSERT INTO ${schema.tables.projectMcpAuths} (project_id, mcp_server_id, auth_id) VALUES ($1, $2, $3)`,
+          [projectId, serverId, authId],
+        )
+      },
+    }
     const agent = {
       auth,
       mcp,
+      projects: projectsApi,
+      projectOverrides,
       mcpOauth: { start: async () => ({ flowId: '', authorizationUrl: '', redirectUri: '' }), finish: async () => ({ serverId: '', authId: '' }) },
       capabilities: { skills: {} },
     } as unknown as Agent
     const server = buildServer(config, { agent })
-    const workspace = await workspaces.create(LOCAL_USER_ID, { name: 'Platform' })
-    const reviewer = await agents.create(workspace.id, { name: 'Reviewer' })
 
-    return { server: signedIn(server, await install(server, auth)), workspace, reviewer }
+    return { server: signedIn(server, await install(server, auth)), project, reviewer }
   }
 
   describe('MCP routes', () => {
@@ -138,8 +146,8 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
       }
     })
 
-    it('enables a server for a workspace, grants it to an agent with an auth, and reports who uses it', async () => {
-      const { server, workspace, reviewer } = await serve()
+    it('enables a server for a project, grants it to an agent with an auth, and reports who uses it', async () => {
+      const { server, project, reviewer } = await serve()
       try {
         const created = await server.inject({
           method: 'POST',
@@ -154,13 +162,13 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
         })
         const authId = (auth.json() as { id: string }).id
 
+        // A project does not enable a server, it picks an auth for a shared one and can exclude it.
         const enabled = await server.inject({
           method: 'PUT',
-          url: `/workspaces/${workspace.id}/mcp`,
-          payload: { servers: [{ serverId, defaultAuthId: authId }] },
+          url: `/projects/${project.id}/mcp/${serverId}/auth`,
+          payload: { authId },
         })
         expect(enabled.statusCode).toBe(200)
-        expect(enabled.json()).toEqual({ servers: [{ serverId, defaultAuthId: authId }] })
 
         const granted = await server.inject({
           method: 'PUT',
@@ -172,7 +180,7 @@ const install = async (server: FastifyInstance, auth: AuthService): Promise<stri
 
         const usage = await server.inject({ method: 'GET', url: `/mcp/servers/${serverId}/usage` })
         expect(usage.json()).toMatchObject({
-          workspaces: [{ id: workspace.id, name: 'Platform', defaultAuthId: authId }],
+          projects: [{ id: project.id, name: 'Platform', authId }],
           agents: [{ id: reviewer.id, name: 'Reviewer', authId }],
         })
 

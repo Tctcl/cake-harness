@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
-import { DEFAULT_AGENT_ID, DEFAULT_WORKSPACE_ID } from '../workspaces/defaults.js'
+import { DEFAULT_AGENT_ID } from '../agents/defaults.js'
 import { ShareLinkRepository } from './share-link-repository.js'
 import { isShareToken } from './share-token.js'
 
@@ -47,7 +47,7 @@ if (url === undefined) {
     await threads.create(
       ownerId,
       conversationId,
-      { workspaceId: DEFAULT_WORKSPACE_ID, agentId: DEFAULT_AGENT_ID },
+      { projectId: null, agentId: DEFAULT_AGENT_ID },
       'Build the thing',
     )
 

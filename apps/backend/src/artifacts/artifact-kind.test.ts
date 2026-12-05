@@ -44,7 +44,7 @@ describe('artifactKind', () => {
 describe('artifactName', () => {
   it('keeps a label, not a path', () => {
     expect(artifactName('/home/dev/workspace/reports/build.png')).toBe('build.png')
-    expect(artifactName('C:\\workspace\\a.txt')).toBe('a.txt')
+    expect(artifactName('C:\\project\\a.txt')).toBe('a.txt')
     expect(artifactName('  report\u0000.md  ')).toBe('report.md')
     expect(artifactName('   ')).toBe('artifact')
     expect(artifactName('a'.repeat(400))).toHaveLength(200)

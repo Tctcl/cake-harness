@@ -39,7 +39,7 @@ export interface McpSessionsOptions {
   }
   /** The process registry, because durable stores extension *names*: one that is not installed cannot be selected. */
   readonly registry: Pick<Registry, 'install'>
-  /** The converse of `connectionOf`: the daemon behind a conversation's workspace, when it has one. */
+  /** The daemon behind a conversation's environment, when there is one. */
   readonly openConnection: (conversationId: number) => Promise<Connection | undefined>
   readonly log: Logger
   /** Injected so a test does not wait a real minute for a server that never answers. */
@@ -48,8 +48,6 @@ export interface McpSessionsOptions {
 
 export interface McpTurnTarget {
   readonly profile: AgentProfile
-  /** The workspace the run happens in: a global profile carries none, and its servers resolve against this one. */
-  readonly workspaceId?: string | undefined
   /** The project the thread is filed under; absent for a thread filed under none, which sees the shared catalogue. */
   readonly projectId?: string | undefined
   /** The conversation whose container a stdio server runs in; absent while a thread is still being created. */
@@ -107,10 +105,10 @@ export const createMcpSessions = (options: McpSessionsOptions): McpSessions => {
     }
 
     if (server.command === null || server.command === '') throw new Error('its command is empty')
-    if (conversationId === undefined) throw new Error('a stdio server needs a workspace container to run in')
+    if (conversationId === undefined) throw new Error('a stdio server needs a project container to run in')
     const connection = await options.openConnection(conversationId)
     if (connection === undefined) {
-      throw new Error('this workspace has no container to run it in; a stdio server needs one')
+      throw new Error('this project has no container to run it in; a stdio server needs one')
     }
     const { channel } = await openDaemonStdio(connection, {
       argv: [server.command, ...server.args],
@@ -126,9 +124,6 @@ export const createMcpSessions = (options: McpSessionsOptions): McpSessions => {
       if (closed) return []
       const grants = await options.catalog.agentServers(target.profile.id)
       if (grants.length === 0) return []
-      const workspaceId = target.profile.workspaceId ?? target.workspaceId
-      // A global profile needs the thread's workspace to know what is enabled there; without one there is nothing to ask.
-      if (workspaceId === undefined) return []
 
       const projectId = target.projectId
       // The project's own opinions, read once for the turn: what it excluded, and which auth it chose for each server it
@@ -148,13 +143,13 @@ export const createMcpSessions = (options: McpSessionsOptions): McpSessions => {
       const resolved = await Promise.all(
         grants.map(async (grant) => {
           try {
-            return await options.catalog.resolve(workspaceId, grant.serverId, grant.authId, scope?.(grant.serverId))
+            return await options.catalog.resolve(grant.serverId, grant.authId, scope?.(grant.serverId))
           } catch (error) {
             // A server whose auth is ambiguous or unusable is reported once here rather than failing the turn.
             options.log.warn(
               {
                 serverId: grant.serverId,
-                workspaceId,
+                projectId,
                 reason: error instanceof Error ? error.message : String(error),
               },
               'an MCP server could not be resolved',
@@ -181,7 +176,7 @@ export const createMcpSessions = (options: McpSessionsOptions): McpSessions => {
               options.log.warn(
                 {
                   server: server.name,
-                  workspaceId,
+                  projectId,
                   reason: error instanceof Error ? error.message : String(error),
                 },
                 'an MCP server could not be reached',

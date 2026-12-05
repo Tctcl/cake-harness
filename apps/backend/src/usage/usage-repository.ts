@@ -4,11 +4,11 @@ import type { Value } from '../storage/postgres/db.js'
 import { rowsOf, withTransaction } from '../storage/postgres/db.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 import type { AgentSpend, ModelSpend, UsageCall } from './accounting.js'
-import type { BudgetKind, WorkspaceBudget } from './budget.js'
+import type { BudgetKind, ProjectBudget } from './budget.js'
 
-/** Which workspace and agent a conversation's calls belong to. */
+/** Which project and agent a conversation's calls belong to. */
 export interface Attribution {
-  readonly workspaceId: string
+  readonly projectId: string | null
   readonly agentId: string | null
 }
 
@@ -84,7 +84,7 @@ const estimatedColumns = (table: string): string => {
 }
 
 /**
- * The ledger of model calls, and the monthly cap a workspace may set.
+ * The ledger of model calls, and the monthly cap a project may set.
  *
  * Every statement is built once from the schema's identifiers, so a value never reaches SQL by concatenation. The rows
  * are append-only: a call is written once and read by summing, which is what lets a month's spend be a query rather
@@ -97,7 +97,7 @@ const statements = (schema: PostgresSchema) => {
     // A replay (a reopen that re-observes the same commit) must be a no-op, not a second charge. One placeholder row per
     // call, nineteen bound values each; the caller never asks for zero.
     record: (calls: number): string => `INSERT INTO ${tables.usageCalls}
-      (conversation_id, entry_id, call_index, workspace_id, agent_id, provider, model,
+      (conversation_id, entry_id, call_index, project_id, agent_id, provider, model,
        input, output, cache_read, cache_write, reasoning, billed_tokens, cost_usd, recorded_at,
        account_id, estimated, failovers, attempts)
       VALUES ${Array.from({ length: calls }, (_, index) => {
@@ -109,27 +109,27 @@ const statements = (schema: PostgresSchema) => {
       }).join(',\n')}
       ON CONFLICT (conversation_id, entry_id, call_index) DO NOTHING`,
     // A thread owns its conversation; a sub agent's child conversation is owned by the delegation that started it.
-    attribution: `(SELECT t.workspace_id, t.agent_id FROM ${tables.chatThreads} t
+    attribution: `(SELECT t.project_id, t.agent_id FROM ${tables.chatThreads} t
         WHERE t.durable_conversation_id = $1)
       UNION ALL
-      (SELECT t.workspace_id, d.subagent_id FROM ${tables.delegations} d
+      (SELECT t.project_id, d.subagent_id FROM ${tables.delegations} d
         JOIN ${tables.chatThreads} t ON t.id = d.parent_thread_id
         WHERE d.child_conversation_id = $1)
       LIMIT 1`,
-    workspace: `SELECT id FROM ${tables.workspaces} WHERE id = $1 AND owner_id = $2`,
+    project: `SELECT id FROM ${tables.projects} WHERE id = $1 AND owner_id = $2`,
     byModel: `SELECT provider, model, ${spendColumns('')}, ${estimatedColumns('')} FROM ${tables.usageCalls}
-      WHERE workspace_id = $1 AND recorded_at >= $2
+      WHERE project_id = $1 AND recorded_at >= $2
       GROUP BY provider, model ORDER BY sum(cost_usd) DESC NULLS LAST, count(*) DESC`,
     byAgent: `SELECT u.agent_id, a.name, ${spendColumns('u')}, ${estimatedColumns('u')}
       FROM ${tables.usageCalls} u
       LEFT JOIN ${tables.agents} a ON a.id = u.agent_id
-      WHERE u.workspace_id = $1 AND u.recorded_at >= $2
+      WHERE u.project_id = $1 AND u.recorded_at >= $2
       GROUP BY u.agent_id, a.name ORDER BY count(*) DESC`,
-    budget: `SELECT kind, amount FROM ${tables.workspaceBudgets} WHERE workspace_id = $1`,
-    setBudget: `INSERT INTO ${tables.workspaceBudgets} (workspace_id, kind, amount)
+    budget: `SELECT kind, amount FROM ${tables.projectBudgets} WHERE project_id = $1`,
+    setBudget: `INSERT INTO ${tables.projectBudgets} (project_id, kind, amount)
       VALUES ($1, $2, $3)
-      ON CONFLICT (workspace_id) DO UPDATE SET kind = EXCLUDED.kind, amount = EXCLUDED.amount, updated_at = now()`,
-    clearBudget: `DELETE FROM ${tables.workspaceBudgets} WHERE workspace_id = $1`,
+      ON CONFLICT (project_id) DO UPDATE SET kind = EXCLUDED.kind, amount = EXCLUDED.amount, updated_at = now()`,
+    clearBudget: `DELETE FROM ${tables.projectBudgets} WHERE project_id = $1`,
   }
 }
 
@@ -153,14 +153,14 @@ export class UsageRepository {
    * same commit observed twice inserts nothing the second time.
    */
   async record(calls: readonly UsageCall[]): Promise<number> {
-    const attributed = calls.filter((call) => call.workspaceId !== null)
+    const attributed = calls.filter((call) => call.projectId !== null)
     if (attributed.length === 0) return 0
 
     const values: Value[] = attributed.flatMap((call) => [
       call.conversationId,
       call.entryId,
       call.callIndex,
-      call.workspaceId,
+      call.projectId,
       call.agentId,
       call.provider,
       call.model,
@@ -183,51 +183,51 @@ export class UsageRepository {
     return written.rowCount ?? 0
   }
 
-  /** Which workspace and agent a conversation's calls belong to, or `undefined` when nothing owns it. */
+  /** Which project and agent a conversation's calls belong to, or `undefined` when nothing owns it. */
   async attributionOf(conversationId: number): Promise<Attribution | undefined> {
-    const [row] = await poolRows<{ readonly workspace_id: string; readonly agent_id: string | null }>(
+    const [row] = await poolRows<{ readonly project_id: string | null; readonly agent_id: string | null }>(
       this.#pool,
       this.#sql.attribution,
       [conversationId],
     )
 
-    return row === undefined ? undefined : { workspaceId: row.workspace_id, agentId: row.agent_id }
+    return row === undefined ? undefined : { projectId: row.project_id, agentId: row.agent_id }
   }
 
-  /** `undefined` when the workspace is unknown or belongs to somebody else, which are one answer at this layer. */
-  async owned(ownerId: string, workspaceId: string): Promise<boolean> {
-    const [row] = await poolRows<{ readonly id: string }>(this.#pool, this.#sql.workspace, [workspaceId, ownerId])
+  /** `undefined` when the project is unknown or belongs to somebody else, which are one answer at this layer. */
+  async owned(ownerId: string, projectId: string): Promise<boolean> {
+    const [row] = await poolRows<{ readonly id: string }>(this.#pool, this.#sql.project, [projectId, ownerId])
 
     return row !== undefined
   }
 
-  /** Spend of one workspace since `since`, split by model and by agent. */
+  /** Spend of one project since `since`, split by model and by agent. */
   async spend(
-    workspaceId: string,
+    projectId: string,
     since: Date,
   ): Promise<{ readonly models: readonly ModelSpend[]; readonly agents: readonly AgentSpend[] }> {
     const [models, agents] = await Promise.all([
-      poolRows<GroupRow>(this.#pool, this.#sql.byModel, [workspaceId, since.toISOString()]),
-      poolRows<GroupRow>(this.#pool, this.#sql.byAgent, [workspaceId, since.toISOString()]),
+      poolRows<GroupRow>(this.#pool, this.#sql.byModel, [projectId, since.toISOString()]),
+      poolRows<GroupRow>(this.#pool, this.#sql.byAgent, [projectId, since.toISOString()]),
     ])
 
     return { models: models.map(modelOf), agents: agents.map(agentOf) }
   }
 
-  async budgetOf(workspaceId: string): Promise<WorkspaceBudget | null> {
-    const [row] = await poolRows<BudgetRow>(this.#pool, this.#sql.budget, [workspaceId])
+  async budgetOf(projectId: string): Promise<ProjectBudget | null> {
+    const [row] = await poolRows<BudgetRow>(this.#pool, this.#sql.budget, [projectId])
 
     return row === undefined ? null : { kind: row.kind, limit: Number(row.amount) }
   }
 
-  /** `null` clears the cap, which is what a workspace without one has: no row, no refusal. */
-  async setBudget(ownerId: string, workspaceId: string, budget: WorkspaceBudget | null): Promise<boolean> {
+  /** `null` clears the cap, which is what a project without one has: no row, no refusal. */
+  async setBudget(ownerId: string, projectId: string, budget: ProjectBudget | null): Promise<boolean> {
     return withTransaction(this.#pool, async (client) => {
-      const owned = await rowsOf<{ readonly id: string }>(client, this.#sql.workspace, [workspaceId, ownerId])
+      const owned = await rowsOf<{ readonly id: string }>(client, this.#sql.project, [projectId, ownerId])
       if (owned.length === 0) return false
 
-      if (budget === null) await client.query(this.#sql.clearBudget, [workspaceId])
-      else await client.query(this.#sql.setBudget, [workspaceId, budget.kind, budget.limit])
+      if (budget === null) await client.query(this.#sql.clearBudget, [projectId])
+      else await client.query(this.#sql.setBudget, [projectId, budget.kind, budget.limit])
 
       return true
     })

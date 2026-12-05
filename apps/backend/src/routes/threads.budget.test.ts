@@ -24,7 +24,7 @@ const serve = async (submit: Agent['submit']): Promise<FastifyInstance> => {
 }
 
 const refusal = (): AppError =>
-  new AppError('this workspace has used its monthly budget ($12.40 of $10.00).', {
+  new AppError('this project has used its monthly budget ($12.40 of $10.00).', {
     statusCode: 409,
     code: 'BUDGET_EXCEEDED',
   })

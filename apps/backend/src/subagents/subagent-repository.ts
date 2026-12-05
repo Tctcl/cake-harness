@@ -13,14 +13,12 @@ import type { PostgresSchema } from '../storage/postgres/schema.js'
 export interface SubagentProfile {
   readonly id: string
   readonly ownerId: string
-  /** `null` for a global sub agent: visible in every workspace of its owner. */
-  readonly workspaceId: string | null
-  /** The project that owns it; `null` for a profile a workspace or the owner owns. */
+  /** The project that owns it; `null` for a profile the owner owns, which every project can reach. */
   readonly projectId: string | null
   readonly name: string
   readonly description: string
   readonly allowAll: boolean
-  /** Callable from every workspace that can see it, without a `subagent_callers` row per parent. */
+  /** Callable from every project that can see it, without a `subagent_callers` row per parent. */
   readonly callableByAll: boolean
   readonly systemPromptAppend: string
   readonly instructions: string
@@ -54,7 +52,6 @@ export type SubagentPatch = Partial<SubagentInput>
 interface SubagentRow extends QueryResultRow {
   readonly id: string
   readonly owner_id: string
-  readonly workspace_id: string | null
   readonly project_id: string | null
   readonly name: string
   readonly description: string
@@ -74,7 +71,6 @@ interface SubagentRow extends QueryResultRow {
 const SUBAGENT_COLUMNS = [
   'id',
   'owner_id',
-  'workspace_id',
   'project_id',
   'name',
   'description',
@@ -93,13 +89,12 @@ const SUBAGENT_COLUMNS = [
 
 const COLUMNS = SUBAGENT_COLUMNS.join(', ')
 
-/** The same columns under a table alias, for the visibility query that reaches the workspace's owner. */
+/** The same columns under a table alias, for a query that reaches a joined parent. */
 const columnsOf = (alias: string): string => SUBAGENT_COLUMNS.map((column) => `${alias}.${column}`).join(', ')
 
 const toSubagent = (row: SubagentRow, callableBy: readonly string[]): SubagentProfile => ({
   id: row.id,
   ownerId: row.owner_id,
-  workspaceId: row.workspace_id,
   projectId: row.project_id,
   name: row.name,
   description: row.description,
@@ -127,6 +122,12 @@ export interface CallableSubagent {
   readonly allowedModels: readonly string[]
 }
 
+/** Who a new sub agent belongs to: an owner, and the project that files it when one does. */
+interface SubagentScope {
+  readonly ownerId: string
+  readonly projectId: string | null
+}
+
 /** Sub agents are agent rows so the existing tool, skill, MCP and environment grant links apply unchanged. */
 export class SubagentRepository {
   readonly #pool: Pool
@@ -139,16 +140,19 @@ export class SubagentRepository {
     this.#agents = agents
   }
 
-  async list(workspaceId: string, options: { archived?: boolean | undefined } = {}): Promise<SubagentProfile[]> {
+  /** The sub agents one project sees: its own plus every global definition of the same owner. */
+  async listForProject(
+    ownerId: string,
+    projectId: string | null,
+    options: { archived?: boolean | undefined } = {},
+  ): Promise<SubagentProfile[]> {
     const visible = options.archived === true ? 'a.archived_at IS NOT NULL' : 'a.archived_at IS NULL'
     const rows = await this.#select(
       `SELECT ${columnsOf('a')} FROM ${this.#schema.tables.agents} a
-       WHERE a.kind = 'subagent' AND ${visible}
-         AND (a.workspace_id = $1
-           OR (a.workspace_id IS NULL
-             AND a.owner_id = (SELECT w.owner_id FROM ${this.#schema.tables.workspaces} w WHERE w.id = $1)))
+       WHERE a.kind = 'subagent' AND ${visible} AND a.owner_id = $1
+         AND (a.project_id IS NULL OR a.project_id = $2)
        ORDER BY a.name`,
-      [workspaceId],
+      [ownerId, projectId],
     )
 
     return Promise.all(rows.map(async (row) => toSubagent(row, await this.callers(row.id))))
@@ -159,7 +163,7 @@ export class SubagentRepository {
     const visible = options.archived === true ? 'archived_at IS NOT NULL' : 'archived_at IS NULL'
     const rows = await this.#select(
       `SELECT ${COLUMNS} FROM ${this.#schema.tables.agents}
-       WHERE owner_id = $1 AND workspace_id IS NULL AND kind = 'subagent' AND ${visible} ORDER BY name`,
+       WHERE owner_id = $1 AND project_id IS NULL AND kind = 'subagent' AND ${visible} ORDER BY name`,
       [ownerId],
     )
 
@@ -176,32 +180,31 @@ export class SubagentRepository {
     return row === undefined ? undefined : toSubagent(row, await this.callers(id))
   }
 
-  /** Create a sub agent filed in one workspace, under that workspace's owner. */
-  async create(workspaceId: string, input: SubagentInput): Promise<SubagentProfile> {
-    await this.#assertWorkspaceOpen(workspaceId)
-    const ownerId = await this.#ownerOf(workspaceId)
+  /** Create a project-owned sub agent, filed under the project's owner. */
+  async createForProject(projectId: string, input: SubagentInput): Promise<SubagentProfile> {
+    const project = await this.#assertProjectOpen(projectId)
 
-    return await this.#insert({ ownerId, workspaceId }, input)
+    return await this.#insert({ ownerId: project.owner_id, projectId }, input)
   }
 
-  /** Create a global sub agent: the owner's, visible and callable from every one of their workspaces. */
+  /** Create a global sub agent: the owner's, visible and callable from every one of their projects. */
   async createGlobal(ownerId: string, input: SubagentInput): Promise<SubagentProfile> {
-    return await this.#insert({ ownerId, workspaceId: null }, input)
+    return await this.#insert({ ownerId, projectId: null }, input)
   }
 
-  async #insert(scope: { ownerId: string; workspaceId: string | null }, input: SubagentInput): Promise<SubagentProfile> {
+  async #insert(scope: SubagentScope, input: SubagentInput): Promise<SubagentProfile> {
     const callableBy = input.callableBy ?? []
     await this.#assertCallers(scope, callableBy)
     const id = randomUUID()
     await this.#select(
       `INSERT INTO ${this.#schema.tables.agents}
-        (id, owner_id, workspace_id, kind, name, description, allow_all, callable_by_all, system_prompt_append,
+        (id, owner_id, project_id, kind, name, description, allow_all, callable_by_all, system_prompt_append,
          instructions, credential_id, model_id, thinking_level, allowed_models)
        VALUES ($1, $2, $3, 'subagent', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
       [
         id,
         scope.ownerId,
-        scope.workspaceId,
+        scope.projectId,
         input.name,
         input.description ?? '',
         input.allowAll ?? true,
@@ -224,9 +227,9 @@ export class SubagentRepository {
   async update(id: string, patch: SubagentPatch): Promise<SubagentProfile | undefined> {
     const existing = await this.find(id)
     if (existing === undefined) return undefined
-    if (existing.workspaceId !== null) await this.#assertWorkspaceOpen(existing.workspaceId)
+    if (existing.projectId !== null) await this.#assertProjectOpen(existing.projectId)
     if (patch.callableBy !== undefined) {
-      await this.#assertCallers({ ownerId: existing.ownerId, workspaceId: existing.workspaceId }, patch.callableBy)
+      await this.#assertCallers({ ownerId: existing.ownerId, projectId: existing.projectId }, patch.callableBy)
     }
 
     const assignments: string[] = []
@@ -302,11 +305,11 @@ export class SubagentRepository {
    * Live sub agents one ordinary agent may call, with the model choices rendered into its per-turn prompt.
    *
    * Two ways in: an explicit `subagent_callers` row from the sub agent's editor, or `callable_by_all` while the sub agent
-   * is in reach of this run — global, or filed in the workspace the run happens in. That second half is what makes a
-   * seeded global Explore callable from a workspace created after it, without a row per pair. `workspaceId` is the run's
-   * workspace; without one the caller's own workspace is the reach.
+   * is in reach of this run — global, or filed in the project the caller runs in. That second half is what makes a
+   * seeded global Explore callable from a project created after it, without a row per pair. `projectId` is the run's
+   * project; without one the caller's own project is the reach.
    */
-  async callableBy(agentId: string, workspaceId?: string | undefined): Promise<CallableSubagent[]> {
+  async callableBy(agentId: string, projectId?: string | undefined): Promise<CallableSubagent[]> {
     const rows = await this.#select<CallableSubagentRow>(
       `SELECT DISTINCT s.id, s.name, s.description, s.model_id, s.thinking_level, s.allowed_models
        FROM ${this.#schema.tables.agents} s
@@ -316,10 +319,10 @@ export class SubagentRepository {
          AND a.kind = 'agent' AND a.archived_at IS NULL
          AND (
            c.agent_id IS NOT NULL
-           OR (s.callable_by_all AND (s.workspace_id IS NULL OR s.workspace_id = COALESCE($2, a.workspace_id)))
+           OR (s.callable_by_all AND (s.project_id IS NULL OR s.project_id = COALESCE($2, a.project_id)))
          )
        ORDER BY s.name`,
-      [agentId, workspaceId ?? null],
+      [agentId, projectId ?? null],
     )
 
     return rows.map((row) => ({
@@ -345,52 +348,41 @@ export class SubagentRepository {
   }
 
   /**
-   * A caller must be a live ordinary agent of the same owner that can see this sub agent: same workspace, or global on
-   * either side. A global sub agent names callers from any workspace; a workspace sub agent may name a global one.
+   * A caller must be a live ordinary agent of the same owner that can see this sub agent: same project, or global on
+   * either side. A global sub agent names callers from any project; a project sub agent may name a global one.
    */
-  async #assertCallers(scope: { ownerId: string; workspaceId: string | null }, callers: readonly string[]): Promise<void> {
+  async #assertCallers(scope: SubagentScope, callers: readonly string[]): Promise<void> {
     for (const id of new Set(callers)) {
       const caller = await this.#agents.find(id)
       const reachable = caller !== undefined
         && caller.kind === 'agent'
         && caller.archivedAt === null
         && caller.ownerId === scope.ownerId
-        && (scope.workspaceId === null || agentInScope(caller, { workspaceId: scope.workspaceId }))
+        && (scope.projectId === null || agentInScope(caller, { projectId: scope.projectId }))
       if (reachable) continue
 
-      throw new AppError('callableBy must name live agents of the same workspace or a global agent', {
+      throw new AppError('callableBy must name live agents of the same project or a global agent', {
         statusCode: 400,
         code: 'SUBAGENT_CALLER_INVALID',
       })
     }
   }
 
-  /** The owner of a workspace: what a new sub agent's `owner_id` is copied from. */
-  async #ownerOf(workspaceId: string): Promise<string> {
-    const rows = await this.#select<{ owner_id: string }>(
-      `SELECT owner_id FROM ${this.#schema.tables.workspaces} WHERE id = $1`,
-      [workspaceId],
+  /** A project that is missing or archived cannot take a new sub agent. */
+  async #assertProjectOpen(projectId: string): Promise<{ owner_id: string }> {
+    const rows = await this.#select<{ owner_id: string; archived_at: Date | null }>(
+      `SELECT owner_id, archived_at FROM ${this.#schema.tables.projects} WHERE id = $1`,
+      [projectId],
     )
-    const row = rows[0]
-    if (row === undefined) {
-      throw new AppError('the workspace does not exist', { statusCode: 404, code: 'WORKSPACE_NOT_FOUND' })
+    const project = rows[0]
+    if (project === undefined) {
+      throw new AppError('the project does not exist', { statusCode: 404, code: 'PROJECT_NOT_FOUND' })
+    }
+    if (project.archived_at !== null) {
+      throw new AppError('the project is archived', { statusCode: 409, code: 'PROJECT_ARCHIVED' })
     }
 
-    return row.owner_id
-  }
-
-  async #assertWorkspaceOpen(id: string): Promise<void> {
-    const rows = await this.#select<{ archived_at: Date | null }>(
-      `SELECT archived_at FROM ${this.#schema.tables.workspaces} WHERE id = $1`,
-      [id],
-    )
-    const workspace = rows[0]
-    if (workspace === undefined) {
-      throw new AppError('the workspace does not exist', { statusCode: 404, code: 'WORKSPACE_NOT_FOUND' })
-    }
-    if (workspace.archived_at !== null) {
-      throw new AppError('the workspace is archived', { statusCode: 409, code: 'WORKSPACE_ARCHIVED' })
-    }
+    return project
   }
 
   async #select<R extends QueryResultRow = SubagentRow>(text: string, values: readonly Value[]): Promise<R[]> {

@@ -11,17 +11,17 @@ import { Spill, runShell, spillNotes, spillPathOf } from './run-shell.js'
 
 const CONTEXT = BACKGROUND_CONTEXT
 
-let workspace = ''
+let project = ''
 
 beforeEach(async () => {
-  workspace = await mkdtemp(join(tmpdir(), 'cake-shell-'))
+  project = await mkdtemp(join(tmpdir(), 'cake-shell-'))
 })
 
 afterEach(async () => {
-  await rm(workspace, { recursive: true, force: true })
+  await rm(project, { recursive: true, force: true })
 })
 
-const env = (): NodeExecutionEnv => new NodeExecutionEnv({ cwd: workspace })
+const env = (): NodeExecutionEnv => new NodeExecutionEnv({ cwd: project })
 
 describe('runShell through a pipe', () => {
   it('answers the command’s output and exit code as it always did', async () => {
@@ -36,7 +36,7 @@ describe('runShell through a pipe', () => {
 
     let raw = ''
     const direct = await env().exec(command, {
-      cwd: workspace,
+      cwd: project,
       onOutput(text) {
         raw += text
       },
@@ -166,7 +166,7 @@ describe('a container whose daemon cannot open a pty', () => {
     const { RemoteExecutionEnv } = await import('@earendil-works/pi-env')
     // The daemon an older release installed: `pty` is an op it does not know, and `exec` is all it answers.
     const connection = {
-      info: async () => ({ os: 'linux', arch: 'x64', home: '/root', tmpdir: '/tmp', cwd: '/workspace' }),
+      info: async () => ({ os: 'linux', arch: 'x64', home: '/root', tmpdir: '/tmp', cwd: '/project' }),
       request: async (op: string, _json: unknown, options?: {
         readonly onStart?: (id: number, session: number) => void
         readonly onEvent?: (event: { readonly kind: string }, payload: Uint8Array) => void
@@ -182,7 +182,7 @@ describe('a container whose daemon cannot open a pty', () => {
     const remote = new RemoteExecutionEnv({
       connection,
       id: 'pi-env:test',
-      cwd: '/workspace',
+      cwd: '/project',
     } as unknown as ConstructorParameters<typeof RemoteExecutionEnv>[0])
 
     expect(await runShell({ command: 'printf hi' }, remote, CONTEXT)).toEqual({

@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { AgentRepository } from '../agents/agent-repository.js'
-import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
+import { ProjectRepository } from '../projects/project-repository.js'
 import { createCapabilityApi } from './api.js'
 import type { CapabilityApi } from './api.js'
 import { CapabilityLinks } from './capability-links.js'
@@ -26,7 +26,7 @@ if (url === undefined) {
     use: (world: {
       api: CapabilityApi
       tools: ToolRepository
-      workspaces: WorkspaceRepository
+      projects: ProjectRepository
       agents: AgentRepository
       ownerId: string
       toolId: (name: string) => Promise<string>
@@ -39,24 +39,18 @@ if (url === undefined) {
       const ownerId = await ensureLocalUser(database.pool, database.schema)
       const schema = database.schema
       const tools = new ToolRepository(database.pool, schema)
-      const workspaces = new WorkspaceRepository(database.pool, schema)
+      const projects = new ProjectRepository(database.pool, schema)
       const agents = new AgentRepository(database.pool, schema)
       const api = createCapabilityApi({
         ownerId,
         tools,
         skills: new SkillRepository(database.pool, schema),
         links: new CapabilityLinks(database.pool, schema),
-        readWorkspace: async (id) => {
-          const workspace = await workspaces.find(id)
-          return workspace === undefined
-            ? undefined
-            : { allowAll: workspace.allowAll, archivedAt: workspace.archivedAt }
-        },
         readAgent: async (id) => {
           const agent = await agents.find(id)
           return agent === undefined
             ? undefined
-            : { workspaceId: agent.workspaceId, archivedAt: agent.archivedAt }
+            : { projectId: agent.projectId, archivedAt: agent.archivedAt }
         },
       })
       await tools.sync(ownerId, [{ name: 'bash' }, { name: 'read' }])
@@ -64,7 +58,7 @@ if (url === undefined) {
       await use({
         api,
         tools,
-        workspaces,
+        projects,
         agents,
         ownerId,
         toolId: async (name) => {
@@ -85,57 +79,38 @@ if (url === undefined) {
       })
     })
 
-    it('does not apply a workspace ceiling to agent tool grants', async () => {
-      await withApi(async ({ api, workspaces, agents, ownerId, toolId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-        const agent = await agents.create(workspace.id, { name: 'Reviewer' })
+    it('stores a project-owned profile’s grants as written and reads them back', async () => {
+      await withApi(async ({ api, projects, agents, ownerId, toolId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        const agent = await agents.createForProject(project.id, { name: 'Reviewer' })
         const bash = await toolId('bash')
         const read = await toolId('read')
 
-        await api.setWorkspaceGrants(workspace.id, { skills: [] })
-
-        await expect(
-          api.setAgentGrants(agent.id, { tools: [bash], skills: [] }),
-        ).resolves.toMatchObject({ tools: [bash] })
-        await expect(
-          api.setAgentGrants(agent.id, { tools: [read], skills: [] }),
-        ).resolves.toMatchObject({ tools: [read] })
+        await expect(api.setAgentGrants(agent.id, { tools: [bash], skills: [] })).resolves.toMatchObject({
+          tools: [bash],
+        })
+        await expect(api.setAgentGrants(agent.id, { tools: [read], skills: [] })).resolves.toMatchObject({
+          tools: [read],
+        })
       })
     })
 
-    it('leaves a global profile’s grants alone: its workspace ceiling is applied per run, not at edit time', async () => {
-      await withApi(async ({ api, workspaces, agents, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
+    it('stores a global profile’s grants: what a project links is applied per run, not at edit time', async () => {
+      await withApi(async ({ api, agents, ownerId }) => {
         const skill = await api.skills.create({ name: 'deploy', description: 'How to deploy', body: 'Run it.' })
-        const own = await agents.create(workspace.id, { name: 'Own' })
         const global = await agents.createGlobal(ownerId, { name: 'Global' })
-        await api.setWorkspaceGrants(workspace.id, { skills: [] })
 
-        // A workspace-owned profile is still bounded when its grant is written.
-        await expect(api.setAgentGrants(own.id, { tools: [], skills: [skill.id] })).rejects.toMatchObject({
-          code: 'CAPABILITY_NOT_ALLOWED',
-        })
-        // A global one has no workspace to check against: the link is stored and intersected when a run happens.
         await expect(api.setAgentGrants(global.id, { tools: [], skills: [skill.id] })).resolves.toMatchObject({
           skills: [skill.id],
         })
       })
     })
 
-    it('lets a workspace that allows everything grant without a list', async () => {
-      await withApi(async ({ api, tools, workspaces, agents, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'General', allowAll: true })
-        const agent = await agents.create(workspace.id, { name: 'Anything' })
-        const all = await tools.list(ownerId)
-
-        await api.setWorkspaceGrants(workspace.id, { skills: [] })
-
+    it('answers 404 for a profile that does not exist', async () => {
+      await withApi(async ({ api }) => {
         await expect(
-          api.setAgentGrants(agent.id, {
-            tools: all.map((tool) => tool.id),
-            skills: [],
-          }),
-        ).resolves.toMatchObject({ tools: all.map((tool) => tool.id) })
+          api.setAgentGrants('00000000-0000-4000-8000-0000000000ff', { tools: [], skills: [] }),
+        ).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND', statusCode: 404 })
       })
     })
   })

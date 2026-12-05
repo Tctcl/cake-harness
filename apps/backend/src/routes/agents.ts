@@ -16,8 +16,8 @@ import {
   updateAgentBody,
   updateSubagentBody,
   withPolicy,
-} from './workspaces.js'
-import type { ArchivedQuery } from './workspaces.js'
+} from './agent-schemas.js'
+import type { ArchivedQuery } from './agent-schemas.js'
 
 const uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
@@ -51,9 +51,9 @@ type UpdateSubagentBody = SubagentPatch
 const notFound = (message: string, code: string): AppError => new AppError(message, { statusCode: 404, code })
 
 /**
- * The owner's global profiles: the rows `agents.workspace_id IS NULL`, which every workspace sees and no workspace owns.
- * They live under `/agents` rather than under a workspace because there is no workspace to nest them in: Settings edits
- * them once for the whole install, and a workspace's own tabs only read them.
+ * The owner's global profiles: the rows `agents.project_id IS NULL`, which every project sees and no project owns. They
+ * live under `/agents` because there is no project to nest them in: Settings edits them once for the whole install, and
+ * a project's own tabs only read them.
  */
 export const agentRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, options) => {
   server.get<{ Querystring: ArchivedQuery }>(

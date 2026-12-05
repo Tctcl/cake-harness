@@ -5,8 +5,8 @@
 export type CakeEvent =
   /** The conversation list changed: created, renamed, archived, restored, deleted, or moved to another agent. */
   | { readonly type: 'threads' }
-  /** The workspace list changed: created, renamed, reordered, archived, restored or deleted. */
-  | { readonly type: 'workspaces' }
+  /** The project list changed: created, renamed, reordered, archived, restored or deleted. */
+  | { readonly type: 'projects' }
 
 export type EventListener = (event: CakeEvent) => void
 

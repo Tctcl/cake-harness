@@ -65,12 +65,12 @@ describe('the default approval policy', () => {
     expect(write('src/index.ts').decision).toBe('allow')
     expect(write('src/deep/../index.ts').decision).toBe('allow')
     expect(write(`${WORKSPACE}/notes.md`).decision).toBe('allow')
-    expect(write('../secrets.env')).toMatchObject({ decision: 'ask', reason: 'writes outside the workspace' })
+    expect(write('../secrets.env')).toMatchObject({ decision: 'ask', reason: 'writes outside the project' })
     expect(write('/etc/hosts')).toMatchObject({ decision: 'ask' })
     expect(write('a/../../x')).toMatchObject({ decision: 'ask' })
   })
 
-  it('keeps the boundary rule out of the way when nothing says where the workspace is', () => {
+  it('keeps the boundary rule out of the way when nothing says where the project is', () => {
     const write = (path: string) =>
       evaluateApproval(DEFAULT_APPROVAL_POLICY, { tool: 'edit', arguments: { path }, workspacePath: undefined })
 
@@ -78,7 +78,7 @@ describe('the default approval policy', () => {
     expect(write('/etc/hosts').decision).toBe('ask')
   })
 
-  it('says whether a path leaves the workspace', () => {
+  it('says whether a path leaves the project', () => {
     expect(escapesWorkspace('src/a.ts', WORKSPACE)).toBe(false)
     expect(escapesWorkspace('.', WORKSPACE)).toBe(false)
     expect(escapesWorkspace('../a', WORKSPACE)).toBe(true)
@@ -90,7 +90,7 @@ describe('the default approval policy', () => {
 
 describe('a policy a person sets', () => {
   it('wins over the command list when it names the tool, which is how the list is quieted', () => {
-    const policy = resolvePolicy({ agent: layer({ tools: { bash: 'allow' } }), workspace: undefined })
+    const policy = resolvePolicy({ agent: layer({ tools: { bash: 'allow' } }), project: undefined })
 
     expect(verdictOf('rm -rf /', policy)).toEqual({
       decision: 'allow',
@@ -99,7 +99,7 @@ describe('a policy a person sets', () => {
   })
 
   it('asks for every call of a tool it names, whatever the arguments', () => {
-    const policy = resolvePolicy({ agent: layer({ tools: { web_fetch: 'ask' } }), workspace: undefined })
+    const policy = resolvePolicy({ agent: layer({ tools: { web_fetch: 'ask' } }), project: undefined })
 
     expect(evaluateApproval(policy, { tool: 'web_fetch', arguments: {}, workspacePath: WORKSPACE })).toEqual({
       decision: 'ask',
@@ -108,15 +108,15 @@ describe('a policy a person sets', () => {
   })
 
   it('denies without asking when the tool is denied', () => {
-    const policy = resolvePolicy({ agent: layer({ tools: { bash: 'deny' } }), workspace: undefined })
+    const policy = resolvePolicy({ agent: layer({ tools: { bash: 'deny' } }), project: undefined })
 
     expect(verdictOf('ls', policy)).toEqual({ decision: 'deny', reason: 'this agent sets bash to deny' })
   })
 
-  it('lets a workspace override its agents and carry its own command rules', () => {
+  it('lets a project override its agents and carry its own command rules', () => {
     const policy = resolvePolicy({
       agent: layer({ tools: { web_fetch: 'allow' }, outsideWorkspace: 'allow' }),
-      workspace: layer({
+      project: layer({
         tools: { web_fetch: 'deny' },
         commands: [{ id: 'npm-publish', label: 'publishes a package', pattern: '\\bnpm\\s+publish\\b', decision: 'deny' }],
       }),
@@ -126,7 +126,7 @@ describe('a policy a person sets', () => {
       decision: 'deny',
       reason: 'publishes a package',
     })
-    // The built-in list still applies under the workspace's rules: it replaced one rule, not the list.
+    // The built-in list still applies under the project's rules: it replaced one rule, not the list.
     expect(verdictOf('git push', policy)).toMatchObject({ decision: 'ask', reason: 'pushes to a remote' })
     expect(evaluateApproval(policy, { tool: 'web_fetch', arguments: {}, workspacePath: WORKSPACE })).toMatchObject({
       decision: 'deny',
@@ -137,7 +137,7 @@ describe('a policy a person sets', () => {
   })
 
   it('asks for every call when the setting names the tool, and leaves the rules behind', () => {
-    const policy = resolvePolicy({ agent: layer({ tools: { bash: 'ask' } }), workspace: undefined })
+    const policy = resolvePolicy({ agent: layer({ tools: { bash: 'ask' } }), project: undefined })
 
     expect(verdictOf('ls', policy)).toMatchObject({ decision: 'ask', reason: 'this agent sets bash to ask' })
   })
@@ -145,7 +145,7 @@ describe('a policy a person sets', () => {
   it('replaces a built-in rule with the same id rather than shadowing it', () => {
     const policy = resolvePolicy({
       agent: undefined,
-      workspace: layer({
+      project: layer({
         commands: [{ id: 'git-push', label: 'pushes a branch', pattern: '\\bgit\\s+push\\b', decision: 'deny' }],
       }),
     })

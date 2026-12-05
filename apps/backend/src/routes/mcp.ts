@@ -23,7 +23,6 @@ const authParams = {
   required: ['id', 'authId'],
   additionalProperties: false,
 } as const
-const workspaceParams = idParams('workspaceId')
 const agentParams = idParams('agentId')
 
 const archivedQuery = {
@@ -172,26 +171,6 @@ const authPatchBody = {
   additionalProperties: false,
 } as const
 
-const workspaceLinksBody = {
-  type: 'object',
-  properties: {
-    servers: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          serverId: { type: 'string', pattern: uuid },
-          defaultAuthId: { type: ['string', 'null'], pattern: uuid },
-        },
-        required: ['serverId'],
-        additionalProperties: false,
-      },
-    },
-  },
-  required: ['servers'],
-  additionalProperties: false,
-} as const
-
 const agentLinksBody = {
   type: 'object',
   properties: {
@@ -212,23 +191,6 @@ const agentLinksBody = {
   additionalProperties: false,
 } as const
 
-const workspaceLinksSchema = {
-  type: 'object',
-  properties: {
-    servers: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          serverId: { type: 'string' },
-          defaultAuthId: { type: ['string', 'null'] },
-        },
-      },
-    },
-  },
-  required: ['servers'],
-} as const
-
 const agentLinksSchema = {
   type: 'object',
   properties: {
@@ -246,14 +208,14 @@ const agentLinksSchema = {
 const usageSchema = {
   type: 'object',
   properties: {
-    workspaces: {
+    projects: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
           id: { type: 'string' },
           name: { type: 'string' },
-          defaultAuthId: { type: ['string', 'null'] },
+          authId: { type: ['string', 'null'] },
         },
       },
     },
@@ -264,13 +226,13 @@ const usageSchema = {
         properties: {
           id: { type: 'string' },
           name: { type: 'string' },
-          workspaceId: { type: 'string' },
+          projectId: { type: ['string', 'null'] },
           authId: { type: ['string', 'null'] },
         },
       },
     },
   },
-  required: ['workspaces', 'agents'],
+  required: ['projects', 'agents'],
 } as const
 
 const startSchema = {
@@ -435,28 +397,6 @@ export const mcpRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, op
       },
     },
     async (request) => await mcpOauth.finish(request.body),
-  )
-
-  server.get<{ Params: { workspaceId: string } }>(
-    '/workspaces/:workspaceId/mcp',
-    { schema: { params: workspaceParams, response: { 200: workspaceLinksSchema } } },
-    async (request) => ({
-      servers: (await mcp.workspaceServers(request.params.workspaceId)).map((link) => ({
-        serverId: link.serverId,
-        defaultAuthId: link.defaultAuthId,
-      })),
-    }),
-  )
-
-  server.put<{ Params: { workspaceId: string }; Body: { servers: readonly { serverId: string; defaultAuthId?: string | null }[] } }>(
-    '/workspaces/:workspaceId/mcp',
-    { schema: { params: workspaceParams, body: workspaceLinksBody, response: { 200: workspaceLinksSchema } } },
-    async (request) => ({
-      servers: (await mcp.setWorkspaceServers(request.params.workspaceId, request.body.servers)).map((link) => ({
-        serverId: link.serverId,
-        defaultAuthId: link.defaultAuthId,
-      })),
-    }),
   )
 
   server.get<{ Params: { agentId: string } }>(

@@ -32,7 +32,7 @@ interface BashInput {
 const gatedBash = (ran: string[]): ToolRegistration =>
   defineTool({
     name: 'bash',
-    description: 'Run a shell command in the workspace.',
+    description: 'Run a shell command in the project.',
     parameters: {
       type: 'object',
       properties: { command: { type: 'string' } },

@@ -11,10 +11,10 @@ import type { McpAuthLaunch } from './auth-resolution.js'
 import type { McpServer } from './server-repository.js'
 import { createMcpSessions } from './sessions.js'
 
-const WORKSPACE = 'workspace-1'
+const WORKSPACE = 'project-1'
 const OWNER = 'owner-1'
 
-const PROFILE = { id: 'agent-1', workspaceId: WORKSPACE, kind: 'agent' } as unknown as AgentProfile
+const PROFILE = { id: 'agent-1', projectId: WORKSPACE, kind: 'agent' } as unknown as AgentProfile
 
 type Message = Record<string, unknown>
 
@@ -136,7 +136,7 @@ const world = (servers: readonly McpServer[], granted: readonly string[]): World
     overrides: { exclusions: async () => NO_EXCLUSIONS, mcpAuths: async () => new Map() },
     catalog: {
       agentServers: async () => granted.map((serverId) => ({ agentId: 'agent-1', serverId, authId: null })),
-      resolve: async (_workspaceId, serverId) => {
+      resolve: async (serverId) => {
         const server = servers.find((entry) => entry.id === serverId)
 
         return server === undefined || server.archivedAt !== null
@@ -236,12 +236,12 @@ describe('the MCP servers behind one turn', () => {
 
     // A thread that does not exist yet has no conversation, and so no container to ask for: the server is not dialled.
     await expect(world1.sessions.extensionsFor({ profile: PROFILE })).resolves.toEqual([])
-    expect(world1.warnings[0]?.fields['reason']).toContain('needs a workspace container')
+    expect(world1.warnings[0]?.fields['reason']).toContain('needs a project container')
     // With a conversation, the environment provider is what answers — and here it has none to offer.
     const withConversation = world([server], [server.id])
     await expect(withConversation.sessions.extensionsFor({ profile: PROFILE, conversationId: 7 })).resolves.toEqual([])
     expect(withConversation.warnings[0]?.fields['reason']).toBe(
-      'this workspace has no container to run it in; a stdio server needs one',
+      'this project has no container to run it in; a stdio server needs one',
     )
     await withConversation.sessions.close()
     await world1.sessions.close()

@@ -22,7 +22,6 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   title: 'Fix the KV cache path',
   titleSource: 'auto',
   autoTitleEntryId: null,
-  workspaceId: 'workspace-1',
   agentId: 'agent-1',
   projectId: 'project-1',
   areaId: null,

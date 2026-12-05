@@ -12,7 +12,7 @@ export const WORKSPACE_CWD = '/home/dev/workspace'
 
 /**
  * The daemon connection behind a workspace environment, when there is one. Only a pi-env-backed environment can start a
- * process, so a nil environment (General, or a workspace without a container) answers `undefined` rather than a guess.
+ * process, so a nil environment (a project with no container of its own) answers `undefined` rather than a guess.
  */
 export const connectionOf = (env: ExecutionEnv | undefined): Connection | undefined =>
   env instanceof RemoteExecutionEnv ? env.connection : undefined

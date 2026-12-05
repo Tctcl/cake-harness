@@ -5,8 +5,8 @@ import type { GrantedSkill } from './skills.js'
 
 const RELEASE_NOTES: GrantedSkill = {
   name: 'release-notes',
-  description: 'Write the changelog entry for a release. Group by workspace.',
-  body: '# Release notes\n\nOne line per user-visible change, scoped by workspace.',
+  description: 'Write the changelog entry for a release. Group by project.',
+  body: '# Release notes\n\nOne line per user-visible change, scoped by project.',
 }
 
 const EMPTY: GrantedSkill = { name: 'empty', description: 'Nothing written down yet.', body: '   ' }

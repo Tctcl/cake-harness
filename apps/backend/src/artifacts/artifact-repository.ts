@@ -12,7 +12,7 @@ import { artifactKind } from './artifact-kind.js'
 export interface Artifact {
   readonly id: string
   readonly ownerId: string
-  readonly workspaceId: string
+  readonly projectId: string | null
   readonly conversationId: number
   /** The tool call that sent it, when an agent did; a person's own artifact has none. */
   readonly callId: string | null
@@ -26,7 +26,7 @@ export interface Artifact {
 }
 
 export interface ArtifactInput {
-  readonly workspaceId: string
+  readonly projectId: string | null
   readonly conversationId: number
   readonly callId?: string | undefined
   readonly createdBy: 'agent' | 'user'
@@ -38,7 +38,7 @@ export interface ArtifactInput {
 interface ArtifactRow {
   readonly id: string
   readonly owner_id: string
-  readonly workspace_id: string
+  readonly project_id: string | null
   readonly conversation_id: string
   readonly call_id: string | null
   readonly created_by: 'agent' | 'user'
@@ -50,13 +50,13 @@ interface ArtifactRow {
 }
 
 /** Metadata only: the bytes are a second table, so no listing ever carries them. */
-const COLUMNS = `id, owner_id, workspace_id, conversation_id, call_id, created_by, name, mime_type, size, sha256,
+const COLUMNS = `id, owner_id, project_id, conversation_id, call_id, created_by, name, mime_type, size, sha256,
   created_at`
 
 const toArtifact = (row: ArtifactRow): Artifact => ({
   id: row.id,
   ownerId: row.owner_id,
-  workspaceId: row.workspace_id,
+  projectId: row.project_id,
   conversationId: Number(row.conversation_id),
   callId: row.call_id,
   createdBy: row.created_by,
@@ -94,13 +94,13 @@ export class ArtifactRepository {
       const inserted = await rowsOf<ArtifactRow>(
         client,
         `INSERT INTO ${tables.artifacts}
-          (id, owner_id, workspace_id, conversation_id, call_id, created_by, name, mime_type, size, sha256)
+          (id, owner_id, project_id, conversation_id, call_id, created_by, name, mime_type, size, sha256)
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
           RETURNING ${COLUMNS}`,
         [
           id,
           ownerId,
-          input.workspaceId,
+          input.projectId,
           input.conversationId,
           input.callId ?? null,
           input.createdBy,

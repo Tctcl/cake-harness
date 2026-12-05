@@ -32,7 +32,6 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   title: null,
   titleSource: 'auto',
   autoTitleEntryId: null,
-  workspaceId: 'workspace',
   agentId: 'agent',
   projectId: null,
   areaId: null,

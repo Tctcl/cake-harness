@@ -7,7 +7,6 @@ import { createSecretBox } from '../auth/secret-box.js'
 import { McpServerAuthRepository } from '../mcp/auth-repository.js'
 import { McpServerRepository } from '../mcp/server-repository.js'
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
-import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ProjectRepository } from './project-repository.js'
 import { ProjectOverridesRepository } from './overrides-repository.js'
@@ -32,10 +31,8 @@ if (url === undefined) {
       servers: McpServerRepository
       auths: McpServerAuthRepository
       projects: ProjectRepository
-      workspaces: WorkspaceRepository
-      workspaceId: string
-      ownerId: string
       projectId: string
+      ownerId: string
       otherProjectId: string
     }) => Promise<void>,
   ): Promise<void> => {
@@ -47,10 +44,8 @@ if (url === undefined) {
       const secretsKey = `an-overrides-test-secret-key-${prefix.trim()}0123456789`
       const ownerId = await ensureLocalUser(pool, schema)
       const projects = new ProjectRepository(pool, schema)
-      const workspaces = new WorkspaceRepository(pool, schema)
-      const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-      const project = await projects.create(workspace.id, ownerId, { name: 'Alpha' })
-      const other = await projects.create(workspace.id, ownerId, { name: 'Beta' })
+      const project = await projects.create(ownerId, { name: 'Alpha' })
+      const other = await projects.create(ownerId, { name: 'Beta' })
       await use({
         overrides: new ProjectOverridesRepository(pool, schema),
         agents: new AgentRepository(pool, schema),
@@ -58,10 +53,8 @@ if (url === undefined) {
         servers: new McpServerRepository(pool, schema),
         auths: new McpServerAuthRepository(pool, schema, createSecretBox(secretsKey)),
         projects,
-        workspaces,
-        workspaceId: workspace.id,
-        ownerId,
         projectId: project.id,
+        ownerId,
         otherProjectId: other.id,
       })
     } finally {
@@ -114,18 +107,17 @@ if (url === undefined) {
     })
 
     it('files an agent under one project and offers it only there', async () => {
-      await withWorld(async ({ agents, projectId, otherProjectId, workspaceId }) => {
+      await withWorld(async ({ agents, ownerId, projectId, otherProjectId }) => {
         const owned = await agents.createForProject(projectId, { name: 'Alpha agent' })
         expect(owned.projectId).toBe(projectId)
-        expect(owned.workspaceId).toBe(workspaceId)
 
-        // The workspace's own list is workspace-wide profiles: a project's own row is not the workspace's business.
-        expect((await agents.list(workspaceId)).some((agent) => agent.id === owned.id)).toBe(false)
-        void otherProjectId
+        // A project sees its own profiles and the owner's global ones; another project sees neither of these.
+        expect((await agents.listForProject(ownerId, projectId)).some((agent) => agent.id === owned.id)).toBe(true)
+        expect((await agents.listForProject(ownerId, otherProjectId)).some((agent) => agent.id === owned.id)).toBe(false)
       })
     })
 
-    it('stores the auth a project picked for a shared server, and clears it back to the workspace default', async () => {
+    it('stores the auth a project picked for a shared server, and clears it back to the project default', async () => {
       await withWorld(async ({ overrides, servers, auths, ownerId, projectId, otherProjectId }) => {
         const server = await servers.create(ownerId, { name: 'shared', transport: 'http', url: 'https://a' })
         const serverId = server.id

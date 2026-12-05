@@ -100,7 +100,7 @@ export const snapshotsTool = defineTool({
   async execute(args, api, context) {
     const input = args as SnapshotsInput
     const env = api.env
-    if (env === undefined) return text('snapshots needs a workspace container, and this conversation has none.', true)
+    if (env === undefined) return text('snapshots needs a project container, and this conversation has none.', true)
     const conversationId = Number(api.conversationId)
 
     return input.mode === 'list'

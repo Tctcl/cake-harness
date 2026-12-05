@@ -2,7 +2,7 @@ import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
-import { DEFAULT_AGENT_ID, DEFAULT_WORKSPACE_ID } from '../workspaces/defaults.js'
+import { DEFAULT_AGENT_ID } from '../agents/defaults.js'
 import { ensureLocalUser } from './local-user.js'
 import { ThreadRepository } from './thread-repository.js'
 import type { ThreadTarget } from './thread-repository.js'
@@ -23,8 +23,8 @@ if (url === undefined) {
   let caseIndex = 0
   const created: string[] = []
 
-  // Migration v4 seeds this pair, so every case can file threads against it without creating a workspace first.
-  const TARGET: ThreadTarget = { workspaceId: DEFAULT_WORKSPACE_ID, agentId: DEFAULT_AGENT_ID }
+  // Migration v4 seeds this pair, so every case can file threads against it without creating a project first.
+  const TARGET: ThreadTarget = { projectId: null, agentId: DEFAULT_AGENT_ID }
 
   const withThreads = async (
     use: (threads: ThreadRepository, ownerId: string) => Promise<void>,
@@ -51,7 +51,7 @@ if (url === undefined) {
         expect(thread.title).toBe('First')
         expect(thread.titleSource).toBe('user')
         expect(thread.autoTitleEntryId).toBeNull()
-        expect(thread.workspaceId).toBe(DEFAULT_WORKSPACE_ID)
+        expect(thread.projectId).toBeNull()
         expect(thread.agentId).toBe(DEFAULT_AGENT_ID)
         expect(thread.overrides).toEqual({ credentialId: null, modelId: null, thinkingLevel: null })
         await expect(threads.find(thread.id)).resolves.toMatchObject({ id: thread.id })

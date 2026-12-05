@@ -81,9 +81,11 @@ export interface ProjectApiOptions {
 
 /** The projects half of the Agent: what the routes, the cwd seam, the reminder and the tools all ask for. */
 export interface ProjectApi {
-  list(workspaceId: string, query?: { readonly archived?: boolean | undefined }): Promise<Project[]>
+  list(query?: { readonly archived?: boolean | undefined }): Promise<Project[]>
   find(id: string): Promise<Project | undefined>
-  create(workspaceId: string, input: CreateProjectRequest): Promise<Project>
+  /** Rewrite the sidebar order, top first: the ids must be exactly the owner's live projects. */
+  reorder(ids: readonly string[]): Promise<Project[]>
+  create(input: CreateProjectRequest): Promise<Project>
   update(id: string, patch: ProjectPatch): Promise<Project | undefined>
   archive(id: string): Promise<Project | undefined>
   restore(id: string): Promise<Project | undefined>
@@ -152,9 +154,8 @@ export const conversationLocation = async (
 }
 
 /**
- * The project and area a new conversation is filed under, checked against the workspace it lands in. Two ids that do not
- * belong together are refused here rather than stored, because every later read — the cwd seam, the reminder, the tools —
- * trusts the pair.
+ * The project and area a new conversation is filed under. Two ids that do not belong together are refused here rather
+ * than stored, because every later read — the cwd seam, the reminder, the tools — trusts the pair.
  */
 export const projectBinding = async (
   projects: Pick<ProjectRepository, 'find' | 'findArea'>,
@@ -165,8 +166,8 @@ export const projectBinding = async (
     return { ...target, projectId: null, areaId: null }
   }
   const project = await projects.find(input.projectId)
-  if (project === undefined || project.workspaceId !== target.workspaceId) {
-    throw new AppError('the project does not exist in this workspace', {
+  if (project === undefined) {
+    throw new AppError('the project does not exist', {
       statusCode: 404,
       code: 'PROJECT_NOT_FOUND',
     })
@@ -263,8 +264,12 @@ export const createProjectApi = (options: ProjectApiOptions): ProjectApi => {
   return {
     tools,
 
-    list(workspaceId, query) {
-      return projects.list(workspaceId, { archived: query?.archived })
+    list(query) {
+      return projects.list(ownerId, { archived: query?.archived })
+    },
+
+    reorder(ids) {
+      return projects.reorder(ownerId, ids)
     },
 
     find(id) {
@@ -275,7 +280,7 @@ export const createProjectApi = (options: ProjectApiOptions): ProjectApi => {
      * A project is provisioned before its row exists, so a clone that fails leaves nothing behind that points at a folder
      * which is not there. The folder is the slug, computed once and handed to both the provisioner and the insert.
      */
-    async create(workspaceId, input) {
+    async create(input) {
       // A project lives in a place, so it names one before anything is created: no environment is nothing to clone into.
       const requested = input.environmentId ?? undefined
       const environment = requested === undefined ? undefined : await options.environments.find(requested)
@@ -292,7 +297,7 @@ export const createProjectApi = (options: ProjectApiOptions): ProjectApi => {
       if (env === undefined) throw noEnvironment()
       assertWritable(input.mode, await folderState(env, location, options.context))
       await runProvision(env, plan, plan.needsToken ? await options.githubToken() : undefined, options.context)
-      const project = await projects.create(workspaceId, ownerId, { ...input, environmentId: environment.id })
+      const project = await projects.create(ownerId, { ...input, environmentId: environment.id })
       const hint = hintPath(input.areaHint)
       if (hint !== undefined) {
         await projects.createArea(project.id, { name: lastSegment(hint), slug: lastSegment(hint), path: hint })

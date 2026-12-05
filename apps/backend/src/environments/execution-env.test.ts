@@ -19,7 +19,6 @@ const thread: ChatThread = {
   title: null,
   titleSource: 'auto',
   autoTitleEntryId: null,
-  workspaceId: 'workspace-1',
   agentId: 'agent-1',
   projectId: null,
   areaId: null,

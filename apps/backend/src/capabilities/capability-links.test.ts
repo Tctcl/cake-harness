@@ -4,13 +4,13 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { AgentRepository } from '../agents/agent-repository.js'
-import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
+import { ProjectRepository } from '../projects/project-repository.js'
 import { CapabilityLinks } from './capability-links.js'
 import { SkillRepository } from './text-repository.js'
 import { ToolRepository } from './tool-repository.js'
 
 /** Live-server suite like its neighbours: `DATABASE_URL` names a disposable database, and every case gets a prefix. */
-/** The image a workspace records until its container is first started. */
+/** The image a project records until its container is first started. */
 
 const url = process.env['DATABASE_URL']
 
@@ -27,7 +27,7 @@ if (url === undefined) {
     use: (world: {
       links: CapabilityLinks
       tools: ToolRepository
-      workspaces: WorkspaceRepository
+      projects: ProjectRepository
       agents: AgentRepository
       skills: SkillRepository
       ownerId: string
@@ -42,7 +42,7 @@ if (url === undefined) {
       await use({
         links: new CapabilityLinks(database.pool, schema),
         tools: new ToolRepository(database.pool, schema),
-        workspaces: new WorkspaceRepository(database.pool, schema),
+        projects: new ProjectRepository(database.pool, schema),
         agents: new AgentRepository(database.pool, schema),
         skills: new SkillRepository(database.pool, schema),
         ownerId,
@@ -74,28 +74,27 @@ if (url === undefined) {
     })
 
     it('grants a skill to one agent without touching its sibling', async () => {
-      await withWorld(async ({ links, workspaces, agents, skills, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-        const first = await agents.create(workspace.id, { name: 'first' })
-        const second = await agents.create(workspace.id, { name: 'second' })
+      await withWorld(async ({ links, projects, agents, skills, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        const first = await agents.createForProject(project.id, { name: 'first' })
+        const second = await agents.createForProject(project.id, { name: 'second' })
         const skill = await skills.create(ownerId, { name: 'house-style', body: 'Write plainly.' })
 
-        await links.replaceWorkspace(workspace.id, { skills: [skill.id] })
         await links.replaceAgent(first.id, { tools: [], skills: [] })
         await links.replaceAgent(second.id, { tools: [], skills: [skill.id] })
 
-        expect(await links.readWorkspace(workspace.id)).toEqual({ skills: [skill.id] })
         expect(await links.readAgent(first.id)).toEqual({ tools: [], skills: [] })
         expect(await links.readAgent(second.id)).toEqual({ tools: [], skills: [skill.id] })
       })
     })
 
     it('refuses a grant of a row that does not exist', async () => {
-      await withWorld(async ({ links, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
+      await withWorld(async ({ links, projects, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
 
         await expect(
-          links.replaceWorkspace(workspace.id, {
+          links.replaceAgent(project.id, {
+            tools: [],
             skills: ['00000000-0000-4000-8000-0000000000ff'],
           }),
         ).rejects.toThrow(/foreign key/i)

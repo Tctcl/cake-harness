@@ -160,8 +160,8 @@ describe('read-only tool argv', () => {
   })
 })
 
-describe('read-only workspace operations', () => {
-  it('refuses canonical paths outside the workspace root', async () => {
+describe('read-only project operations', () => {
+  it('refuses canonical paths outside the project root', async () => {
     await expect(resolveWorkspacePath(environment(), '../outside', BACKGROUND_CONTEXT)).rejects.toThrow(
       'Path must remain inside /home/dev/workspace',
     )

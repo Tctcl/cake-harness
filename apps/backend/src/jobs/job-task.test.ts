@@ -49,14 +49,14 @@ const waitUntil = async (condition: () => Promise<boolean>, what: string): Promi
   throw new Error(`timed out waiting until ${what}`)
 }
 
-let workspace = ''
+let project = ''
 
 beforeEach(async () => {
-  workspace = await mkdtemp(join(tmpdir(), 'cake-job-'))
+  project = await mkdtemp(join(tmpdir(), 'cake-job-'))
 })
 
 afterEach(async () => {
-  await rm(workspace, { recursive: true, force: true })
+  await rm(project, { recursive: true, force: true })
 })
 
 type Conversation = Awaited<ReturnType<typeof conversationOn>>['conversation']
@@ -86,7 +86,7 @@ const conversationOn = async (faux: ReturnType<typeof fauxProvider>, gate?: () =
     tasks: [BackgroundJob],
   }))
   const memory = new MemoryStorage()
-  const env = new NodeExecutionEnv({ cwd: workspace })
+  const env = new NodeExecutionEnv({ cwd: project })
   const harness = await Harness.open(memory, { models, registry, env: () => env }, CONTEXT)
   const conversation = await harness.createConversation(
     {
@@ -115,7 +115,7 @@ const jobIsLive = async (harness: Harness): Promise<boolean> =>
  */
 const HELD_COMMAND = 'while [ ! -f go ]; do sleep 0.01; done; printf steered-output'
 const release = async (): Promise<void> => {
-  await writeFile(join(workspace, 'go'), '')
+  await writeFile(join(project, 'go'), '')
 }
 
 /** The transcript as the chat renders it, plus the raw entries for the kind that carries the job. */
@@ -269,7 +269,7 @@ describe('a tool calling another tool', () => {
     const registry = createRegistry()
     registry.install(defineExtension({ name: 'test-tools', tools: [bashTool, host], tasks: [BackgroundJob] }))
     const memory = new MemoryStorage()
-    const env = new NodeExecutionEnv({ cwd: workspace })
+    const env = new NodeExecutionEnv({ cwd: project })
     const harness = await Harness.open(memory, { models, registry, env: () => env }, CONTEXT)
     try {
       const conversation = await harness.createConversation(

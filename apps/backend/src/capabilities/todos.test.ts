@@ -249,7 +249,7 @@ describe('todo_complete', () => {
     const result = await executeTodoComplete({ id: 1 }, api({ env: undefined }), { todos }, CONTEXT)
 
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('needs a workspace container')
+    expect(text(result)).toContain('needs a project container')
     expect(completions).toEqual([])
   })
 

@@ -156,7 +156,7 @@ const plural = (count: number, noun: string): string => `${String(count)} ${noun
  * line too: silence would leave the agent trusting a store that is not being written.
  */
 export const snapshotSummary = (report: SnapshotReport): string | undefined => {
-  if (report.failure !== null) return `The last workspace snapshot failed: ${report.failure}`
+  if (report.failure !== null) return `The last project snapshot failed: ${report.failure}`
 
   const counts: string[] = []
   if (report.diff.changed > 0) counts.push(`${plural(report.diff.changed, 'file')} changed`)

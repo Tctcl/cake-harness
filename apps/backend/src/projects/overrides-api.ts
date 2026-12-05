@@ -27,18 +27,18 @@ export interface ProjectOverridesApi {
   exclusions(projectId: string): Promise<ProjectExclusions>
   /** Exclude or include one shared row for this project; a project-owned row cannot be excluded. */
   setExcluded(kind: ExclusionKind, projectId: string, itemId: string, excluded: boolean): Promise<void>
-  /** The agents a thread in this project may pick: the workspace's and the owner's, plus the project's own. */
-  agents(projectId: string, workspaceId: string, excluded: ReadonlySet<string>): Promise<ProjectRow<AgentProfile>[]>
+  /** The agents a thread in this project may pick: the owner's global ones plus the project's own. */
+  agents(projectId: string, excluded: ReadonlySet<string>): Promise<ProjectRow<AgentProfile>[]>
   createAgent(projectId: string, input: AgentInput): Promise<AgentProfile>
   /** One agent, when it is filed in this project: what makes a project page's edit and archive its own to make. */
   agent(projectId: string, agentId: string): Promise<AgentProfile | undefined>
   /** The skills this project offers: the owner's shared ones minus its exclusions, plus its own. */
   skills(projectId: string, excluded: ReadonlySet<string>): Promise<ProjectRow<ProjectSkill>[]>
   createSkill(projectId: string, input: ProjectSkillInput): Promise<ProjectSkill>
-  /** The servers this project's runs could reach: what its workspace enables, plus the project's own. */
-  mcp(projectId: string, workspaceId: string, excluded: ReadonlySet<string>): Promise<ProjectRow<ProjectServer>[]>
+  /** The servers this project's runs could reach: the shared catalogue, plus the project's own. */
+  mcp(projectId: string, excluded: ReadonlySet<string>): Promise<ProjectRow<ProjectServer>[]>
   createServer(projectId: string, input: ProjectServerInput): Promise<ProjectServer>
-  /** The auth each shared server runs with here; a server with no entry falls back to the workspace's default. */
+  /** The auth each shared server runs with here; a server with no entry falls back to its own single auth. */
   mcpAuths(projectId: string): Promise<ReadonlyMap<string, string>>
   setMcpAuth(projectId: string, serverId: string, authId: string | null): Promise<void>
 }
@@ -50,22 +50,21 @@ export interface ProjectOverridesApi {
  */
 export const createProjectOverridesApi = (options: {
   readonly ownerId: string
-  readonly readProject: (id: string) => Promise<{ readonly workspaceId: string } | undefined>
+  readonly readProject: (id: string) => Promise<{ readonly id: string } | undefined>
   readonly overrides: {
     exclusions(projectId: string): Promise<ProjectExclusions>
     setExcluded(kind: ExclusionKind, projectId: string, itemId: string, excluded: boolean): Promise<void>
     mcpAuths(projectId: string): Promise<ReadonlyMap<string, string>>
     setMcpAuth(projectId: string, serverId: string, authId: string | null): Promise<void>
   }
-  /** The workspace's own agents, which is the superset every project narrows. */
-  readonly listAgents: (workspaceId: string) => Promise<AgentProfile[]>
+  /** The agents this project may pick: the owner's global ones and the project's own. */
+  readonly listAgents: (projectId: string) => Promise<AgentProfile[]>
   readonly createAgentInProject: (projectId: string, input: AgentInput) => Promise<AgentProfile>
   readonly readAgent: (id: string) => Promise<AgentProfile | undefined>
   readonly listSkills: (options: { readonly projectId: string }) => Promise<ProjectSkill[]>
   readonly createSkill: (input: ProjectSkillInput, projectId: string) => Promise<ProjectSkill>
   readonly listServers: (options: { readonly projectId: string }) => Promise<ProjectServer[]>
   readonly createServer: (input: ProjectServerInput, projectId: string) => Promise<ProjectServer>
-  readonly enabledServers: (workspaceId: string) => Promise<readonly string[]>
 }): ProjectOverridesApi => {
   const row = <T extends { readonly id: string; readonly projectId: string | null }>(
     item: T,
@@ -77,33 +76,29 @@ export const createProjectOverridesApi = (options: {
     owned: isProjectOwned(item),
   })
 
-  const workspaceOf = async (projectId: string): Promise<string> => {
-    const project = await options.readProject(projectId)
-    if (project === undefined) {
+  /** A project page only ever writes to a project that exists; the check is what turns a stale id into a 404. */
+  const assertProject = async (projectId: string): Promise<void> => {
+    if ((await options.readProject(projectId)) === undefined) {
       throw new AppError('the project does not exist', { statusCode: 404, code: 'PROJECT_NOT_FOUND' })
     }
-
-    return project.workspaceId
   }
 
   return {
     exclusions: (projectId) => options.overrides.exclusions(projectId),
 
     async setExcluded(kind, projectId, itemId, excluded) {
-      await workspaceOf(projectId)
+      await assertProject(projectId)
       await options.overrides.setExcluded(kind, projectId, itemId, excluded)
     },
 
-    async agents(projectId, workspaceId, excluded) {
-      const visible = await options.listAgents(workspaceId)
+    async agents(projectId, excluded) {
+      const visible = await options.listAgents(projectId)
 
-      return visible
-        .filter((agent) => agent.projectId === null || agent.projectId === projectId)
-        .map((agent) => row(agent, excluded))
+      return visible.map((agent) => row(agent, excluded))
     },
 
     async createAgent(projectId, input) {
-      await workspaceOf(projectId)
+      await assertProject(projectId)
 
       return await options.createAgentInProject(projectId, input)
     },
@@ -121,27 +116,21 @@ export const createProjectOverridesApi = (options: {
     },
 
     async createSkill(projectId, input) {
-      await workspaceOf(projectId)
+      await assertProject(projectId)
 
       return await options.createSkill(input, projectId)
     },
 
-    async mcp(projectId, workspaceId, excluded) {
-      const [enabled, visible] = await Promise.all([
-        options.enabledServers(workspaceId),
-        options.listServers({ projectId }),
-      ])
-      const on = new Set(enabled)
+    async mcp(projectId, excluded) {
+      const visible = await options.listServers({ projectId })
 
-      // A shared server the workspace does not enable is not the project's to switch on: the workspace's enable list
-      // answers that, and a project never widens what its workspace allowed.
-      return visible
-        .filter((server) => server.projectId !== null || on.has(server.id))
-        .map((server) => row(server, excluded))
+      // The shared catalogue and the project's own rows are both on offer; excluding a shared one is how a project takes
+      // it away, and an exclusion never names a row the project owns.
+      return visible.map((server) => row(server, excluded))
     },
 
     async createServer(projectId, input) {
-      await workspaceOf(projectId)
+      await assertProject(projectId)
 
       return await options.createServer(input, projectId)
     },
@@ -149,7 +138,7 @@ export const createProjectOverridesApi = (options: {
     mcpAuths: (projectId) => options.overrides.mcpAuths(projectId),
 
     async setMcpAuth(projectId, serverId, authId) {
-      await workspaceOf(projectId)
+      await assertProject(projectId)
       await options.overrides.setMcpAuth(projectId, serverId, authId)
     },
   }

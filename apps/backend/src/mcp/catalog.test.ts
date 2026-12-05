@@ -5,14 +5,14 @@ import { createSecretBox } from '../auth/secret-box.js'
 import { AgentRepository } from '../agents/agent-repository.js'
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
-import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
+import { ProjectRepository } from '../projects/project-repository.js'
 import { McpServerAuthRepository } from './auth-repository.js'
 import type { McpCatalog } from './catalog.js'
 import { createMcpCatalog } from './catalog.js'
 import { McpOauthFlowRepository } from './oauth-flow-repository.js'
 import { McpServerRepository } from './server-repository.js'
 
-/** The image a workspace records until its container is first started. */
+/** The image a project records until its container is first started. */
 
 const url = process.env['DATABASE_URL']
 
@@ -27,7 +27,7 @@ if (url === undefined) {
 
   interface World {
     readonly mcp: McpCatalog
-    readonly workspaces: WorkspaceRepository
+    readonly projects: ProjectRepository
     readonly agents: AgentRepository
     readonly servers: McpServerRepository
     readonly auths: McpServerAuthRepository
@@ -42,7 +42,7 @@ if (url === undefined) {
     try {
       const schema = database.schema
       const ownerId = await ensureLocalUser(database.pool, schema)
-      const workspaces = new WorkspaceRepository(database.pool, schema)
+      const projects = new ProjectRepository(database.pool, schema)
       const agents = new AgentRepository(database.pool, schema)
       const secrets = createSecretBox('a-test-secret-key-for-the-mcp-catalog')
       const servers = new McpServerRepository(database.pool, schema)
@@ -51,25 +51,18 @@ if (url === undefined) {
         ownerId,
         servers,
         auths,
-        readWorkspace: async (id) => {
-          const workspace = await workspaces.find(id)
-
-          return workspace === undefined
-            ? undefined
-            : { name: workspace.name, archivedAt: workspace.archivedAt }
-        },
         readAgent: async (id) => {
           const agent = await agents.find(id)
 
           return agent === undefined
             ? undefined
-            : { name: agent.name, workspaceId: agent.workspaceId, archivedAt: agent.archivedAt }
+            : { name: agent.name, projectId: agent.projectId, archivedAt: agent.archivedAt }
         },
       })
 
       await use({
         mcp,
-        workspaces,
+        projects,
         agents,
         servers,
         auths,
@@ -149,63 +142,65 @@ if (url === undefined) {
       })
     })
 
-    it('runs a server as the agent’s auth, then the workspace default, then the only one it has', async () => {
-      await withCatalog(async ({ mcp, workspaces, agents, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-        const agent = await agents.create(workspace.id, { name: 'Reviewer' })
+    it('runs a server as the agent’s auth, then the project default, then the only one it has', async () => {
+      await withCatalog(async ({ mcp, projects, agents, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        const agent = await agents.createForProject(project.id, { name: 'Reviewer' })
         const server = await mcp.servers.create({ name: 'github', transport: 'http', url: 'https://example.com/mcp' })
         const personal = await mcp.auths.create(server.id, { label: 'personal', kind: 'bearer', secret: 'p' })
         const work = await mcp.auths.create(server.id, { label: 'work', kind: 'bearer', secret: 'w' })
+        const scope = { projectId: project.id }
 
-        // Enabled with no default and two methods is ambiguous, and says so rather than guessing who pays.
-        await mcp.setWorkspaceServers(workspace.id, [{ serverId: server.id }])
+        // No project default and two methods is ambiguous, and says so rather than guessing who pays.
         await mcp.setAgentServers(agent.id, [{ serverId: server.id }])
-        await expect(mcp.resolve(workspace.id, server.id, null)).rejects.toThrow(/2 auth methods/)
+        await expect(mcp.resolve(server.id, null, scope)).rejects.toThrow(/2 auth methods/)
 
-        await mcp.setWorkspaceServers(workspace.id, [{ serverId: server.id, defaultAuthId: personal.id }])
-        await expect(mcp.resolve(workspace.id, server.id, null)).resolves.toMatchObject({
+        await expect(mcp.resolve(server.id, null, { ...scope, mcpAuthId: personal.id })).resolves.toMatchObject({
           auth: { secret: 'p' },
         })
-        await expect(mcp.resolve(workspace.id, server.id, work.id)).resolves.toMatchObject({ auth: { secret: 'w' } })
+        await expect(mcp.resolve(server.id, work.id, scope)).resolves.toMatchObject({ auth: { secret: 'w' } })
       })
     })
 
-    it('has nothing to run for a server the workspace did not enable, or one that is archived', async () => {
-      await withCatalog(async ({ mcp, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
+    it('has nothing to run for a server the project excluded, or one that is archived', async () => {
+      await withCatalog(async ({ mcp, projects, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
         const server = await mcp.servers.create({ name: 'files', transport: 'stdio', command: 'npx' })
 
-        await expect(mcp.resolve(workspace.id, server.id, null)).resolves.toBeUndefined()
+        await expect(mcp.resolve(server.id, null, { projectId: project.id, excluded: true })).resolves.toBeUndefined()
 
-        await mcp.setWorkspaceServers(workspace.id, [{ serverId: server.id }])
         await mcp.servers.archive(server.id)
-        await expect(mcp.resolve(workspace.id, server.id, null)).resolves.toBeUndefined()
+        await expect(mcp.resolve(server.id, null, { projectId: project.id })).resolves.toBeUndefined()
       })
     })
 
-    it('refuses an agent grant for a server its workspace does not enable', async () => {
-      await withCatalog(async ({ mcp, workspaces, agents, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-        const agent = await agents.create(workspace.id, { name: 'Reviewer' })
-        const server = await mcp.servers.create({ name: 'files', transport: 'stdio', command: 'npx' })
+    it('reaches a project-owned server only from the project that owns it', async () => {
+      await withCatalog(async ({ mcp, projects, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        const other = await projects.create(ownerId, { name: 'Elsewhere', slug: 'elsewhere' })
+        const server = await mcp.servers.create(
+          { name: 'files', transport: 'stdio', command: 'npx' },
+          project.id,
+        )
 
-        await expect(mcp.setAgentServers(agent.id, [{ serverId: server.id }])).rejects.toThrow(/does not enable/)
+        await expect(mcp.resolve(server.id, null, { projectId: project.id })).resolves.toMatchObject({
+          server: { name: 'files' },
+        })
+        await expect(mcp.resolve(server.id, null, { projectId: other.id })).resolves.toBeUndefined()
       })
     })
 
     it('says who uses a server, and refuses to delete one that somebody does', async () => {
-      await withCatalog(async ({ mcp, workspaces, agents, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-        const agent = await agents.create(workspace.id, { name: 'Reviewer' })
+      await withCatalog(async ({ mcp, projects, agents, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        const agent = await agents.createForProject(project.id, { name: 'Reviewer' })
         const server = await mcp.servers.create({ name: 'files', transport: 'stdio', command: 'npx' })
         const auth = await mcp.auths.create(server.id, { label: 'personal', kind: 'bearer', secret: 'p' })
 
-        await mcp.setWorkspaceServers(workspace.id, [{ serverId: server.id, defaultAuthId: auth.id }])
         await mcp.setAgentServers(agent.id, [{ serverId: server.id, authId: auth.id }])
 
         await expect(mcp.usage(server.id)).resolves.toMatchObject({
-          workspaces: [{ id: workspace.id, name: 'Platform', defaultAuthId: auth.id }],
-          agents: [{ id: agent.id, name: 'Reviewer', authId: auth.id }],
+          agents: [{ id: agent.id, name: 'Reviewer', projectId: project.id, authId: auth.id }],
         })
         await expect(mcp.servers.remove(server.id)).rejects.toThrow(/still uses/)
       })

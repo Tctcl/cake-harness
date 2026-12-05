@@ -6,7 +6,7 @@ import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { SubagentRepository } from '../subagents/subagent-repository.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
-import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
+import { ProjectRepository } from '../projects/project-repository.js'
 import { ApprovalRepository } from './approval-repository.js'
 import { DEFAULT_APPROVAL_POLICY, EMPTY_APPROVAL_POLICY } from './policy.js'
 
@@ -29,7 +29,7 @@ if (url === undefined) {
   interface Repos {
     readonly approvals: ApprovalRepository
     readonly agents: AgentRepository
-    readonly workspaces: WorkspaceRepository
+    readonly projects: ProjectRepository
     readonly threads: ThreadRepository
     readonly subagents: SubagentRepository
     readonly delegations: DelegationRepository
@@ -46,7 +46,7 @@ if (url === undefined) {
       await use({
         approvals: new ApprovalRepository(database.pool, schema),
         agents: new AgentRepository(database.pool, schema),
-        workspaces: new WorkspaceRepository(database.pool, schema),
+        projects: new ProjectRepository(database.pool, schema),
         threads: new ThreadRepository(database.pool, schema),
         subagents: new SubagentRepository(database.pool, schema),
         delegations: new DelegationRepository(database.pool, schema),
@@ -69,9 +69,9 @@ if (url === undefined) {
 
   describe('ApprovalRepository', () => {
     it('stores an agent policy as a layer and reads it back unchanged', async () => {
-      await withRepos(async ({ agents, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-        const created = await agents.create(workspace.id, {
+      await withRepos(async ({ agents, projects, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        const created = await agents.createForProject(project.id, {
           name: 'Cautious',
           approvalPolicy: {
             tools: { bash: 'ask' },
@@ -81,7 +81,7 @@ if (url === undefined) {
         })
 
         // A new row with nothing of its own hands every decision to the layers under it.
-        const plain = await agents.create(workspace.id, { name: 'Plain' })
+        const plain = await agents.createForProject(project.id, { name: 'Plain' })
         expect(plain.approvalPolicy).toEqual(EMPTY_APPROVAL_POLICY)
 
         await expect(agents.find(created.id)).resolves.toMatchObject({
@@ -95,9 +95,9 @@ if (url === undefined) {
     })
 
     it('rewrites one field of a policy without disturbing the rest', async () => {
-      await withRepos(async ({ agents, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-        const agent = await agents.create(workspace.id, {
+      await withRepos(async ({ agents, projects, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        const agent = await agents.createForProject(project.id, {
           name: 'Cautious',
           approvalPolicy: { tools: { bash: 'ask' }, commands: [], outsideWorkspace: 'deny' },
         })
@@ -110,28 +110,28 @@ if (url === undefined) {
       })
     })
 
-    it('folds the defaults, the agent and the workspace into the policy of a conversation', async () => {
-      await withRepos(async ({ approvals, agents, workspaces, threads, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-        await workspaces.update(workspace.id, {
+    it('folds the defaults, the agent and the project into the policy of a conversation', async () => {
+      await withRepos(async ({ approvals, agents, projects, threads, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        await projects.update(project.id, {
           approvalPolicy: {
             tools: { web_fetch: 'deny' },
             commands: [{ id: 'docker-push', label: 'publishes an image', pattern: '\\bdocker\\s+push\\b', decision: 'deny' }],
             outsideWorkspace: undefined,
           },
         })
-        const agent = await agents.create(workspace.id, {
+        const agent = await agents.createForProject(project.id, {
           name: 'Cautious',
           approvalPolicy: { tools: { bash: 'allow' }, commands: [], outsideWorkspace: 'ask' },
         })
-        const thread = await threads.create(ownerId, 4711, { workspaceId: workspace.id, agentId: agent.id })
+        const thread = await threads.create(ownerId, 4711, { projectId: project.id, agentId: agent.id })
 
         const policy = await approvals.policyFor(thread.durableConversationId)
 
         // `trigger_create` is in Cake's own default ask list: a trigger keeps firing after the conversation ends.
         expect(policy.tools).toEqual({ bash: 'allow', web_fetch: 'deny', trigger_create: 'ask' })
         expect(policy.outsideWorkspace).toBe('ask')
-        // The workspace's rule is tried before Cake's own list, and both are there.
+        // The project's rule is tried before Cake's own list, and both are there.
         expect(policy.commands.map((rule) => rule.id)[0]).toBe('docker-push')
         expect(policy.commands.some((rule) => rule.id === 'git-push')).toBe(true)
       })
@@ -144,19 +144,19 @@ if (url === undefined) {
     })
 
     it('finds the same layers for a delegation child through its parent thread', async () => {
-      await withRepos(async ({ approvals, agents, workspaces, threads, subagents, delegations, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-        await workspaces.update(workspace.id, {
+      await withRepos(async ({ approvals, agents, projects, threads, subagents, delegations, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        await projects.update(project.id, {
           approvalPolicy: { tools: {}, commands: [], outsideWorkspace: 'deny' },
         })
-        const parentAgent = await agents.create(workspace.id, { name: 'Build' })
-        const subagent = await subagents.create(workspace.id, {
+        const parentAgent = await agents.createForProject(project.id, { name: 'Build' })
+        const subagent = await subagents.createForProject(project.id, {
           name: 'Reviewer',
           modelId: 'default',
           allowedModels: ['default'],
           callableBy: [parentAgent.id],
         })
-        const thread = await threads.create(ownerId, 4712, { workspaceId: workspace.id, agentId: parentAgent.id })
+        const thread = await threads.create(ownerId, 4712, { projectId: project.id, agentId: parentAgent.id })
         await delegations.start({
           id: '0f9e8d7c-6b5a-4c3d-2e1f-0a9b8c7d6e5f',
           parentThreadId: thread.id,
@@ -170,7 +170,7 @@ if (url === undefined) {
           todoItemId: null,
         })
 
-        // A sub agent has no policy of its own in these screens, so the workspace's layer is what decides its calls.
+        // A sub agent has no policy of its own in these screens, so the project's layer is what decides its calls.
         await expect(approvals.policyFor(4713)).resolves.toMatchObject({ outsideWorkspace: 'deny' })
       })
     })

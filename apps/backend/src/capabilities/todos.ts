@@ -415,7 +415,7 @@ export const executeTodoComplete = async (
   const env = api.env
   if (env === undefined) {
     return answer(
-      '`todo_complete` needs a workspace container to run its checks, and this conversation has none. The item is'
+      '`todo_complete` needs a project container to run its checks, and this conversation has none. The item is'
         + ' unchanged.',
       true,
     )

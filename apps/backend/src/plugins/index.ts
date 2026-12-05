@@ -31,7 +31,6 @@ import { triggerRoutes } from '../routes/triggers.js'
 import { triggerWebhookRoutes } from '../routes/trigger-webhooks.js'
 import { updateRoutes } from '../routes/updates.js'
 import { usageRoutes } from '../routes/usage.js'
-import { workspaceRoutes } from '../routes/workspaces.js'
 import { DockerPtys } from '../terminal/pty.js'
 import { TerminalSessions } from '../terminal/sessions.js'
 
@@ -86,7 +85,6 @@ export async function registerPlugins(
   await server.register(eventRoutes)
   await server.register(threadRoutes, { agent: options.agent })
   await server.register(agentRunRoutes, { agent: options.agent })
-  await server.register(workspaceRoutes, { agent: options.agent })
   await server.register(agentRoutes, { agent: options.agent })
   await server.register(fileRoutes, { agent: options.agent })
   await server.register(capabilityRoutes, { agent: options.agent })

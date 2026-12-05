@@ -48,7 +48,7 @@ const ptyEnvOf = (frames: readonly string[], exitCode = 0): ExecutionEnv => {
   const connection = {
     info: async () => ({
       protocol: 1, version: '1.8.0', os: 'linux', arch: 'x64', home: '/root', tmpdir: '/tmp',
-      separator: '/', cwd: '/workspace', driveCwds: {},
+      separator: '/', cwd: '/project', driveCwds: {},
     }),
     request: async (op: string, _json: unknown, options?: {
       readonly onStart?: (id: number, session: number) => void
@@ -70,23 +70,23 @@ const ptyEnvOf = (frames: readonly string[], exitCode = 0): ExecutionEnv => {
   return new RemoteExecutionEnv({
     connection,
     id: 'pi-env:test',
-    cwd: '/workspace',
+    cwd: '/project',
   } as unknown as ConstructorParameters<typeof RemoteExecutionEnv>[0])
 }
 
 const outputText = (result: { readonly output?: ToolExecutionResult['output'] }): string =>
   (result.output ?? []).flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
 
-let workspace = ''
+let project = ''
 let env: NodeExecutionEnv
 
 beforeEach(async () => {
-  workspace = await mkdtemp(join(tmpdir(), 'cake-bash-tool-'))
-  env = new NodeExecutionEnv({ cwd: workspace })
+  project = await mkdtemp(join(tmpdir(), 'cake-bash-tool-'))
+  env = new NodeExecutionEnv({ cwd: project })
 })
 
 afterEach(async () => {
-  await rm(workspace, { recursive: true, force: true })
+  await rm(project, { recursive: true, force: true })
 })
 
 describe('bash without background', () => {
@@ -117,12 +117,12 @@ describe('bash without background', () => {
     expect(outputText(result)).toContain('timed out after 0.2s')
   }, 20_000)
 
-  it('reports a conversation without a workspace environment', async () => {
+  it('reports a conversation without a project environment', async () => {
     const { api } = apiOf({})
     const result = await bashTool.execute({ command: 'printf hi' }, api, CONTEXT)
 
     expect(result.isError).toBe(true)
-    expect(outputText(result)).toContain('no workspace environment')
+    expect(outputText(result)).toContain('no project environment')
   })
 })
 
@@ -145,12 +145,12 @@ describe('bash with background', () => {
     expect(started).toEqual([])
   })
 
-  it('refuses to start a job without a workspace environment', async () => {
+  it('refuses to start a job without a project environment', async () => {
     const { api, started } = apiOf({})
     const result = await bashTool.execute({ command: 'printf hi', background: true }, api, CONTEXT)
 
     expect(result.isError).toBe(true)
-    expect(outputText(result)).toContain('no workspace environment')
+    expect(outputText(result)).toContain('no project environment')
     expect(started).toEqual([])
   })
 })

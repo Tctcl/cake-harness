@@ -1,35 +1,38 @@
 import { AppError } from '../errors.js'
 import type { AgentSpend, ModelSpend, SpendTotals } from './accounting.js'
 import { monthStart, totalsOf } from './accounting.js'
-import type { BudgetAssessment, MonthSpend, WorkspaceBudget } from './budget.js'
+import type { BudgetAssessment, MonthSpend, ProjectBudget } from './budget.js'
 import { assessBudget } from './budget.js'
 import type { MeterReader, MeterReport } from './meters.js'
 import type { UsageRepository } from './usage-repository.js'
 
-/** What one workspace spent this month, split the two ways a reader asks for it, plus where its cap stands. */
-export interface WorkspaceUsage {
-  readonly workspaceId: string
+/** What one project spent this month, split the two ways a reader asks for it, plus where its cap stands. */
+export interface ProjectUsage {
+  readonly projectId: string
   /** The first instant of the month the figures count, so a panel can say "since" instead of guessing. */
   readonly since: string
   readonly totals: SpendTotals
   readonly models: readonly ModelSpend[]
   readonly agents: readonly AgentSpend[]
-  readonly budget: WorkspaceBudget | null
+  readonly budget: ProjectBudget | null
   readonly assessment: BudgetAssessment
   /**
-   * The subscription allowances behind the keys this workspace may spend, read now rather than stored. Empty for a
-   * workspace with no subscription key, and `unread` counts the keys that could not be asked.
+   * The subscription allowances behind the keys this project may spend, read now rather than stored. Empty for a
+   * project with no subscription key, and `unread` counts the keys that could not be asked.
    */
   readonly allowance: MeterReport
 }
 
 export interface UsageApi {
-  /** One workspace's month: totals, per model, per agent and its cap. `WORKSPACE_NOT_FOUND` for somebody else's. */
-  workspace(workspaceId: string): Promise<WorkspaceUsage>
+  /** One project's month: totals, per model, per agent and its cap. `PROJECT_NOT_FOUND` for somebody else's. */
+  project(projectId: string): Promise<ProjectUsage>
   /** Replace the cap, or clear it with `null`; the answer is the read that follows. */
-  setBudget(workspaceId: string, budget: WorkspaceBudget | null): Promise<WorkspaceUsage>
-  /** One workspace's month, for the decision to admit a turn: the same figures without the grouping. */
-  month(workspaceId: string): Promise<{ readonly since: Date; readonly totals: SpendTotals; readonly assessment: BudgetAssessment }>
+  setBudget(projectId: string, budget: ProjectBudget | null): Promise<ProjectUsage>
+  /**
+   * One project's month, for the decision to admit a turn: the same figures without the grouping. A conversation filed
+   * under no project has no cap to reach, so `null` answers an empty month rather than refusing.
+   */
+  month(projectId: string | null): Promise<{ readonly since: Date; readonly totals: SpendTotals; readonly assessment: BudgetAssessment }>
 }
 
 export interface UsageApiOptions {
@@ -41,11 +44,11 @@ export interface UsageApiOptions {
   readonly meters?: MeterReader | undefined
 }
 
-/** A workspace that is unknown and one that is somebody else's are one answer, because the rows cannot tell them apart. */
-const notFound = (): AppError => new AppError('workspace not found', { statusCode: 404, code: 'WORKSPACE_NOT_FOUND' })
+/** A project that is unknown and one that is somebody else's are one answer, because the rows cannot tell them apart. */
+const notFound = (): AppError => new AppError('project not found', { statusCode: 404, code: 'PROJECT_NOT_FOUND' })
 
 /** The cap must be a positive number: a zero or negative ceiling would refuse every turn it was set to allow. */
-export const parseBudget = (kind: unknown, limit: unknown): WorkspaceBudget | null => {
+export const parseBudget = (kind: unknown, limit: unknown): ProjectBudget | null => {
   if (kind === null || kind === undefined) return null
   if (kind !== 'usd' && kind !== 'tokens') {
     throw new AppError('a budget is in dollars or in tokens', { statusCode: 400, code: 'BUDGET_KIND_INVALID' })
@@ -64,10 +67,10 @@ export const createUsageApi = (options: UsageApiOptions): UsageApi => {
   const { ownerId, usage } = options
   const now = options.now ?? ((): Date => new Date())
 
-  /** The month's figures for one workspace, refusing one that is unknown or another owner's. */
-  const figures = async (workspaceId: string): Promise<{
+  /** The month's figures for one project, refusing one that is unknown or another owner's. */
+  const figures = async (projectId: string): Promise<{
     readonly since: Date
-    readonly budget: WorkspaceBudget | null
+    readonly budget: ProjectBudget | null
     readonly models: readonly ModelSpend[]
     readonly agents: readonly AgentSpend[]
     readonly totals: SpendTotals
@@ -75,9 +78,9 @@ export const createUsageApi = (options: UsageApiOptions): UsageApi => {
   }> => {
     const since = monthStart(now())
     const [owned, budget, spend] = await Promise.all([
-      usage.owned(ownerId, workspaceId),
-      usage.budgetOf(workspaceId),
-      usage.spend(workspaceId, since),
+      usage.owned(ownerId, projectId),
+      usage.budgetOf(projectId),
+      usage.spend(projectId, since),
     ])
     if (!owned) throw notFound()
 
@@ -93,14 +96,14 @@ export const createUsageApi = (options: UsageApiOptions): UsageApi => {
     }
   }
 
-  const view = async (workspaceId: string): Promise<WorkspaceUsage> => {
+  const view = async (projectId: string): Promise<ProjectUsage> => {
     const [read, allowance] = await Promise.all([
-      figures(workspaceId),
+      figures(projectId),
       options.meters === undefined ? undefined : options.meters.of(),
     ])
 
     return {
-      workspaceId,
+      projectId,
       since: read.since.toISOString(),
       totals: read.totals,
       models: read.models,
@@ -112,17 +115,24 @@ export const createUsageApi = (options: UsageApiOptions): UsageApi => {
   }
 
   return {
-    workspace: view,
+    project: view,
 
-    async setBudget(workspaceId: string, budget: WorkspaceBudget | null) {
-      const written = await usage.setBudget(ownerId, workspaceId, budget)
+    async setBudget(projectId: string, budget: ProjectBudget | null) {
+      const written = await usage.setBudget(ownerId, projectId, budget)
       if (!written) throw notFound()
 
-      return view(workspaceId)
+      return view(projectId)
     },
 
-    async month(workspaceId: string) {
-      const read = await figures(workspaceId)
+    async month(projectId: string | null) {
+      if (projectId === null) {
+        return {
+          since: monthStart(now()),
+          totals: totalsOf([]),
+          assessment: assessBudget(null, { tokens: 0, costUsd: 0 }),
+        }
+      }
+      const read = await figures(projectId)
 
       return { since: read.since, totals: read.totals, assessment: read.assessment }
     },

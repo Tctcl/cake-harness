@@ -5,24 +5,21 @@ import type { FastifyInstance } from 'fastify'
 import { describe, expect, it } from 'vitest'
 
 import type { Agent } from '../agent.js'
-import { EMPTY_APPROVAL_POLICY } from '../approvals/policy.js'
 import { cakeEvents } from '../events/bus.js'
 import type { ChatThread } from '../threads/thread-repository.js'
-import type { Workspace } from '../workspaces/workspace-repository.js'
 import { eventRoutes } from './events.js'
+import { projectRoutes } from './projects.js'
 import { threadRoutes } from './threads.js'
-import { workspaceRoutes } from './workspaces.js'
 
 const THREAD_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
-const WORKSPACE_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
 const AGENT_ID = '5d4e3f6a-7b8c-4d0e-9f1a-2b3c4d5e6f70'
+const PROJECT_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
 
 const thread: ChatThread = {
   id: THREAD_ID,
   title: null,
   titleSource: 'auto',
   autoTitleEntryId: null,
-  workspaceId: WORKSPACE_ID,
   agentId: AGENT_ID,
   durableConversationId: 7,
   overrides: { credentialId: null, modelId: null, thinkingLevel: null },
@@ -30,19 +27,6 @@ const thread: ChatThread = {
   areaId: null,
   environmentId: null,
   archivedAt: null,
-  createdAt: new Date('2026-01-01T00:00:00.000Z'),
-  updatedAt: new Date('2026-01-01T00:00:00.000Z'),
-}
-
-const workspace: Workspace = {
-  id: WORKSPACE_ID,
-  name: 'General',
-  description: '',
-  isDefault: true,
-  allowAll: true,
-  archivedAt: null,
-  position: 0,
-  approvalPolicy: EMPTY_APPROVAL_POLICY,
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
   updatedAt: new Date('2026-01-01T00:00:00.000Z'),
 }
@@ -55,12 +39,30 @@ const workspace: Workspace = {
 const serve = async (): Promise<FastifyInstance> => {
   const agent = {
     createThread: async () => thread,
-    updateWorkspace: async () => workspace,
+    updateThread: async () => thread,
+    projects: {
+      update: async () => ({
+        id: PROJECT_ID,
+        position: 0,
+        environmentId: null,
+        name: 'Renamed',
+        slug: 'renamed',
+        folder: 'renamed',
+        remoteUrl: null,
+        defaultBranch: 'main',
+        credentialId: null,
+        approvalPolicy: { tools: {}, commands: [], outsideWorkspace: undefined },
+        archivedAt: null,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      }),
+    },
   } as unknown as Agent
   const server = fastify()
   await server.register(eventRoutes)
   await server.register(threadRoutes, { agent })
-  await server.register(workspaceRoutes, { agent })
+  await server.register(projectRoutes, { agent })
+
   await server.listen({ host: '127.0.0.1', port: 0 })
 
   return server
@@ -136,8 +138,8 @@ describe('GET /events', () => {
       cakeEvents.publish({ type: 'threads' })
       await waitFor(() => stream.text().includes('event: threads\n'))
 
-      cakeEvents.publish({ type: 'workspaces' })
-      await waitFor(() => stream.text().includes('event: workspaces\n'))
+      cakeEvents.publish({ type: 'projects' })
+      await waitFor(() => stream.text().includes('event: projects\n'))
 
       // The frame carries the event as its payload too, so a client can read either the name or the body.
       expect(stream.text()).toContain('data: {"type":"threads"}')
@@ -177,7 +179,7 @@ describe('GET /events', () => {
     }
   })
 
-  it('says workspaces when a workspace is edited through the API', async () => {
+  it('says projects when a project is edited through the API', async () => {
     const server = await serve()
     const stream = subscribe(portOf(server))
     try {
@@ -185,12 +187,12 @@ describe('GET /events', () => {
 
       const updated = await server.inject({
         method: 'PATCH',
-        url: `/workspaces/${WORKSPACE_ID}`,
+        url: `/projects/${PROJECT_ID}`,
         payload: { name: 'Renamed' },
       })
 
       expect(updated.statusCode).toBe(200)
-      await waitFor(() => stream.text().includes('data: {"type":"workspaces"}'))
+      await waitFor(() => stream.text().includes('data: {"type":"projects"}'))
     } finally {
       stream.close()
       await server.close()

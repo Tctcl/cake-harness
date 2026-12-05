@@ -230,7 +230,7 @@ describe('toolPurpose', () => {
   })
 })
 
-describe('the one line about the workspace', () => {
+describe('the one line about the project', () => {
   const line = 'Since your last turn: 12 files changed, 1 deleted, 1 added'
 
   it('rides in the turn-specific half, so it is repeated while the offer is not', () => {
@@ -245,7 +245,7 @@ describe('the one line about the workspace', () => {
     }
 
     expect(renderReminder({ ...plain, tools: [READ], snapshot: line, environment, now: NOW })).toContain(line)
-    // The shortened reminder exists because the offer did not change; the workspace did, so it still says so.
+    // The shortened reminder exists because the offer did not change; the project did, so it still says so.
     expect(renderUnchangedReminder({ ...plain, tools: [READ], snapshot: line, environment, now: NOW })).toContain(line)
   })
 
@@ -489,7 +489,7 @@ describe('two turns of the real thing', () => {
           tools,
           subagents: [],
           skills: [],
-          // A workspace conversation: the container's facts are what the digest has to keep saying.
+          // A project conversation: the container's facts are what the digest has to keep saying.
           environment: {
             os: null,
             shell: 'bash',

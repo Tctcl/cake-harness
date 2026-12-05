@@ -108,16 +108,10 @@ if (url === undefined) {
     it('lists the projects that name an environment, and lets the database refuse their environment’s delete', async () => {
       await withRepository(async (repository, ownerId, pool, schema) => {
         const environment = await repository.create(ownerId, { name: 'Node', image: IMAGE })
-        await pool.query(
-          `INSERT INTO ${schema.tables.workspaces} (id, owner_id, name) VALUES ($1, $2, 'Platform')`,
-          ['44444444-4444-4444-8444-444444444444', ownerId],
-        )
-        const workspaceId = '44444444-4444-4444-8444-444444444444'
-        const insert = `INSERT INTO ${schema.tables.projects}
-          (id, owner_id, workspace_id, environment_id, name, slug, folder)
-          VALUES ($1, $2, $3, $4, $5, $5, $5)`
-        await pool.query(insert, ['66666666-6666-4666-8666-666666666666', ownerId, workspaceId, environment.id, 'one'])
-        await pool.query(insert, ['77777777-7777-4777-8777-777777777777', ownerId, workspaceId, environment.id, 'two'])
+        const insert = `INSERT INTO ${schema.tables.projects} (id, owner_id, environment_id, name, slug, folder)
+          VALUES ($1, $2, $3, $4, $4, $4)`
+        await pool.query(insert, ['66666666-6666-4666-8666-666666666666', ownerId, environment.id, 'one'])
+        await pool.query(insert, ['77777777-7777-4777-8777-777777777777', ownerId, environment.id, 'two'])
         const unrelated = await repository.create(ownerId, { name: 'Other', image: IMAGE })
 
         await expect(repository.projectsOf(environment.id)).resolves.toEqual([

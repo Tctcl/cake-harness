@@ -216,7 +216,7 @@ describe('selectTools', () => {
     expect(names(selectTools(input()))).toContain('render')
   })
 
-  it('snapshots every turn of a container workspace, whether or not the agent may read the store', () => {
+  it('snapshots every turn of a container project, whether or not the agent may read the store', () => {
     // The hook is what writes the store, so it is selected with the environment rather than with a grant.
     expect(selectTools(input()).extensions.map(({ name }) => name)).toContain('snapshots')
     expect(selectTools(input({ agent: { allowAll: false, toolGrants: ['read-id'] } }))

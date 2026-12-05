@@ -53,7 +53,7 @@ export interface BashToolOptions {
 export const createBashTool = (options: BashToolOptions) =>
   defineTool({
     name: 'bash',
-    description: 'Execute a bash command in the workspace container. Returns combined stdout and stderr, and a nonzero'
+    description: 'Execute a bash command in the project container. Returns combined stdout and stderr, and a nonzero'
       + ' exit is an error result. By default it waits for the command to finish. stdin is at EOF: nothing you run can'
       + ' read input or answer a prompt, so pass flags that make a program non-interactive. Set background to true for'
       + ' work that takes a while — a build, a test suite, a dev server, anything over about 30 seconds: the call then'
@@ -75,7 +75,7 @@ export const createBashTool = (options: BashToolOptions) =>
         })
       }
 
-      if (api.env === undefined) return failed('this conversation has no workspace environment')
+      if (api.env === undefined) return failed('this conversation has no project environment')
 
       try {
         const shell = await runShell(input, api.env, context, {

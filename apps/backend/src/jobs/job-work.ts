@@ -56,7 +56,7 @@ const environment = async (
 ): Promise<ExecutionEnv> => {
   const env = await runtime.env(context)
   // General workspaces have a container but no environment for their tools; a job cannot run without one.
-  if (env === undefined) throw new Error(`${tool} needs a workspace container, and this conversation has none`)
+  if (env === undefined) throw new Error(`${tool} needs a project container, and this conversation has none`)
 
   return env
 }

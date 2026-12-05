@@ -51,12 +51,12 @@ const spends = (entry: EntryRecord): boolean =>
  *
  * The Session calls `advance` synchronously inside the database commit and forbids blocking it, so an observation only
  * queues the entry: attribution and the insert happen on a serialized writer behind it. Losing the process with a write
- * in flight loses those rows, which is why the summary of a workspace's spend is a query over rows that are re-derivable
+ * in flight loses those rows, which is why the summary of a project's spend is a query over rows that are re-derivable
  * from the transcript, not a running counter.
  */
 export const createUsageRecorder = (options: UsageRecorderOptions): UsageRecorder => {
   const { ledger, log, journal, accounts } = options
-  // Attribution is per conversation and never changes: a thread keeps its workspace and agent, a delegation keeps its
+  // Attribution is per conversation and never changes: a thread keeps its project and agent, a delegation keeps its
   // sub agent. Only a hit is cached, so a row written before its owner exists is retried on the next commit.
   const attributions = new Map<number, Attribution>()
   const queue: Pending[] = []
@@ -84,7 +84,7 @@ export const createUsageRecorder = (options: UsageRecorderOptions): UsageRecorde
     model: call.model,
     ...call.spend,
     at: call.at,
-    workspaceId: attribution.workspaceId,
+    projectId: attribution.projectId,
     agentId: attribution.agentId,
   })
 
@@ -102,10 +102,10 @@ export const createUsageRecorder = (options: UsageRecorderOptions): UsageRecorde
     const rows: UsageCall[] = []
     for (const { entry } of observed) {
       const attribution = await attributionOf(Number(entry.conversationId))
-      // Nothing in this build creates an unattributed conversation. Recording one would have to invent a workspace, so
+      // Nothing in this build creates an unattributed conversation. Recording one would have to invent a project, so
       // it is skipped and said out loud once per conversation rather than silently guessed at.
       if (attribution === undefined) {
-        log.warn({ conversationId: Number(entry.conversationId) }, 'no workspace owns this conversation; usage not recorded')
+        log.warn({ conversationId: Number(entry.conversationId) }, 'no project owns this conversation; usage not recorded')
         continue
       }
 

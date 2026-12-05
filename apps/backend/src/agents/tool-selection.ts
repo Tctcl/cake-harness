@@ -17,7 +17,7 @@ export const ENV_EXTENSIONS: ReadonlySet<string> = new Set([
 export const RESULT_LIMITS_EXTENSION = 'result-limits'
 
 /**
- * The extension holding the per-turn workspace snapshot: its tool, its task and the `afterRun` hook. It is selected with
+ * The extension holding the per-turn snapshot of the tree: its tool, its task and the `afterRun` hook. It is selected with
  * the prompt section rather than with a grant, because every turn in a container is snapshotted — the grant only decides
  * whether the agent may look at the store and restore from it.
  */
@@ -28,7 +28,7 @@ export interface ToolSelectionInput {
     readonly allowAll: boolean
     readonly toolGrants: readonly string[]
   }
-  /** A workspace with an environment gets one even while its container is stopped. */
+  /** A conversation with an environment gets one even while its container is stopped. */
   readonly hasEnvironment: boolean
   /** Live tool catalog rows, keyed by the id stored in grant links. */
   readonly catalog: ReadonlyMap<string, string>
@@ -66,7 +66,7 @@ const grantedNames = (ids: readonly string[], catalog: ReadonlyMap<string, strin
 
 /**
  * Resolve durable's object-valued AgentChange from the registry and the agent's grants. Neither an agent nor a
- * workspace limits tools; what decides is whether the conversation has a place to run (see `thread-environment.ts`).
+ * project limits tools; what decides is whether the conversation has a place to run (see `thread-environment.ts`).
  * Environment-free extensions remain available when it does not.
  */
 export const selectTools = (input: ToolSelectionInput): ToolSelection => {
@@ -95,8 +95,8 @@ export const selectTools = (input: ToolSelectionInput): ToolSelection => {
     return granted === undefined || granted.has(tool.name)
   })
   // The result hooks and the per-turn snapshot ride along with the prompt section, not with a grant: every conversation
-  // has results, and every turn that runs in a container is snapshotted. General gets neither: there is no workspace
-  // tree there, so its `afterRun` hook would only ask for work that does nothing.
+  // has results, and every turn that runs in a container is snapshotted. A conversation with no project gets neither: there is
+  // no tree there, so its `afterRun` hook would only ask for work that does nothing.
   const base: [string, Extension][] = [[cake.name, cake]]
   const always = [RESULT_LIMITS_EXTENSION, ...(hasEnvironment ? [SNAPSHOTS_EXTENSION] : [])]
   for (const name of always) {

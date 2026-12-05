@@ -1,10 +1,10 @@
 import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
+import { LOCAL_USER_ID } from '../../threads/local-user.js'
+import { createPool } from './db.js'
 import { createSchema } from './index.js'
 import { MIGRATIONS } from './schema.js'
-import { LOCAL_USER_ID } from '../../threads/local-user.js'
-import { DEFAULT_WORKSPACE_ID } from '../../workspaces/defaults.js'
 
 const url = process.env['DATABASE_URL']
 
@@ -33,12 +33,11 @@ if (url === undefined) {
       const schema = createSchema(prefix)
       const { tables } = schema
       created.push(...Object.values(tables))
+      const pool = createPool(url)
       const client = new Client({ connectionString: url })
       await client.connect()
 
-      // The schema seeds the single user and their default workspace; General is that workspace.
       const owner = LOCAL_USER_ID
-      const general = DEFAULT_WORKSPACE_ID
       const environment = '11111111-1111-4111-8111-111111111111'
       const platform = '33333333-3333-4333-8333-333333333333'
       const lab = '44444444-4444-4444-8444-444444444444'
@@ -51,12 +50,16 @@ if (url === undefined) {
       try {
         await upTo46(client, schema)
 
-        await client.query(`INSERT INTO ${tables.users} (id, display_name) VALUES ($1, 'Luke') ON CONFLICT DO NOTHING`, [owner])
-        await client.query(
-          `INSERT INTO ${tables.environments} (id, owner_id, name, image) VALUES ($1, $2, 'Local', 'image')`,
-          [environment, owner],
+        await client.query(`INSERT INTO ${tables.environments} (id, owner_id, name, image) VALUES ($1, $2, 'Local', 'image')`, [
+          environment,
+          owner,
+        ])
+        // The seed already wrote the default workspace "General"; Platform holds nothing yet, Lab holds a project.
+        const defaultWorkspace = await client.query<{ id: string }>(
+          `SELECT id FROM ${tables.workspaces} WHERE is_default`,
         )
-        // General is the default workspace; Platform has no project yet; Lab already holds one.
+        const general = defaultWorkspace.rows[0]?.id
+        if (general === undefined) throw new Error('The schema seeded no default workspace')
         await client.query(
           `INSERT INTO ${tables.workspaces} (id, owner_id, name, is_default, position) VALUES
             ($1, $3, 'Platform', false, 1), ($2, $3, 'Lab', false, 2)`,
@@ -126,12 +129,21 @@ if (url === undefined) {
         if (migration === undefined) throw new Error('Migration 47 is missing')
         for (const statement of migration.statements(schema)) await client.query(statement)
 
-        // The workspace row and everything that hung off it are gone.
-        const gone = await client.query<{ name: string | null }>(
-          `SELECT to_regclass($1) AS name`,
-          [tables.workspaces],
-        )
+        // The workspace row and every table that hung off it are gone.
+        const gone = await client.query<{ name: string | null }>(`SELECT to_regclass($1) AS name`, [tables.workspaces])
         expect(gone.rows[0]?.name).toBeNull()
+        const links = await client.query<{ table_name: string }>(
+          `SELECT table_name FROM information_schema.tables
+            WHERE table_schema = current_schema() AND table_name LIKE $1 AND table_name LIKE '%workspace%'`,
+          [`${prefix}%`],
+        )
+        expect(links.rows).toEqual([])
+        const columns = await client.query<{ table_name: string }>(
+          `SELECT table_name FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name LIKE $1 AND column_name = 'workspace_id'`,
+          [`${prefix}%`],
+        )
+        expect(columns.rows).toEqual([])
 
         const projects = await client.query<{
           id: string
@@ -182,22 +194,9 @@ if (url === undefined) {
           `SELECT id, value FROM ${tables.userCredentials} ORDER BY id`,
         )
         expect(credentials.rows).toEqual([{ id: githubToken, value: 'github-token' }])
-
-        // No workspace column survives anywhere a feature could still key by it.
-        const columns = await client.query<{ table_name: string; column_name: string }>(
-          `SELECT table_name, column_name FROM information_schema.columns
-            WHERE table_schema = current_schema() AND column_name = 'workspace_id' AND table_name LIKE $1`,
-          [`${prefix}%`],
-        )
-        expect(columns.rows).toEqual([])
-        const links = await client.query<{ table_name: string }>(
-          `SELECT table_name FROM information_schema.tables
-            WHERE table_schema = current_schema() AND table_name LIKE $1 AND table_name LIKE '%workspace%'`,
-          [`${prefix}%`],
-        )
-        expect(links.rows).toEqual([])
       } finally {
         await client.end()
+        await pool.end()
       }
     })
 
@@ -206,25 +205,21 @@ if (url === undefined) {
       const schema = createSchema(prefix)
       const { tables } = schema
       created.push(...Object.values(tables))
+      const pool = createPool(url)
       const client = new Client({ connectionString: url })
       await client.connect()
 
-      const owner = '00000000-0000-4000-8000-000000000002'
-      const workspace = '11111111-1111-4111-8111-222222222222'
+      const owner = LOCAL_USER_ID
+      const website = '33333333-3333-4333-8333-333333333333'
+      const other = '44444444-4444-4444-8444-444444444444'
       try {
         await upTo46(client, schema)
-        await client.query(`INSERT INTO ${tables.users} (id, display_name) VALUES ($1, 'Luke') ON CONFLICT DO NOTHING`, [owner])
         await client.query(
           `INSERT INTO ${tables.workspaces} (id, owner_id, name, is_default, position) VALUES
-            ($1, $2, 'General', true, 0), ($3, $2, 'Website', false, 1)`,
-          [workspace, owner, '33333333-3333-4333-8333-333333333333'],
+            ($1, $3, 'Website', false, 1), ($2, $3, 'Old', false, 2)`,
+          [website, other, owner],
         )
         // A project of another workspace already claimed the slug the converted project would take.
-        const other = '44444444-4444-4444-8444-444444444444'
-        await client.query(
-          `INSERT INTO ${tables.workspaces} (id, owner_id, name, is_default, position) VALUES ($1, $2, 'Old', false, 2)`,
-          [other, owner],
-        )
         await client.query(
           `INSERT INTO ${tables.projects} (id, owner_id, workspace_id, name, slug, folder)
             VALUES ($1, $2, $3, 'Website', 'website', 'website')`,
@@ -239,6 +234,7 @@ if (url === undefined) {
         expect(slugs.rows.map((row) => row.slug)).toEqual(['website', 'website-1'])
       } finally {
         await client.end()
+        await pool.end()
       }
     })
 

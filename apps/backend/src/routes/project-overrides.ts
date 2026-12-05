@@ -7,7 +7,7 @@ import { AppError } from '../errors.js'
 import { EXCLUSION_KINDS } from '../projects/overrides.js'
 import type { ExclusionKind } from '../projects/overrides.js'
 import type { ProjectRow, ProjectServer } from '../projects/overrides-api.js'
-import { agentSchema, createAgentBody, toAgent, updateAgentBody, withPolicy } from './workspaces.js'
+import { agentSchema, createAgentBody, toAgent, updateAgentBody, withPolicy } from './agent-schemas.js'
 
 const uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
@@ -120,7 +120,6 @@ const serverRowProperties = {
 
 const agentRowProperties = {
   ...capabilityRowProperties,
-  workspaceId: { type: ['string', 'null'] },
   allowAll: { type: 'boolean' },
 } as const
 
@@ -139,7 +138,6 @@ const stamp = (date: Date | null): string | null => (date === null ? null : date
 const toAgentRow = (row: ProjectRow<AgentProfile>) => ({
   id: row.item.id,
   projectId: row.item.projectId,
-  workspaceId: row.item.workspaceId,
   name: row.item.name,
   description: row.item.description,
   allowAll: row.item.allowAll,
@@ -192,12 +190,12 @@ export const projectOverrideRoutes: FastifyPluginAsync<{ agent: Agent }> = async
     { schema: { params: projectParams, response: { 200: capabilitiesSchema } } },
     async (request) => {
       const { projectId } = request.params
-      const project = await requireProject(projectId)
+      await requireProject(projectId)
       const exclusions = await projectOverrides.exclusions(projectId)
       const [agents, skills, servers, auths] = await Promise.all([
-        projectOverrides.agents(projectId, project.workspaceId, exclusions.agents),
+        projectOverrides.agents(projectId, exclusions.agents),
         projectOverrides.skills(projectId, exclusions.skills),
-        projectOverrides.mcp(projectId, project.workspaceId, exclusions.mcp),
+        projectOverrides.mcp(projectId, exclusions.mcp),
         projectOverrides.mcpAuths(projectId),
       ])
       // The auths of each server are read here rather than inside the tab, so the sheet opens with its list ready.

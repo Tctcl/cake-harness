@@ -19,7 +19,7 @@ const ROOT = '/home/dev/workspace'
 const MiB = 1024 * 1024
 
 /**
- * A workspace container in memory: the handful of operations the file routes use, so a route is tested without a daemon,
+ * A project container in memory: the handful of operations the file routes use, so a route is tested without a daemon,
  * a container or Postgres. Paths are canonicalised the way the real environment does it — a symlink resolves to its
  * target — because that is what makes containment testable at all.
  */
@@ -318,7 +318,7 @@ describe('file routes', () => {
       })
 
       expect((await harness.get('/content?path=link.ts')).json).toMatchObject({ kind: 'symlink', path: 'link.ts' })
-      // A link that leaves the tree is not "a link", it is a refusal: the canonical path is outside the workspace.
+      // A link that leaves the tree is not "a link", it is a refusal: the canonical path is outside the project.
       expect((await harness.get('/content?path=escape')).json).toMatchObject({
         error: { code: 'FILE_PATH_OUTSIDE_WORKSPACE' },
       })
@@ -399,7 +399,7 @@ describe('file routes', () => {
     }
   })
 
-  it('serves an unknown type as an attachment, so a page in the workspace cannot run as the app', async () => {
+  it('serves an unknown type as an attachment, so a page in the project cannot run as the app', async () => {
     const harness = await harnessOf(treeOf({
       [`${ROOT}/page.html`]: binary([0x00, 0x3c, 0x68, 0x74, 0x6d, 0x6c, 0x3e]),
     }))

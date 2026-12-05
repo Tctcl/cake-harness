@@ -15,7 +15,7 @@ import {
   PLAN_AGENT_NAME,
   WORKSPACE_AGENT_DESCRIPTION,
   WORKSPACE_AGENT_NAME,
-} from '../../workspaces/defaults.js'
+} from '../../agents/defaults.js'
 import { globalAgentSeedStatements, GLOBAL_PLAN_TOOL_NAMES } from '../../agents/global-defaults.js'
 import type { Queryable } from './db.js'
 import { projectOverridesMigration } from './project-overrides-migration.js'
@@ -169,6 +169,7 @@ export type PostgresSchema = {
     readonly usersByUsername: string
     readonly userSshKeysByOwner: string
     readonly usageCallsByWorkspace: string
+    readonly usageCallsByProject: string
     readonly providerAccountsByOwner: string
     readonly usageCallsByAccount: string
     readonly artifactsByConversation: string
@@ -308,6 +309,7 @@ const PLATFORM_INDEX_NAMES = {
   userSshKeysByOwner: 'user_ssh_keys_by_owner',
   // Every usage read is "this workspace, since the start of the month".
   usageCallsByWorkspace: 'usage_calls_by_workspace',
+  usageCallsByProject: 'usage_calls_by_project',
   // One account's models, and the whole list the pages read: both are "every account, in the order they were added".
   providerAccountsByOwner: 'provider_accounts_by_owner',
   usageCallsByAccount: 'usage_calls_by_account',
@@ -1893,7 +1895,7 @@ const globalAgentsMigration = (schema: PostgresSchema): readonly string[] => {
     `CREATE UNIQUE INDEX ${indexes.oneGlobalDefaultAgent} ON ${tables.agents} (owner_id)
       WHERE is_default AND workspace_id IS NULL`,
     // The global rows must exist before the conversion has somewhere to point.
-    ...globalAgentSeedStatements(schema),
+    ...globalAgentSeedStatements(schema, 'workspace_id'),
     `DROP TABLE IF EXISTS ${conversion}`,
     `CREATE TEMPORARY TABLE ${conversion} AS
       SELECT a.id AS old_id, g.id AS global_id

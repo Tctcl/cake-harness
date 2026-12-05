@@ -9,7 +9,6 @@ import type {
   McpServerInput,
   McpServerPatch,
   McpServerUsage,
-  WorkspaceMcpLink,
 } from './server-repository.js'
 import type { McpServerRepository } from './server-repository.js'
 
@@ -33,12 +32,9 @@ export interface McpCatalogOptions {
   readonly ownerId: string
   readonly servers: McpServerRepository
   readonly auths: McpServerAuthRepository
-  readonly readWorkspace: (
-    id: string,
-  ) => Promise<{ readonly name: string; readonly archivedAt: Date | null } | undefined>
   readonly readAgent: (
     id: string,
-  ) => Promise<{ readonly name: string; readonly workspaceId: string | null; readonly archivedAt: Date | null } | undefined>
+  ) => Promise<{ readonly name: string; readonly archivedAt: Date | null } | undefined>
 }
 
 /** The fields a kind owns; anything a kind does not own is written as `null`, so switching kind cannot leave a stale one. */
@@ -102,7 +98,7 @@ const assertFits = (transport: McpTransport, kind: McpAuthKind): void => {
  * The MCP catalog: servers, their auth methods, and the two link tables that say who may reach which. Every route and the
  * MCP runtime read through here rather than through the repositories, so "which auth does this run use" has one answer.
  */
-export type { AgentMcpLink, McpServerUsage, WorkspaceMcpLink }
+export type { AgentMcpLink, McpServerUsage }
 
 export interface McpCatalog {
   readonly servers: {
@@ -130,17 +126,14 @@ export interface McpCatalog {
     remove(serverId: string, id: string): Promise<void>
   }
   usage(serverId: string): Promise<McpServerUsage>
-  workspaceServers(workspaceId: string): Promise<WorkspaceMcpLink[]>
-  setWorkspaceServers(workspaceId: string, links: readonly { serverId: string; defaultAuthId?: string | null }[]): Promise<WorkspaceMcpLink[]>
   agentServers(agentId: string): Promise<AgentMcpLink[]>
   setAgentServers(agentId: string, links: readonly { serverId: string; authId?: string | null }[]): Promise<AgentMcpLink[]>
   /**
-   * The server and the auth a run uses, resolved the one documented way. A workspace-wide server must be enabled for the
-   * workspace and not excluded by the thread's project; a project-owned one needs no workspace link, because the project
-   * that owns it is the whole of its reach. An archived server is `undefined`, which is what a turn treats as gone.
+   * The server and the auth a run uses, resolved the one documented way. A shared server is reachable from every project
+   * that did not exclude it; a project-owned one only from the project that owns it. An archived server is `undefined`,
+   * which is what a turn treats as gone.
    */
   resolve(
-    workspaceId: string,
     serverId: string,
     agentAuthId?: string | null,
     scope?: McpResolveScope,
@@ -163,47 +156,15 @@ export const createMcpCatalog = (options: McpCatalogOptions): McpCatalog => {
     return server
   }
 
-  const setWorkspaceServers: McpCatalog['setWorkspaceServers'] = async (workspaceId, links) => {
-    if ((await options.readWorkspace(workspaceId)) === undefined) throw notFound('workspace')
-    // Every server must belong to this owner, and every default must be one of that server's own auths.
-    for (const link of links) {
-      const server = await serverOr404(link.serverId)
-      if (link.defaultAuthId === undefined || link.defaultAuthId === null) continue
-      if ((await options.auths.find(ownerId, server.id, link.defaultAuthId)) === undefined) {
-        throw new AppError('that default auth does not belong to this server', {
-          statusCode: 400,
-          code: 'MCP_AUTH_MISMATCH',
-        })
-      }
-    }
-
-    await options.servers.setWorkspaceLinks(workspaceId, links)
-    return await workspaceServers(workspaceId)
-  }
-
-  const workspaceServers: McpCatalog['workspaceServers'] = async (workspaceId) =>
-    await options.servers.workspaceLinks(workspaceId)
-
   const agentServers: McpCatalog['agentServers'] = async (agentId) => await options.servers.agentLinks(agentId)
 
   const setAgentServers: McpCatalog['setAgentServers'] = async (agentId, links) => {
     const agent = await options.readAgent(agentId)
     if (agent === undefined) throw notFound('agent')
-    // A global profile has no workspace of its own: what it may use is resolved against whichever workspace the run is
-    // in, and a server that workspace does not enable is simply not offered to that turn.
-    const enabled = agent.workspaceId === null
-      ? undefined
-      : new Set((await workspaceServers(agent.workspaceId)).map((link) => link.serverId))
     for (const link of links) {
-      const server = await serverOr404(link.serverId)
-      if (enabled !== undefined && !enabled.has(server.id)) {
-        throw new AppError(`the workspace does not enable: ${server.name}`, {
-          statusCode: 400,
-          code: 'CAPABILITY_NOT_ALLOWED',
-        })
-      }
+      await serverOr404(link.serverId)
       if (link.authId === undefined || link.authId === null) continue
-      if ((await options.auths.find(ownerId, server.id, link.authId)) === undefined) {
+      if ((await options.auths.find(ownerId, link.serverId, link.authId)) === undefined) {
         throw new AppError('that auth does not belong to this server', {
           statusCode: 400,
           code: 'MCP_AUTH_MISMATCH',
@@ -215,15 +176,14 @@ export const createMcpCatalog = (options: McpCatalogOptions): McpCatalog => {
     return await agentServers(agentId)
   }
 
-  const resolve: McpCatalog['resolve'] = async (workspaceId, serverId, agentAuthId, scope) => {
+  const resolve: McpCatalog['resolve'] = async (serverId, agentAuthId, scope) => {
     const server = await options.servers.find(ownerId, serverId)
     if (server === undefined || server.archivedAt !== null) return undefined
-    const enabled = (await workspaceServers(workspaceId)).find((link) => link.serverId === serverId)
     if (server.projectId === null) {
-      // The shared catalogue: the workspace decides whether it is on at all, the project whether this thread may use it.
-      if (enabled === undefined || scope?.excluded === true) return undefined
+      // The shared catalogue: every project reaches it, and only that project's own exclusion takes it away.
+      if (scope?.excluded === true) return undefined
     } else if (scope?.projectId !== server.projectId) {
-      // A project-owned server is reachable only from its own project; no workspace link is asked for.
+      // A project-owned server is reachable only from its own project.
       return undefined
     }
 
@@ -232,7 +192,6 @@ export const createMcpCatalog = (options: McpCatalogOptions): McpCatalog => {
     const chosen = chooseAuth(server.name, auths, {
       agentAuthId: agentAuthId ?? undefined,
       projectAuthId: scope?.mcpAuthId ?? undefined,
-      workspaceDefaultAuthId: enabled?.defaultAuthId ?? undefined,
     })
     if (chosen === null) return { server, auth: null }
 
@@ -312,8 +271,6 @@ export const createMcpCatalog = (options: McpCatalogOptions): McpCatalog => {
       return await options.servers.usage(serverId)
     },
 
-    workspaceServers,
-    setWorkspaceServers,
     agentServers,
     setAgentServers,
     resolve,

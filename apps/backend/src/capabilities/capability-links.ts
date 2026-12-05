@@ -4,11 +4,6 @@ import type { Queryable, Value } from '../storage/postgres/db.js'
 import { withTransaction } from '../storage/postgres/db.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 
-/** What a workspace allows its agents to reach. MCP servers are enabled in `mcp/catalog.ts`; tools belong to each agent. */
-export interface WorkspaceGrants {
-  readonly skills: readonly string[]
-}
-
 /** What one agent selected. Its MCP servers are the MCP catalog's own link rows, because a grant names an auth too. */
 export interface AgentGrants {
   readonly tools: readonly string[]
@@ -34,11 +29,13 @@ const linkSql = (table: string, subject: string, reference: string): LinkSql => 
  *
  * The tables are separate rather than one polymorphic table, which is what lets the database refuse a grant of a row
  * that does not exist. The cost is the repetition below: every statement names its own two columns.
+ *
+ * Grants belong to an agent and to nothing else (K-design §1): a tool, skill or MCP server is reachable because the
+ * profile that runs names it, and a project only ever takes things away through its exclusions.
  */
 export class CapabilityLinks {
   readonly #pool: Pool
   readonly #sql: {
-    readonly workspace: { readonly skills: LinkSql }
     readonly agent: {
       readonly tools: LinkSql
       readonly skills: LinkSql
@@ -49,29 +46,11 @@ export class CapabilityLinks {
     this.#pool = pool
     const { tables } = schema
     this.#sql = {
-      workspace: {
-        skills: linkSql(tables.workspaceSkills, 'workspace_id', 'skill_id'),
-      },
       agent: {
         tools: linkSql(tables.agentTools, 'agent_id', 'tool_id'),
         skills: linkSql(tables.agentSkills, 'agent_id', 'skill_id'),
       },
     }
-  }
-
-  async readWorkspace(workspaceId: string): Promise<WorkspaceGrants> {
-    return await withTransaction(
-      this.#pool,
-      async (client) => ({ skills: await this.#ids(client, this.#sql.workspace.skills.read, workspaceId) }),
-      { readOnly: true },
-    )
-  }
-
-  /** Replaces the workspace's skill ceiling. Tools are selected on each agent instead. */
-  async replaceWorkspace(workspaceId: string, grants: WorkspaceGrants): Promise<void> {
-    await withTransaction(this.#pool, async (client) => {
-      await this.#replace(client, this.#sql.workspace.skills, workspaceId, grants.skills)
-    })
   }
 
   async readAgent(agentId: string): Promise<AgentGrants> {

@@ -57,7 +57,7 @@ const harnessOf = (): { harness: Harness; publish: (entries: readonly EntryRecor
 
 const ledgerOf = (
   attribution: (conversationId: number) => Promise<Attribution | undefined> = async () => ({
-    workspaceId: 'workspace-1',
+    projectId: 'project-1',
     agentId: 'agent-1',
   }),
 ) => {
@@ -92,7 +92,7 @@ const ledgerOf = (
 }
 
 describe('createUsageRecorder', () => {
-  it('records every committed answer with the workspace and agent that own it', async () => {
+  it('records every committed answer with the project and agent that own it', async () => {
     const { harness, publish } = harnessOf()
     const { ledger, written, log } = ledgerOf()
     const recorder = createUsageRecorder({ ledger, log })
@@ -108,7 +108,7 @@ describe('createUsageRecorder', () => {
       callIndex: 1,
       provider: 'opencode-go',
       model: 'deepseek-v4.1-flash',
-      workspaceId: 'workspace-1',
+      projectId: 'project-1',
       agentId: 'agent-1',
       input: 1_000,
       billedTokens: 5_300,
@@ -146,7 +146,7 @@ describe('createUsageRecorder', () => {
     publish([entryOf(2, 3, [answer()])])
     await recorder.flush()
     expect(written).toHaveLength(0)
-    expect(warnings).toContain('no workspace owns this conversation; usage not recorded')
+    expect(warnings).toContain('no project owns this conversation; usage not recorded')
   })
 
   it('does not fail the run when the ledger cannot be written', async () => {
@@ -157,7 +157,7 @@ describe('createUsageRecorder', () => {
         record: async () => {
           throw new Error('the database is gone')
         },
-        attributionOf: async () => ({ workspaceId: 'workspace-1', agentId: null }),
+        attributionOf: async () => ({ projectId: 'project-1', agentId: null }),
       },
       log,
     })
