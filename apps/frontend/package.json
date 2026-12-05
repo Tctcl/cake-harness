@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:changed": "vitest run --changed origin/main --passWithNoTests",
     "test:watch": "vitest"
   },
   "dependencies": {

@@ -113,7 +113,7 @@ Requirements are pinned: Node.js `26.13.1` (`.node-version`) and pnpm `12.16.1` 
 corepack enable
 pnpm install      # installs every workspace and the git hooks
 pnpm dev          # backend and frontend, through turbo
-pnpm typecheck && pnpm lint && pnpm test && pnpm build
+pnpm typecheck && pnpm lint && pnpm test:changed   # before a commit; CI runs the full gates
 ```
 
 | Path | What it is |
@@ -126,7 +126,8 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 | `docs/` | Deployment, architecture notes, use cases, screenshot plan |
 | `site/` | The pages published on tctcl.de/apps/cake |
 
-`pnpm typecheck && pnpm lint && pnpm test && pnpm build` has to pass before a commit;
+`pnpm typecheck && pnpm lint && pnpm test:changed` has to pass before a commit and the full
+gates (`pnpm test`, `pnpm build`) in CI before a merge;
 [CONTRIBUTING.md](./CONTRIBUTING.md) describes the workflow and
 [AGENTS.md](./AGENTS.md) the conventions. [docs/use-cases.md](./docs/use-cases.md) walks
 through what a person actually does in the UI, and what would prove each flow works.

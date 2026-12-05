@@ -54,10 +54,13 @@ not describe these as features anywhere, and do not assume an API here is stable
    `@cake-harness/vitest-config`. An app's
    `tsconfig.json` / `.oxlintrc.json` should stay a few lines of `extends`
    plus genuinely app-specific options.
-6. **`pnpm typecheck && pnpm lint && pnpm test && pnpm build` must pass before
-   any commit.** `.github/workflows/gates.yml` runs the same four commands as the
-   required `gates` check; there is no other automated gate (no SAST, no secret
-   scanning, no coverage threshold).
+6. **Locally, `pnpm typecheck && pnpm lint && pnpm test:changed` must pass before
+   any commit;** `test:changed` runs only the test files that depend on what
+   differs from `origin/main`. The full `pnpm typecheck && pnpm lint && pnpm test
+   && pnpm build` is the required `gates` check (`.github/workflows/gates.yml`) on
+   every pull request, and nothing merges without it. Run the full suite locally
+   when a change is broad (shared config, storage schema, test helpers). There is
+   no other automated gate (no SAST, no secret scanning, no coverage threshold).
 
 ## Repository map
 
@@ -102,7 +105,8 @@ pnpm dev:backend                   # one app
 pnpm build
 pnpm typecheck
 pnpm lint
-pnpm test                          # vitest run in every app
+pnpm test                          # vitest run in every app (the full suite, what CI runs)
+pnpm test:changed                  # only the tests affected by changes since origin/main
 pnpm --filter <pkg> <script>       # single workspace
 ```
 
