@@ -39,6 +39,10 @@ const item = (overrides: Partial<TodoItem> & Pick<TodoItem, 'id' | 'title' | 'st
   results: {},
   verifiedEntry: null,
   verifiedAt: null,
+  delegationId: null,
+  startedAt: null,
+  finishedAt: null,
+  outcome: '',
   ...overrides,
 })
 
@@ -59,6 +63,10 @@ const repository = (initial: readonly TodoItem[] = []) => {
         results: {},
         verifiedEntry: null,
         verifiedAt: null,
+        delegationId: draft.delegationId ?? null,
+        startedAt: null,
+        finishedAt: null,
+        outcome: '',
       }))
 
       return state.items
@@ -72,6 +80,7 @@ const repository = (initial: readonly TodoItem[] = []) => {
             results: completion.results,
             verifiedEntry: completion.verifiedEntry,
             verifiedAt: completion.verifiedAt,
+            ...(completion.outcome === undefined ? {} : { outcome: completion.outcome }),
           }
         : current)
 
@@ -155,9 +164,17 @@ const api = (overrides: {
 const text = (result: ToolExecutionResult): string =>
   (result.output ?? []).flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n')
 
+/** The delegations of one conversation, as `todo_update` reads them: only the state an item follows. */
+const delegationsOf = (...entries: readonly { id: string; status: 'running' | 'done' | 'failed' }[]) => ({
+  find: async (id: string) => {
+    const found = entries.find((entry) => entry.id === id)
+
+    return found === undefined ? undefined : { status: found.status, parentConversationId: 1 }
+  },
+})
+
 describe('todo_update', () => {
-  it('rejects done, naming todo_complete, so the model cannot claim the gate', async () => {
-    const { todos } = repository()
+  it('rejects done, naming todo_complete, so the model cannot claim the gate', async () => {    const { todos } = repository()
     const result = await executeTodoUpdate(
       { items: [{ title: 'Fix ERC wiring', status: 'done' }] },
       api(),
@@ -181,6 +198,78 @@ describe('todo_update', () => {
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('At most one item can be in progress')
     expect(text(result)).toContain('sub agents')
+  })
+
+  it('takes several items in progress once a sub agent owns them', async () => {
+    const { todos, state } = repository()
+    const result = await executeTodoUpdate({
+      items: [
+        { title: 'Route the gate drivers', status: 'in_progress', delegationId: 'd-1' },
+        { title: 'Fix ERC wiring', status: 'pending', delegationId: 'd-2' },
+      ],
+    }, api(), {
+      todos,
+      delegations: delegationsOf(
+        { id: 'd-1', status: 'running' },
+        { id: 'd-2', status: 'running' },
+      ),
+    })
+
+    expect(result.isError).toBeUndefined()
+    // Both follow their child, so both are in progress, and the second one's own status did not win.
+    expect(state.items.map((item) => [item.title, item.status, item.delegationId])).toEqual([
+      ['Route the gate drivers', 'in_progress', 'd-1'],
+      ['Fix ERC wiring', 'in_progress', 'd-2'],
+    ])
+  })
+
+  it('blocks an item whose sub agent failed, and leaves a done one alone', async () => {
+    const { todos, state } = repository([item({ id: 1, title: 'BOM', status: 'done' })])
+    const result = await executeTodoUpdate({
+      items: [
+        { id: 1, title: 'BOM', status: 'done', delegationId: 'd-1' },
+        { title: 'Fix ERC wiring', status: 'in_progress', delegationId: 'd-2' },
+      ],
+    }, api(), { todos, delegations: delegationsOf({ id: 'd-1', status: 'failed' }, { id: 'd-2', status: 'failed' }) })
+
+    expect(result.isError).toBeUndefined()
+    expect(state.items.map((item) => [item.title, item.status])).toEqual([
+      ['BOM', 'done'],
+      ['Fix ERC wiring', 'blocked'],
+    ])
+  })
+
+  it('refuses a delegation this conversation does not have, before writing anything', async () => {
+    const { todos, state } = repository()
+    const result = await executeTodoUpdate({
+      items: [{ title: 'Fix ERC wiring', status: 'pending', delegationId: 'd-elsewhere' }],
+    }, api(), { todos, delegations: delegationsOf({ id: 'd-1', status: 'running' }) })
+
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('not a delegation of this conversation')
+    expect(state.items).toEqual([])
+  })
+
+  it('keeps the assignee an item already has when the call does not name one', async () => {
+    const { todos, state } = repository([
+      item({ id: 1, title: 'Fix ERC wiring', status: 'in_progress', delegationId: 'd-1' }),
+    ])
+    await executeTodoUpdate({
+      items: [{ id: 1, title: 'Fix ERC wiring', status: 'in_progress' }],
+    }, api(), { todos, delegations: delegationsOf({ id: 'd-1', status: 'running' }) })
+
+    expect(state.items[0]?.delegationId).toBe('d-1')
+  })
+
+  it('hands an item back to the agent when the assignee is cleared', async () => {
+    const { todos, state } = repository([
+      item({ id: 1, title: 'Fix ERC wiring', status: 'in_progress', delegationId: 'd-1' }),
+    ])
+    await executeTodoUpdate({
+      items: [{ id: 1, title: 'Fix ERC wiring', status: 'pending', delegationId: null }],
+    }, api(), { todos, delegations: delegationsOf({ id: 'd-1', status: 'running' }) })
+
+    expect(state.items[0]).toMatchObject({ delegationId: null, status: 'pending' })
   })
 
   it('stores the list and answers with what it stored, not what was asked for', async () => {
@@ -231,6 +320,19 @@ describe('todo_complete', () => {
     expect(text(result)).toContain('There is no todo item 9')
     expect(text(result)).toContain('1 (BOM)')
     expect(completions).toEqual([])
+  })
+
+  it('records the outcome note with the completion', async () => {
+    const { todos, completions } = repository([item({ id: 1, title: 'BOM', status: 'in_progress' })])
+    const result = await executeTodoComplete(
+      { id: 1, outcome: 'Everyone agreed on the alternates.' },
+      api(),
+      { todos },
+      CONTEXT,
+    )
+
+    expect(result.isError).toBeUndefined()
+    expect(completions[0]?.completion).toMatchObject({ status: 'done', outcome: 'Everyone agreed on the alternates.' })
   })
 
   it('completes an item with no checks without writing a check entry, and says so', async () => {

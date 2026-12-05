@@ -706,6 +706,10 @@ describe('the conversation’s todo list', () => {
     results: {},
     verifiedEntry: null,
     verifiedAt: null,
+    delegationId: null,
+    startedAt: null,
+    finishedAt: null,
+    outcome: '',
     ...overrides,
   })
 

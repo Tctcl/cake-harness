@@ -955,6 +955,20 @@ const shareScopeMigration = (schema: PostgresSchema): readonly string[] => [
 ]
 
 /**
+ * An item can belong to a sub agent rather than to the agent itself, and each item records its own life: when it first
+ * started, when it finished, and a short note on how it ended. `delegation_id` is the whole assignee — the delegation
+ * knows its sub agent — and carries no foreign key for the same reason `delegations.todo_item_id` does not: the item may
+ * be deleted or rewritten, and a link that resolves to nothing is a missing assignee rather than an error.
+ */
+const todoAssignmentMigration = (schema: PostgresSchema): readonly string[] => [
+  `ALTER TABLE ${schema.tables.conversationTodoItems}
+    ADD COLUMN delegation_id text,
+    ADD COLUMN started_at timestamptz,
+    ADD COLUMN finished_at timestamptz,
+    ADD COLUMN outcome_note text NOT NULL DEFAULT ''`,
+]
+
+/**
  * MCP servers become owner-level definitions with their auth methods beside them, and the two link tables become the
  * link tables they always meant to be: a workspace enables a server and may name the auth a run defaults to, and an
  * agent's grant names the server and optionally the auth it runs as.
@@ -2089,6 +2103,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 50, statements: libraryMigration },
   { version: 52, statements: shareScopeMigration },
   { version: 53, statements: permissionModeMigration },
+  { version: 54, statements: todoAssignmentMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

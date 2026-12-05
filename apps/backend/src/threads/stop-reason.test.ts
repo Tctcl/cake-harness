@@ -66,6 +66,10 @@ const item = (
   results,
   verifiedEntry: null,
   verifiedAt: null,
+  delegationId: null,
+  startedAt: null,
+  finishedAt: null,
+  outcome: '',
 })
 
 const failedCheck = item(2, 'Build the app', 'in_progress', {
