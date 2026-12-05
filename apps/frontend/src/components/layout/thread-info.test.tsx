@@ -89,6 +89,27 @@ beforeEach(() => {
           },
         ],
       }
+    } else if (url === '/provider-accounts') {
+      result = {
+        accounts: [
+          {
+            id: 'acct-1',
+            provider: 'opencode-go',
+            providerName: 'OpenCode Go',
+            label: 'Work plan',
+            authMethod: 'oauth',
+            billing: 'subscription',
+            status: 'ok',
+            statusReason: null,
+            config: {},
+            expiresAt: null,
+            createdAt: '2026-01-01T00:00:00.000Z',
+            modelCount: 2,
+            costClass: 'estimated',
+            quota: null,
+          },
+        ],
+      }
     } else if (url.endsWith('/grants')) result = { tools: [], skills: [] }
     else if (url.endsWith('/mcp')) result = { servers: [] }
     else if (url === '/threads/thread-1' && init?.method === 'PATCH') {
@@ -123,6 +144,19 @@ describe('ThreadInfoSidebar', () => {
     expect(screen.queryByText('Context')).not.toBeInTheDocument()
     expect(screen.queryByText('Total cost')).not.toBeInTheDocument()
     expect(screen.queryByText('6,000 / 64,000 tokens (9%)')).not.toBeInTheDocument()
+  })
+
+  it('names the provider account a run used, instead of its runtime id', async () => {
+    openThread(thread.id)
+    render(<ThreadInfoSidebar thread={thread} project={null} environmentId={null} onRenamed={() => {}} />)
+    await waitFor(() => expect(FakeStream.opened[0]).toBeDefined())
+
+    FakeStream.opened[0]?.emit(
+      frame({ run: { model: 'deepseek-v4.1-flash', provider: 'opencode-go~acct-1', thinkingLevel: 'low' } }),
+    )
+
+    expect(await screen.findByText('Work plan')).toBeInTheDocument()
+    expect(screen.queryByText('opencode-go~acct-1')).not.toBeInTheDocument()
   })
 
   it('counts the sub agents that are running', async () => {
