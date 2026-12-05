@@ -1,0 +1,21 @@
+Cake appends this to every message you answer. The user did not write it.
+
+Unchanged since your last turn: 20 tools, 2 sub agents. The full account is in the turn that carried it.
+
+Pinned state (yours, from earlier turns):
+Rail: 51 V.
+Open: the FET part number.
+Dead end: autorouting the differential pair.
+
+Since your last turn: 12 files changed, 1 deleted, 1 added
+
+Environment: Debian GNU/Linux 12 (bookworm), bash shell, network reachable, sudo without password, up 1h 30m
+Installed: git, node, pnpm, ripgrep, python3, docker, jq, kicad and 2 more
+Not installed: rustc, go
+Restored since your last message: the container was recreated for its image, so everything installed in /usr is gone. Reinstall what you need; /home/dev survived.
+Persistence: /home/dev survives a container recreate; packages installed in /usr do not.
+
+Todos: 1/3 done
+> [in progress] Move the panel geometry into the solver
+  2. [pending] Prove the cursor lands on the nearest key
+✓ 1 done: Read the renderer before changing it

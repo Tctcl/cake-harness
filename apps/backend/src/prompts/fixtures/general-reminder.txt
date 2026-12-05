@@ -1,0 +1,7 @@
+Cake appends this to every message you answer. The user did not write it.
+
+Tools: ask_user (The ask_user tool, in one sentence.), web_fetch (The web_fetch tool, in one sentence.), todo_update (The todo_update tool, in one sentence.), project_read (The project_read tool, in one sentence.)
+
+Sub agents for delegate (id as subagentId; omit the model unless another is genuinely better):
+Explore (5f0b4c62-2c4a-4f7e-9d31-9c1f4f2b7a10): Reads and reports: explores a codebase and answers, never edits or runs a change.
+  default model default; allowed models default

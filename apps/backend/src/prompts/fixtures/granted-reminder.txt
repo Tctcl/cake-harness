@@ -1,0 +1,38 @@
+Cake appends this to every message you answer. The user did not write it.
+
+Instructions
+Act as a reviewer for this project and quote the line you are judging.
+
+Tools: read (The read tool, in one sentence.), write (The write tool, in one sentence.), edit (The edit tool, in one sentence.), bash (The bash tool, in one sentence.), grep (The grep tool, in one sentence.), find (The find tool, in one sentence.), ls (The ls tool, in one sentence.), git (The git tool, in one sentence.), render (The render tool, in one sentence.), web_fetch (The web_fetch tool, in one sentence.), ask_user (The ask_user tool, in one sentence.), todo_update (The todo_update tool, in one sentence.), todo_complete (The todo_complete tool, in one sentence.), project_read (The project_read tool, in one sentence.), project_item_add (The project_item_add tool, in one sentence.), project_link (The project_link tool, in one sentence.), delegate (The delegate tool, in one sentence.), state (The state tool, in one sentence.), artifact_send (The artifact_send tool, in one sentence.), snapshots (The snapshots tool, in one sentence.)
+
+Sub agents for delegate (id as subagentId; omit the model unless another is genuinely better):
+Explore (5f0b4c62-2c4a-4f7e-9d31-9c1f4f2b7a10): Reads and reports: explores a codebase and answers, never edits or runs a change.
+  default model default; allowed models default
+Reviewer (8c7d2b41-6a3e-4b58-9f0d-2e5a1c9b4d77): Reviews one change against the request and reports confirmed findings only
+  default model anthropic:claude-opus-4; allowed models default, anthropic:claude-opus-4
+
+Skills: pdf (Extract text and tables from PDF files), kicad
+
+Repo checks (.cake/checks.json): lint, typecheck. An item's check may name one as {"use": "typecheck"} instead of spelling the command; Cake resolves it when the item is completed.
+
+Repository rules (AGENTS.md):
+- Read the file before editing it.
+- One concept per file.
+
+Pinned state (yours, from earlier turns):
+Rail: 51 V.
+Open: the FET part number.
+Dead end: autorouting the differential pair.
+
+Since your last turn: 12 files changed, 1 deleted, 1 added
+
+Environment: Debian GNU/Linux 12 (bookworm), bash shell, network reachable, sudo without password, up 1h 30m
+Installed: git, node, pnpm, ripgrep, python3, docker, jq, kicad and 2 more
+Not installed: rustc, go
+Restored since your last message: the container was recreated for its image, so everything installed in /usr is gone. Reinstall what you need; /home/dev survived.
+Persistence: /home/dev survives a container recreate; packages installed in /usr do not.
+
+Todos: 1/3 done
+> [in progress] Move the panel geometry into the solver
+  2. [pending] Prove the cursor lands on the nearest key
+✓ 1 done: Read the renderer before changing it
