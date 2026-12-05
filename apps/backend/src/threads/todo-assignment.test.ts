@@ -1,7 +1,6 @@
 import fastify from 'fastify'
-import { Client } from 'pg'
 import type { FastifyInstance } from 'fastify'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import type { ToolExecutionApi, ToolExecutionResult } from '@earendil-works/pi-durable'
 
@@ -10,7 +9,7 @@ import { AgentRepository } from '../agents/agent-repository.js'
 import { executeTodoComplete, executeTodoUpdate } from '../capabilities/todos.js'
 import { ProjectRepository } from '../projects/project-repository.js'
 import { threadRoutes } from '../routes/threads.js'
-import { openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { SubagentRepository } from '../subagents/subagent-repository.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
@@ -23,7 +22,7 @@ import { DelegationRepository } from '../delegations/delegation-repository.js'
  * A todo item can belong to a sub agent, and that is what decides whether the one-in-progress rule applies to it: the
  * agent works on one thing at a time, several sub agents do not. Everything here runs against a real server, because the
  * rules live in SQL as much as in the tool — the timestamps and the link are columns, and a fake list would prove
- * nothing about them.
+ * nothing about them. Every case gets a database of its own, copied from the run's migrated template.
  */
 const url = process.env['DATABASE_URL']
 
@@ -32,22 +31,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      // One statement: a drop per table took longer than the hook's budget on a busy database.
-      await client.query(`DROP TABLE IF EXISTS ${created.join(', ')} CASCADE`)
-    } finally {
-      await client.end()
-    }
-  }, 60_000)
-
   const PARENT_CONVERSATION_ID = 4712
 
   interface Workspace {
@@ -59,11 +42,10 @@ if (url === undefined) {
     readonly startDelegation: (id: string, childConversationId: number) => Promise<void>
   }
 
-  /** One case, its own tables, its own project, agent, sub agent and thread. */
+  /** One case, its own database, its own project, agent, sub agent and thread. */
   const withWorkspace = async (use: (workspace: Workspace) => Promise<void>): Promise<void> => {
-    const prefix = `ta${run}${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(database.schema.tables))
+    const opened = await openTestDatabase()
+    const { database } = opened
     try {
       const ownerId = await ensureLocalUser(database.pool, database.schema)
       const projects = new ProjectRepository(database.pool, database.schema)
@@ -102,7 +84,7 @@ if (url === undefined) {
         },
       })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 

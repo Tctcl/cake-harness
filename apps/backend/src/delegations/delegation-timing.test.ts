@@ -1,6 +1,6 @@
 import fastify from 'fastify'
 import type { FastifyInstance } from 'fastify'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import type { Harness } from '@earendil-works/pi-durable'
 
@@ -9,7 +9,7 @@ import { readDelegationUpdate } from '../agent.js'
 import { AgentRepository } from '../agents/agent-repository.js'
 import { ProjectRepository } from '../projects/project-repository.js'
 import { threadRoutes } from '../routes/threads.js'
-import { openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { SubagentRepository } from '../subagents/subagent-repository.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
@@ -17,7 +17,8 @@ import { DelegationRepository } from './delegation-repository.js'
 
 /**
  * The delegation's clock, over a real server: the two columns the repository writes are what the panel ticks from, so
- * this suite starts and finishes a delegation in Postgres and reads the frames and the route back.
+ * this suite starts and finishes a delegation in Postgres and reads the frames and the route back. Every case gets a
+ * database of its own, copied from the run's migrated template.
  */
 const url = process.env['DATABASE_URL']
 
@@ -26,27 +27,14 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const database = await openCakeDatabase(url, { prefix: `cleanup${run}` })
-    try {
-      for (const table of created) await database.pool.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-    } finally {
-      await database.close()
-    }
-  })
-
   const DELEGATION_ID = '0f9e8d7c-6b5a-4c3d-2e1f-0a9b8c7d6e5f'
   const PARENT_CONVERSATION_ID = 4712
   const CHILD_CONVERSATION_ID = 4713
 
   /**
-   * A started delegation, its project, agent and sub agent, all in this case's own prefix. The child conversation lives
-   * in pi-durable's log rather than in these tables, so nothing has to exist behind its number for the read model.
+   * A started delegation, its project, agent and sub agent, all in this case's own database. The child conversation
+   * lives in pi-durable's log rather than in these tables, so nothing has to exist behind its number for the read
+   * model.
    */
   const withDelegation = async (
     use: (context: {
@@ -54,9 +42,8 @@ if (url === undefined) {
       readonly thread: { readonly id: string }
     }) => Promise<void>,
   ): Promise<void> => {
-    const prefix = `dt${run}${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(database.schema.tables))
+    const opened = await openTestDatabase()
+    const { database } = opened
     try {
       const ownerId = await ensureLocalUser(database.pool, database.schema)
       const projects = new ProjectRepository(database.pool, database.schema)
@@ -89,7 +76,7 @@ if (url === undefined) {
 
       await use({ delegations, thread })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 

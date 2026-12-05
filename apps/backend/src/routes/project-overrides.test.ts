@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import type { Agent } from '../agent.js'
 import { AgentRepository } from '../agents/agent-repository.js'
@@ -12,8 +12,7 @@ import { createProjectOverridesApi } from '../projects/overrides-api.js'
 import { ProjectOverridesRepository } from '../projects/overrides-repository.js'
 import { ProjectRepository } from '../projects/project-repository.js'
 import { buildServer } from '../server.js'
-import { createPool } from '../storage/postgres/db.js'
-import { createSchema, migrate } from '../storage/postgres/schema.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
 
 /**
@@ -22,7 +21,9 @@ import { LOCAL_USER_ID } from '../threads/local-user.js'
  * here over real tables rather than only against a stub.
  *
  * The same suite holds the two writes the badge promises are reversible: a project's exclusion, and the single-item
- * choice of a server's auth for a project (no read-modify-write of a list).
+ * choice of a server's auth for a project (no read-modify-write of a list). `DATABASE_URL` must point at a disposable
+ * database whose user may create databases: the case gets a database of its own, copied from the run's migrated
+ * template.
  */
 const url = process.env['DATABASE_URL']
 
@@ -55,21 +56,11 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  const pools: ReturnType<typeof createPool>[] = []
-
-  afterAll(async () => {
-    await Promise.all(pools.map((pool) => pool.end()))
-  })
-
   describe('project capability rows', () => {
     it('flags the servers a project hid, keeps the grant, and takes one item back at a time', async () => {
-      const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-      const pool = createPool(url, { max: 2 })
-      pools.push(pool)
-      const schema = createSchema(`projover${run}_`)
-      await migrate(pool, schema)
-
+      const opened = await openTestDatabase({ max: 2 })
+      const { pool, schema } = opened.database
+      const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
       const projects = new ProjectRepository(pool, schema)
       const agents = new AgentRepository(pool, schema)
       const servers = new McpServerRepository(pool, schema)
@@ -181,6 +172,7 @@ if (url === undefined) {
         expect(kept.id).not.toBe('')
       } finally {
         await server.close()
+        await opened.dispose()
       }
     })
   })

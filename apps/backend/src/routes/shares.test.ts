@@ -1,7 +1,6 @@
 import { Buffer } from 'node:buffer'
 
-import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import type { Agent, ChatMessage, ToolCallView } from '../agent.js'
 import { DEFAULT_AGENT_ID } from '../agents/defaults.js'
@@ -15,13 +14,14 @@ import { buildServer } from '../server.js'
 import { createShareApi } from '../sharing/api.js'
 import { conversationShareSource } from '../sharing/conversation-share.js'
 import { ShareLinkRepository } from '../sharing/share-link-repository.js'
-import { openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 
 /**
  * Share links through their real routes: the repository is Postgres, the scope is stored and read back, and the public
  * routes answer without a session. `conversation` is the one thing faked — a transcript is the harness's, and the
- * reduction it feeds is `conversationShareSource`, which runs for real on the fixtures below.
+ * reduction it feeds is `conversationShareSource`, which runs for real on the fixtures below. Every case gets a
+ * database of its own, copied from the run's migrated template.
  */
 const url = process.env['DATABASE_URL']
 
@@ -77,29 +77,12 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const created: string[] = []
-  let caseIndex = 0
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const client = new Client({ connectionString: url })
-    await client.connect()
-    try {
-      // One statement: a drop per table took longer than the hook's budget on a busy database.
-      await client.query(`DROP TABLE IF EXISTS ${created.join(', ')} CASCADE`)
-    } finally {
-      await client.end()
-    }
-    // Eight cases, each with its own full schema (~150 tables): one drop outlasts the default 10 s hook budget.
-  }, 60_000)
-
   const serve = async () => {
-    const prefix = `share${Math.random().toString(36).slice(2, 8)}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
-    created.push(...Object.values(database.schema.tables))
+    const opened = await openTestDatabase()
+    const { pool, schema } = opened.database
 
-    const threads = new ThreadRepository(database.pool, database.schema)
-    const stored = new ArtifactRepository(database.pool, database.schema)
+    const threads = new ThreadRepository(pool, schema)
+    const stored = new ArtifactRepository(pool, schema)
     const artifacts = createArtifactApi({
       ownerId: OWNER_ID,
       artifacts: stored,
@@ -113,7 +96,7 @@ if (url === undefined) {
       // Artifacts are filed by the tool in production; this suite writes the rows the read path needs.
       threadOfConversation: async () => undefined,
     })
-    const links = new ShareLinkRepository(database.pool, database.schema)
+    const links = new ShareLinkRepository(pool, schema)
     const thread = await threads.create(
       OWNER_ID,
       101,
@@ -174,8 +157,8 @@ if (url === undefined) {
         }),
     })
 
-    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: url, SECRET_KEY: 'a-test-secret-key' })
-    const auth = new AuthService({ pool: database.pool, schema: database.schema, secrets: config.secrets })
+    const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: opened.url, SECRET_KEY: 'a-test-secret-key' })
+    const auth = new AuthService({ pool, schema, secrets: config.secrets })
     // Registration reads a few of these and the routes under test read the rest; nothing else answers a request here.
     const agent = {
       auth,
@@ -199,7 +182,7 @@ if (url === undefined) {
 
     const close = async (): Promise<void> => {
       await raw.close()
-      await database.close()
+      await opened.dispose()
     }
 
     return {

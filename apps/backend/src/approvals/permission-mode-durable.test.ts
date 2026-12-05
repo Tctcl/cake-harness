@@ -5,7 +5,6 @@ import type { FauxResponseFactory } from '@earendil-works/pi-ai/providers/faux'
 import { Harness, LiveDoc, createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable'
 import type { ConversationId, ToolRegistration } from '@earendil-works/pi-durable'
 import { postgresStorage } from 'chord-postgres/pi-durable'
-import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { AgentRepository } from '../agents/agent-repository.js'
@@ -16,10 +15,9 @@ import { switchPermissionMode } from './permission-mode-switch.js'
 import { autoApprovePending } from './pending-approvals.js'
 import { DEFAULT_APPROVAL_POLICY } from './policy.js'
 import type { ApprovalPolicy } from './policy.js'
-import { openCakeDatabase } from '../storage/postgres/index.js'
-import type { CakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
+import type { TestDatabase } from '../test/postgres/database.js'
 import { idFromNumber } from '../storage/postgres/ids.js'
-import { createSchema } from '../storage/postgres/schema.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import type { ChatThread } from '../threads/thread-repository.js'
@@ -29,8 +27,9 @@ import type { ChatThread } from '../threads/thread-repository.js'
  * reads it for the gate, and the gate decides the call. The durable log and Cake's own tables are both in Postgres, so
  * the mode a person switched, the park it skipped and the audit line it left are what a restarted process finds.
  *
- * `DATABASE_URL` must point at a disposable database. The log gets a Postgres schema of its own and the application
- * tables a prefix of theirs, because `chord-postgres` writes into a schema rather than a prefix.
+ * `DATABASE_URL` must point at a disposable database whose user may create databases. The log gets a Postgres schema of
+ * its own inside the case's copy of the run's migrated template, because `chord-postgres` writes into a schema rather
+ * than a table prefix.
  */
 const url = process.env['DATABASE_URL']
 
@@ -103,9 +102,8 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  const durableSchema = `cake_permission_mode_${run}`
-  const prefix = `permission${run}_`
+  /** What `chord-postgres` writes the log into: this file's own database, which nobody else's log reaches. */
+  const durableSchema = 'cake_permission_mode'
 
   /** The parts of an entry an assertion reads: what it is, its own data, and the messages the model got. */
   interface EntryOf {
@@ -115,7 +113,7 @@ if (url === undefined) {
   }
 
   interface Fixture {
-    readonly database: CakeDatabase
+    readonly opened: TestDatabase
     readonly harness: Harness
     readonly threads: ThreadRepository
     /** Answer the next turn with these responses; the faux provider is scripted per case. */
@@ -142,8 +140,9 @@ if (url === undefined) {
   let shared: Promise<Fixture> | undefined
 
   const setup = async (): Promise<Fixture> => {
-    const database = await openCakeDatabase(url, { prefix })
-    const storage = await postgresStorage({ connection: url, schema: durableSchema, owner: 'cake' }, CONTEXT)
+    const opened = await openTestDatabase()
+    const { database } = opened
+    const storage = await postgresStorage({ connection: opened.url, schema: durableSchema, owner: 'cake' }, CONTEXT)
     const faux = fauxProvider({ provider: 'faux', models: [{ id: 'cake' }] })
     const models = createModels()
     models.setProvider(faux.provider)
@@ -167,7 +166,7 @@ if (url === undefined) {
     const bashTool = extension.tools?.[0] as ToolRegistration
 
     return {
-      database,
+      opened,
       harness,
       threads,
       respond: (responses) => {
@@ -262,18 +261,12 @@ if (url === undefined) {
 
   afterAll(async () => {
     const ready = await shared
-    if (ready !== undefined) await ready.harness.close(CONTEXT)
-
-    const client = new Client({ connectionString: url })
-    await client.connect()
+    if (ready === undefined) return
+    // The log's schema and Cake's tables go with the database this file's cases copied.
     try {
-      await client.query(`DROP SCHEMA IF EXISTS "${durableSchema}" CASCADE`)
-      for (const table of Object.values(createSchema(prefix).tables)) {
-        await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-      }
+      await ready.harness.close(CONTEXT)
     } finally {
-      await client.end()
-      if (ready !== undefined) await ready.database.close()
+      await ready.opened.dispose()
     }
   })
 

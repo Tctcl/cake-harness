@@ -8,12 +8,12 @@ import type {
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai'
 import { createModels } from '@earendil-works/pi-ai/models'
 import type { MutableModels, Provider } from '@earendil-works/pi-ai/models'
-import { Client } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createSecretBox } from '../auth/secret-box.js'
 import type { CakeDatabase } from '../storage/postgres/database.js'
-import { openCakeDatabase } from '../storage/postgres/index.js'
+import type { TestDatabase } from '../test/postgres/database.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import type { ProviderAccount } from './accounts.js'
 import { AccountRepository } from './accounts.js'
@@ -30,6 +30,9 @@ import { RoutingRepository } from './routing-repository.js'
  *
  * The provider is the only faux part (`register` is the seam the existing suite uses too); it behaves the way OpenCode Go
  * did: it throttles a burst of calls and names a 45-second reset.
+ *
+ * `DATABASE_URL` must point at a disposable database whose user may create databases: the cases share one database of
+ * their own, copied from the run's migrated template.
  */
 const url = process.env['DATABASE_URL']
 
@@ -53,39 +56,24 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const prefix = `rl${Math.random().toString(36).slice(2, 8)}_`
+  let opened: TestDatabase
   let database: CakeDatabase
   let ownerId: string
   let accounts: AccountRepository
   let routingRepository: RoutingRepository
 
   beforeAll(async () => {
-    database = await openCakeDatabase(url, { prefix })
+    opened = await openTestDatabase()
+    database = opened.database
     ownerId = await ensureLocalUser(database.pool, database.schema)
     accounts = new AccountRepository(database.pool, database.schema, createSecretBox('rate-limit-test'))
     routingRepository = new RoutingRepository(database.pool, database.schema)
   }, 120_000)
 
-  // The suite owns a table prefix of its own on a database other suites share: it drops what it created, so a long-lived
-  // server does not accumulate one copy of the schema per run.
+  // The database is this file's own copy of the template: dropping it takes the tables with it.
   afterAll(async () => {
-    try {
-      const client = new Client({ connectionString: url })
-      await client.connect()
-      try {
-        // This database holds a lot of other suites' tables, and a parallel worker on it can outgrow the container's
-        // `/dev/shm`; dropping a schema does not need them.
-        await client.query('SET max_parallel_workers_per_gather = 0')
-        for (const table of Object.values(database.schema.tables)) {
-          await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-        }
-      } finally {
-        await client.end()
-      }
-    } finally {
-      await database.close()
-    }
-  }, 60_000)
+    await opened.dispose()
+  })
 
   beforeEach(async () => {
     await database.pool.query(`DELETE FROM ${database.schema.tables.providerAccounts}`)

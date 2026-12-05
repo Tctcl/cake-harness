@@ -1,20 +1,22 @@
 import fastify from 'fastify'
 import type { FastifyInstance } from 'fastify'
 import type { Pool } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import type { Agent } from '../agent.js'
 import { registerErrorHandling } from '../error-handler.js'
-import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
+import type { PostgresSchema } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { createAccountSpendApi } from '../usage/account-spend.js'
 import { UsageRepository } from '../usage/usage-repository.js'
 import { accountSpendRoutes } from './account-spend.js'
 
 /**
- * Runs against a real server: `DATABASE_URL` must point at a disposable database, and each case gets its own table
- * prefix. The route is a query over the ledger, so what an api-level double would hide — the join to the account, the
- * month boundary, and the estimated/exact split — is the part worth checking.
+ * Runs against a real server: `DATABASE_URL` must point at a disposable database whose user may create databases, and
+ * each case gets a database of its own, copied from the run's migrated template. The route is a query over the ledger,
+ * so what an api-level double would hide — the join to the account, the month boundary, and the estimated/exact split —
+ * is the part worth checking.
  */
 const url = process.env['DATABASE_URL']
 
@@ -23,15 +25,11 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const created: string[] = []
-
   interface Case {
     readonly server: FastifyInstance
     readonly pool: Pool
     readonly ownerId: string
-    readonly schema: ReturnType<typeof createSchema>
+    readonly schema: PostgresSchema
     /** Inserts one ledger row; only the columns this route reads are given values. */
     readonly recordCall: (input: {
       conversationId: number
@@ -47,10 +45,9 @@ if (url === undefined) {
     use: (testCase: Case) => Promise<void>,
     options: { readonly now?: () => Date } = {},
   ): Promise<void> => {
-    const prefix = `s${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
+    const opened = await openTestDatabase()
+    const { database } = opened
     const { schema } = database
-    created.push(...Object.values(createSchema(prefix).tables))
     try {
       const ownerId = await ensureLocalUser(database.pool, schema)
       const usage = new UsageRepository(database.pool, schema)
@@ -85,7 +82,7 @@ if (url === undefined) {
       await use({ server, pool: database.pool, ownerId, schema, recordCall })
       await server.close()
     } finally {
-      await database.pool.end()
+      await opened.dispose()
     }
   }
 
@@ -101,16 +98,6 @@ if (url === undefined) {
 
     return id
   }
-
-  afterAll(async () => {
-    if (created.length === 0) return
-    const { pool } = await openCakeDatabase(url, { prefix: `d${run}_` })
-    try {
-      for (const table of created) await pool.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-    } finally {
-      await pool.end()
-    }
-  })
 
   describe('account spend route', () => {
     it('serves what each account was charged this month, splitting the estimated part', async () => {
