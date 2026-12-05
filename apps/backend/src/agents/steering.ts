@@ -29,20 +29,29 @@ const submitAtNextBoundary = async (
   conversation: Pick<Conversation, 'submit'>,
   drafts: { readonly busy: InputSubmissionDraft; readonly idle: InputSubmissionDraft },
   context: Context,
-): Promise<Submission> => {
+): Promise<{ readonly submission: Submission; readonly steered: boolean }> => {
   try {
-    return await conversation.submit(drafts.busy, context)
+    return { submission: await conversation.submit(drafts.busy, context), steered: true }
   } catch (error) {
     if (!(error instanceof ConversationIdle)) throw error
 
-    return await conversation.submit(drafts.idle, context)
+    return { submission: await conversation.submit(drafts.idle, context), steered: false }
   }
+}
+
+/** One message admitted: the durable record of it, and which of the two drafts it became. */
+export interface SubmittedMessage {
+  readonly submission: Submission
+  /** Whether it joined a run in flight instead of starting a turn of its own. */
+  readonly steered: boolean
 }
 
 /**
  * Admit one message from the person: as a steer while a run is working, as an ordinary turn carrying its reminder
  * otherwise. `snapshot` is the store commit the reminder's change summary starts from, recorded with the entry so the
  * next turn reports what happened after it — a steer carries none of that, and the next turn has already read it.
+ *
+ * The answer says which draft it became, which is what a telemetry row means by `isSteer`.
  */
 export const submitOrSteer = async (
   conversation: Pick<Conversation, 'submit'>,
@@ -53,7 +62,7 @@ export const submitOrSteer = async (
   snapshot?: string,
   /** Set when the message was not typed by the person, so the transcript can say where it came from. */
   from?: InputEntry,
-): Promise<Submission> =>
+): Promise<SubmittedMessage> =>
   submitAtNextBoundary(
     conversation,
     {
@@ -74,8 +83,8 @@ export const submitNotice = async (
   entry: InputEntry,
   context: Context,
 ): Promise<Submission> =>
-  submitAtNextBoundary(
+  (await submitAtNextBoundary(
     conversation,
     { busy: steerSubmission(text, entry), idle: { type: 'input', content: text, entry } },
     context,
-  )
+  )).submission

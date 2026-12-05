@@ -29,6 +29,8 @@ import type { DelegateExtensionOptions } from '../delegations/delegate.js'
 import { createJobExtension } from '../jobs/job-task.js'
 import { createSnapshotsExtension } from '../snapshots/snapshot-task.js'
 import type { ShellRuns } from '../shells/runs.js'
+import type { HarnessTelemetry } from '../telemetry/emitter.js'
+import { withToolCall } from '../telemetry/tool-call.js'
 import type { ConversationStateRepository } from '../threads/conversation-state.js'
 import type { ConversationTodosRepository } from '../threads/conversation-todos.js'
 
@@ -63,6 +65,11 @@ export interface ToolRegistryOptions {
   readonly artifacts: { readonly send: (input: SendArtifactInput) => Promise<ArtifactSummary> }
   /** Where `trigger_create` builds a trigger: in the conversation's project, with its agent. */
   readonly triggers: TriggerCreatePort
+  /**
+   * The harness event stream: every tool call is reported through it, and the todo gate's checks too. Absent where nothing
+   * observes the registry — a test that builds it for tool selection alone — and then a call writes no row.
+   */
+  readonly telemetry?: HarnessTelemetry | undefined
 }
 
 /**
@@ -101,7 +108,7 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   registry.install(createStateExtension({ states: options.states }))
   // The list the agent writes and the harness verifies: selecting it by grant, not with the prompt section, is what keeps
   // a restricted agent from gaining write access to a list it does not own.
-  registry.install(createTodosExtension({ todos: options.todos, delegations: options.delegations }))
+  registry.install(createTodosExtension({ todos: options.todos, delegations: options.delegations, telemetry: options.telemetry }))
   // The project's own record: no environment, so General can hold these too, exactly like the todo tools.
   registry.install(createProjectToolsExtension({ projects: options.projects }))
   // Work that outlives the run: the tool is installed here and gated like every other, and an install's default policy
@@ -126,7 +133,14 @@ export const createToolRegistry = (options: ToolRegistryOptions): Registry => {
   for (const extension of registry.snapshot().installed()) {
     const tools = extension.tools ?? []
     if (tools.length === 0) continue
-    registry.install({ ...extension, tools: tools.map((tool) => gateTool(tool, options.approvals)) })
+    const telemetry = options.telemetry
+    registry.install({
+      ...extension,
+      // The gate is inside the measurement, so a call that was refused or parked is still a call that happened.
+      tools: telemetry === undefined
+        ? tools.map((tool) => gateTool(tool, options.approvals))
+        : tools.map((tool) => withToolCall(gateTool(tool, options.approvals), { telemetry })),
+    })
   }
 
   return registry
