@@ -1,5 +1,6 @@
 import type { LiveState, RunFailure } from '@earendil-works/pi-durable'
 
+import { approvalOf } from '../approvals/approval-gate.js'
 import { isOutOfAllowance } from '../providers/router-models.js'
 
 import type { TodoItem } from './conversation-todos.js'
@@ -47,12 +48,21 @@ export interface StopReasonInput {
   readonly recorded: StopRecord | undefined
 }
 
-/** The parked slot a run is waiting on, if any: `ask_user` is a question, anything else parked is an approval. */
+/**
+ * The parked slot a run is waiting on a person for, if any. `ask_user` asks a question; any other parked call is only an
+ * approval when it published a card. A slot parked without one is work in flight, not a question: durable's `waiting`
+ * is a call parked on a child task (a `delegate` waiting for its sub agent), and a call can also sleep at its own
+ * before-running gates. Saying "waiting for your approval" for either is a banner nobody can answer. `live-activity.ts`
+ * reads the same card, which is why the banner and the card always agree.
+ */
 const parkedOf = (live: Readonly<LiveState> | undefined): 'question' | 'approval' | null => {
-  const slot = live?.tools?.find((tool) => tool.status === 'sleeping' || tool.status === 'waiting')
-  if (slot === undefined) return null
+  for (const slot of live?.tools ?? []) {
+    if (slot.status !== 'sleeping' && slot.status !== 'waiting') continue
+    if (slot.name === 'ask_user') return 'question'
+    if (approvalOf(slot.details) !== undefined) return 'approval'
+  }
 
-  return slot.name === 'ask_user' ? 'question' : 'approval'
+  return null
 }
 
 /** Durable's own account of why a run ended without an answer, in the words the banner uses. */

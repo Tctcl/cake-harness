@@ -27,6 +27,30 @@ const parked = (name: string): Readonly<LiveState> => live({
   tools: [{ callId: 'call-1', name, status: 'sleeping', taskId: 5 as never }],
 })
 
+/** A call parked with the card an approval gate publishes; the key is the gate's own, not a test's idea of it. */
+const awaitingApproval = (waiting: 'sleeping' | 'waiting' = 'sleeping'): Readonly<LiveState> => live({
+  run: { taskId: 4 as never, inputs: [], turns: 1 },
+  tools: [{
+    callId: 'call-1',
+    name: 'bash',
+    status: waiting,
+    taskId: 5 as never,
+    details: { cakeApproval: { tool: 'bash', arguments: '{"command":"git push"}', reason: 'pushes to a remote' } },
+  }],
+})
+
+/** A `delegate` call waiting on its child task, which is what the parent frame shows while a sub agent works. */
+const delegating = (): Readonly<LiveState> => live({
+  run: { taskId: 4 as never, inputs: [], turns: 1 },
+  tools: [{
+    callId: 'call-1',
+    name: 'delegate',
+    status: 'waiting',
+    taskId: 5 as never,
+    details: { delegationId: 'd-1', subagentId: 's-1', status: 'running' },
+  }],
+})
+
 const item = (
   id: number,
   title: string,
@@ -62,10 +86,23 @@ describe('stopReasonOf', () => {
       kind: 'waiting',
       waiting: 'question',
     })
-    expect(stopReasonOf({ live: parked('bash'), todos: [], recorded: undefined })).toEqual({
+    expect(stopReasonOf({ live: awaitingApproval(), todos: [], recorded: undefined })).toEqual({
       kind: 'waiting',
       waiting: 'approval',
     })
+    // durable parks a `wait` on a child task too; the two statuses mean the same thing to the gate.
+    expect(stopReasonOf({ live: awaitingApproval('waiting'), todos: [], recorded: undefined })).toEqual({
+      kind: 'waiting',
+      waiting: 'approval',
+    })
+  })
+
+  it('is not waiting on a person for a call parked without a card', () => {
+    // The reported bug: a `delegate` slot is `waiting` for its sub agent's whole run, and publishing no card meant the
+    // chat said "waiting for your approval" with nothing to answer anywhere.
+    expect(stopReasonOf({ live: delegating(), todos: [], recorded: undefined })).toBeNull()
+    // A bare park, such as a call sleeping at its before-running gates, is not a question either.
+    expect(stopReasonOf({ live: parked('bash'), todos: [], recorded: undefined })).toBeNull()
   })
 
   it('reads durable’s own account of why a run ended without an answer', () => {
