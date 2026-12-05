@@ -43,6 +43,7 @@ import { ArtifactOrToolCall, ArtifactProvider } from './artifact-context.tsx'
 import { Markdown } from './markdown.tsx'
 import { BudgetBanner } from './budget-banner.tsx'
 import { PromptInput } from './prompt-input.tsx'
+import { PendingApprovals } from './pending-approvals.tsx'
 import { StopBanner } from './stop-banner.tsx'
 import { TurnSpend } from './turn-spend.tsx'
 import { LiveRun } from './live-run.tsx'
@@ -205,6 +206,10 @@ export function ChatPane({
       {state.stop === null ? null : (
         <StopBanner threadId={threadId} stop={state.stop} onOpenCheck={onOpenTodos} />
       )}
+
+      {/* A sub agent's call waiting at its gate is answerable here: its card is in its own transcript too, which is not
+          where somebody reading the chat is looking. */}
+      <PendingApprovals threadId={threadId} delegations={state.delegations} />
 
       <TodoProgress threadId={threadId} onOpen={onOpenTodos} />
 
