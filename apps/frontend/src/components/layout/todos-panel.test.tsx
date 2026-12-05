@@ -91,6 +91,8 @@ const delegation: ChatDelegation = {
   subagentId: 'subagent-1',
   subagentName: 'Build',
   status: 'running',
+  startedAt: Date.UTC(2026, 0, 1),
+  finishedAt: null,
   worktreePath: null,
   worktreeBranch: null,
   todoItemId: 2,
