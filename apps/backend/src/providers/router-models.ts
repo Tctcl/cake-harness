@@ -18,6 +18,9 @@ import { cachedCatalogOf, registerAccountProvider } from './accounts.js'
 import type { GlobalModel, ModelOffering } from './model-list.js'
 import { mergeModels, offeringOf } from './model-list.js'
 import { quotaOfResponse } from './quota.js'
+import type { QuotaObservation, Refusal } from './quota.js'
+import { isThrottle, pause, throttledAccounts, waitFor } from './rate-limit.js'
+import type { QuotaRow } from './routing-repository.js'
 import { defaultRoute, pointerAfter, route } from './routing.js'
 import type { ModelRoute, QuotaState, Routing } from './routing.js'
 import type { RoutingRepository } from './routing-repository.js'
@@ -102,6 +105,11 @@ export interface ProviderRouterOptions {
   readonly journal: CallJournal
   readonly log: Logger
   readonly now?: () => Date
+  /**
+   * How a call waits out a throttle. The default sleeps in real time; a test drives its own clock through this, because a
+   * 45-second reset is the point of the behaviour and not something a suite can spend.
+   */
+  readonly wait?: (ms: number, signal?: AbortSignal | undefined) => Promise<void>
   /** How an account becomes a model-runtime provider; the default is the installed catalog's. A test plugs a faux one. */
   readonly register?: (models: MutableModels, account: ProviderAccount) => void
 }
@@ -122,10 +130,12 @@ export interface ProviderRouter {
 }
 
 /**
- * Whether a failure's text is the sentence `outOfAllowance` composes. The run's own record comes from durable, which keeps
- * only the message, so the one place that composes it is also the one place that recognises it.
+ * Whether a failure's text is a refusal composed here. The run's own record comes from durable, which keeps only the
+ * message, so the one place that composes the sentences is also the one place that recognises them: a spent allowance and
+ * a rate limit are both reasons to retry, and the sentence says which one it was.
  */
-export const isOutOfAllowance = (detail: string): boolean => detail.includes('is out of allowance on ')
+export const isOutOfAllowance = (detail: string): boolean =>
+  detail.includes(' is out of allowance on ') || detail.includes(' is rate-limited on ')
 
 const seconds = (ms: number): number => Math.max(0, Math.round(ms / 1000))
 
@@ -143,6 +153,13 @@ export const waitOf = (until: Date, now: Date): string => {
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} m`
 }
 
+/** Who a refusal names: the one account that offers the model, or how many do. */
+const whoOf = (model: GlobalModel, accounts: ReadonlyMap<string, ProviderAccount>): string => {
+  const names = model.offerings.map((offering) => accounts.get(offering.accountId)?.label ?? offering.label)
+
+  return names.length === 1 ? `${names[0] ?? 'its account'}` : `${names.length} accounts`
+}
+
 /** The sentence a refusal carries, composed in one place so the frame, the banner and the 409 cannot disagree. */
 export const outOfAllowance = (
   model: GlobalModel,
@@ -150,12 +167,29 @@ export const outOfAllowance = (
   accounts: ReadonlyMap<string, ProviderAccount>,
   now: Date,
 ): string => {
-  const names = model.offerings.map((offering) => accounts.get(offering.accountId)?.label ?? offering.label)
-  const count = names.length
-  const who = count === 1 ? `${names[0] ?? 'its account'}` : `${count} accounts`
+  const who = whoOf(model, accounts)
   if (routing.resetsAt === null) return `${model.name} is out of allowance on ${who}.`
 
-  return `${model.name} is out of allowance on ${who} — the ${names[0] ?? 'first'} account resets in ${waitOf(routing.resetsAt, now)}.`
+  const first = model.offerings[0]
+  const label = first === undefined ? 'first' : (accounts.get(first.accountId)?.label ?? first.label)
+
+  return `${model.name} is out of allowance on ${who} — the ${label} account resets in ${waitOf(routing.resetsAt, now)}.`
+}
+
+/**
+ * The sentence a rate limit carries: not the plan, not the person's fault, and only worth a wait. It names the same
+ * accounts as an exhaustion does, so a transcript that says "rate-limited on Key 3" says which key to look at.
+ */
+export const rateLimited = (
+  model: GlobalModel,
+  routing: Routing,
+  accounts: ReadonlyMap<string, ProviderAccount>,
+  now: Date,
+): string => {
+  const who = whoOf(model, accounts)
+  if (routing.resetsAt === null) return `${model.name} is rate-limited on ${who}.`
+
+  return `${model.name} is rate-limited on ${who} — retry in ${waitOf(routing.resetsAt, now)}.`
 }
 
 const quotaOfModel = (
@@ -201,6 +235,7 @@ const catalogueOf = (account: ProviderAccount): CachedModel[] =>
 export const createProviderRouter = (options: ProviderRouterOptions): ProviderRouter => {
   const { ownerId, models, accounts, routing, journal, log } = options
   const clock = options.now ?? ((): Date => new Date())
+  const sleep = options.wait ?? pause
 
   let snapshot: readonly GlobalModel[] = []
   let byAccount = new Map<string, ProviderAccount>()
@@ -318,19 +353,21 @@ export const createProviderRouter = (options: ProviderRouterOptions): ProviderRo
     status: number | null,
     headers: Readonly<Record<string, string>>,
     detail: string | null,
-  ): Promise<void> => {
+  ): Promise<QuotaObservation | undefined> => {
     const now = clock()
     if (status !== null && status >= 400) {
-      const observation = quotaOfResponse(status, headers, now)
+      const observation = quotaOfResponse(status, headers, now, detail)
       if (observation !== undefined) {
         await routing.observe(accountId, modelKey, observation, now)
         if (detail !== null) await routing.recordFailure(accountId, modelKey, detail, now)
       }
 
-      return
+      return observation
     }
 
     if (detail !== null) await routing.recordFailure(accountId, modelKey, detail, now)
+
+    return undefined
   }
 
   const markNeedsReauth = async (account: ProviderAccount, detail: string | null): Promise<void> => {
@@ -345,6 +382,10 @@ export const createProviderRouter = (options: ProviderRouterOptions): ProviderRo
    * One model call: resolve the route, try each account in turn, and forward the first answer. An attempt refused before
    * its first content event is discarded whole; one refused after it ends the call, because splicing half an answer written
    * by one account into another's would make the transcript lie about who wrote it.
+   *
+   * A throttle is not a spent allowance. When nothing is spendable and the refusal was a rate limit whose reset is close,
+   * the call waits for it (with a jitter, honouring the caller's abort signal, up to a cap) and routes again — six sessions
+   * refused together all answer once the provider's own pace allows them again, instead of all dying.
    */
   const routeStream = (
     model: Model<Api>,
@@ -353,9 +394,9 @@ export const createProviderRouter = (options: ProviderRouterOptions): ProviderRo
   ): AssistantMessageEventStream => {
     const output = createAssistantMessageEventStream()
     const modelKey = model.id
+    const signal = streamOptions?.signal
 
     void (async () => {
-      const now = clock()
       const entry = snapshot.find((candidate) => candidate.key === modelKey)
       if (entry === undefined) {
         output.push({
@@ -368,142 +409,207 @@ export const createProviderRouter = (options: ProviderRouterOptions): ProviderRo
       }
 
       const stored = routes.get(modelKey)
-      const [quotaRows, fresh] = await Promise.all([routing.quota(), routing.routes()])
-      routes = fresh
-      const modelRoute =
-        stored ??
-        defaultRoute(
-          modelKey,
-          entry.offerings.map((offering) => offering.accountId),
-        )
-      const quota = quotaOfModel(quotaRows, modelKey)
-      const decision = route({ route: modelRoute, quota, now, pointers })
-
-      if (decision.attempts.length === 0) {
-        output.push({
-          type: 'error',
-          reason: 'error',
-          error: errorMessage(outOfAllowance(entry, decision, byAccount, now), modelKey),
-        })
-
-        return
-      }
-
+      const startedAt = clock().getTime()
       const attempts: AttemptRecord[] = []
-      const startedAt = now.getTime()
+      let waited = 0
+      // Why the last round refused and until when. Both are unknown until an attempt is refused: before that, only the
+      // stored reset says anything, and a throttle and a plan that reopens in a minute are the same wait.
+      let refusal: Refusal | null = null
+      let resetsAt: Date | null = null
 
-      for (const [index, attempt] of decision.attempts.entries()) {
-        const account = byAccount.get(attempt.accountId)
-        if (account === undefined) continue
-        const offering = offeringOf(entry, account.id)
-        if (offering === undefined) continue
+      type Round =
+        | { readonly kind: 'served' }
+        | { readonly kind: 'stopped' }
+        | { readonly kind: 'refused'; readonly refusal: Refusal | null; readonly resetsAt: Date | null }
 
-        register(account)
-        const real = synthetic(account, offering)
-        if (real === undefined) {
-          attempts.push({ accountId: account.id, status: null, ms: 0, detail: 'the account does not list this model' })
-          continue
+      /**
+       * The attempts of one routing decision: serves the call itself, ends it where no other account can help, or reports
+       * the refusal for the next round to wait out.
+       */
+      const round = async (decision: Routing, rows: readonly QuotaRow[]): Promise<Round> => {
+        let refusedKind: Refusal | null = null
+        let refusedUntil: Date | null = null
+        const refused = (observation: QuotaObservation | undefined): void => {
+          if (observation === undefined) return
+          refusedKind = observation.refusal
+          const until = observation.resetsAt
+          if (until !== null && (refusedUntil === null || until.getTime() < refusedUntil.getTime())) refusedUntil = until
         }
 
-        const attemptStarted = clock().getTime()
-        let status: number | null = null
-        let headers: Readonly<Record<string, string>> = {}
-        // `onResponse` fires before the body is read, so a refusal's window is written there; the failed attempt must not
-        // write the same observation a second time.
-        let observed = false
+        for (const [index, attempt] of decision.attempts.entries()) {
+          const account = byAccount.get(attempt.accountId)
+          if (account === undefined) continue
+          const offering = offeringOf(entry, account.id)
+          if (offering === undefined) continue
 
-        const inner = models.stream(real, context, {
-          ...streamOptions,
-          onResponse: async (response, seen) => {
-            status = response.status
-            headers = response.headers
-            const caller = streamOptions?.onResponse
-            if (caller !== undefined) await caller(response, seen)
-            const observation = quotaOfResponse(response.status, response.headers, clock())
-            if (observation !== undefined) {
-              observed = true
-              await routing.observe(account.id, modelKey, observation, clock())
-            }
-          },
-        })
-
-        let committed = false
-        let failure: AssistantMessage | undefined
-        const buffered: AssistantMessageEvent[] = []
-
-        for await (const event of inner) {
-          if (event.type === 'error') {
-            failure = event.error
-            break
+          register(account)
+          const real = synthetic(account, offering)
+          if (real === undefined) {
+            attempts.push({ accountId: account.id, status: null, ms: 0, detail: 'the account does not list this model' })
+            continue
           }
 
-          if (!committed) {
-            buffered.push(event)
-            if (carriesContent(event)) {
-              committed = true
-              for (const pending of buffered) output.push(pending)
-              buffered.length = 0
-            }
+          const attemptStarted = clock().getTime()
+          let status: number | null = null
+          let headers: Readonly<Record<string, string>> = {}
+          // A successful response's window is written as soon as it is seen. A refusal's is written once the attempt has
+          // failed, because its body is what tells a throttle from a spent plan and the body is read after `onResponse`.
+          let observed = false
 
-            if (event.type === 'done') {
-              for (const pending of buffered) output.push(pending)
-              buffered.length = 0
-            }
-          } else {
-            output.push(event)
-          }
-        }
-
-        const finished = clock().getTime()
-        if (failure === undefined) {
-          if (!committed) {
-            for (const pending of buffered) output.push(pending)
-          }
-
-          // A round-robin tier remembers who served the call, so the next one starts after it.
-          pointers = pointerAfter(pointers, modelKey, attempt.tier, account.id)
-          journal.add({
-            providerId: providerIdFor(account.provider, account.id),
-            modelId: offering.modelId,
-            accountId: account.id,
-            startedAt,
-            finishedAt: finished,
-            attempts,
-            extraUsage: decision.mode === 'extra-usage',
+          const inner = models.stream(real, context, {
+            ...streamOptions,
+            onResponse: async (response, seen) => {
+              status = response.status
+              headers = response.headers
+              const caller = streamOptions?.onResponse
+              if (caller !== undefined) await caller(response, seen)
+              if (response.status >= 400) return
+              const observation = quotaOfResponse(response.status, response.headers, clock())
+              if (observation !== undefined) {
+                observed = true
+                await routing.observe(account.id, modelKey, observation, clock())
+              }
+            },
           })
-          if (decision.mode === 'extra-usage') {
-            log.warn({ model: modelKey, account: account.id }, 'served past a reported allowance')
+
+          let committed = false
+          let failure: AssistantMessage | undefined
+          const buffered: AssistantMessageEvent[] = []
+
+          for await (const event of inner) {
+            if (event.type === 'error') {
+              failure = event.error
+              break
+            }
+
+            if (!committed) {
+              buffered.push(event)
+              if (carriesContent(event)) {
+                committed = true
+                for (const pending of buffered) output.push(pending)
+                buffered.length = 0
+              }
+
+              if (event.type === 'done') {
+                for (const pending of buffered) output.push(pending)
+                buffered.length = 0
+              }
+            } else {
+              output.push(event)
+            }
           }
 
-          return
+          const finished = clock().getTime()
+          if (failure === undefined) {
+            if (!committed) {
+              for (const pending of buffered) output.push(pending)
+            }
+
+            // A round-robin tier remembers who served the call, so the next one starts after it.
+            pointers = pointerAfter(pointers, modelKey, attempt.tier, account.id)
+            journal.add({
+              providerId: providerIdFor(account.provider, account.id),
+              modelId: offering.modelId,
+              accountId: account.id,
+              startedAt,
+              finishedAt: finished,
+              attempts,
+              extraUsage: decision.mode === 'extra-usage',
+            })
+            if (decision.mode === 'extra-usage') {
+              log.warn({ model: modelKey, account: account.id }, 'served past a reported allowance')
+            }
+
+            // A served call is proof the window is open: a block a refusal left is dropped rather than waited out.
+            if (rows.some((row) => row.accountId === account.id && row.modelKey === modelKey && row.state === 'exhausted')) {
+              await routing.clear(account.id, modelKey)
+            }
+
+            return { kind: 'served' }
+          }
+
+          const detail = failure.errorMessage ?? null
+          attempts.push({ accountId: account.id, status, ms: finished - attemptStarted, detail })
+          if (!observed) refused(await recordQuota(account.id, modelKey, status, headers, detail))
+          else if (detail !== null && status !== null && status >= 400) await routing.recordFailure(account.id, modelKey, detail, clock())
+
+          if (needsReauth(status) && index < decision.attempts.length) {
+            await markNeedsReauth(account, detail)
+            output.push({ type: 'error', reason: 'error', error: failure })
+
+            return { kind: 'stopped' }
+          }
+
+          if (committed || !retryable(status)) {
+            output.push({ type: 'error', reason: 'error', error: failure })
+
+            return { kind: 'stopped' }
+          }
+
+          log.warn({ model: modelKey, account: account.id, status }, 'a model call was refused; trying the next account')
         }
 
-        const detail = failure.errorMessage ?? null
-        attempts.push({ accountId: account.id, status, ms: finished - attemptStarted, detail })
-        if (!observed) await recordQuota(account.id, modelKey, status, headers, detail)
-        else if (detail !== null && status !== null && status >= 400) await routing.recordFailure(account.id, modelKey, detail, clock())
-
-        if (needsReauth(status) && index < decision.attempts.length) {
-          await markNeedsReauth(account, detail)
-          output.push({ type: 'error', reason: 'error', error: failure })
-
-          return
-        }
-
-        if (committed || !retryable(status)) {
-          output.push({ type: 'error', reason: 'error', error: failure })
-
-          return
-        }
-
-        log.warn({ model: modelKey, account: account.id, status }, 'a model call was refused; trying the next account')
+        return { kind: 'refused', refusal: refusedKind, resetsAt: refusedUntil }
       }
 
-      // Every attempt was refused before it produced anything: the last refusal is the turn's failure.
+      for (let index = 0; ; index += 1) {
+        const [quotaRows, fresh] = await Promise.all([routing.quota(), routing.routes()])
+        routes = fresh
+        const now = clock()
+        const modelRoute =
+          stored ??
+          defaultRoute(
+            modelKey,
+            entry.offerings.map((offering) => offering.accountId),
+          )
+        const quota = quotaOfModel(quotaRows, modelKey)
+        // A throttled account is neither tried nor spent for an Extra-Usage attempt: it asked for a pause, and this call is
+        // about to wait that pause out instead of spending the account again during it.
+        const decision = route({ route: modelRoute, quota, now, pointers, paused: throttledAccounts(quota, now) })
+
+        const outcome = await round(decision, quotaRows)
+        if (outcome.kind === 'served' || outcome.kind === 'stopped') return
+
+        refusal = outcome.refusal
+        // The refusal's own reset outranks the decision's: an account that was live when the route was read can be
+        // refused by the provider, and the observation just written is the truthful "not before" of that account.
+        resetsAt = outcome.resetsAt ?? decision.resetsAt
+
+        const delay = waitFor({ refusal, resetsAt, now: clock(), waited, round: index })
+        if (delay === undefined) break
+
+        log.warn(
+          { model: modelKey, ms: delay, accounts: entry.offerings.length },
+          'every account is rate-limited; waiting for the throttle to lift',
+        )
+        await sleep(delay, signal)
+        // A stopped run does not wait out a throttle, and nothing has reached the stream yet: the call ends as the caller
+        // asked, not as a refusal it never asked about.
+        if (signal?.aborted === true) {
+          output.push({
+            type: 'error',
+            reason: 'aborted',
+            error: { ...errorMessage('the call was stopped while waiting for a rate limit', modelKey), stopReason: 'aborted' },
+          })
+
+          return
+        }
+
+        waited += delay
+      }
+
+      // Nothing was served and no wait is left: the refusal, in the words of whatever actually stood in the way.
+      const blocked: Routing = { attempts: [], mode: 'exhausted', resetsAt }
+      const now = clock()
       output.push({
         type: 'error',
         reason: 'error',
-        error: errorMessage(outOfAllowance(entry, { ...decision, mode: 'exhausted' }, byAccount, now), modelKey),
+        error: errorMessage(
+          isThrottle({ refusal, resetsAt, now })
+            ? rateLimited(entry, blocked, byAccount, now)
+            : outOfAllowance(entry, blocked, byAccount, now),
+          modelKey,
+        ),
       })
     })().catch((error: unknown) => {
       const text = error instanceof AppError ? error.message : error instanceof Error ? error.message : String(error)
@@ -634,7 +740,16 @@ export const createProviderRouter = (options: ProviderRouterOptions): ProviderRo
           entry.offerings.map((offering) => offering.accountId),
         )
 
-      return route({ route: modelRoute, quota: quotaOfModel(quotaRows, modelKey), now, pointers })
+      const quota = quotaOfModel(quotaRows, modelKey)
+      const decision = route({ route: modelRoute, quota, now, pointers, paused: throttledAccounts(quota, now) })
+      // A run is not refused before it starts for a throttle that a call would simply wait out: answer the route as of the
+      // moment that throttle lifts, which is what `routeStream` does by waiting. Only a reset that is too far to wait for
+      // is a reason to refuse a run.
+      const resetsAt = decision.resetsAt
+      if (decision.attempts.length > 0 || resetsAt === null) return decision
+      if (!isThrottle({ refusal: null, resetsAt, now })) return decision
+
+      return route({ route: modelRoute, quota, now: new Date(resetsAt.getTime() + 1), pointers })
     },
   }
 

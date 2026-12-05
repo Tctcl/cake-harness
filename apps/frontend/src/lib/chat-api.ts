@@ -223,7 +223,7 @@ export type ChatStopReason =
   | { readonly kind: 'check'; readonly itemId: number; readonly title: string; readonly check: string }
   | { readonly kind: 'budget'; readonly detail: string | null }
   | { readonly kind: 'failed'; readonly detail: string }
-  /** Every account that offers the model is out of allowance; `detail` says when the first one resets. */
+  /** Every account that offers the model is out of allowance or rate-limited; `detail` says when it resets. */
   | { readonly kind: 'exhausted'; readonly detail: string }
   /** A restart interrupted the run: picked up again, or not and `detail` says why. */
   | { readonly kind: 'restarted'; readonly resumed: boolean; readonly detail: string | null }

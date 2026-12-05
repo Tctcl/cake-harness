@@ -86,6 +86,7 @@ const statements = (schema: PostgresSchema) => {
         detail = EXCLUDED.detail,
         observed_at = EXCLUDED.observed_at`,
     failure: `UPDATE ${tables.accountQuota} SET last_error = $3, last_error_at = $4 WHERE account_id = $1 AND model_key = $2`,
+    clear: `DELETE FROM ${tables.accountQuota} WHERE account_id = $1 AND model_key = $2`,
   }
 }
 
@@ -212,6 +213,14 @@ export class RoutingRepository {
   /** The error text a refusal carried, kept beside the state so the account can say why it is out. */
   async recordFailure(accountId: string, modelKey: string, detail: string, now: Date): Promise<void> {
     await this.#pool.query(this.#sql.failure, [accountId, modelKey, detail, now.toISOString()])
+  }
+
+  /**
+   * Drops a stored block. A call that was served is proof the window is open, so a rate limit the provider reported is not
+   * left behind for the next session to wait out.
+   */
+  async clear(accountId: string, modelKey: string): Promise<void> {
+    await this.#pool.query(this.#sql.clear, [accountId, modelKey])
   }
 
   /** How many accounts are connected at all, which decides whether "no account offers this" is the real problem. */
