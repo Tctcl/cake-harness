@@ -199,8 +199,9 @@ missing `.env` is not an error.
 Tool configuration:
 
 - TypeScript: extends `@cake-harness/typescript-config/fastify.json`, sources in
-  `src/`, output in `dist/`. `tsconfig.json` excludes `*.test.ts` from the build;
-  `tsconfig.test.json` re-includes them for the no-emit typecheck.
+  `src/`, output in `dist/`. `tsconfig.json` excludes `*.test.ts` and the
+  `src/test/` harness from the build; `tsconfig.test.json` re-includes them for the
+  no-emit typecheck.
 - Lint: `.oxlintrc.json` extends `../../packages/oxlint-config/base.json`.
 - Tests: `vitest.config.ts` extends `@cake-harness/vitest-config/base`.
 
@@ -245,8 +246,9 @@ DATABASE_URL='postgres://postgres:postgres@127.0.0.1:55432/cake' \
   pnpm --filter backend test
 ```
 
-Each repository case runs under its own table prefix, so one case never sees
-another's rows. Design notes: [`docs/postgres-adapter.md`](../../docs/postgres-adapter.md)
+Each repository case gets a database of its own — a copy of the run's migrated
+template — so one case never sees another's rows and no case waits for a migration
+replay. Design notes: [`docs/postgres-adapter.md`](../../docs/postgres-adapter.md)
 (history) and [`docs/durable.md`](../../docs/durable.md).
 
 ### Tables
@@ -557,6 +559,35 @@ Write a `FastifyPluginAsync` next to `src/routes/health.ts`, then register it in
 single `registerPlugins()` call.
 
 ## Testing
+
+The Postgres suites need a database whose role may create databases, and share one
+migration. `src/test/postgres/setup.ts`, the Vitest global setup `vitest.config.ts`
+names, runs once per backend run: it migrates a template database, copies it into a
+handful more (a copy holds its template while it runs, so one template would serialise
+the workers), and hands the run's name to the workers through `provide`. Each case
+then copies its worker's template (`CREATE DATABASE … TEMPLATE`, milliseconds) instead
+of replaying the history:
+
+```ts
+import { withTestDatabase } from '../test/postgres/database.js'
+
+await withTestDatabase(async ({ database, url }) => {
+  const server = buildServer(loadConfig({ NODE_ENV: 'test', DATABASE_URL: url }), { agent })
+  // `database.pool` and `database.schema` are this case's alone.
+})
+```
+
+`openTestDatabase()` is the same thing without the callback, for a file that opens its
+databases in `beforeEach` and closes them in `afterAll`. A dispose closes the pool and
+schedules the drop: `DROP DATABASE` forces a checkpoint of the whole server, often ten
+seconds beside a worker that is copying databases, so the drops run behind the worker's
+tests instead of inside the case, and teardown sweeps whatever a worker exited before
+it got through. Both name their databases `cake_t_<pid>_<startedAt>_…`: teardown drops
+what this run made, and the next run sweeps what a dead run left behind once it is an
+hour old. Without `DATABASE_URL` the setup does nothing and every Postgres suite skips
+itself. Suites that test the migrations themselves build their own schema (a table
+prefix, as before) and carry their own timeout, because replaying the history is what
+they check.
 
 Routes are tested through Fastify's `inject()`, so no port is opened:
 
