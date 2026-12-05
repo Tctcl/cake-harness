@@ -104,7 +104,8 @@ describe('a message sent while the agent is working', () => {
       // The tool round has started; a message typed now arrives while the run is working.
       await started.promise
       // Admitted while the round is still open: that is the whole point of the steer.
-      await submitOrSteer(conversation, 'look at the other file', REMINDER, CONTEXT)
+      const steered = await submitOrSteer(conversation, 'look at the other file', REMINDER, CONTEXT)
+      expect(steered.steered).toBe(true)
       gate.open()
       await run.wait(CONTEXT)
 
@@ -150,7 +151,8 @@ describe('a message sent while the agent is working', () => {
       }
       faux.setResponses([capture])
 
-      const submission = await submitOrSteer(conversation, 'hello', REMINDER, CONTEXT)
+      const { submission, steered } = await submitOrSteer(conversation, 'hello', REMINDER, CONTEXT)
+      expect(steered).toBe(false)
       await submission.wait(CONTEXT)
 
       // The steer was refused with `ConversationIdle` and written nowhere, so the turn still carries its reminder.

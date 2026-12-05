@@ -9,6 +9,8 @@ import {
   TODO_CHECK_TIMEOUT_SECONDS,
   TODO_OUTPUT_LIMIT,
 } from '../threads/conversation-todos.js'
+import type { HarnessTelemetry } from '../telemetry/emitter.js'
+import { harnessEvent } from '../telemetry/events.js'
 
 /** Only what a check needs from the environment, so a test runs the gate with a fake shell. */
 export type CheckEnvironment = Pick<ExecutionEnv, 'cwd' | 'exec'>
@@ -138,6 +140,18 @@ export const runTodoCheck = async (
   }
 }
 
+/** Where a check's row goes, and what the row says about the run it belongs to. */
+export interface CheckRunTelemetry {
+  readonly telemetry: HarnessTelemetry
+  readonly conversationId: number
+  /** The item whose completion ran these checks. */
+  readonly todoId: number
+  /** What asked for the run: today only `todo_complete`. */
+  readonly trigger: string
+  /** Whether each check was spelled out on the item or named from the repository's `.cake/checks.json`. */
+  readonly sources: ReadonlyMap<string, 'command' | 'repo'>
+}
+
 /**
  * Run an item's checks sequentially, in list order, inside the call's budget. Sequential because a build usually has to
  * finish before the test after it means anything, and because one shared container makes parallel runs flaky for no gain.
@@ -146,7 +160,12 @@ export const runTodoChecks = async (
   checks: readonly TodoCommandCheck[],
   env: CheckEnvironment,
   context: Context,
-  options: { readonly now: () => number; readonly deadline: number },
+  options: {
+    readonly now: () => number
+    readonly deadline: number
+    /** Absent where nothing observes the harness: then no row is written and the run is what it always was. */
+    readonly telemetry?: CheckRunTelemetry | undefined
+  },
 ): Promise<{ readonly results: Readonly<Record<string, TodoCheckResult>>; readonly ran: boolean }> => {
   const results: Record<string, TodoCheckResult> = {}
   let ran = false
@@ -154,8 +173,28 @@ export const runTodoChecks = async (
   for (const check of checks) {
     const result = await runTodoCheck(check, env, context, options)
     // A check skipped for budget never touched the container; a timeout or a failed exit did.
-    if (!result.output.startsWith('not run:')) ran = true
+    const executed = !result.output.startsWith('not run:')
+    if (executed) ran = true
     results[check.name] = result
+    if (!executed || options.telemetry === undefined) continue
+
+    // One row per check that ran: the item, the exit code and the outcome, with `phase: after` because a check is the
+    // evidence a completion is judged on — it runs once the work is claimed done.
+    const { telemetry: events } = options.telemetry
+    events.emit(harnessEvent({
+      kind: 'check.run',
+      conversationId: options.telemetry.conversationId,
+      outcome: result.passed ? 'passed' : 'failed',
+      durationMs: result.durationMs,
+      payload: {
+        source: options.telemetry.sources.get(check.name) ?? 'command',
+        name: check.name,
+        exitCode: result.exitCode,
+        phase: 'after',
+        todoId: options.telemetry.todoId,
+        trigger: options.telemetry.trigger,
+      },
+    }))
   }
 
   return { results, ran }

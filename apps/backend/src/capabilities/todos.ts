@@ -33,6 +33,7 @@ import { TodoCheckEntry, todoCheckEntryData, todoCheckMessage } from './todo-ent
 import type { TodoCheckLine } from './todo-entry.js'
 import { resolveTodoChecks, runTodoChecks } from './todo-checks.js'
 import type { CheckEnvironment } from './todo-checks.js'
+import type { HarnessTelemetry } from '../telemetry/emitter.js'
 
 const expectationParameters = {
   oneOf: [
@@ -246,6 +247,8 @@ export interface TodosExtensionOptions {
    * repository built without it refuses every assignment rather than storing a link nothing resolves.
    */
   readonly delegations?: { find(id: string): Promise<TodoDelegationLink | undefined> } | undefined
+  /** The harness event stream, so a run of an item's checks is a `check.run` row. Absent where nothing observes. */
+  readonly telemetry?: HarnessTelemetry | undefined
 }
 
 const answer = (text: string, isError = false): ToolExecutionResult => ({
@@ -493,6 +496,18 @@ export const executeTodoComplete = async (
   const { ran, results: runResults } = await runTodoChecks(resolved.runnable, env as CheckEnvironment, context, {
     now: () => api.now(),
     deadline: api.now() + TODO_COMPLETE_BUDGET_MS,
+    // What a row needs to say which item's check ran, and whether it was spelled out or named from the repository.
+    ...(options.telemetry === undefined
+      ? {}
+      : {
+          telemetry: {
+            telemetry: options.telemetry,
+            conversationId,
+            todoId: item.id,
+            trigger: 'todo_complete',
+            sources: new Map(item.checks.map((check) => [check.name, check.kind === 'repo' ? 'repo' : 'command'])),
+          },
+        }),
   })
   // A reference that did not resolve has a result of its own: the run never saw it, but the item has to answer for it.
   const results: Readonly<Record<string, TodoCheckResult>> = { ...resolved.failed, ...runResults }

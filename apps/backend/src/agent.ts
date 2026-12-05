@@ -212,6 +212,11 @@ import { AutoTitles, titleTranscript } from './threads/auto-title.js'
 import { TriggerRepository } from './triggers/repository.js'
 import type { TriggerApi } from './triggers/service.js'
 import { TriggerService } from './triggers/service.js'
+import { createHarnessTelemetry } from './telemetry/emitter.js'
+import type { HarnessTelemetry } from './telemetry/emitter.js'
+import { promptRenderEvent, reminderModeOf } from './telemetry/prompt.js'
+import type { ReminderMode } from './telemetry/prompt.js'
+import { createTurnTelemetry } from './telemetry/turns.js'
 
 // One background context for the whole process: it never cancels and carries no telemetry.
 const CONTEXT = BACKGROUND_CONTEXT
@@ -1297,6 +1302,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
   // Cake's tables take their own pool; the repositories share it below.
   const threads = new ThreadRepository(database.pool, database.schema)
+  // The harness event stream: buffered, batched and best effort, so a turn never waits for it and never fails on it.
+  const telemetry: HarnessTelemetry = createHarnessTelemetry({ store: database.pool, schema: database.schema, log })
+  const turnTelemetry = createTurnTelemetry({ telemetry, log })
   const environmentRepository = new EnvironmentRepository(database.pool, database.schema, config.sshPortRange)
   // Rows created before SSH ports existed get one here: a later boot finds no nulls and writes nothing.
   await environmentRepository.ensureSshPorts()
@@ -1375,6 +1383,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     },
   })
   await oauth.sweep()
+  // Raw harness events expire; the rollups that outlive them are a later table. Swept at boot, like the OAuth flows above.
+  await telemetry.sweep()
   const providers = createProviderApi({ ownerId, accounts: accountRepository, routing: routingRepository, router, oauth, log })
   // The user's own keys, apart from the MCP credentials a server definition carries: a key outlives the server it serves.
   const credentialRepository = new CredentialRepository(database.pool, database.schema, config.secrets)
@@ -1594,6 +1604,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         return { id: created.id, name: created.name }
       },
     },
+    telemetry,
   })
 
 
@@ -1679,6 +1690,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       )
       // The ledger follows the log: every commit of every conversation carries the usage of the answer it committed.
       usageRecorder.observe(harness)
+      // And the run boundaries: `pi.live` says when a run started and when it ended, watched or not.
+      turnTelemetry.observe(harness)
 
       return harness
     } catch (error) {
@@ -1838,7 +1851,14 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
      * row that would answer `placeOf` exists.
      */
     pendingPlace?: ThreadPlace | undefined,
-  ): Promise<{ selection: ToolSelection; reminder: string | undefined; basis: string; snapshotBase?: string }> => {
+  ): Promise<{
+    selection: ToolSelection
+    reminder: string | undefined
+    basis: string
+    /** How the reminder was composed, which `turn.started` reports and the digest gate in the doc counts. */
+    reminderMode: ReminderMode
+    snapshotBase?: string
+  }> => {
     const callable = profile.kind === 'agent'
       ? await subagents.callableBy(profile.id, profile.projectId ?? undefined)
       : []
@@ -1906,9 +1926,26 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       ...(repositoryInstructions === undefined ? {} : { repositoryInstructions }),
     }
 
+    // The one place the prompt's pieces meet: what the offer will carry, by layer, and whether it is the digest. Neither
+    // the text nor the tool arguments leave this process — sizes, counts and a mode are what a prompt question needs.
+    const reminder = offerReminder(input, previous)
+    // A thread being created resolves its offer before the conversation exists, and nothing rendered there reaches a
+    // model: a `prompt.render` row is a prompt a turn will actually carry.
+    if (conversationId !== undefined) {
+      telemetry.emit(promptRenderEvent({
+        conversationId,
+        projectId: place?.project?.id ?? profile.projectId ?? null,
+        agentId: profile.id,
+        model: null,
+        input,
+        reminder: reminder.reminder,
+      }))
+    }
+
     return {
       selection: offer,
-      ...offerReminder(input, previous),
+      ...reminder,
+      reminderMode: reminderModeOf(input, reminder.reminder),
       ...(report?.head === undefined || report.head === null ? {} : { snapshotBase: report.head }),
     }
   }
@@ -2654,7 +2691,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         // The reminder rides on an ordinary turn rather than the system message: the model reads it right after the words
         // it describes, and it is rebuilt from the rows above on every turn instead of being patched into the log. A
         // message that arrives while the agent is working becomes a steer instead, which joins the run as it is.
-        const submission = await submitOrSteer(
+        const { submission, steered } = await submitOrSteer(
           conversation,
           input,
           offer.reminder,
@@ -2663,6 +2700,24 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
           offer.snapshotBase,
           submitOptions?.entry,
         )
+        // What the turn is, as one row: the model, the mode, the reminder's mode and a digest of each prompt layer. The
+        // run's end is the turn observer's business, so nothing here waits for the answer.
+        turnTelemetry.started({
+          conversationId: Number(conversation.id),
+          projectId: thread.projectId,
+          agentId: profile.id,
+          model: settings.model.modelId,
+          provider: settings.model.provider,
+          thinkingLevel: settings.thinkingLevel,
+          permissionMode: thread.permissionMode,
+          instructions: profile.instructions,
+          append: append ?? null,
+          tools: offer.selection.tools.map((tool) => tool.name),
+          features: offer.selection.extensions.map((extension) => extension.name),
+          reminderMode: offer.reminderMode,
+          isSteer: steered,
+          userChars: input.length,
+        })
 
         return String(submission.id)
       } catch (error) {
@@ -2866,6 +2921,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       try {
         // Rows observed but not yet written are flushed with the process that paid for them.
         await usageRecorder.flush()
+        await telemetry.close()
         await triggerService.close()
         await autoTitles.close()
         await mcpSessions.close()
