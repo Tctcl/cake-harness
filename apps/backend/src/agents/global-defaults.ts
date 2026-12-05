@@ -5,6 +5,7 @@ import { withClient } from '../storage/postgres/db.js'
 import type { PostgresSchema } from '../storage/postgres/schema.js'
 import { DEFAULT_MODEL_KEY } from './run-settings.js'
 import {
+  BUILD_AGENT_INSTRUCTIONS,
   GLOBAL_BUILD_DESCRIPTION,
   PLAN_AGENT_DESCRIPTION,
   PLAN_AGENT_INSTRUCTIONS,
@@ -89,9 +90,9 @@ export const globalAgentSeedStatements = (
 
   return [
     `INSERT INTO ${tables.agents}
-      (id, owner_id, ${globalColumn}, kind, name, description, is_default, allow_all)
+      (id, owner_id, ${globalColumn}, kind, name, description, is_default, allow_all, instructions)
       SELECT gen_random_uuid(), u.id, NULL, 'agent', ${literal(WORKSPACE_AGENT_NAME)},
-        ${literal(GLOBAL_BUILD_DESCRIPTION)}, true, true
+        ${literal(GLOBAL_BUILD_DESCRIPTION)}, true, true, ${literal(BUILD_AGENT_INSTRUCTIONS)}
       FROM ${tables.users} u
       WHERE NOT EXISTS (SELECT 1 FROM ${tables.agents} a WHERE ${globalBuild})`,
     `INSERT INTO ${tables.agents}
