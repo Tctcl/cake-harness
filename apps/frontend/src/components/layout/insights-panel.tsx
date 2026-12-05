@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { ChatThread } from '../../lib/chat-api.ts'
 import type { ThreadSnapshot } from '../../lib/chat-store.ts'
@@ -255,9 +255,16 @@ function FillingContext({ context }: { context: Exclude<ThreadInsights['context'
   )
 }
 
-function InsightsBody({ insights }: { insights: ThreadInsights }) {
+/**
+ * The payload drawn, and nothing else: it is memoised on the payload object, which only a landed read replaces, so a
+ * transcript frame the tab is not waiting on re-renders the panel around the charts without touching them.
+ */
+const InsightsBody = memo(function InsightsBody({ insights }: { insights: ThreadInsights }) {
   const mainLaneId = insights.lanes.find((lane) => lane.kind === 'main')?.id ?? 'main'
-  const calls = insights.calls.filter((call) => call.laneId === mainLaneId)
+  const calls = useMemo(
+    () => insights.calls.filter((call) => call.laneId === mainLaneId),
+    [insights.calls, mainLaneId],
+  )
   const context = insights.context
 
   return (
@@ -347,7 +354,7 @@ function InsightsBody({ insights }: { insights: ThreadInsights }) {
       ) : null}
     </div>
   )
-}
+})
 
 /** The Insights tab: what the open conversation carries in its context, and what it has spent getting there. */
 export function InsightsPanel({ thread }: { thread: ChatThread | null }) {
