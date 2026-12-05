@@ -24,7 +24,9 @@ An agent's grant is resolved against the project a run happens in: a server that
 project excludes is not offered to that turn. A global agent (one with no project of
 its own) carries its server grants everywhere, so its editor stores them without a
 project check and each run intersects them with the servers of the project the
-conversation is in.
+conversation is in. A grant is never pruned: archiving the server or hiding it in
+the project leaves the row in place, so the agent's editor marks the grant
+**unavailable** and names the reason in the badge's tooltip.
 
 `mcp_server_auths` holds no cleartext: the secret and the OAuth material are
 sealed with the install's `SECRET_KEY`, the same box `user_credentials` uses, and
