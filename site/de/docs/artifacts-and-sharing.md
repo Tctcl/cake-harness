@@ -76,6 +76,14 @@ Eine Freigabeseite ist ein Dokument, keine Sitzung:
 
 Wer die URL hat, kann lesen, worauf sie zeigt. Behandle einen Freigabe-Link wie ein weitergegebenes Dokument: Zwischen Link und Inhalt steht nur die Zufälligkeit des Tokens (32 Bytes, base64url).
 
+## Link-Vorschauen
+
+Ein Freigabe-Link, den du in Discord, WhatsApp, Slack, Telegram oder iMessage einfügst, kommt als Karte an: der Titel der Unterhaltung oder der Name der Datei, die erste Zeile der Unterhaltung (oder Typ und Größe der Datei) und ein Cake-Bild.
+
+Die Tags stehen im HTML, mit dem die Seite antwortet, weil keiner dieser Clients JavaScript ausführt. Was auf der Karte steht, ist das, was die Seite zeigt, und nichts darüber hinaus: der Auszug kommt aus den Worten der Unterhaltung, nie aus einem Tool-Aufruf, einem Sub-Agent oder einer Datei, die der Scope des Links weggelassen hat, und nie aus dem Projekt, der Umgebung oder dem Agenten. Ein Bild-Artefakt ist seine eigene Karte; jede andere Cake-URL bekommt eine Karte für die Seite.
+
+Eine Vorschau ist keine Indexierung: die Seite behält `noindex`, und ein Widerruf nimmt ihre Karte mit.
+
 ## Widerrufen
 
 Einstellungen → **Geteilte Links** listet jeden aktiven Link, den du erzeugt hast, was er öffnet, wann er abläuft und seine URL. Die Links einer Unterhaltung findest du außerdem direkt über **Freigaben verwalten…** in ihrem Menü in der Sidebar. **Widerrufen** beendet einen Link sofort: die nächste Anfrage auf diese Seite ist ein 404.

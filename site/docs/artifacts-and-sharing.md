@@ -76,6 +76,14 @@ A share page is a document, not a session:
 
 Anyone who has the URL can read what it names. Treat a share link like a pasted document: the only thing standing between the link and its contents is the randomness in the token (32 bytes, base64url).
 
+## Link previews
+
+Paste a share link into Discord, WhatsApp, Slack, Telegram or iMessage and it arrives as a card: the conversation's title or the file's name, the first line of the conversation (or a file's type and size), and one Cake image.
+
+The tags are in the HTML the page answers with, because none of those clients runs JavaScript. What the card says is what the page shows and nothing else: the excerpt comes from the conversation's own words, never from a tool call, a sub agent or a file the link's scope left out, and never from the project, the environment or the agent. An image artifact is its own card; every other Cake URL carries a card for the site.
+
+A preview is not indexing: the page keeps `noindex`, and revoking a link takes its card with it.
+
 ## Revoking
 
 Settings → **Shared links** lists every live link you created, what it opens, when it expires, and its URL. A conversation's own links are also one menu item away, under **Manage sharing…** on its row in the sidebar. **Revoke** kills a link immediately: the next request for that page is a 404.
