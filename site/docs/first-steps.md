@@ -24,7 +24,7 @@ GitHub, MCP and web search keys are not provider accounts. They live under **Set
 
 ## 3. Create a project
 
-Use **New project…** in the sidebar. Cake creates the project itself; it seeds nothing else. **Build**, **Plan** and **Explore** exist once for the install already, and every project sees them, so a conversation here can start at once.
+Use **New project** in the sidebar. The dialog asks for a name, the environment it lives in, and how its folder comes to exist: clone a remote URL, start an empty repository, or adopt a folder that is already there. Cake creates the project itself; it seeds nothing else. **Build**, **Plan** and **Explore** exist once for the install already, and every project sees them, so a conversation here can start at once.
 
 A conversation with no environment is different. Its environment is reserved for skills, MCP servers and user terminals; its agent has only environment-free tools and no shell or file tools. Use another project for agent-driven project reads, edits, or shell commands.
 

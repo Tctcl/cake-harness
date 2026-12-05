@@ -18,13 +18,13 @@ Für einen zweiten Faktor öffnest du **Settings → Account**, richtest einen A
 
 Öffne **Settings → Providers** und füge ein Konto hinzu. Cake bietet jeden Provider an, den `pi-ai` mitbringt — Anthropic, OpenAI, Google, OpenRouter, Bedrock, OpenCode und weitere — und prüft einen Key gegen seinen Provider, bevor es ihn speichert, und lädt danach die Modelle, die er anbietet. Ein abgelehnter Key und ein Key ohne Abdeckung werden abgelehnt statt gespeichert; wo ein Provider keinen Lesezugriff bietet, der einen Key beweisen kann, wird er ungeprüft gespeichert und sagt das auch. Einen Provider ganz ohne API-Key — OpenAI Codex, GitHub Copilot — fügst du stattdessen per Anmeldung hinzu. Welche Einstellungen manche Provider brauchen, steht unter [Provider](../providers/).
 
-Secrets werden verschlüsselt, bevor sie in die Datenbank gelangen, und keine Route gibt sie zurück. Konten gelten für die ganze Installation: jedas Projekt kann jedes Konto ausgeben, und welches zahlt, entscheidet die Route des Modells.
+Secrets werden verschlüsselt, bevor sie in die Datenbank gelangen, und keine Route gibt sie zurück. Konten gelten für die ganze Installation: jedes Projekt kann jedes Konto ausgeben, und welches zahlt, entscheidet die Route des Modells.
 
 GitHub-, MCP- und Web-Search-Keys sind keine Provider-Konten. Sie liegen unter **Settings → Keys**.
 
 ## 3. Einen Projekt anlegen
 
-Nutze **New project…** in der Seitenleiste. Cake legt nur das Projekt selbst an. **Build**, **Plan** und **Explore** existieren bereits einmal für die Installation, und jedas Projekt sieht sie, eine Unterhaltung kann hier also sofort starten.
+Nutze **New project** in der Seitenleiste. Der Dialog fragt nach einem Namen, dem Environment und danach, wie der Ordner entsteht: eine Remote-URL klonen, ein leeres Repository starten oder einen Ordner übernehmen, der schon da ist. Cake legt nur das Projekt selbst an. **Build**, **Plan** und **Explore** existieren bereits einmal für die Installation, und jedes Projekt sieht sie, eine Unterhaltung kann hier also sofort starten.
 
 Eine Unterhaltung ohne Environment ist anders: sie bekommt nur Tools ohne Umgebung und hat keine Shell- und Datei-Tools. Für projektbezogenes Lesen, Ändern oder Shell-Befehle durch den Agent nimmst du ein Projekt, das ein Environment nennt.
 
