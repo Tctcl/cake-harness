@@ -34,7 +34,7 @@ Ein Artefakt erscheint im Transcript als Karte an der Stelle des Tool-Aufrufs, d
 | --- | --- |
 | Bilder (PNG, JPEG, GIF, WebP) | direkt in der Karte |
 | Markdown und Text | der Anfang des Textes, Markdown gerendert |
-| PDF | ein Link, der es öffnet |
+| PDF | ein Download, weil die Bytes sandboxed ausgeliefert werden |
 | Alles andere | Name, Größe, Download |
 
 Die Vorschau ist keine zweite Kopie: es ist dieselbe URL, die auch der Download nutzt, ausgeliefert vom Backend mit dem gespeicherten Typ.
@@ -69,6 +69,7 @@ Unabhängig vom Scope enthält eine geteilte Unterhaltung nie Thinking, Compacti
 Eine Freigabeseite ist ein Dokument, keine Sitzung:
 
 - sie wird ausgeliefert, ohne dass ein Sitzungs-Cookie gelesen wird, und setzt `X-Robots-Tag: noindex` sowie eine strikte `Content-Security-Policy`;
+- die Dateien, die sie trägt, werden sandboxed ausgeliefert — ihre Bytes bekommen eine eigene Policy, `sandbox` ohne `allow-scripts`, eine geteilte HTML- oder SVG-Datei ist also inert und kann nicht als Cake agieren. Bilder, Text und Markdown werden weiterhin angezeigt; ein PDF lädt stattdessen herunter, weil eine sandboxed Seite es nicht überall darstellen kann;
 - sie verlinkt nirgendwohin zurück: keine Unterhaltungsliste, kein Projekt, keine Einstellungen, kein Weg zu einer anderen Freigabe;
 - Anfragen darauf werden pro Client-Adresse begrenzt, sechzig pro Minute;
 - ein widerrufener Token, ein abgelaufener und einer, den es nie gab, antworten mit demselben 404. Eine Seite „dieser Link wurde widerrufen“ lässt sich also nicht von „diesen Link gibt es nicht“ unterscheiden.

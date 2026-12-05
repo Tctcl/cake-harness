@@ -34,7 +34,7 @@ An artifact appears in the transcript as a card in place of the tool call that s
 | --- | --- |
 | Images (PNG, JPEG, GIF, WebP) | drawn in the card |
 | Markdown and text | the first part of the text, markdown rendered |
-| PDF | a link that opens it |
+| PDF | a download, because the bytes are served sandboxed |
 | Anything else | name, size, download |
 
 The preview is not a second copy: it is the same URL the download uses, served by the backend with the recorded type.
@@ -69,6 +69,7 @@ Whatever the scope, a shared conversation never carries thinking, compaction lin
 A share page is a document, not a session:
 
 - it is served without a session cookie being read, and it sets `X-Robots-Tag: noindex` and a strict `Content-Security-Policy`;
+- the files it carries are served sandboxed — their bytes get their own policy, `sandbox` without `allow-scripts`, so a shared HTML or SVG file is inert and cannot act as Cake. Images, text and Markdown still preview; a PDF downloads instead, because a sandboxed page cannot draw one everywhere;
 - it links back into nothing: no conversation list, no project, no settings, no way to another share;
 - requests to it are limited per client address, sixty a minute;
 - a token that was revoked, one that expired and one that never existed answer the same 404, so a page saying "this link was revoked" cannot be told from a page saying "there is no such link".
