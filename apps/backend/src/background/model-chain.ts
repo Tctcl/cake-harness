@@ -8,7 +8,6 @@ import type { ModelCatalog } from '../agents/run-settings.js'
 
 /** One background job's model choice. Unlike a run, it may move down this list when its key is exhausted. */
 export interface BackgroundModelEntry {
-  readonly credentialId: string
   readonly modelId: string
   readonly thinkingLevel: ThinkingLevel
 }
@@ -29,12 +28,11 @@ export const backgroundModelOr = (value: unknown, fallback: BackgroundModelChain
   const entries: BackgroundModelEntry[] = []
   for (const candidate of value) {
     if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) return fallback
-    if (!('credentialId' in candidate) || typeof candidate.credentialId !== 'string') return fallback
     if (!('modelId' in candidate) || typeof candidate.modelId !== 'string') return fallback
     if (!('thinkingLevel' in candidate) || typeof candidate.thinkingLevel !== 'string') return fallback
     const thinkingLevel = THINKING_LEVELS.find((level) => level === candidate.thinkingLevel)
     if (thinkingLevel === undefined) return fallback
-    entries.push({ credentialId: candidate.credentialId, modelId: candidate.modelId, thinkingLevel })
+    entries.push({ modelId: candidate.modelId, thinkingLevel })
   }
 
   return entries

@@ -5,8 +5,8 @@ import type { ModelCatalog } from '../agents/run-settings.js'
 import type { BackgroundModelChain, BackgroundModels } from './model-chain.js'
 import { completeWithBackgroundChain, isOutOfUsageFailure, validateBackgroundModel } from './model-chain.js'
 
-const FIRST = { credentialId: 'first', modelId: 'deepseek:model-one', thinkingLevel: 'low' } as const
-const SECOND = { credentialId: 'second', modelId: 'deepseek:model-two', thinkingLevel: 'high' } as const
+const FIRST = { modelId: 'deepseek:model-one', thinkingLevel: 'low' } as const
+const SECOND = { modelId: 'deepseek:model-two', thinkingLevel: 'high' } as const
 const CHAIN: BackgroundModelChain = [FIRST, SECOND]
 
 const answer = (stopReason: AssistantMessage['stopReason'] = 'stop', errorMessage?: string): AssistantMessage => ({
@@ -95,7 +95,7 @@ describe('background model settings', () => {
     // A model no account offers is not runnable, and one Cake does not know is refused by name.
     expect(() => validateBackgroundModel([SECOND], keys)).toThrow(/does not know/i)
     expect(() =>
-      validateBackgroundModel([{ credentialId: 'first', modelId: 'deepseek:unknown', thinkingLevel: 'low' }], keys),
+      validateBackgroundModel([{ modelId: 'deepseek:unknown', thinkingLevel: 'low' }], keys),
     ).toThrow(/does not know/i)
   })
 
