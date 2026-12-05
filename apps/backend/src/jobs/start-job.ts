@@ -40,7 +40,7 @@ export const startJob = async (
   spec: JobSpec,
 ): Promise<ToolExecutionResult> => {
   if (NEEDS_ENVIRONMENT.has(spec.tool) && api.env === undefined) {
-    return failedJobStart(spec.tool, 'this conversation has no workspace environment')
+    return failedJobStart(spec.tool, 'this conversation has no project environment')
   }
 
   const id = await api.createTask(

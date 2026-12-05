@@ -3,10 +3,10 @@ import type { Artifact, ArtifactRepository } from './artifact-repository.js'
 import type { ArtifactKind } from './artifact-kind.js'
 import { artifactMimeType, artifactName, checkArtifactSize } from './artifact-kind.js'
 
-/** The thread an artifact is filed under: its workspace and the conversation the durable log knows it by. */
+/** The thread an artifact is filed under: its project, when it has one, and the conversation the durable log knows it by. */
 export interface ArtifactThread {
   readonly id: string
-  readonly workspaceId: string
+  readonly projectId: string | null
   readonly conversationId: number
 }
 
@@ -95,15 +95,15 @@ export const createArtifactApi = (options: ArtifactApiOptions): ArtifactApi => {
     async send(input) {
       const target = await threadOfConversation(input.conversationId)
       if (target === undefined) {
-        throw new AppError('artifacts belong to a conversation in a workspace, and this one has none', {
+        throw new AppError('artifacts belong to a conversation, and this one is unknown', {
           statusCode: 400,
-          code: 'ARTIFACT_NO_WORKSPACE',
+          code: 'ARTIFACT_NO_THREAD',
         })
       }
       checkArtifactSize(input.bytes.byteLength)
       const name = artifactName(input.name)
       const stored = await artifacts.create(ownerId, {
-        workspaceId: target.workspaceId,
+        projectId: target.projectId,
         conversationId: target.conversationId,
         callId: input.callId,
         createdBy: 'agent',

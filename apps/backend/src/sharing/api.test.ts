@@ -234,7 +234,7 @@ describe('resolving a token', () => {
     expect(JSON.stringify(share)).not.toContain('Green again.')
   })
 
-  it('carries no workspace, agent or artifact id in a shared conversation', async () => {
+  it('carries no project, agent or artifact id in a shared conversation', async () => {
     const { api } = apiOf()
     const link = await api.create({ kind: 'conversation', targetId: THREAD_ID })
     const share = await api.resolve(link.token)

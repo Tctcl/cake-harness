@@ -35,9 +35,9 @@ export interface UsageCall extends CallSpend {
   readonly model: string
   /** When the answer was stamped, so a row says when it happened rather than when it was written. */
   readonly at: Date
-  /** `null` for a call that is not attributed to a workspace, which is then not stored. */
-  readonly workspaceId: string | null
-  /** The agent that answered, as the workspace's row names it. */
+  /** `null` for a call that is not attributed to a project, which is then not stored. */
+  readonly projectId: string | null
+  /** The agent that answered, as the project's row names it. */
   readonly agentId: string | null
   /** The account that paid, read from the provider id the committed message carries. */
   readonly accountId: string | null
@@ -126,7 +126,7 @@ export const turnSpendOf = (usage: Usage | undefined): TurnSpend | undefined => 
 /** The first instant of the month a timestamp falls in, in UTC: the window a monthly budget counts. */
 export const monthStart = (at: Date): Date => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1))
 
-/** One model's share of a workspace's spend, summed by the database. */
+/** One model's share of a project's spend, summed by the database. */
 export interface ModelSpend {
   readonly provider: string
   readonly model: string
@@ -144,13 +144,13 @@ export interface ModelSpend {
   readonly pricedCalls: number
 }
 
-/** One agent's share of a workspace's spend. A sub agent's child conversation counts for that sub agent. */
+/** One agent's share of a project's spend. A sub agent's child conversation counts for that sub agent. */
 export interface AgentSpend extends Omit<ModelSpend, 'provider' | 'model'> {
   readonly agentId: string | null
   readonly name: string | null
 }
 
-/** Every line of a grouped spend, added up: what a workspace spent this month. */
+/** Every line of a grouped spend, added up: what a project spent this month. */
 export type SpendTotals = Omit<ModelSpend, 'provider' | 'model'>
 
 /**

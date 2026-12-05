@@ -41,7 +41,7 @@ const environmentOf = (overrides: Partial<DevEnvironment> = {}): DevEnvironment 
   name: 'Node',
   kind: 'docker-container',
   folder: '/home/dev/workspace',
-  image: 'ghcr.io/tctcl/cake-harness/workspace:1.0.0',
+  image: 'ghcr.io/tctcl/cake-harness/project:1.0.0',
   tooling: [],
   containerId: 'container-one',
   sshPort: 22_000,

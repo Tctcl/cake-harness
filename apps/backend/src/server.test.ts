@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
-import type { Agent, ArchiveQuery, ThreadQuery } from './agent.js'
+import type { Agent, ThreadQuery } from './agent.js'
 import type { Actor } from './auth/actor.js'
 import type { AuthService } from './auth/service.js'
 import type { CapabilityApi } from './capabilities/api.js'
@@ -17,7 +17,7 @@ import { buildServer } from './server.js'
 import { LOCAL_USER_ID } from './threads/local-user.js'
 import type { ChatThread } from './threads/thread-repository.js'
 import { EMPTY_APPROVAL_POLICY } from './approvals/policy.js'
-import type { Workspace } from './workspaces/workspace-repository.js'
+import type { Project } from './projects/project-repository.js'
 import type { SubagentProfile } from './subagents/subagent-repository.js'
 import type { DelegationRecord } from './delegations/delegation-repository.js'
 
@@ -27,19 +27,22 @@ const PRODUCTION_DATABASE_URL = 'postgres://app:app@db.internal:5432/cake'
 const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL, SECRET_KEY: 'a-test-secret-key' })
 
 const THREAD_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
-const WORKSPACE_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
+const PROJECT_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
 const AGENT_ID = '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f'
 const SUBMISSION_ID = 'sub_01'
 const ENVIRONMENT_ID = '5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80'
 const SUBAGENT_ID = '6e5f4a3b-2c1d-4e5f-8a9b-0c1d2e3f4a5b'
 
 // Every field is spelled out once, so a test that cares about one of them overrides just that one.
-const workspaceOf = (overrides: Partial<Workspace> = {}): Workspace => ({
-  id: WORKSPACE_ID,
+const projectOf = (overrides: Partial<Project> = {}): Project => ({
+  id: PROJECT_ID,
   name: 'General',
-  description: '',
-  isDefault: true,
-  allowAll: true,
+  slug: 'general',
+  folder: '',
+  environmentId: null,
+  remoteUrl: null,
+  defaultBranch: 'main',
+  credentialId: null,
   archivedAt: null,
   position: 0,
   approvalPolicy: EMPTY_APPROVAL_POLICY,
@@ -52,7 +55,6 @@ const agentOf = (overrides: Partial<AgentProfile> = {}): AgentProfile => ({
   id: AGENT_ID,
   kind: 'agent',
   ownerId: '00000000-0000-4000-8000-000000000001',
-  workspaceId: WORKSPACE_ID,
   projectId: null,
   name: 'General',
   description: '',
@@ -74,7 +76,6 @@ const agentOf = (overrides: Partial<AgentProfile> = {}): AgentProfile => ({
 const subagentOf = (overrides: Partial<SubagentProfile> = {}): SubagentProfile => ({
   id: SUBAGENT_ID,
   ownerId: '00000000-0000-4000-8000-000000000001',
-  workspaceId: WORKSPACE_ID,
   projectId: null,
   name: 'Reviewer',
   description: 'Reviews code',
@@ -98,9 +99,8 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   title: 'First',
   titleSource: 'user',
   autoTitleEntryId: null,
-  workspaceId: WORKSPACE_ID,
-  agentId: AGENT_ID,
   projectId: null,
+  agentId: AGENT_ID,
   areaId: null,
   environmentId: null,
   durableConversationId: 1,
@@ -120,7 +120,7 @@ const environmentOf = (overrides: Partial<DevEnvironment> = {}): DevEnvironment 
   name: 'Node',
   kind: 'docker-container',
   folder: '/home/dev/workspace',
-  image: 'ghcr.io/tctcl/cake-harness/workspace:1.0.0',
+  image: 'ghcr.io/tctcl/cake-harness/project:1.0.0',
   tooling: [],
   containerId: null,
   sshPort: 22_000,
@@ -152,7 +152,7 @@ const environmentsOf = (overrides: Partial<EnvironmentApi> = {}): EnvironmentApi
   ...overrides,
 })
 
-// The workspace routes never read the catalog, so the stub answers only what registration needs.
+// The project routes never read the catalog, so the stub answers only what registration needs.
 const capabilitiesOf = (): CapabilityApi => ({
   tools: { list: async () => [] },
   skills: {
@@ -164,8 +164,6 @@ const capabilitiesOf = (): CapabilityApi => ({
     restore: unused,
     remove: unused,
   },
-  workspaceGrants: unused,
-  setWorkspaceGrants: unused,
   agentGrants: unused,
   setAgentGrants: unused,
 })
@@ -205,6 +203,7 @@ const overridesOf = (): Agent['projectOverrides'] => ({
 /** Only what the project routes need to register: the real repository suites own the behaviour. */
 const projectsOf = (): Agent['projects'] => ({
   list: async () => [],
+  reorder: async () => [],
   find: async () => undefined,
   create: unused,
   update: async () => undefined,
@@ -249,8 +248,6 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
       },
       auths: { list: async () => [], create: unused, update: unused, remove: unused },
       usage: unused,
-      workspaceServers: async () => [],
-      setWorkspaceServers: unused,
       agentServers: async () => [],
       setAgentServers: unused,
       resolve: async () => undefined,
@@ -301,7 +298,7 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
     },
     // The usage routes are their own suite; registration only needs the shape.
     usage: {
-      workspace: unused,
+      project: unused,
       setBudget: unused,
       month: unused,
     },
@@ -327,28 +324,18 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
       error: null,
       instructions: 'Back up the database, then run docker compose pull && docker compose up -d on the host.',
     }),
-    workspaces: async () => [],
-    workspace: async () => undefined,
     // The file routes are the only caller; a test that reads files stubs this to answer an environment.
     openEnvironment: async () => undefined,
-    createWorkspace: async (input) => workspaceOf({ name: input.name, isDefault: false }),
-    reorderWorkspaces: async () => [],
-    updateWorkspace: async () => undefined,
-    archiveWorkspace: async () => undefined,
-    restoreWorkspace: async () => undefined,
-    deleteWorkspace: async () => false,
-    agents: async () => [],
     globalAgents: async () => [],
-    createAgent: async (workspaceId, input) => agentOf({ workspaceId, name: input.name }),
-    createGlobalAgent: async (input) => agentOf({ workspaceId: null, name: input.name }),
+    createAgent: async (projectId, input) => agentOf({ projectId, name: input.name }),
+    createGlobalAgent: async (input) => agentOf({ projectId: null, name: input.name }),
     updateAgent: async () => undefined,
     archiveAgent: async () => undefined,
     restoreAgent: async () => undefined,
     deleteAgent: async () => false,
-    subagents: async () => [],
     globalSubagents: async () => [],
-    createSubagent: unused,
     createGlobalSubagent: unused,
+    createSubagent: unused,
     updateSubagent: async () => undefined,
     archiveSubagent: async () => undefined,
     restoreSubagent: async () => undefined,
@@ -365,9 +352,8 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
       title: input.title,
       titleSource: input.title === null ? 'auto' : 'user',
       autoTitleEntryId: null,
-      workspaceId: input.workspaceId ?? WORKSPACE_ID,
-      agentId: input.agentId ?? AGENT_ID,
       projectId: input.projectId ?? null,
+      agentId: input.agentId ?? AGENT_ID,
       areaId: input.areaId ?? null,
       environmentId: input.environmentId ?? null,
       durableConversationId: 1,
@@ -442,11 +428,11 @@ describe('GET /health', () => {
 describe('the routes that used to need a permission', () => {
   const id = '00000000-0000-4000-8000-000000000001'
   const requests = [
-    { method: 'POST', url: '/workspaces', payload: { name: 'A workspace' } },
-    { method: 'POST', url: `/workspaces/${id}/agents`, payload: { name: 'An agent' } },
+    { method: 'POST', url: '/projects', payload: { name: 'A project', mode: 'init', environmentId: id } },
+    { method: 'POST', url: '/agents', payload: { name: 'An agent' } },
     {
       method: 'POST',
-      url: `/workspaces/${id}/subagents`,
+      url: '/agents/subagents',
       payload: { name: 'A sub agent', modelId: 'a-model', allowedModels: ['a-model'] },
     },
     { method: 'POST', url: '/environments', payload: { name: 'An environment' } },
@@ -475,7 +461,7 @@ describe('the routes that used to need a permission', () => {
     const server = buildServer(config, { agent: stubAgent() })
 
     try {
-      // The stub agent has no such workspace, so the route answers its own "not found" rather than a sign-in refusal.
+      // The stub agent has no such project, so the route answers its own "not found" rather than a sign-in refusal.
       for (const request of requests) {
         const response = await server.inject(request)
 
@@ -694,9 +680,8 @@ describe('thread routes', () => {
             id: THREAD_ID,
             title: 'First',
             titleSource: 'user',
-            workspaceId: WORKSPACE_ID,
-            agentId: AGENT_ID,
             projectId: null,
+            agentId: AGENT_ID,
             environmentId: null,
             areaId: null,
             overrides: { credentialId: null, modelId: null, thinkingLevel: null },
@@ -903,7 +888,7 @@ describe('thread routes', () => {
     try {
       await server.inject({ method: 'GET', url: '/threads?archived=true' })
 
-      expect(seen).toEqual({ workspaceId: undefined, archived: true })
+      expect(seen).toEqual({ projectId: undefined, archived: true })
     } finally {
       await server.close()
     }
@@ -1041,7 +1026,7 @@ describe('thread routes', () => {
   })
 })
 
-describe('workspace routes', () => {
+describe('project routes', () => {
   it('stores an agent approval policy once it reads, and refuses a pattern that is not a regular expression', async () => {
     const patched: unknown[] = []
     const server = buildServer(config, {
@@ -1057,7 +1042,7 @@ describe('workspace routes', () => {
     try {
       const accepted = await server.inject({
         method: 'PATCH',
-        url: `/workspaces/${WORKSPACE_ID}/agents/${AGENT_ID}`,
+        url: `/agents/${AGENT_ID}`,
         payload: {
           approvalPolicy: {
             tools: { bash: 'ask' },
@@ -1068,7 +1053,7 @@ describe('workspace routes', () => {
       })
       const refused = await server.inject({
         method: 'PATCH',
-        url: `/workspaces/${WORKSPACE_ID}/agents/${AGENT_ID}`,
+        url: `/agents/${AGENT_ID}`,
         payload: {
           approvalPolicy: {
             commands: [{ id: 'broken', label: 'unreadable', pattern: '([', decision: 'ask' }],
@@ -1089,45 +1074,17 @@ describe('workspace routes', () => {
     }
   })
 
-  it('lists workspaces with their capabilities', async () => {
-    const server = buildServer(config, {
-      agent: stubAgent({ workspaces: async () => [workspaceOf()] }),
-    })
-
-    try {
-      const response = await server.inject({ method: 'GET', url: '/workspaces' })
-
-      expect(response.statusCode).toBe(200)
-      expect(response.json()).toEqual({
-        workspaces: [
-          {
-            id: WORKSPACE_ID,
-            name: 'General',
-            description: '',
-            isDefault: true,
-            allowAll: true,
-            archivedAt: null,
-            position: 0,
-            // Nothing set yet: every layer under it decides, which is what the fields it leaves out say.
-            approvalPolicy: { tools: {}, commands: [] },
-            createdAt: '1970-01-01T00:00:00.000Z',
-            updatedAt: '1970-01-01T00:00:00.000Z',
-          },
-        ],
-      })
-    } finally {
-      await server.close()
-    }
-  })
-
-  it('rewrites the list order from the ids it is given', async () => {
+  it('reorders the sidebar from the ids it is given', async () => {
     const asked: string[][] = []
     const server = buildServer(config, {
       agent: stubAgent({
-        reorderWorkspaces: async (ids) => {
-          asked.push([...ids])
+        projects: {
+          ...projectsOf(),
+          reorder: async (ids) => {
+            asked.push([...ids])
 
-          return ids.map((id, index) => workspaceOf({ id, isDefault: index === 0, position: index }))
+            return ids.map((id, index) => projectOf({ id, position: index }))
+          },
         },
       }),
     })
@@ -1135,15 +1092,15 @@ describe('workspace routes', () => {
     try {
       const response = await server.inject({
         method: 'PUT',
-        url: '/workspaces/order',
-        payload: { order: [AGENT_ID, WORKSPACE_ID] },
+        url: '/projects/order',
+        payload: { order: [AGENT_ID, PROJECT_ID] },
       })
 
       expect(response.statusCode).toBe(200)
-      expect(asked).toEqual([[AGENT_ID, WORKSPACE_ID]])
-      expect(response.json<{ workspaces: { id: string; position: number }[] }>().workspaces).toMatchObject([
+      expect(asked).toEqual([[AGENT_ID, PROJECT_ID]])
+      expect(response.json<{ projects: { id: string; position: number }[] }>().projects).toMatchObject([
         { id: AGENT_ID, position: 0 },
-        { id: WORKSPACE_ID, position: 1 },
+        { id: PROJECT_ID, position: 1 },
       ])
     } finally {
       await server.close()
@@ -1156,234 +1113,45 @@ describe('workspace routes', () => {
     try {
       const repeated = await server.inject({
         method: 'PUT',
-        url: '/workspaces/order',
-        payload: { order: [WORKSPACE_ID, WORKSPACE_ID] },
+        url: '/projects/order',
+        payload: { order: [PROJECT_ID, PROJECT_ID] },
       })
-      expect(repeated.statusCode).toBe(400)
-
-      const malformed = await server.inject({
+      const notAnId = await server.inject({
         method: 'PUT',
-        url: '/workspaces/order',
-        payload: { order: ['not-a-workspace'] },
+        url: '/projects/order',
+        payload: { order: ['general'] },
       })
-      expect(malformed.statusCode).toBe(400)
+
+      expect(repeated.statusCode).toBe(400)
+      expect(notAnId.statusCode).toBe(400)
     } finally {
       await server.close()
     }
   })
 
-  it('creates a workspace and rules out one without a name', async () => {
-    const server = buildServer(config, { agent })
+  it('answers 404 to every route a workspace used to have', async () => {
+    const server = buildServer(config, { agent: stubAgent() })
 
     try {
-      const created = await server.inject({
-        method: 'POST',
-        url: '/workspaces',
-        payload: { name: 'Platform', container: { image: 'devcontainer/node-26' } },
-      })
-      expect(created.statusCode).toBe(201)
-      expect(created.json<{ name: string; isDefault: boolean }>()).toMatchObject({
-        name: 'Platform',
-        isDefault: false,
-      })
+      const requests = [
+        { method: 'GET' as const, url: '/workspaces' },
+        { method: 'POST' as const, url: '/workspaces' },
+        { method: 'PUT' as const, url: '/workspaces/order' },
+        { method: 'PATCH' as const, url: `/workspaces/${PROJECT_ID}` },
+        { method: 'POST' as const, url: `/workspaces/${PROJECT_ID}/archive` },
+        { method: 'DELETE' as const, url: `/workspaces/${PROJECT_ID}` },
+        { method: 'GET' as const, url: `/workspaces/${PROJECT_ID}/agents` },
+        { method: 'POST' as const, url: `/workspaces/${PROJECT_ID}/agents` },
+        { method: 'GET' as const, url: `/workspaces/${PROJECT_ID}/mcp` },
+        { method: 'GET' as const, url: `/workspaces/${PROJECT_ID}/grants` },
+      ]
 
-      const unnamed = await server.inject({ method: 'POST', url: '/workspaces', payload: {} })
-      expect(unnamed.statusCode).toBe(400)
-    } finally {
-      await server.close()
-    }
-  })
-
-  it('reports the default workspace as immutable', async () => {
-    const server = buildServer(config, {
-      agent: stubAgent({
-        updateWorkspace: async () => {
-          throw new AppError('the default workspace cannot be edited or deleted', {
-            statusCode: 403,
-            code: 'WORKSPACE_IMMUTABLE',
-          })
-        },
-      }),
-    })
-
-    try {
-      const response = await server.inject({
-        method: 'PATCH',
-        url: `/workspaces/${WORKSPACE_ID}`,
-        payload: { name: 'Renamed' },
-      })
-
-      expect(response.statusCode).toBe(403)
-      expect(response.json()).toEqual({
-        error: {
-          code: 'WORKSPACE_IMMUTABLE',
-          message: 'the default workspace cannot be edited or deleted',
-        },
-      })
-    } finally {
-      await server.close()
-    }
-  })
-
-  it('answers 404 when deleting an unknown workspace', async () => {
-    const server = buildServer(config, { agent })
-
-    try {
-      const response = await server.inject({
-        method: 'DELETE',
-        url: `/workspaces/${WORKSPACE_ID}`,
-      })
-
-      expect(response.statusCode).toBe(404)
-      expect(response.json<{ error: { code: string } }>().error.code).toBe('WORKSPACE_NOT_FOUND')
-    } finally {
-      await server.close()
-    }
-  })
-
-  it('rules out an id that cannot be a uuid', async () => {
-    const server = buildServer(config, { agent })
-
-    try {
-      const response = await server.inject({ method: 'GET', url: '/workspaces/not-a-uuid/agents' })
-
-      expect(response.statusCode).toBe(400)
-    } finally {
-      await server.close()
-    }
-  })
-
-  it('lists the agents of a workspace', async () => {
-    const server = buildServer(config, {
-      agent: stubAgent({ agents: async () => [agentOf()] }),
-    })
-
-    try {
-      const response = await server.inject({
-        method: 'GET',
-        url: `/workspaces/${WORKSPACE_ID}/agents`,
-      })
-
-      expect(response.statusCode).toBe(200)
-      expect(response.json<{ agents: { id: string; isDefault: boolean }[] }>().agents).toHaveLength(1)
-      expect(response.json()).toMatchObject({ agents: [{ id: AGENT_ID, isDefault: true }] })
-    } finally {
-      await server.close()
-    }
-  })
-
-  it('creates an agent and reports a capability outside the ceiling', async () => {
-    const server = buildServer(config, { agent })
-
-    try {
-      const created = await server.inject({
-        method: 'POST',
-        url: `/workspaces/${WORKSPACE_ID}/agents`,
-        payload: { name: 'Reviewer', tools: ['read'] },
-      })
-      expect(created.statusCode).toBe(201)
-      expect(created.json<{ name: string; workspaceId: string }>()).toMatchObject({
-        name: 'Reviewer',
-        workspaceId: WORKSPACE_ID,
-      })
-    } finally {
-      await server.close()
-    }
-
-    const refusing = buildServer(config, {
-      agent: stubAgent({
-        createAgent: async () => {
-          throw new AppError('the workspace does not allow: bash', {
-            statusCode: 400,
-            code: 'CAPABILITY_NOT_ALLOWED',
-          })
-        },
-      }),
-    })
-
-    try {
-      const denied = await refusing.inject({
-        method: 'POST',
-        url: `/workspaces/${WORKSPACE_ID}/agents`,
-        payload: { name: 'Editor', tools: ['bash'] },
-      })
-
-      expect(denied.statusCode).toBe(400)
-      expect(denied.json()).toEqual({
-        error: { code: 'CAPABILITY_NOT_ALLOWED', message: 'the workspace does not allow: bash' },
-      })
-    } finally {
-      await refusing.close()
-    }
-  })
-  it('forwards the archived flag to the workspace listing', async () => {
-    let seen: ArchiveQuery | undefined
-    const server = buildServer(config, {
-      agent: stubAgent({
-        workspaces: async (query) => {
-          seen = query
-
-          return []
-        },
-      }),
-    })
-
-    try {
-      await server.inject({ method: 'GET', url: '/workspaces?archived=true' })
-
-      expect(seen).toEqual({ archived: true })
-    } finally {
-      await server.close()
-    }
-  })
-
-  it('archives a workspace and reports its stamp', async () => {
-    const stamped = new Date('2026-02-01T00:00:00.000Z')
-    const server = buildServer(config, {
-      agent: stubAgent({
-        archiveWorkspace: async () => workspaceOf({ isDefault: false, archivedAt: stamped }),
-      }),
-    })
-
-    try {
-      const archived = await server.inject({
-        method: 'POST',
-        url: `/workspaces/${WORKSPACE_ID}/archive`,
-      })
-      expect(archived.statusCode).toBe(200)
-      expect(archived.json<{ archivedAt: string }>().archivedAt).toBe(stamped.toISOString())
-
-      const restored = await server.inject({
-        method: 'POST',
-        url: `/workspaces/${WORKSPACE_ID}/restore`,
-      })
-      expect(restored.statusCode).toBe(404)
-    } finally {
-      await server.close()
-    }
-  })
-
-  it('reports an archived workspace as a conflict when an agent is added', async () => {
-    const server = buildServer(config, {
-      agent: stubAgent({
-        createAgent: async () => {
-          throw new AppError('the workspace is archived', {
-            statusCode: 409,
-            code: 'WORKSPACE_ARCHIVED',
-          })
-        },
-      }),
-    })
-
-    try {
-      const response = await server.inject({
-        method: 'POST',
-        url: `/workspaces/${WORKSPACE_ID}/agents`,
-        payload: { name: 'Reviewer' },
-      })
-
-      expect(response.statusCode).toBe(409)
-      expect(response.json<{ error: { code: string } }>().error.code).toBe('WORKSPACE_ARCHIVED')
+      for (const request of requests) {
+        const response = await server.inject(request)
+        expect({ url: request.url, method: request.method, status: response.statusCode }).toMatchObject({
+          status: 404,
+        })
+      }
     } finally {
       await server.close()
     }
@@ -1420,7 +1188,7 @@ describe('static frontend', () => {
     try {
       const response = await server.inject({
         method: 'GET',
-        url: '/workspaces/some/deep/route',
+        url: '/projects/some/deep/route',
         headers: { accept: 'text/html,application/xhtml+xml' },
       })
 
@@ -1445,7 +1213,7 @@ describe('static frontend', () => {
       expect((await server.inject({ method: 'GET', url: '/health' })).statusCode).toBe(200)
       // A reload on a deep path still gets the document; the API behind it still wants a session.
       expect((await server.inject({ method: 'GET', url: '/some/view', headers: html })).statusCode).toBe(200)
-      expect((await server.inject({ method: 'GET', url: '/workspaces' })).statusCode).toBe(401)
+      expect((await server.inject({ method: 'GET', url: '/projects' })).statusCode).toBe(401)
     } finally {
       await server.close()
     }
@@ -1481,14 +1249,14 @@ describe('capability grant routes', () => {
     }
   })
 
-  it('answers a workspace s grants, which carry no MCP servers because the workspace owns them', async () => {
-    const grants = { allowAll: false, grants: { skills: ['s1'] } }
+  it('answers a project s grants, which carry no MCP servers because the project owns them', async () => {
+    const grants = { tools: ['t1'], skills: ['s1'] }
     const server = buildServer(config, {
-      agent: stubAgent({ capabilities: { ...capabilitiesOf(), workspaceGrants: async () => grants } }),
+      agent: stubAgent({ capabilities: { ...capabilitiesOf(), agentGrants: async () => grants } }),
     })
 
     try {
-      const response = await server.inject({ method: 'GET', url: `/workspaces/${WORKSPACE_ID}/grants` })
+      const response = await server.inject({ method: 'GET', url: `/agents/${AGENT_ID}/grants` })
 
       expect(response.statusCode).toBe(200)
       expect(response.json()).toEqual(grants)
@@ -1515,7 +1283,7 @@ describe('environment routes', () => {
             name: 'Node',
             kind: 'docker-container',
             folder: '/home/dev/workspace',
-            image: 'ghcr.io/tctcl/cake-harness/workspace:1.0.0',
+            image: 'ghcr.io/tctcl/cake-harness/project:1.0.0',
             projects: [],
             tooling: [],
             containerId: null,
@@ -1775,7 +1543,7 @@ describe('environment routes', () => {
     }
   })
 
-  it('answers the listening ports with workspace SSH forwarding commands', async () => {
+  it('answers the listening ports with project SSH forwarding commands', async () => {
     const server = buildServer(config, {
       agent: stubAgent({
         environments: environmentsOf({
@@ -1833,7 +1601,7 @@ describe('environment routes', () => {
     }
   })
 
-  it('serves the documents a workspace bootstraps from', async () => {
+  it('serves the documents a project bootstraps from', async () => {
     const manifest = {
       tooling: { schemaVersion: 1, tools: [{ id: 'node', version: '26.13.1' }] },
       credentials: { schemaVersion: 1, credentials: [] },
@@ -2064,15 +1832,15 @@ describe('update routes', () => {
 
 describe('subagent and delegation routes', () => {
   it('creates and lists subagents with their model and caller contract', async () => {
-    const createSubagent = vi.fn(async () => subagentOf())
+    const createGlobalSubagent = vi.fn(async () => subagentOf())
     const server = buildServer(config, {
-      agent: stubAgent({ createSubagent, subagents: async () => [subagentOf()] }),
+      agent: stubAgent({ createGlobalSubagent, globalSubagents: async () => [subagentOf()] }),
     })
 
     try {
       const created = await server.inject({
         method: 'POST',
-        url: `/workspaces/${WORKSPACE_ID}/subagents`,
+        url: '/agents/subagents',
         payload: {
           name: 'Reviewer',
           modelId: 'deepseek-v4.1-flash',
@@ -2088,14 +1856,14 @@ describe('subagent and delegation routes', () => {
         allowedModels: ['deepseek-v4.1-flash', 'kimi-k3'],
         callableBy: [AGENT_ID],
       })
-      expect(createSubagent).toHaveBeenCalledOnce()
+      expect(createGlobalSubagent).toHaveBeenCalledOnce()
 
-      const listed = await server.inject({ method: 'GET', url: `/workspaces/${WORKSPACE_ID}/subagents` })
+      const listed = await server.inject({ method: 'GET', url: '/agents/subagents' })
       expect(listed.statusCode).toBe(200)
       expect(listed.json()).toMatchObject({ subagents: [{ id: SUBAGENT_ID }] })
       const invalid = await server.inject({
         method: 'POST',
-        url: `/workspaces/${WORKSPACE_ID}/subagents`,
+        url: '/agents/subagents',
         payload: { name: 'Broken', modelId: 'deepseek-v4.1-flash', allowedModels: [] },
       })
       expect(invalid.statusCode).toBe(400)
@@ -2115,7 +1883,7 @@ describe('subagent and delegation routes', () => {
     })
 
     try {
-      const path = `/workspaces/${WORKSPACE_ID}/subagents/${SUBAGENT_ID}`
+      const path = `/agents/subagents/${SUBAGENT_ID}`
       const updated = await server.inject({ method: 'PATCH', url: path, payload: { modelId: 'kimi-k3' } })
       expect(updated.statusCode).toBe(200)
       expect(updated.json()).toMatchObject({ modelId: 'kimi-k3' })

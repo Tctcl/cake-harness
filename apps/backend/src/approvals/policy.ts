@@ -9,7 +9,7 @@ export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number]
  * against the command; the rules are tried in order and the first match decides.
  */
 export interface CommandRule {
-  /** Stable name, so a workspace layer can replace a built-in rule instead of being shadowed by it. */
+  /** Stable name, so a project layer can replace a built-in rule instead of being shadowed by it. */
   readonly id: string
   /** Why the rule matched, as the approval card and the model's refusal read it. */
   readonly label: string
@@ -78,7 +78,7 @@ export const DEFAULT_COMMAND_RULES: readonly CommandRule[] = [
   },
 ]
 
-/** The policy a conversation runs under when neither its agent nor its workspace says otherwise. */
+/** The policy a conversation runs under when neither its agent nor its project says otherwise. */
 export const DEFAULT_APPROVAL_POLICY: ApprovalPolicy = {
   // `trigger_create` asks by default: a trigger keeps firing after the run that made it has ended, so it is not the same
   // kind of act as writing a file. A policy can quiet it, exactly as it can make any other tool always ask.
@@ -87,7 +87,7 @@ export const DEFAULT_APPROVAL_POLICY: ApprovalPolicy = {
   outsideWorkspace: 'ask',
 }
 
-/** The tools whose arguments name a file: the ones the workspace-boundary rule applies to. */
+/** The tools whose arguments name a file: the ones the folder-boundary rule applies to. */
 const FILE_TOOLS: ReadonlySet<string> = new Set(['write', 'edit'])
 
 const decision = z.enum(APPROVAL_DECISIONS)
@@ -144,8 +144,8 @@ export const parseApprovalPolicy = (value: unknown): ApprovalPolicyLayer => {
 
 /**
  * Lay one policy over another: the overlay wins per tool, its command rules are tried first and replace a base rule
- * with the same id, and a setting it leaves unset stays as the base had it. Layers apply defaults → agent → workspace,
- * so a workspace is the wider scope that overrides the agents inside it.
+ * with the same id, and a setting it leaves unset stays as the base had it. Layers apply defaults → agent, so the
+ * profile that runs a conversation is the only scope above the built-in policy.
  */
 export const layerPolicies = (
   base: ApprovalPolicy,
@@ -164,9 +164,8 @@ export const layerPolicies = (
 /** Every layer that decides one conversation, folded into the policy the gate evaluates. */
 export const resolvePolicy = (layers: {
   readonly agent: ApprovalPolicyLayer | undefined
-  readonly workspace: ApprovalPolicyLayer | undefined
-}): ApprovalPolicy =>
-  layerPolicies(layerPolicies(DEFAULT_APPROVAL_POLICY, layers.agent), layers.workspace)
+  readonly project: ApprovalPolicyLayer | undefined
+}): ApprovalPolicy => layerPolicies(layerPolicies(DEFAULT_APPROVAL_POLICY, layers.agent), layers.project)
 
 export interface ApprovalCall {
   readonly tool: string
@@ -261,7 +260,7 @@ export const evaluateApproval = (policy: ApprovalPolicy, call: ApprovalCall): Ap
   if (FILE_TOOLS.has(call.tool)) {
     const path = fieldOf(call.arguments, 'path')
     if (path !== undefined && escapesWorkspace(path, call.workspacePath)) {
-      return { decision: policy.outsideWorkspace, reason: 'writes outside the workspace' }
+      return { decision: policy.outsideWorkspace, reason: 'writes outside the project' }
     }
   }
 

@@ -6,7 +6,7 @@ const usd = 10
 const month = (tokens: number, costUsd: number) => ({ tokens, costUsd })
 
 describe('assessBudget', () => {
-  it('has nothing to say for a workspace without a cap', () => {
+  it('has nothing to say for a project without a cap', () => {
     expect(assessBudget(null, month(1_000_000, 4))).toEqual({
       level: 'none',
       kind: null,

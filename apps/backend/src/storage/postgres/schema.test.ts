@@ -18,7 +18,7 @@ import {
   PLAN_AGENT_DESCRIPTION,
   PLAN_AGENT_INSTRUCTIONS,
   WORKSPACE_AGENT_DESCRIPTION,
-} from '../../workspaces/defaults.js'
+} from '../../agents/defaults.js'
 
 const url = process.env['DATABASE_URL']
 

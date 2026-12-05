@@ -13,7 +13,7 @@ import { AppError } from '../errors.js'
  * | `oauth`  | `Authorization: Bearer <access>` | refused — an OAuth grant is an http one |
  *
  * Which auth a run uses, first hit wins: the agent's own choice, then the project's choice for that server, then the
- * workspace's default, then the server's only auth, then `none`. Several auths with none of the first three answered is
+ * project's choice, then the server's only auth, then `none`. Several auths with none of the first two answered is
  * ambiguous, and refusing names the server rather than guessing who pays.
  */
 
@@ -93,8 +93,8 @@ export interface AuthCandidate {
 
 /**
  * Which of a server's auth methods a run uses. `agentAuthId` is the agent's own choice — per-agent credential still wins
- * over everything — `projectAuthId` the project the thread is filed under, `workspaceDefaultAuthId` the workspace's
- * default for this server; `undefined` for any of them means that link did not name one.
+ * over everything — `projectAuthId` the project the thread is filed under; `undefined` for either means that link did not
+ * name one.
  */
 export const chooseAuth = (
   serverName: string,
@@ -102,10 +102,9 @@ export const chooseAuth = (
   options: {
     readonly agentAuthId?: string | undefined
     readonly projectAuthId?: string | undefined
-    readonly workspaceDefaultAuthId?: string | undefined
   },
 ): AuthCandidate | null => {
-  const named = [options.agentAuthId, options.projectAuthId, options.workspaceDefaultAuthId].filter(
+  const named = [options.agentAuthId, options.projectAuthId].filter(
     (id): id is string => id !== undefined && id !== null,
   )
   for (const id of named) {

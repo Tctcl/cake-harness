@@ -144,7 +144,7 @@ describe('totalsOf', () => {
     })
   })
 
-  it('is all zeroes for a workspace that has spent nothing', () => {
+  it('is all zeroes for a project that has spent nothing', () => {
     expect(totalsOf([])).toMatchObject({ calls: 0, billedTokens: 0, costUsd: 0 })
   })
 })

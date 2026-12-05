@@ -5,10 +5,10 @@ import { parseBudget } from '../usage/api.js'
 
 const uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
-const workspaceIdParams = {
+const projectIdParams = {
   type: 'object',
-  properties: { workspaceId: { type: 'string', pattern: uuid } },
-  required: ['workspaceId'],
+  properties: { projectId: { type: 'string', pattern: uuid } },
+  required: ['projectId'],
   additionalProperties: false,
 } as const
 
@@ -94,10 +94,10 @@ const allowanceSchema = {
   required: ['credentials', 'unread'],
 } as const
 
-const workspaceUsageSchema = {
+const projectUsageSchema = {
   type: 'object',
   properties: {
-    workspaceId: { type: 'string' },
+    projectId: { type: 'string' },
     since: { type: 'string' },
     totals: totalsSchema,
     models: { type: 'array', items: modelSchema },
@@ -106,7 +106,7 @@ const workspaceUsageSchema = {
     assessment: assessmentSchema,
     allowance: allowanceSchema,
   },
-  required: ['workspaceId', 'since', 'totals', 'models', 'agents', 'budget', 'assessment', 'allowance'],
+  required: ['projectId', 'since', 'totals', 'models', 'agents', 'budget', 'assessment', 'allowance'],
 } as const
 
 /** A replace, not a patch: `null` clears the cap, and a body without one is the clearing. */
@@ -123,16 +123,16 @@ const budgetBody = {
 export const usageRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server, options) => {
   const { usage } = options.agent
 
-  server.get<{ Params: { workspaceId: string } }>(
-    '/workspaces/:workspaceId/usage',
-    { schema: { params: workspaceIdParams, response: { 200: workspaceUsageSchema } } },
-    async (request) => usage.workspace(request.params.workspaceId),
+  server.get<{ Params: { projectId: string } }>(
+    '/projects/:projectId/usage',
+    { schema: { params: projectIdParams, response: { 200: projectUsageSchema } } },
+    async (request) => usage.project(request.params.projectId),
   )
 
-  server.put<{ Params: { workspaceId: string }; Body: { kind: string | null; limit: number | null } }>(
-    '/workspaces/:workspaceId/usage/budget',
-    { schema: { params: workspaceIdParams, body: budgetBody, response: { 200: workspaceUsageSchema } } },
+  server.put<{ Params: { projectId: string }; Body: { kind: string | null; limit: number | null } }>(
+    '/projects/:projectId/usage/budget',
+    { schema: { params: projectIdParams, body: budgetBody, response: { 200: projectUsageSchema } } },
     async (request) =>
-      usage.setBudget(request.params.workspaceId, parseBudget(request.body.kind, request.body.limit)),
+      usage.setBudget(request.params.projectId, parseBudget(request.body.kind, request.body.limit)),
   )
 }

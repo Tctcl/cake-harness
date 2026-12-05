@@ -62,7 +62,7 @@ export const artifactBytes = async (
 ): Promise<Uint8Array> => {
   if (input.content !== undefined) return Buffer.from(input.content, 'utf8')
   if (input.path === undefined) throw new Error('give either a path or content to send')
-  if (env === undefined) throw new Error('sending a file requires a workspace container')
+  if (env === undefined) throw new Error('sending a file requires a project container')
 
   const timedContext = timed(context)
   const { path } = await resolveWorkspacePath(env, input.path, timedContext)

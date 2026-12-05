@@ -1,7 +1,7 @@
 /**
- * The workspace and agent every user starts with. Fixed ids rather than random ones, for the same reason as
- * `LOCAL_USER_ID`: a restart must find the pair the schema seeded, not add another. Both are immutable, so nothing
- * rewrites them later.
+ * The agent every user starts with, and the ids the pre-47 seed used for it and for the default group that migration 47
+ * converts into a project. Fixed ids rather than random ones, for the same reason as `LOCAL_USER_ID`: a restart must
+ * find the rows the schema seeded, not add another. Both are immutable, so nothing rewrites them later.
  */
 export const DEFAULT_WORKSPACE_ID = '00000000-0000-4000-8000-000000000002'
 export const DEFAULT_AGENT_ID = '00000000-0000-4000-8000-000000000003'

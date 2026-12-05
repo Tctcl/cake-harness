@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { Agent } from '../agent.js'
 import { registerErrorHandling } from '../error-handler.js'
-import type { UsageApi, WorkspaceUsage } from '../usage/api.js'
+import type { UsageApi, ProjectUsage } from '../usage/api.js'
 import { usageRoutes } from './usage.js'
 
 const WORKSPACE_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
@@ -14,8 +14,8 @@ const WORKSPACE_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
  * what was asked for. What is checked here is the shape a serializer can silently change — a nullable budget, the
  * assessment's nulls, and a cap that is not a positive number.
  */
-const usageOf = (overrides: Partial<WorkspaceUsage> = {}): WorkspaceUsage => ({
-  workspaceId: WORKSPACE_ID,
+const usageOf = (overrides: Partial<ProjectUsage> = {}): ProjectUsage => ({
+  projectId: WORKSPACE_ID,
   since: '2026-05-01T00:00:00.000Z',
   totals: {
     calls: 3,
@@ -75,13 +75,13 @@ const serve = async (usage: Partial<UsageApi>): Promise<FastifyInstance> => {
 
 describe('usage routes', () => {
   it('serves the month, a null cap and a null assessment unchanged', async () => {
-    const server = await serve({ workspace: async () => usageOf() })
+    const server = await serve({ project: async () => usageOf() })
 
     try {
-      const response = await server.inject({ method: 'GET', url: `/workspaces/${WORKSPACE_ID}/usage` })
+      const response = await server.inject({ method: 'GET', url: `/projects/${WORKSPACE_ID}/usage` })
 
       expect(response.statusCode).toBe(200)
-      const body = response.json<WorkspaceUsage>()
+      const body = response.json<ProjectUsage>()
       expect(body.budget).toBeNull()
       expect(body.assessment).toEqual({ level: 'none', kind: null, limit: null, used: 0, share: null })
       expect(body.totals.costUsd).toBe(0.5)
@@ -96,7 +96,7 @@ describe('usage routes', () => {
   it('writes a cap as it was given, and clears one with a null kind', async () => {
     const asked: ({ readonly kind: 'usd' | 'tokens'; readonly limit: number } | null)[] = []
     const server = await serve({
-      workspace: async () => usageOf(),
+      project: async () => usageOf(),
       setBudget: async (_id, budget) => {
         asked.push(budget)
 
@@ -116,19 +116,19 @@ describe('usage routes', () => {
     try {
       const saved = await server.inject({
         method: 'PUT',
-        url: `/workspaces/${WORKSPACE_ID}/usage/budget`,
+        url: `/projects/${WORKSPACE_ID}/usage/budget`,
         payload: { kind: 'usd', limit: 20 },
       })
       expect(saved.statusCode).toBe(200)
-      expect(saved.json<WorkspaceUsage>().budget).toEqual({ kind: 'usd', limit: 20 })
+      expect(saved.json<ProjectUsage>().budget).toEqual({ kind: 'usd', limit: 20 })
 
       const cleared = await server.inject({
         method: 'PUT',
-        url: `/workspaces/${WORKSPACE_ID}/usage/budget`,
+        url: `/projects/${WORKSPACE_ID}/usage/budget`,
         payload: { kind: null, limit: null },
       })
       expect(cleared.statusCode).toBe(200)
-      expect(cleared.json<WorkspaceUsage>().budget).toBeNull()
+      expect(cleared.json<ProjectUsage>().budget).toBeNull()
       expect(asked).toEqual([{ kind: 'usd', limit: 20 }, null])
     } finally {
       await server.close()
@@ -137,12 +137,12 @@ describe('usage routes', () => {
 
   it('refuses a cap that is not a positive number in a known unit', async () => {
     const setBudget = vi.fn()
-    const server = await serve({ workspace: async () => usageOf(), setBudget })
+    const server = await serve({ project: async () => usageOf(), setBudget })
 
     try {
       const zero = await server.inject({
         method: 'PUT',
-        url: `/workspaces/${WORKSPACE_ID}/usage/budget`,
+        url: `/projects/${WORKSPACE_ID}/usage/budget`,
         payload: { kind: 'usd', limit: 0 },
       })
       expect(zero.statusCode).toBe(400)
@@ -150,7 +150,7 @@ describe('usage routes', () => {
 
       const unit = await server.inject({
         method: 'PUT',
-        url: `/workspaces/${WORKSPACE_ID}/usage/budget`,
+        url: `/projects/${WORKSPACE_ID}/usage/budget`,
         payload: { kind: 'euros', limit: 20 },
       })
       expect(unit.statusCode).toBe(400)

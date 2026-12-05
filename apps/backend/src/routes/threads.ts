@@ -35,7 +35,7 @@ const todoItemParams = {
 const threadListQuery = {
   type: 'object',
   properties: {
-    workspaceId: { type: 'string', pattern: uuid },
+    projectId: { anyOf: [{ type: 'string', pattern: uuid }, { type: 'null' }] },
     archived: { type: 'string', enum: ['true', 'false'] },
   },
   additionalProperties: false,
@@ -157,7 +157,6 @@ const threadProperties = {
   id: { type: 'string' },
   title: { type: ['string', 'null'] },
   titleSource: { type: 'string', enum: ['user', 'auto'] },
-  workspaceId: { type: 'string' },
   agentId: { type: 'string' },
   projectId: { type: ['string', 'null'] },
   areaId: { type: ['string', 'null'] },
@@ -172,7 +171,6 @@ const threadRequired = [
   'id',
   'title',
   'titleSource',
-  'workspaceId',
   'agentId',
   'projectId',
   'areaId',
@@ -212,7 +210,6 @@ const createThreadBody = {
   type: 'object',
   properties: {
     title: { type: ['string', 'null'], minLength: 1 },
-    workspaceId: { type: 'string', pattern: uuid },
     agentId: { type: 'string', pattern: uuid },
     projectId: { type: 'string', pattern: uuid },
     areaId: { type: 'string', pattern: uuid },
@@ -635,13 +632,13 @@ interface TodoItemParams extends ThreadIdParams {
 }
 
 interface ThreadListQuery {
-  workspaceId?: string
+  /** `null` asks for the conversations filed under no project. */
+  projectId?: string
   archived?: 'true' | 'false'
 }
 
 interface CreateThreadBody {
   title?: string | null
-  workspaceId?: string
   agentId?: string
   projectId?: string
   areaId?: string
@@ -712,7 +709,6 @@ const toThread = (thread: ChatThread) => ({
   id: thread.id,
   title: thread.title,
   titleSource: thread.titleSource,
-  workspaceId: thread.workspaceId,
   agentId: thread.agentId,
   projectId: thread.projectId,
   areaId: thread.areaId,
@@ -867,7 +863,7 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     async (request) => ({
       threads: (
         await options.agent.threads({
-          workspaceId: request.query.workspaceId,
+          projectId: request.query.projectId,
           archived: request.query.archived === 'true',
         })
       ).map(toThread),
@@ -891,7 +887,6 @@ export const threadRoutes: FastifyPluginAsync<{ agent: Agent }> = async (server,
     async (request, reply) => {
       const created = await options.agent.createThread({
         title: request.body.title ?? null,
-        workspaceId: request.body.workspaceId,
         agentId: request.body.agentId,
         ...(request.body.projectId === undefined ? {} : { projectId: request.body.projectId }),
         ...(request.body.areaId === undefined ? {} : { areaId: request.body.areaId }),

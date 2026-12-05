@@ -14,10 +14,10 @@ describe('EventBus', () => {
     bus.subscribe((event) => second.push(event))
 
     bus.publish({ type: 'threads' })
-    bus.publish({ type: 'workspaces' })
+    bus.publish({ type: 'projects' })
 
-    expect(types(first)).toEqual(['threads', 'workspaces'])
-    expect(types(second)).toEqual(['threads', 'workspaces'])
+    expect(types(first)).toEqual(['threads', 'projects'])
+    expect(types(second)).toEqual(['threads', 'projects'])
   })
 
   it('stops delivering to a subscriber that unsubscribed, and leaves the others alone', () => {
@@ -42,7 +42,7 @@ describe('EventBus', () => {
 
     unsubscribe()
     unsubscribe()
-    bus.publish({ type: 'workspaces' })
+    bus.publish({ type: 'projects' })
 
     expect(listener).not.toHaveBeenCalled()
     expect(bus.size).toBe(0)

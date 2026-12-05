@@ -119,24 +119,25 @@ const shellAvailable = (): boolean => {
 describe.skipIf(!shellAvailable())('the diff and revert scripts in a real shell', () => {
   const at = (turn: number): number => Date.UTC(2026, 11, 2, 10, 20, turn)
 
-  const withWorkspace = (body: (workspace: string, run: (script: string) => string) => void): void => {
+  const withWorkspace = (body: (project: string, run: (script: string) => string) => void): void => {
     const root = mkdtempSync(join(tmpdir(), 'cake-diff-'))
     const home = join(root, 'home').replaceAll('\\', '/')
-    const workspace = join(home, 'workspace')
+    // The container's work tree is `/home/dev/workspace`, so the fixture stands in for that directory.
+    const project = join(home, 'workspace')
     const run = (script: string): string =>
       execFileSync('sh', ['-c', script.replaceAll('/home/dev', home)], { encoding: 'utf8' })
     try {
-      mkdirSync(workspace, { recursive: true })
-      body(workspace, run)
+      mkdirSync(project, { recursive: true })
+      body(project, run)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   }
 
   it('reads a turn, reverts one hunk of it, then one whole file', { timeout: 60_000 }, () => {
-    withWorkspace((workspace, run) => {
-      const placement = join(workspace, 'placement.kicad_pcb')
-      const extra = join(workspace, 'gerbers.zip')
+    withWorkspace((project, run) => {
+      const placement = join(project, 'placement.kicad_pcb')
+      const extra = join(project, 'gerbers.zip')
       writeFileSync(placement, 'placed\nkept\nlast\n')
       run(snapshotCommand({ conversationId: 12, at: at(1) }))
 
@@ -175,8 +176,8 @@ describe.skipIf(!shellAvailable())('the diff and revert scripts in a real shell'
   })
 
   it('refuses a hunk whose context the work tree no longer has, rather than overwriting it', { timeout: 60_000 }, () => {
-    withWorkspace((workspace, run) => {
-      const file = join(workspace, 'answer.txt')
+    withWorkspace((project, run) => {
+      const file = join(project, 'answer.txt')
       writeFileSync(file, 'one\ntwo\nthree\n')
       run(snapshotCommand({ conversationId: 12, at: at(1) }))
       writeFileSync(file, 'one\nTWO\nthree\n')

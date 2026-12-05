@@ -19,7 +19,6 @@ export interface ChatThread {
   readonly titleSource: 'user' | 'auto'
   /** Last text-bearing durable entry used for an automatic title; null means none has succeeded yet. */
   readonly autoTitleEntryId: number | null
-  readonly workspaceId: string
   readonly agentId: string
   /** The project this conversation is about, and the area of it it works in; both null for a project-less one. */
   readonly projectId: string | null
@@ -43,7 +42,8 @@ export interface ChatThread {
 
 /** Which threads a listing covers. The live ones unless archiving is asked for. */
 export interface ThreadListOptions {
-  readonly workspaceId?: string | undefined
+  /** One project's conversations; `null` asks for the project-less ones. Absent lists every project. */
+  readonly projectId?: string | null | undefined
   readonly archived?: boolean | undefined
 }
 
@@ -52,7 +52,6 @@ interface ThreadRow {
   readonly title: string | null
   readonly title_source: 'user' | 'auto'
   readonly auto_title_entry_id: string | null
-  readonly workspace_id: string
   readonly agent_id: string
   readonly project_id: string | null
   readonly area_id: string | null
@@ -74,7 +73,6 @@ const toThread = (row: ThreadRow): ChatThread => ({
   title: row.title,
   titleSource: row.title_source,
   autoTitleEntryId: row.auto_title_entry_id === null ? null : Number(row.auto_title_entry_id),
-  workspaceId: row.workspace_id,
   agentId: row.agent_id,
   projectId: row.project_id,
   areaId: row.area_id,
@@ -91,7 +89,7 @@ const toThread = (row: ThreadRow): ChatThread => ({
   updatedAt: row.updated_at,
 })
 
-const COLUMNS = `id, title, title_source, auto_title_entry_id, workspace_id, agent_id, project_id, area_id,
+const COLUMNS = `id, title, title_source, auto_title_entry_id, agent_id, project_id, area_id,
   environment_id, durable_conversation_id, tool_allowlist, credential_id, model_id, thinking_level, archived_at,
   created_at, updated_at`
 
@@ -101,9 +99,8 @@ const notArchived = (): AppError =>
     code: 'THREAD_NOT_ARCHIVED',
   })
 
-/** The workspace, agent, project and environment a new thread belongs to; the rows must already exist. */
+/** The agent, project and environment a new thread belongs to; the rows must already exist. */
 export interface ThreadTarget {
-  readonly workspaceId: string
   readonly agentId: string
   readonly projectId?: string | null | undefined
   readonly areaId?: string | null | undefined
@@ -124,9 +121,12 @@ export class ThreadRepository {
   async list(ownerId: string, options: ThreadListOptions = {}): Promise<ChatThread[]> {
     const values: Value[] = [ownerId]
     const where = ['owner_id = $1']
-    if (options.workspaceId !== undefined) {
-      values.push(options.workspaceId)
-      where.push(`workspace_id = $${values.length}`)
+    if (options.projectId !== undefined) {
+      if (options.projectId === null) where.push('project_id IS NULL')
+      else {
+        values.push(options.projectId)
+        where.push(`project_id = $${values.length}`)
+      }
     }
     where.push(options.archived === true ? 'archived_at IS NOT NULL' : 'archived_at IS NULL')
 
@@ -184,13 +184,12 @@ export class ThreadRepository {
     title: string | null = null,
   ): Promise<ChatThread> {
     const text = `INSERT INTO ${this.#schema.tables.chatThreads}
-      (id, owner_id, workspace_id, agent_id, project_id, area_id, environment_id, title, title_source,
+      (id, owner_id, agent_id, project_id, area_id, environment_id, title, title_source,
         durable_conversation_id)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING ${COLUMNS}`
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${COLUMNS}`
     const rows = await this.#select(text, [
       randomUUID(),
       ownerId,
-      target.workspaceId,
       target.agentId,
       target.projectId ?? null,
       target.areaId ?? null,
@@ -277,7 +276,7 @@ export class ThreadRepository {
     return this.#settled(id, 'archived_at IS NULL', 'archived_at = now()')
   }
 
-  /** Lift the archive from this thread alone; a thread comes back even while its workspace stays archived. */
+  /** Lift the archive from this thread alone; a thread comes back even while its project stays archived. */
   async restore(id: string): Promise<ChatThread | undefined> {
     return this.#settled(id, 'archived_at IS NOT NULL', 'archived_at = NULL')
   }

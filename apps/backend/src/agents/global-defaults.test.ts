@@ -56,12 +56,13 @@ if (url === undefined) {
     it('seeds Build, Plan and Explore once per owner and keeps one global default', async () => {
       await withWorld(async ({ agents, subagents, ownerId, pool, schema }) => {
         const first = await agents.listGlobal(ownerId, 'agent')
-        expect(first.map((agent) => agent.name)).toEqual(['Build', 'Plan'])
+        // General is the default workspace's own profile, which migration 47 leaves in place as a global row.
+        expect(first.map((agent) => agent.name)).toEqual(['Build', 'General', 'Plan'])
         expect(first.find((agent) => agent.name === 'Build')).toMatchObject({ isDefault: true, allowAll: true })
         expect(first.find((agent) => agent.name === 'Plan')).toMatchObject({ isDefault: false, allowAll: false })
 
         await expect(subagents.listGlobal(ownerId)).resolves.toMatchObject([
-          { name: GLOBAL_EXPLORE_NAME, workspaceId: null, callableByAll: true, allowAll: false },
+          { name: GLOBAL_EXPLORE_NAME, projectId: null, callableByAll: true, allowAll: false },
         ])
 
         // Booting again is a no-op: the same ids, no second copy.
@@ -71,7 +72,7 @@ if (url === undefined) {
 
         const defaults = await pool.query<{ count: string }>(
           `SELECT count(*) FROM ${schema.tables.agents}
-            WHERE owner_id = $1 AND workspace_id IS NULL AND is_default`,
+            WHERE owner_id = $1 AND project_id IS NULL AND is_default`,
           [ownerId],
         )
         expect(defaults.rows[0]?.count).toBe('1')

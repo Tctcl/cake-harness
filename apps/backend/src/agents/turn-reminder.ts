@@ -34,7 +34,7 @@ export interface TurnReminderInput {
   /** Whether the container booted after the last message: a recreate, which dropped everything installed in `/usr`. */
   readonly environmentRestored?: boolean | undefined
   /**
-   * One line about what changed in the workspace since the last reminder, read from the snapshot store. Absent when
+   * One line about what changed in the tree since the last reminder, read from the snapshot store. Absent when
    * nothing did, when the conversation has no container, or when the store could not be read.
    */
   readonly snapshot?: string | undefined
@@ -187,7 +187,7 @@ const stableSections = (input: TurnReminderInput): string[] => {
 }
 
 /**
- * What is true of this turn and no other: what the workspace became since the last reminder, the container's state, and
+ * What is true of this turn and no other: what the tree became since the last reminder, the container's state, and
  * whether it was recreated since the last message. Always sent, because it is the part that moves.
  */
 const turnSections = (input: TurnReminderInput, now: number): string[] => [

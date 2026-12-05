@@ -304,9 +304,9 @@ if (url === undefined) {
     it('answers 401 to everything but the public routes until a session arrives', async () => {
       const { server } = await installed()
       try {
-        const workspaces = await server.inject({ method: 'GET', url: '/workspaces' })
-        expect(workspaces.statusCode).toBe(401)
-        expect(workspaces.json()).toMatchObject({ error: { code: 'auth.unauthenticated' } })
+        const projects = await server.inject({ method: 'GET', url: '/projects' })
+        expect(projects.statusCode).toBe(401)
+        expect(projects.json()).toMatchObject({ error: { code: 'auth.unauthenticated' } })
 
         expect((await server.inject({ method: 'GET', url: '/health' })).statusCode).toBe(200)
       } finally {

@@ -15,8 +15,7 @@ import type { ChatThread } from './thread-repository.js'
 
 const CONTEXT = BACKGROUND_CONTEXT
 
-const WORKSPACE_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
-const OTHER_WORKSPACE_ID = '5e4d3c2b-1a09-4f8e-9d7c-6b5a4f3e2d1c'
+const OTHER_PROJECT_ID = '5e4d3c2b-1a09-4f8e-9d7c-6b5a4f3e2d1c'
 const BUILD_ID = '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f'
 const REVIEWER_ID = '6e5f4071-8c9d-4e2f-8a3b-4c5d6e7f8091'
 const KEY_ID = '7f6f5182-9dae-4f30-9b4c-5d6e7f809102'
@@ -25,7 +24,6 @@ const profile = (overrides: Partial<AgentProfile>): AgentProfile => ({
   id: BUILD_ID,
   kind: 'agent',
   ownerId: 'user-1',
-  workspaceId: WORKSPACE_ID,
   projectId: null,
   name: 'Build',
   description: '',
@@ -49,7 +47,6 @@ const threadOf = (overrides: Partial<ChatThread> = {}): ChatThread => ({
   title: null,
   titleSource: 'auto',
   autoTitleEntryId: null,
-  workspaceId: WORKSPACE_ID,
   agentId: BUILD_ID,
   projectId: null,
   areaId: null,
@@ -129,11 +126,11 @@ describe('switchThreadAgent', () => {
     expect(fixture.recorded).toEqual([])
   })
 
-  it('refuses an agent of another workspace, a sub agent, an archived agent and a malformed id', async () => {
+  it('refuses an agent of another project, a sub agent, an archived agent and a malformed id', async () => {
     const fixture = setup({
       agents: [
         profile({}),
-        profile({ id: REVIEWER_ID, name: 'Elsewhere', workspaceId: OTHER_WORKSPACE_ID }),
+        profile({ id: REVIEWER_ID, name: 'Elsewhere', projectId: OTHER_PROJECT_ID }),
         profile({ id: '8a7b6c5d-4e3f-2a1b-9c8d-7e6f5a4b3c2d', name: 'Child', kind: 'subagent' }),
         profile({ id: '9b8c7d6e-5f4a-3b2c-8d9e-0f1a2b3c4d5e', name: 'Gone', archivedAt: new Date(1) }),
       ],
@@ -141,7 +138,7 @@ describe('switchThreadAgent', () => {
     const threadId = fixture.thread().id
 
     await expect(switchThreadAgent(fixture.stores, threadId, REVIEWER_ID)).rejects.toMatchObject({
-      code: 'AGENT_WORKSPACE_MISMATCH',
+      code: 'AGENT_PROJECT_MISMATCH',
       statusCode: 400,
     })
     await expect(

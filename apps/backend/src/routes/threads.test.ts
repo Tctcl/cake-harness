@@ -17,7 +17,7 @@ import { LOCAL_USER_ID } from '../threads/local-user.js'
 import { switchThreadAgent as switchAgent } from '../threads/agent-switch.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import { updateThreadRunSettings } from '../threads/thread-run-settings.js'
-import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
+import { ProjectRepository } from '../projects/project-repository.js'
 
 /** One conversation's insights, shaped exactly as the durable derivation returns them. */
 const insightsFixture: ThreadInsights = {
@@ -201,35 +201,32 @@ if (url === undefined) {
 
     const threads = new ThreadRepository(pool, schema)
     const agents = new AgentRepository(pool, schema)
-    const workspaces = new WorkspaceRepository(pool, schema)
+    const projects = new ProjectRepository(pool, schema)
     const accounts = new AccountRepository(pool, schema, config.secrets)
-    const workspace = await workspaces.create(
+    const project = await projects.create(LOCAL_USER_ID, { name: 'Restricted' })
+    const profile = await agents.default(LOCAL_USER_ID)
+    if (profile === undefined) throw new Error('the schema seeded no default agent')
+    const reviewer = await agents.createForProject(project.id, { name: 'Reviewer', allowAll: false })
+    const elsewhere = await projects.create(
       LOCAL_USER_ID,
-      { name: 'Restricted', description: '', allowAll: false },
+      { name: 'Elsewhere' },
     )
-    const profile = await agents.default(workspace.id)
-    if (profile === undefined) throw new Error('the workspace was created without its default agent')
-    const reviewer = await agents.create(workspace.id, { name: 'Reviewer', allowAll: false })
-    const elsewhere = await workspaces.create(
-      LOCAL_USER_ID,
-      { name: 'Elsewhere', description: '', allowAll: false },
-    )
-    // Explicitly this workspace's own agent: `default()` answers with the global Build, shared by every workspace.
-    const stranger = await agents.create(elsewhere.id, { name: 'Stranger' })
+    // Explicitly this project's own agent: `default()` answers with the global Build, shared by every project.
+    const stranger = await agents.createForProject(elsewhere.id, { name: 'Stranger' })
 
     const key = await accounts.create(LOCAL_USER_ID, {
       provider: 'opencode-go',
-      label: 'Workspace key',
+      label: 'Project key',
       authMethod: 'api-key',
       billing: 'subscription',
       config: {},
       secret: 'sk-route-test',
       models: [],
     })
-    const thread = await threads.create(LOCAL_USER_ID, 1, { workspaceId: workspace.id, agentId: profile.id })
+    const thread = await threads.create(LOCAL_USER_ID, 1, { projectId: project.id, agentId: profile.id })
     void key
 
-    // The one merged list this suite validates against: every account is usable everywhere, so no workspace narrowing.
+    // The one merged list this suite validates against: every account is usable everywhere, so no project narrowing.
     const models: GlobalModel[] = [DEFAULT_MODEL_KEY, 'deepseek:kimi-k3'].map((modelKey) => ({
       key: modelKey,
       name: modelKey,
@@ -459,7 +456,7 @@ if (url === undefined) {
       }
     })
 
-    it('switches the conversation to another agent of its workspace and records one divider', async () => {
+    it('switches the conversation to another agent of its project and records one divider', async () => {
       const { server, thread, threads, reviewer, dividers } = await serve()
       try {
         const switched = await server.inject({
@@ -481,7 +478,7 @@ if (url === undefined) {
       }
     })
 
-    it('refuses another workspace’s agent, an unknown agent and a malformed id', async () => {
+    it('refuses another project’s agent, an unknown agent and a malformed id', async () => {
       const { server, thread, stranger, threads } = await serve()
       try {
         const foreign = await server.inject({
@@ -490,7 +487,7 @@ if (url === undefined) {
           payload: { agentId: stranger.id },
         })
         expect(foreign.statusCode).toBe(400)
-        expect(foreign.json()).toMatchObject({ error: { code: 'AGENT_WORKSPACE_MISMATCH' } })
+        expect(foreign.json()).toMatchObject({ error: { code: 'AGENT_PROJECT_MISMATCH' } })
 
         const unknown = await server.inject({
           method: 'PATCH',
@@ -514,10 +511,10 @@ if (url === undefined) {
       }
     })
 
-    it('drops an override the workspace no longer honours and says which', async () => {
+    it('drops an override the project no longer honours and says which', async () => {
       const { server, thread, threads, reviewer } = await serve()
       try {
-        // Stored directly: the API refuses this model, which is what a workspace that changed its mind leaves behind.
+        // Stored directly: the API refuses this model, which is what a project that changed its mind leaves behind.
         await threads.updateRunSettings(thread.id, { modelId: 'kimi-k3' })
 
         const switched = await server.inject({

@@ -1,5 +1,5 @@
 /**
- * A workspace's monthly ceiling, and what the month so far has used of it.
+ * A project's monthly ceiling, and what the month so far has used of it.
  *
  * Two kinds, because the two billing shapes in `docs/providers.md` cannot be added together: a metered key spends
  * dollars at list price, and the same money buys different amounts of a subscription's allowance, so a cap is written in
@@ -7,7 +7,7 @@
  */
 export type BudgetKind = 'usd' | 'tokens'
 
-export interface WorkspaceBudget {
+export interface ProjectBudget {
   readonly kind: BudgetKind
   /** Dollars for `usd`, tokens for `tokens`. Always positive: a zero cap would refuse every turn. */
   readonly limit: number
@@ -19,7 +19,7 @@ export interface MonthSpend {
   readonly costUsd: number
 }
 
-/** How close the month is to its cap. `none` means the workspace has no cap, never that it is at zero. */
+/** How close the month is to its cap. `none` means the project has no cap, never that it is at zero. */
 export type BudgetLevel = 'none' | 'ok' | 'warn' | 'exceeded'
 
 export const BUDGET_WARN_SHARE = 0.8
@@ -39,11 +39,11 @@ export interface BudgetAssessment {
 const usedOf = (kind: BudgetKind, spend: MonthSpend): number => (kind === 'usd' ? spend.costUsd : spend.tokens)
 
 /**
- * Where the workspace stands. Reaching the cap is `exceeded` and refuses a new turn; `>= 80 %` warns and refuses
+ * Where the project stands. Reaching the cap is `exceeded` and refuses a new turn; `>= 80 %` warns and refuses
  * nothing. A run already in flight is never touched by this decision — the caller only asks before admitting a turn.
  */
 export const assessBudget = (
-  budget: WorkspaceBudget | null,
+  budget: ProjectBudget | null,
   spend: MonthSpend,
 ): BudgetAssessment => {
   if (budget === null) {

@@ -24,7 +24,7 @@ const environment = (overrides: Partial<DevEnvironment> = {}): DevEnvironment =>
 
 const project = (overrides: Partial<Project> = {}): Project => ({
   id: PROJECT_ID,
-  workspaceId: 'workspace-1',
+  position: 0,
   environmentId: ENVIRONMENT_ID,
   name: 'Chord Postgres',
   slug: 'chord-postgres',
@@ -32,6 +32,7 @@ const project = (overrides: Partial<Project> = {}): Project => ({
   remoteUrl: null,
   defaultBranch: 'main',
   credentialId: null,
+  approvalPolicy: { tools: {}, commands: [], outsideWorkspace: undefined },
   archivedAt: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),

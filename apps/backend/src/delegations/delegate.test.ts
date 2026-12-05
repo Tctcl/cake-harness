@@ -25,12 +25,11 @@ const CONTEXT = BACKGROUND_CONTEXT
 const PARENT_AGENT_ID = '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f'
 const SUBAGENT_ID = '5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80'
 const THREAD_ID = '2f1c1f9e-3f6d-4b0a-9d1e-1a2b3c4d5e6f'
-const WORKSPACE_ID = '3b2c1d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e'
 const ARCHIVED_ID = '6e5f4071-8c9d-4e2f-8a3b-4c5d6e7f8091'
 const STRANGER_ID = '7f605182-9dae-4f30-9b4c-5d6e7f809102'
 const ORPHAN_ID = '8a716293-aebf-4051-ac5d-6e7f80910213'
 const FOREIGN_ID = '9b8273a4-bfc0-4162-bd6e-7f8091021324'
-const OTHER_WORKSPACE_ID = 'ac9384b5-c0d1-4273-8e7f-809102132435'
+const OTHER_PROJECT_ID = 'ac9384b5-c0d1-4273-8e7f-809102132435'
 
 /** `agents.id` is a `uuid` column, so the repository's lookup is what decides whether an id can be looked up at all. */
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -48,7 +47,6 @@ const subagentProfile = (instructions = ''): AgentProfile => ({
   id: SUBAGENT_ID,
   kind: 'subagent',
   ownerId: 'user-1',
-  workspaceId: WORKSPACE_ID,
   projectId: null,
   name: callable.name,
   description: callable.description,
@@ -126,7 +124,7 @@ const unknownTool = defineTool({
  */
 const snapshotsTool = defineTool({
   name: 'snapshots',
-  description: 'List the per-turn snapshots of this workspace and restore files from one.',
+  description: 'List the per-turn snapshots of this project and restore files from one.',
   parameters: {
     type: 'object',
     properties: {
@@ -190,7 +188,6 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
     title: null,
     titleSource: 'auto',
     autoTitleEntryId: null,
-    workspaceId: WORKSPACE_ID,
     agentId: PARENT_AGENT_ID,
     projectId: null,
     areaId: null,
@@ -223,7 +220,7 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
               : id === ORPHAN_ID
                 ? { ...subagentRecord(), id: ORPHAN_ID, name: 'Orphan' }
                 : id === FOREIGN_ID
-                  ? { ...subagentRecord(), id: FOREIGN_ID, name: 'Foreign', workspaceId: OTHER_WORKSPACE_ID }
+                  ? { ...subagentRecord(), id: FOREIGN_ID, name: 'Foreign', projectId: OTHER_PROJECT_ID }
                   : undefined
       },
     },
@@ -479,7 +476,7 @@ describe('delegate with real in-memory pi-durable storage', () => {
       expected: 'sub agent Orphan is listed for this agent but is not callable in this turn',
     },
     {
-      case: 'a sub agent of another workspace',
+      case: 'a sub agent of another project',
       id: FOREIGN_ID,
       expected: `no sub agent has the id ${FOREIGN_ID}`,
       absent: 'Foreign',
@@ -506,7 +503,7 @@ describe('delegate with real in-memory pi-durable storage', () => {
       expect(text).toContain(testCase.expected)
       // The refusal names the current list, so a stale id from an earlier turn's reminder is one step to fix.
       expect(text).toContain(`Reviewer (${SUBAGENT_ID})`)
-      // A sub agent of another workspace is never named: the answer is indistinguishable from an id nobody has.
+      // A sub agent of another project is never named: the answer is indistinguishable from an id nobody has.
       if ('absent' in testCase) expect(text).not.toContain(testCase.absent)
     } finally {
       await fixture.harness.close(CONTEXT)

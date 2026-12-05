@@ -75,7 +75,7 @@ vi.mock('@earendil-works/pi-env', async (importOriginal) => ({
   },
 }))
 
-const env = { connection: {}, cwd: '/workspace' } as unknown as RemoteExecutionEnv
+const env = { connection: {}, cwd: '/project' } as unknown as RemoteExecutionEnv
 
 beforeEach(() => {
   calls.length = 0
@@ -109,7 +109,7 @@ describe('a command in a pty', () => {
     await pending
 
     expect(calls[0]?.options).toMatchObject({
-      cwd: '/workspace',
+      cwd: '/project',
       argv: ['/bin/sh', '-c', 'make build'],
       cols: 120,
       rows: 32,

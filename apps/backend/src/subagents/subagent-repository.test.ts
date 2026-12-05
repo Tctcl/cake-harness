@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { AgentRepository } from '../agents/agent-repository.js'
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
-import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
+import { ProjectRepository } from '../projects/project-repository.js'
 import { SubagentRepository } from './subagent-repository.js'
 
 const url = process.env['DATABASE_URL']
@@ -22,7 +22,7 @@ if (url === undefined) {
     use: (repos: {
       readonly subagents: SubagentRepository
       readonly agents: AgentRepository
-      readonly workspaces: WorkspaceRepository
+      readonly projects: ProjectRepository
       readonly ownerId: string
     }) => Promise<void>,
   ): Promise<void> => {
@@ -36,7 +36,7 @@ if (url === undefined) {
       await use({
         subagents: new SubagentRepository(database.pool, schema, agents),
         agents,
-        workspaces: new WorkspaceRepository(database.pool, schema),
+        projects: new ProjectRepository(database.pool, schema),
         ownerId,
       })
     } finally {
@@ -46,10 +46,10 @@ if (url === undefined) {
 
   describe('SubagentRepository', () => {
     it('creates, lists and edits a profile with model choices and callable parents', async () => {
-      await withSubagents(async ({ subagents, agents, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
-        const parent = await agents.create(workspace.id, { name: 'Parent' })
-        const created = await subagents.create(workspace.id, {
+      await withSubagents(async ({ subagents, agents, projects, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
+        const parent = await agents.createForProject(project.id, { name: 'Parent' })
+        const created = await subagents.createForProject(project.id, {
           name: 'Reviewer',
           description: 'Reviews a narrow change',
           allowAll: false,
@@ -62,18 +62,18 @@ if (url === undefined) {
         })
 
         expect(created).toMatchObject({
-          workspaceId: workspace.id,
+          projectId: project.id,
           name: 'Reviewer',
           modelId: 'deepseek-v4.1-flash',
           thinkingLevel: 'medium',
           allowedModels: ['deepseek-v4.1-flash', 'kimi-k3'],
           callableBy: [parent.id],
         })
-        // Its own plus the global Explore: a workspace sees every global sub agent beside its own.
-        expect((await subagents.list(workspace.id)).map((subagent) => subagent.name)).toEqual(['Explore', 'Reviewer'])
-        // The workspace's own agent plus the global Build and Plan.
-        await expect(agents.list(workspace.id)).resolves.toHaveLength(3)
-        await expect(subagents.callableBy(parent.id, workspace.id)).resolves.toEqual([
+        // Its own plus the global Explore: a project sees every global sub agent beside its own.
+        expect((await subagents.listForProject(ownerId, project.id)).map((subagent) => subagent.name)).toEqual(['Explore', 'Reviewer'])
+        // The project's own agent plus the global Build, General and Plan.
+        await expect(agents.listForProject(ownerId, project.id)).resolves.toHaveLength(4)
+        await expect(subagents.callableBy(parent.id, project.id)).resolves.toEqual([
           {
             id: expect.any(String),
             name: 'Explore',
@@ -98,30 +98,30 @@ if (url === undefined) {
           callableBy: [],
         })
         expect(updated).toMatchObject({ modelId: 'kimi-k3', thinkingLevel: 'high', callableBy: [] })
-        await expect(subagents.callableBy(parent.id, workspace.id)).resolves.toMatchObject([{ name: 'Explore' }])
+        await expect(subagents.callableBy(parent.id, project.id)).resolves.toMatchObject([{ name: 'Explore' }])
       })
     })
 
-    it('enforces same-workspace live ordinary callers and hides archived subagents', async () => {
-      await withSubagents(async ({ subagents, agents, workspaces, ownerId }) => {
-        const first = await workspaces.create(ownerId, { name: 'First' })
-        const second = await workspaces.create(ownerId, { name: 'Second' })
-        const parent = await agents.create(first.id, { name: 'First parent' })
-        const otherParent = await agents.create(second.id, { name: 'Second parent' })
-        const subagent = await subagents.create(first.id, {
+    it('enforces same-project live ordinary callers and hides archived subagents', async () => {
+      await withSubagents(async ({ subagents, agents, projects, ownerId }) => {
+        const first = await projects.create(ownerId, { name: 'First', slug: 'first' })
+        const second = await projects.create(ownerId, { name: 'Second', slug: 'second' })
+        const parent = await agents.createForProject(first.id, { name: 'First parent' })
+        const otherParent = await agents.createForProject(second.id, { name: 'Second parent' })
+        const subagent = await subagents.createForProject(first.id, {
           name: 'Explorer',
           modelId: 'deepseek-v4.1-flash',
           allowedModels: ['deepseek-v4.1-flash'],
           callableBy: [parent.id],
         })
 
-        await expect(subagents.create(first.id, {
+        await expect(subagents.createForProject(first.id, {
           name: 'Invalid',
           modelId: 'deepseek-v4.1-flash',
           allowedModels: ['deepseek-v4.1-flash'],
           callableBy: [otherParent.id],
         })).rejects.toMatchObject({ code: 'SUBAGENT_CALLER_INVALID', statusCode: 400 })
-        await expect(subagents.create(first.id, {
+        await expect(subagents.createForProject(first.id, {
           name: 'Also invalid',
           modelId: 'deepseek-v4.1-flash',
           allowedModels: ['deepseek-v4.1-flash'],
@@ -131,8 +131,8 @@ if (url === undefined) {
         await subagents.archive(subagent.id)
         // Explore is global and still callable; only the archived Explorer drops out.
         await expect(subagents.callableBy(parent.id, first.id)).resolves.toMatchObject([{ name: 'Explore' }])
-        await expect(subagents.list(first.id)).resolves.toMatchObject([{ name: 'Explore' }])
-        await expect(subagents.list(first.id, { archived: true })).resolves.toMatchObject([{ id: subagent.id }])
+        await expect(subagents.listForProject(ownerId, first.id)).resolves.toMatchObject([{ name: 'Explore' }])
+        await expect(subagents.listForProject(ownerId, first.id, { archived: true })).resolves.toMatchObject([{ id: subagent.id }])
         await subagents.restore(subagent.id)
         await expect(subagents.callableBy(parent.id, first.id)).resolves.toHaveLength(2)
         await subagents.archive(subagent.id)
@@ -141,15 +141,15 @@ if (url === undefined) {
       })
     })
 
-    it('lets a global sub agent name callers from any workspace, and a workspace sub agent name a global caller', async () => {
-      await withSubagents(async ({ subagents, agents, workspaces, ownerId }) => {
-        const first = await workspaces.create(ownerId, { name: 'First' })
-        const second = await workspaces.create(ownerId, { name: 'Second' })
-        const here = await agents.create(first.id, { name: 'Here' })
-        const there = await agents.create(second.id, { name: 'There' })
+    it('lets a global sub agent name callers from any project, and a project sub agent name a global caller', async () => {
+      await withSubagents(async ({ subagents, agents, projects, ownerId }) => {
+        const first = await projects.create(ownerId, { name: 'First', slug: 'first' })
+        const second = await projects.create(ownerId, { name: 'Second', slug: 'second' })
+        const here = await agents.createForProject(first.id, { name: 'Here' })
+        const there = await agents.createForProject(second.id, { name: 'There' })
         const globalAgent = await agents.createGlobal(ownerId, { name: 'Global reviewer' })
 
-        // A global sub agent sees callers of every workspace, because it is visible in every workspace.
+        // A global sub agent sees callers of every project, because it is visible in every project.
         const global = await subagents.createGlobal(ownerId, {
           name: 'Everywhere',
           modelId: 'deepseek-v4.1-flash',
@@ -157,17 +157,17 @@ if (url === undefined) {
           callableBy: [there.id, globalAgent.id],
         })
         await expect(subagents.find(global.id)).resolves.toMatchObject({
-          workspaceId: null,
+          projectId: null,
           callableBy: [globalAgent.id, there.id].sort(),
         })
 
-        // A workspace sub agent may be callable by all inside its workspace, which a global caller reaches there only.
-        await expect(subagents.create(first.id, {
+        // A project sub agent may be callable by all inside its project, which a global caller reaches there only.
+        await expect(subagents.createForProject(first.id, {
           name: 'Local',
           modelId: 'deepseek-v4.1-flash',
           allowedModels: ['deepseek-v4.1-flash'],
           callableByAll: true,
-        })).resolves.toMatchObject({ workspaceId: first.id, callableByAll: true, callableBy: [] })
+        })).resolves.toMatchObject({ projectId: first.id, callableByAll: true, callableBy: [] })
 
         // Explicit caller rows hold everywhere; `callable_by_all` only inside reach. Local is filed in `first`, so a
         // global caller sees it there and not in `second`; Everywhere names that caller explicitly, so it is offered in
@@ -181,10 +181,10 @@ if (url === undefined) {
     })
 
     it('enforces the default-model membership invariant in Postgres', async () => {
-      await withSubagents(async ({ subagents, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Platform' })
+      await withSubagents(async ({ subagents, projects, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Platform', slug: 'platform' })
 
-        await expect(subagents.create(workspace.id, {
+        await expect(subagents.createForProject(project.id, {
           name: 'Broken',
           modelId: 'kimi-k3',
           allowedModels: ['deepseek-v4.1-flash'],

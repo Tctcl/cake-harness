@@ -39,60 +39,63 @@ const assistant = (
 const user = (content: string): Message => ({ role: 'user', content, timestamp: 0 })
 
 describe('resolveThreadTarget', () => {
-  const workspaces = { find: async () => ({ id: 'workspace', archivedAt: null }) } as never
-
   it('does not allow a subagent to own a user-facing chat thread', async () => {
     await expect(resolveThreadTarget(
-      workspaces,
-      { find: async () => ({ id: 'subagent', kind: 'subagent', workspaceId: 'workspace', archivedAt: null }) } as never,
+      { find: async () => ({ id: 'subagent', kind: 'subagent', projectId: 'project', archivedAt: null }) } as never,
       'owner',
-      { title: null, workspaceId: 'workspace', agentId: 'subagent' },
+      { title: null, projectId: 'project', agentId: 'subagent' },
     )).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND', statusCode: 404 })
   })
 
-  it('files a thread under a global agent, whose workspace comes from the thread', async () => {
+  it('files a thread under a global agent, whose project comes from the thread', async () => {
     const global = {
       id: 'global',
       kind: 'agent',
-      workspaceId: null,
       projectId: null,
       archivedAt: null,
     }
     await expect(resolveThreadTarget(
-      workspaces,
       { find: async () => global } as never,
       'owner',
-      { title: null, workspaceId: 'workspace', agentId: 'global' },
+      { title: null, projectId: 'project', agentId: 'global' },
     )).resolves.toMatchObject({
-      target: { workspaceId: 'workspace', agentId: 'global' },
-      agent: { workspaceId: null },
+      target: { projectId: 'project', agentId: 'global' },
+      agent: { projectId: null },
     })
   })
 
-  it('still refuses an agent of another workspace', async () => {
+  it('still refuses an agent of another project', async () => {
     await expect(resolveThreadTarget(
-      workspaces,
-      { find: async () => ({ id: 'other', kind: 'agent', workspaceId: 'elsewhere', projectId: null, archivedAt: null }) } as never,
+      { find: async () => ({ id: 'other', kind: 'agent', projectId: 'other', archivedAt: null }) } as never,
       'owner',
-      { title: null, workspaceId: 'workspace', agentId: 'other' },
-    )).rejects.toMatchObject({ code: 'AGENT_WORKSPACE_MISMATCH', statusCode: 400 })
+      { title: null, projectId: 'project', agentId: 'other' },
+    )).rejects.toMatchObject({ code: 'AGENT_PROJECT_MISMATCH', statusCode: 400 })
   })
 
   it('refuses an archived global agent', async () => {
     await expect(resolveThreadTarget(
-      workspaces,
       {
         find: async () => ({
           id: 'global',
           kind: 'agent',
-          workspaceId: null,
           projectId: null,
           archivedAt: new Date(0),
         }),
       } as never,
       'owner',
-      { title: null, workspaceId: 'workspace', agentId: 'global' },
+      { title: null, projectId: 'project', agentId: 'global' },
     )).rejects.toMatchObject({ code: 'AGENT_ARCHIVED', statusCode: 409 })
+  })
+
+  it('answers a thread filed under no project with the global default', async () => {
+    const global = { id: 'global', kind: 'agent', projectId: null, archivedAt: null, isDefault: true }
+    const agent = {
+      find: async () => global,
+      default: async (_owner: string, projectId: string | null) => (projectId === null ? global : undefined),
+    } as never
+    await expect(
+      resolveThreadTarget(agent, 'owner', { title: null, projectId: undefined, agentId: undefined }),
+    ).resolves.toMatchObject({ target: { projectId: null, agentId: 'global' } })
   })
 })
 

@@ -11,8 +11,8 @@ import type { McpTransport } from './auth-resolution.js'
 /**
  * One MCP server, as its owner described it: how to reach it, never what to authenticate with. The server is owner-level
  * because every container of an install runs the same image and the same `/workspace`, so `cwd` and `env` mean the same
- * thing in each of them; what is per workspace is whether it is enabled (`workspace_mcp_servers`) and per agent which of
- * its auth methods a run uses.
+ * thing in each of them; what differs is which project owns it (`mcp_servers.project_id`), which agents name it, and
+ * which of its auth methods a run uses.
  */
 export interface McpServer {
   readonly id: string
@@ -26,7 +26,7 @@ export interface McpServer {
   /** stdio only: the executable. */
   readonly command: string | null
   readonly args: readonly string[]
-  /** stdio only: the directory the process starts in, inside the workspace's container. */
+  /** stdio only: the directory the process starts in, inside the conversation's container. */
   readonly cwd: string | null
   /** http only: the endpoint. */
   readonly url: string | null
@@ -51,13 +51,6 @@ export interface McpServerInput {
 
 export type McpServerPatch = Partial<McpServerInput>
 
-/** One server a workspace has enabled, and the auth a run uses when the agent did not name one. */
-export interface WorkspaceMcpLink {
-  readonly workspaceId: string
-  readonly serverId: string
-  readonly defaultAuthId: string | null
-}
-
 /** One server an agent was granted, and the auth its runs use when it named one. */
 export interface AgentMcpLink {
   readonly agentId: string
@@ -65,13 +58,18 @@ export interface AgentMcpLink {
   readonly authId: string | null
 }
 
-/** Who uses a server: every workspace that enables it and every agent that names it. */
+/** Who uses a server: every agent that names it, with the project each one belongs to when it has one. */
 export interface McpServerUsage {
-  readonly workspaces: readonly { readonly id: string; readonly name: string; readonly defaultAuthId: string | null }[]
+  /** Every project that chose an auth method for this server: the ones a deletion would pull it out from under. */
+  readonly projects: readonly {
+    readonly id: string
+    readonly name: string
+    readonly authId: string | null
+  }[]
   readonly agents: readonly {
     readonly id: string
     readonly name: string
-    readonly workspaceId: string
+    readonly projectId: string | null
     readonly authId: string | null
   }[]
 }
@@ -255,15 +253,14 @@ export class McpServerRepository {
   }
 
   /**
-   * Refused while a workspace enables it or an agent names it: the links would disappear with the row, and an agent whose
-   * server vanished would run with a config it does not have. Archive is how a server is put away with its links intact.
+   * Refused while an agent names it: the links would disappear with the row, and an agent whose server vanished would run
+   * with a config it does not have. Archive is how a server is put away with its links intact.
    */
   async delete(ownerId: string, id: string): Promise<void> {
     if ((await this.find(ownerId, id)) === undefined) throw notFound()
-    const linked = `SELECT 1 FROM ${this.#schema.tables.workspaceMcpServers} WHERE mcp_server_id = $1
-      UNION ALL SELECT 1 FROM ${this.#schema.tables.agentMcpServers} WHERE mcp_server_id = $1 LIMIT 1`
+    const linked = `SELECT 1 FROM ${this.#schema.tables.agentMcpServers} WHERE mcp_server_id = $1 LIMIT 1`
     if ((await this.#pool.query(linked, [id])).rows.length > 0) {
-      throw new AppError('a workspace or an agent still uses this MCP server', {
+      throw new AppError('an agent still uses this MCP server', {
         statusCode: 409,
         code: 'CAPABILITY_IN_USE',
       })
@@ -273,43 +270,6 @@ export class McpServerRepository {
       id,
       ownerId,
     ])
-  }
-
-  /** Every server this workspace enabled, with the auth a run defaults to when the agent named none. */
-  async workspaceLinks(workspaceId: string): Promise<WorkspaceMcpLink[]> {
-    const text = `SELECT workspace_id, mcp_server_id, default_auth_id FROM ${this.#schema.tables.workspaceMcpServers}
-      WHERE workspace_id = $1 ORDER BY mcp_server_id`
-    const { rows } = await this.#pool.query<{
-      workspace_id: string
-      mcp_server_id: string
-      default_auth_id: string | null
-    }>(text, [workspaceId])
-
-    return rows.map((row) => ({
-      workspaceId: row.workspace_id,
-      serverId: row.mcp_server_id,
-      defaultAuthId: row.default_auth_id,
-    }))
-  }
-
-  /** Replaces the workspace's enable list in one transaction: a caller sends the whole set, never a delta. */
-  async setWorkspaceLinks(
-    workspaceId: string,
-    links: readonly { serverId: string; defaultAuthId?: string | null | undefined }[],
-  ): Promise<void> {
-    await withTransaction(this.#pool, async (client) => {
-      await client.query(
-        `DELETE FROM ${this.#schema.tables.workspaceMcpServers} WHERE workspace_id = $1`,
-        [workspaceId],
-      )
-      for (const link of new Map(links.map((link) => [link.serverId, link])).values()) {
-        await client.query(
-          `INSERT INTO ${this.#schema.tables.workspaceMcpServers} (workspace_id, mcp_server_id, default_auth_id)
-            VALUES ($1, $2, $3)`,
-          [workspaceId, link.serverId, link.defaultAuthId ?? null],
-        )
-      }
-    })
   }
 
   async agentLinks(agentId: string): Promise<AgentMcpLink[]> {
@@ -338,40 +298,32 @@ export class McpServerRepository {
     })
   }
 
-  /** The "Used by" line of one server: which workspaces enable it, and which agents name it. */
+  /** The "Used by" line of one server: which agents name it, and the project each of them belongs to. */
   async usage(serverId: string): Promise<McpServerUsage> {
-    const workspaces = await this.#pool.query<{
-      id: string
-      name: string
-      default_auth_id: string | null
-    }>(
-      `SELECT w.id, w.name, l.default_auth_id FROM ${this.#schema.tables.workspaceMcpServers} l
-        JOIN ${this.#schema.tables.workspaces} w ON w.id = l.workspace_id
-        WHERE l.mcp_server_id = $1 ORDER BY w.name`,
+    const projects = await this.#pool.query<{ id: string; name: string; auth_id: string | null }>(
+      `SELECT p.id, p.name, c.auth_id FROM ${this.#schema.tables.projectMcpAuths} c
+        JOIN ${this.#schema.tables.projects} p ON p.id = c.project_id
+        WHERE c.mcp_server_id = $1 ORDER BY p.name`,
       [serverId],
     )
     const agents = await this.#pool.query<{
       id: string
       name: string
-      workspace_id: string
+      project_id: string | null
       auth_id: string | null
     }>(
-      `SELECT a.id, a.name, a.workspace_id, l.auth_id FROM ${this.#schema.tables.agentMcpServers} l
+      `SELECT a.id, a.name, a.project_id, l.auth_id FROM ${this.#schema.tables.agentMcpServers} l
         JOIN ${this.#schema.tables.agents} a ON a.id = l.agent_id
         WHERE l.mcp_server_id = $1 ORDER BY a.name`,
       [serverId],
     )
 
     return {
-      workspaces: workspaces.rows.map((row) => ({
-        id: row.id,
-        name: row.name,
-        defaultAuthId: row.default_auth_id,
-      })),
+      projects: projects.rows.map((row) => ({ id: row.id, name: row.name, authId: row.auth_id })),
       agents: agents.rows.map((row) => ({
         id: row.id,
         name: row.name,
-        workspaceId: row.workspace_id,
+        projectId: row.project_id,
         authId: row.auth_id,
       })),
     }

@@ -105,7 +105,7 @@ describe('snapshotSummary', () => {
       diff: { changed: 4, added: 0, deleted: 0 },
       largeFiles: [],
       failure: 'the snapshot did not finish within 60 s',
-    })).toBe('The last workspace snapshot failed: the snapshot did not finish within 60 s')
+    })).toBe('The last project snapshot failed: the snapshot did not finish within 60 s')
   })
 })
 

@@ -20,16 +20,16 @@ describe('slugify', () => {
 })
 
 describe('projectPath', () => {
-  it('resolves an environment-relative folder against the workspace', () => {
+  it('resolves an environment-relative folder against the project', () => {
     expect(projectPath('chord-postgres')).toBe(`${WORKSPACE_ROOT}/chord-postgres`)
     expect(projectPath('mono/apps/api')).toBe(`${WORKSPACE_ROOT}/mono/apps/api`)
   })
 
-  it('refuses a folder that is absolute, empty or would leave the workspace', () => {
+  it('refuses a folder that is absolute, empty or would leave the project', () => {
     expect(projectPath('/etc')).toBeUndefined()
     expect(projectPath('  ')).toBeUndefined()
     expect(projectPath('../elsewhere')).toBeUndefined()
-    // The workspace root itself is not a project folder: it is where a project-less conversation works.
+    // The project root itself is not a project folder: it is where a project-less conversation works.
     expect(projectPath('.')).toBeUndefined()
   })
 })

@@ -18,7 +18,7 @@ const CONVERSATION = 7 as ConversationId
 /** The clock the probe is parsed against, so the boot instant is a fact of the test rather than of the wall clock. */
 const NOW = 1_700_000_000_000
 
-/** What the probe prints on an ordinary workspace container, with two tools missing. */
+/** What the probe prints on an ordinary project container, with two tools missing. */
 const ordinaryProbe = [
   'os=Debian GNU/Linux 12 (bookworm)',
   'shell=bash',
@@ -230,7 +230,7 @@ describe('createCapabilityManifests', () => {
       now: () => NOW,
     })
 
-    // One more environment than the cache holds: the first one is now the oldest entry, and a workspace that was
+    // One more environment than the cache holds: the first one is now the oldest entry, and a project that was
     // deleted would otherwise sit in the map for the life of the process.
     for (let n = 0; n <= MAX_CACHED_MANIFESTS; n += 1) {
       await manifests.of(n as ConversationId, CONTEXT)

@@ -20,7 +20,7 @@ const summaryOf = (input: SendArtifactInput): ArtifactSummary => ({
   createdAt: '2026-01-01T00:00:00.000Z',
 })
 
-/** An environment whose workspace root is `/home/dev/workspace`, like the container's. */
+/** An environment whose project root is `/home/dev/workspace`, like the container's. */
 const envOf = (files: Readonly<Record<string, Uint8Array>>): ReadonlyEnvironment & { readBinaryFile: unknown } => ({
   cwd: '/home/dev/workspace',
   canonicalPath: async (target: string) => ({ ok: true as const, value: target }),
@@ -77,7 +77,7 @@ describe('artifact_send', () => {
     expect(new TextDecoder().decode(sent[0]?.bytes)).toBe('# Heading\n\nBody.')
   })
 
-  it('reads a workspace path through the environment', async () => {
+  it('reads a project path through the environment', async () => {
     const { tool, sent } = toolOf()
     const bytes = new TextEncoder().encode('build output')
     const env = envOf({ '/home/dev/workspace/reports/build.log': bytes })
@@ -90,7 +90,7 @@ describe('artifact_send', () => {
     expect(Array.from(sent[0]?.bytes ?? [])).toEqual(Array.from(bytes))
   })
 
-  it('refuses a path outside the workspace, and a file that is not there', async () => {
+  it('refuses a path outside the project, and a file that is not there', async () => {
     const { tool, sent } = toolOf()
     const env = envOf({})
 
@@ -101,7 +101,7 @@ describe('artifact_send', () => {
       await tool.execute({ name: 'nothing.txt', path: '/home/dev/workspace/nothing.txt' }, apiOf(env), CONTEXT),
     )
 
-    // `/etc/passwd` canonicalises to a path outside the workspace root, which the shared resolver refuses.
+    // `/etc/passwd` canonicalises to a path outside the project root, which the shared resolver refuses.
     expect(outside.isError).toBe(true)
     expect(missing.isError).toBe(true)
     expect(missing.text).toContain('does not exist')
@@ -132,7 +132,7 @@ describe('artifact_send', () => {
     expect(neither.isError).toBe(true)
     expect(neither.text).toContain('path or content')
     expect(noEnv.isError).toBe(true)
-    expect(noEnv.text).toContain('workspace container')
+    expect(noEnv.text).toContain('project container')
   })
 
   it('is a safe replay: sending twice makes a second artifact, never a broken state', async () => {

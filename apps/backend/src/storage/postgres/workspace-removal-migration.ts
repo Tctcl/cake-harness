@@ -38,6 +38,12 @@ export const workspaceRemovalMigration = (schema: PostgresSchema): readonly stri
     // one before it runs; the column itself is dropped once nothing reads it any more.
     `ALTER TABLE ${tables.projects} ALTER COLUMN workspace_id DROP NOT NULL`,
 
+    // A workspace carried the approval policy its conversations were gated by, and the project is what is left of that
+    // scope: the column moves, and each project inherits the policy of the workspace it was in.
+    `ALTER TABLE ${tables.projects} ADD COLUMN approval_policy jsonb NOT NULL DEFAULT '{}'::jsonb`,
+    `UPDATE ${tables.projects} p SET approval_policy = w.approval_policy
+      FROM ${tables.workspaces} w WHERE w.id = p.workspace_id`,
+
     // --- one project per non-default workspace that has none yet ---------------------------------
     // A workspace that already has projects keeps them: they are already top-level rows, and inventing a second project
     // for the same container would only add an empty one beside them.
@@ -53,10 +59,11 @@ export const workspaceRemovalMigration = (schema: PostgresSchema): readonly stri
     // that named a folder would point the conversation's cwd below the repository it already had.
     // The slug is the name's, numbered when the owner already has one: the unique index is what says so.
     // The row keeps its workspace until the column is dropped, so the budget and MCP copies below can follow it.
-    `INSERT INTO ${tables.projects} (id, owner_id, workspace_id, name, slug, folder, environment_id, position)
+    `INSERT INTO ${tables.projects} (id, owner_id, workspace_id, name, slug, folder, environment_id, position,
+        approval_policy)
       SELECT c.project_id, c.owner_id, c.workspace_id, c.name,
         CASE WHEN c.n = 0 THEN c.base ELSE c.base || '-' || c.n END,
-        '', c.environment_id, c.position
+        '', c.environment_id, c.position, w.approval_policy
       FROM (
         SELECT c.*, b.base,
           (SELECT count(*) FROM ${tables.projects} p
@@ -67,7 +74,8 @@ export const workspaceRemovalMigration = (schema: PostgresSchema): readonly stri
           SELECT COALESCE(NULLIF(regexp_replace(regexp_replace(lower(c.name), '[^a-z0-9]+', '-', 'g'),
             '(^-+|-+$)', '', 'g'), ''), 'project') AS base
         ) b
-      ) c`,
+      ) c
+      JOIN ${tables.workspaces} w ON w.id = c.workspace_id`,
     `UPDATE ${tables.chatThreads} t SET project_id = c.project_id
       FROM ${conversion} c WHERE t.workspace_id = c.workspace_id AND t.project_id IS NULL`,
     // Threads of the default workspace become the "No project" group, which is a group and not a row.
@@ -78,14 +86,14 @@ export const workspaceRemovalMigration = (schema: PostgresSchema): readonly stri
     // already: both are global rows now.
     `UPDATE ${tables.agents} a SET project_id = c.project_id
       FROM ${conversion} c WHERE a.workspace_id = c.workspace_id`,
-    // The per-workspace default fell away with the workspace, so at most one global agent may stay the default: the
-    // seed migration 44 wrote, where one exists, and otherwise the oldest row. Two defaults in one scope would make
-    // "the default agent" answer differently on two reads.
+    // The per-workspace default fell away with the workspace, so at most one global agent may stay the default: a row
+    // already named Build wins (that is the global default the seed wrote), otherwise the oldest one. Two defaults in one
+    // scope would make "the default agent" answer differently on two reads.
     `UPDATE ${tables.agents} a SET is_default = false
       WHERE a.is_default AND a.project_id IS NULL
         AND a.id <> (SELECT o.id FROM ${tables.agents} o
           WHERE o.owner_id = a.owner_id AND o.is_default AND o.project_id IS NULL
-          ORDER BY o.created_at, o.id LIMIT 1)`,
+          ORDER BY (o.name = 'Build') DESC, o.created_at, o.id LIMIT 1)`,
 
     // --- budgets and MCP auth choices move to the project ----------------------------------------
     `CREATE TABLE ${tables.projectBudgets} (
@@ -127,8 +135,22 @@ export const workspaceRemovalMigration = (schema: PostgresSchema): readonly stri
     // The sidebar reads one project's conversations; "No project" reads the owner's NULL ones.
     `CREATE INDEX ${indexes.chatThreadsByProject} ON ${tables.chatThreads} (project_id, updated_at DESC)`,
 
+    // The ledger is the month's spend, and a ceiling belongs to a project, so a call is attributed to the project of the
+    // conversation that made it. A conversation of the "No project" group is attributed to none, which is not a cap.
+    `ALTER TABLE ${tables.usageCalls} ADD COLUMN project_id uuid`,
+    `UPDATE ${tables.usageCalls} u SET project_id = t.project_id
+      FROM ${tables.chatThreads} t WHERE t.durable_conversation_id = u.conversation_id`,
+    `UPDATE ${tables.usageCalls} u SET project_id = t.project_id
+      FROM ${tables.delegations} d JOIN ${tables.chatThreads} t ON t.id = d.parent_thread_id
+      WHERE d.child_conversation_id = u.conversation_id AND u.project_id IS NULL`,
     `DROP INDEX ${indexes.usageCallsByWorkspace}`,
     `ALTER TABLE ${tables.usageCalls} DROP COLUMN workspace_id`,
+    `CREATE INDEX ${indexes.usageCallsByProject} ON ${tables.usageCalls} (project_id, recorded_at)`,
+    // An artifact belonged to the workspace its conversation ran in; the project that conversation is filed under is what
+    // is left of that, and a conversation of the "No project" group files it under nothing.
+    `ALTER TABLE ${tables.artifacts} ADD COLUMN project_id uuid REFERENCES ${tables.projects} (id) ON DELETE CASCADE`,
+    `UPDATE ${tables.artifacts} a SET project_id = t.project_id
+      FROM ${tables.chatThreads} t WHERE t.durable_conversation_id = a.conversation_id`,
     `ALTER TABLE ${tables.artifacts} DROP COLUMN workspace_id`,
 
     `DROP INDEX ${indexes.projectsByWorkspace}`,

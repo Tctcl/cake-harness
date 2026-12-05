@@ -22,7 +22,7 @@ const executeWithEnv = async (
   env: ReadonlyEnvironment | undefined,
   run: (env: ReadonlyEnvironment) => Promise<string>,
 ) => {
-  if (env === undefined) return failedToolResult(name, 'This tool requires a workspace container')
+  if (env === undefined) return failedToolResult(name, 'This tool requires a project container')
 
   try {
     return { output: [{ type: 'text' as const, text: await run(env) }] }

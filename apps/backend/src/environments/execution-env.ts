@@ -17,7 +17,7 @@ import type { DelegationRepository } from '../delegations/delegation-repository.
 /** The failure a tool sees when the daemon stopped answering probes: the request's outcome is unknown, not refused. */
 export class WorkspaceUnresponsiveError extends Error {
   constructor(cause?: unknown) {
-    super('workspace container stopped responding', { cause })
+    super('environment container stopped responding', { cause })
     this.name = 'WorkspaceUnresponsiveError'
   }
 }

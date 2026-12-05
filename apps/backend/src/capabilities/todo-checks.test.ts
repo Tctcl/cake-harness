@@ -115,14 +115,14 @@ describe('runTodoChecks', () => {
   })
 
   it('records a rejected exec as a failed check rather than losing the run', async () => {
-    const env = environment([{ throw: 'workspace container stopped responding' }])
+    const env = environment([{ throw: 'project container stopped responding' }])
 
     const { results } = await runTodoChecks([
       check({ name: 'build', command: 'pnpm build' }),
     ], env, CONTEXT, budget)
 
     expect(results['build']).toMatchObject({ passed: false, exitCode: null })
-    expect(results['build']?.output).toContain('workspace container stopped responding')
+    expect(results['build']?.output).toContain('project container stopped responding')
   })
 
   it('marks the remaining checks unrun once the call’s budget is spent', async () => {

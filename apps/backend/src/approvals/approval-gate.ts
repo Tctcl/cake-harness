@@ -235,7 +235,7 @@ export const approvalGate = async (
 }
 
 export interface ApprovalGateOptions {
-  /** The policy in force for one conversation, resolved from its agent, its workspace and the defaults. */
+  /** The policy in force for one conversation, resolved from its agent, its project and the defaults. */
   readonly policy: (conversationId: number) => Promise<ApprovalPolicy>
 }
 

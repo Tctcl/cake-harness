@@ -39,7 +39,7 @@ export interface ModelChoice {
   readonly accountCount: number
 }
 
-/** What a saved setting is checked against: the one merged list and nothing per workspace. */
+/** What a saved setting is checked against: the one merged list and nothing per project. */
 export interface ModelCatalog {
   readonly models: ReadonlyMap<string, ModelChoice>
 }

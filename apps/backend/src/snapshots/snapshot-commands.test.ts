@@ -120,15 +120,16 @@ const storeBytes = (directory: string): number =>
 describe.skipIf(!shellAvailable())('the snapshot scripts in a real shell', () => {
   const at = (turn: number): number => Date.UTC(2026, 11, 2, 10, 20, turn)
 
-  const withWorkspace = (body: (home: string, workspace: string, run: (script: string) => string) => void): void => {
+  const withWorkspace = (body: (home: string, project: string, run: (script: string) => string) => void): void => {
     const root = mkdtempSync(join(tmpdir(), 'cake-snapshot-'))
     const home = join(root, 'home').replaceAll('\\', '/')
-    const workspace = join(home, 'workspace')
+    // The container's work tree is `/home/dev/workspace`, so the fixture stands in for that directory.
+    const project = join(home, 'workspace')
     const run = (script: string): string =>
       execFileSync('sh', ['-c', script.replaceAll('/home/dev', home)], { encoding: 'utf8' })
     try {
-      mkdirSync(workspace, { recursive: true })
-      body(home, workspace, run)
+      mkdirSync(project, { recursive: true })
+      body(home, project, run)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -136,15 +137,15 @@ describe.skipIf(!shellAvailable())('the snapshot scripts in a real shell', () =>
 
   // A hundred megabytes of temporary files and two git commits: slower than a unit test, still a shell test.
   it('commits a turn, keeps a large file out of the store, and puts a turn back', { timeout: 60_000 }, () => {
-    withWorkspace((home, workspace, run) => {
-      writeFileSync(join(workspace, 'placement.kicad_pcb'), 'placed\n')
+    withWorkspace((home, project, run) => {
+      writeFileSync(join(project, 'placement.kicad_pcb'), 'placed\n')
       // A name git would read as a glob if the exclude file were written naively, and too big to store.
-      const large = join(workspace, 'fabrication', 'out[1].zip')
-      mkdirSync(join(workspace, 'fabrication'), { recursive: true })
+      const large = join(project, 'fabrication', 'out[1].zip')
+      mkdirSync(join(project, 'fabrication'), { recursive: true })
       writeFileSync(large, Buffer.alloc(SNAPSHOT_LARGE_FILE_BYTES + 1))
       // A large file inside a directory the store never holds is not even reported.
-      mkdirSync(join(workspace, 'node_modules', 'big'), { recursive: true })
-      writeFileSync(join(workspace, 'node_modules', 'big', 'blob.js'), Buffer.alloc(SNAPSHOT_LARGE_FILE_BYTES + 1))
+      mkdirSync(join(project, 'node_modules', 'big'), { recursive: true })
+      writeFileSync(join(project, 'node_modules', 'big', 'blob.js'), Buffer.alloc(SNAPSHOT_LARGE_FILE_BYTES + 1))
 
       expect(run(snapshotCommand({ conversationId: 12, at: at(1) }))).toContain('cake-snapshot: committed 1')
       const first = parseSnapshotReport(run(reportCommand(null)))
@@ -152,8 +153,8 @@ describe.skipIf(!shellAvailable())('the snapshot scripts in a real shell', () =>
       expect(first.largeFiles.map((file) => file.path)).toEqual(['fabrication/out[1].zip'])
       expect(first.largeFiles[0]?.bytes).toBe(SNAPSHOT_LARGE_FILE_BYTES + 1)
 
-      writeFileSync(join(workspace, 'placement.kicad_pcb'), 'placed\nshifted\n')
-      writeFileSync(join(workspace, 'gerbers.zip'), 'not really a zip\n')
+      writeFileSync(join(project, 'placement.kicad_pcb'), 'placed\nshifted\n')
+      writeFileSync(join(project, 'gerbers.zip'), 'not really a zip\n')
       expect(run(snapshotCommand({ conversationId: 12, at: at(2) }))).toContain('cake-snapshot: committed 2')
 
       // Nothing changed, so nothing is committed and the turn is unaffected.
@@ -179,17 +180,17 @@ describe.skipIf(!shellAvailable())('the snapshot scripts in a real shell', () =>
 
       const restored = run(restoreCommand(12, 1))
       expect(restored).toContain(`cake-restore: restored 1 ${String(first.head)}`)
-      expect(readFileSync(join(workspace, 'placement.kicad_pcb'), 'utf8')).toBe('placed\n')
+      expect(readFileSync(join(project, 'placement.kicad_pcb'), 'utf8')).toBe('placed\n')
       // A file that did not exist in that turn is not part of the tree it restores.
-      expect(existsSync(join(workspace, 'gerbers.zip'))).toBe(false)
+      expect(existsSync(join(project, 'gerbers.zip'))).toBe(false)
       // Nothing above 50 MB reached the object database: the excludes are written before anything is staged.
       expect(storeBytes(join(home, '.cake', 'snapshots'))).toBeLessThan(SNAPSHOT_LARGE_FILE_BYTES)
     })
   })
 
   it('refuses a turn the conversation never had', () => {
-    withWorkspace((_home, workspace, run) => {
-      writeFileSync(join(workspace, 'a.txt'), 'one\n')
+    withWorkspace((_home, project, run) => {
+      writeFileSync(join(project, 'a.txt'), 'one\n')
       run(snapshotCommand({ conversationId: 12, at: at(1) }))
 
       expect(run(restoreCommand(12, 7))).toContain('cake-restore: missing')

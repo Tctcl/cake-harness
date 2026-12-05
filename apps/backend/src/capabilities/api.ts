@@ -1,14 +1,7 @@
 import { AppError } from '../errors.js'
-import { assertWithinCeiling } from '../agents/capabilities.js'
-import type { AgentGrants, CapabilityLinks, WorkspaceGrants } from './capability-links.js'
+import type { AgentGrants, CapabilityLinks } from './capability-links.js'
 import type { SkillRepository, TextEntry, TextInput, TextPatch } from './text-repository.js'
 import type { Tool, ToolRepository } from './tool-repository.js'
-
-/** A workspace's ceiling as the API reports it: the grants plus the flag that makes the grants moot. */
-export interface WorkspaceGrantSet {
-  readonly allowAll: boolean
-  readonly grants: WorkspaceGrants
-}
 
 /** The skill catalog behind its routes. */
 export interface TextCatalog {
@@ -24,17 +17,15 @@ export interface TextCatalog {
 /**
  * Everything the capability surface needs, in one object the routes can reach through the agent.
  *
- * The catalogs are workspace-independent: a tool, skill or credential exists once per owner, and a workspace only
- * decides which of them are reachable. That is why the links live here rather than on the catalog rows. MCP servers have
- * their own catalog (`mcp/catalog.ts`), because a grant there names an auth method as well as a server.
+ * The catalogs are owner-wide: a tool, skill or credential exists once per owner, and a grant is what makes one
+ * reachable from a profile. That is why the links live here rather than on the catalog rows. MCP servers have their own
+ * catalog (`mcp/catalog.ts`), because a grant there names an auth method as well as a server.
  */
 export interface CapabilityApi {
   readonly tools: {
     list(query?: { archived?: boolean | undefined }): Promise<Tool[]>
   }
   readonly skills: TextCatalog
-  workspaceGrants(workspaceId: string): Promise<WorkspaceGrantSet>
-  setWorkspaceGrants(workspaceId: string, grants: WorkspaceGrants): Promise<WorkspaceGrantSet>
   agentGrants(agentId: string): Promise<AgentGrants>
   setAgentGrants(agentId: string, grants: AgentGrants): Promise<AgentGrants>
 }
@@ -44,10 +35,7 @@ export interface CapabilityApiOptions {
   readonly tools: ToolRepository
   readonly skills: SkillRepository
   readonly links: CapabilityLinks
-  readonly readWorkspace: (id: string) => Promise<{ readonly allowAll: boolean; readonly archivedAt: Date | null } | undefined>
-  readonly readAgent: (
-    id: string,
-  ) => Promise<{ readonly workspaceId: string | null; readonly archivedAt: Date | null } | undefined>
+  readonly readAgent: (id: string) => Promise<{ readonly archivedAt: Date | null } | undefined>
 }
 
 const unknown = (what: string): AppError =>
@@ -77,13 +65,6 @@ const textCatalog = (
 export const createCapabilityApi = (options: CapabilityApiOptions): CapabilityApi => {
   const { ownerId, links } = options
 
-  const workspaceGrants = async (workspaceId: string): Promise<WorkspaceGrantSet> => {
-    const workspace = await options.readWorkspace(workspaceId)
-    if (workspace === undefined) throw unknown('workspace')
-
-    return { allowAll: workspace.allowAll, grants: await links.readWorkspace(workspaceId) }
-  }
-
   const agentGrants = async (agentId: string): Promise<AgentGrants> => {
     if ((await options.readAgent(agentId)) === undefined) throw unknown('agent')
 
@@ -95,32 +76,10 @@ export const createCapabilityApi = (options: CapabilityApiOptions): CapabilityAp
       list: (query) => options.tools.list(ownerId, archivedScope(query)),
     },
     skills: textCatalog(options.skills, ownerId),
-    workspaceGrants,
-
-    async setWorkspaceGrants(workspaceId, grants) {
-      const workspace = await options.readWorkspace(workspaceId)
-      if (workspace === undefined) throw unknown('workspace')
-
-      await links.replaceWorkspace(workspaceId, grants)
-
-      return workspaceGrants(workspaceId)
-    },
-
     agentGrants,
 
     async setAgentGrants(agentId, grants) {
-      const agent = await options.readAgent(agentId)
-      if (agent === undefined) throw unknown('agent')
-
-      // A global profile has no workspace to check against, and a workspace may link something another does not: its
-      // effective grant is decided per workspace at run time instead. Skills stay in the editor to be granted anyway.
-      if (agent.workspaceId !== null) {
-        const workspace = await options.readWorkspace(agent.workspaceId)
-        if (workspace === undefined) throw unknown('workspace')
-
-        // Skills retain their workspace ceiling. Tools are agent grants and need no workspace intersection.
-        assertWithinCeiling({ allowAll: workspace.allowAll, ...(await links.readWorkspace(agent.workspaceId)) }, grants)
-      }
+      if ((await options.readAgent(agentId)) === undefined) throw unknown('agent')
 
       await links.replaceAgent(agentId, grants)
 

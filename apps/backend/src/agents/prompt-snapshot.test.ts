@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 import { AgentRepository } from '../agents/agent-repository.js'
 import { createSchema, openCakeDatabase } from '../storage/postgres/index.js'
 import { ensureLocalUser } from '../threads/local-user.js'
-import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
+import { ProjectRepository } from '../projects/project-repository.js'
 import { PromptSnapshotRepository } from './prompt-snapshot.js'
 
 /**
@@ -25,7 +25,7 @@ if (url === undefined) {
   interface Repos {
     readonly snapshots: PromptSnapshotRepository
     readonly agents: AgentRepository
-    readonly workspaces: WorkspaceRepository
+    readonly projects: ProjectRepository
     readonly ownerId: string
   }
 
@@ -39,7 +39,7 @@ if (url === undefined) {
       await use({
         snapshots: new PromptSnapshotRepository(database.pool, schema),
         agents: new AgentRepository(database.pool, schema),
-        workspaces: new WorkspaceRepository(database.pool, schema),
+        projects: new ProjectRepository(database.pool, schema),
         ownerId,
       })
     } finally {
@@ -76,11 +76,11 @@ if (url === undefined) {
     })
 
     it('freezes the append per agent, so switching back resumes the text that agent started with', async () => {
-      await withSnapshots(async ({ snapshots, agents, workspaces, ownerId }) => {
-        const workspace = await workspaces.create(ownerId, { name: 'Snapshot' })
-        const build = await agents.default(workspace.id)
-        if (build === undefined) throw new Error('the workspace was created without its default agent')
-        const reviewer = await agents.create(workspace.id, { name: 'Reviewer', systemPromptAppend: 'Review.' })
+      await withSnapshots(async ({ snapshots, agents, projects, ownerId }) => {
+        const project = await projects.create(ownerId, { name: 'Snapshot', slug: 'snapshot' })
+        const build = await agents.default(ownerId)
+        if (build === undefined) throw new Error('the schema seeded no default agent')
+        const reviewer = await agents.createForProject(project.id, { name: 'Reviewer', systemPromptAppend: 'Review.' })
 
         await expect(snapshots.append(7, build.id, async () => 'Build as it was')).resolves.toBe('Build as it was')
         await expect(snapshots.append(7, reviewer.id, async () => 'Review.')).resolves.toBe('Review.')

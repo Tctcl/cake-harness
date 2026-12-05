@@ -7,9 +7,9 @@ import { ensureLocalUser } from '../threads/local-user.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 import { CapabilityLinks } from '../capabilities/capability-links.js'
 import { ToolRepository } from '../capabilities/tool-repository.js'
-import { DEFAULT_AGENT_ID, DEFAULT_WORKSPACE_ID, PLAN_AGENT_INSTRUCTIONS } from '../workspaces/defaults.js'
-import type { Workspace } from '../workspaces/workspace-repository.js'
-import { WorkspaceRepository } from '../workspaces/workspace-repository.js'
+import { DEFAULT_AGENT_ID, PLAN_AGENT_INSTRUCTIONS } from '../agents/defaults.js'
+import type { Project } from '../projects/project-repository.js'
+import { ProjectRepository } from '../projects/project-repository.js'
 import { AgentRepository } from './agent-repository.js'
 import { GLOBAL_PLAN_TOOL_NAMES, seedGlobalAgents } from './global-defaults.js'
 
@@ -17,7 +17,7 @@ import { GLOBAL_PLAN_TOOL_NAMES, seedGlobalAgents } from './global-defaults.js'
  * Runs against a real server like the other repository suites: `DATABASE_URL` must point at a disposable database, and
  * each case gets its own table prefix. Without the variable the file reports nothing instead of failing.
  */
-/** The image a workspace records until its container is first started. */
+/** The image a project records until its container is first started. */
 
 const url = process.env['DATABASE_URL']
 
@@ -32,7 +32,7 @@ if (url === undefined) {
 
   interface Repos {
     readonly agents: AgentRepository
-    readonly workspaces: WorkspaceRepository
+    readonly projects: ProjectRepository
     readonly threads: ThreadRepository
     readonly links: CapabilityLinks
     readonly tools: ToolRepository
@@ -51,7 +51,7 @@ if (url === undefined) {
       const ownerId = await ensureLocalUser(database.pool, schema)
       await use({
         agents: new AgentRepository(database.pool, schema),
-        workspaces: new WorkspaceRepository(database.pool, schema),
+        projects: new ProjectRepository(database.pool, schema),
         threads: new ThreadRepository(database.pool, schema),
         links: new CapabilityLinks(database.pool, schema),
         tools: new ToolRepository(database.pool, schema),
@@ -64,57 +64,55 @@ if (url === undefined) {
     }
   }
 
-  const otherWorkspace = (workspaces: WorkspaceRepository, ownerId: string): Promise<Workspace> =>
-    workspaces.create(ownerId, { name: 'Platform' })
+  const otherProject = (projects: ProjectRepository, ownerId: string): Promise<Project> =>
+    projects.create(ownerId, { name: 'Platform', slug: 'platform' })
 
   describe('AgentRepository', () => {
-    it('lists a workspace’s own agent and the global Build and Plan beside it', async () => {
-      await withAgents(async ({ agents }) => {
-        const all = await agents.list(DEFAULT_WORKSPACE_ID)
+    it('lists the owner’s global profiles, the general seed included', async () => {
+      await withAgents(async ({ agents, ownerId }) => {
+        const all = await agents.listForProject(ownerId, null)
 
-        // By name: Build and Plan are global; General is General's own default.
+        // By name: Build and Plan are the seeded catalogue, General is the profile the general workspace carried and is
+        // an owner-wide profile like the rest now that the workspace is gone.
         expect(all.map((agent) => agent.name)).toEqual(['Build', 'General', 'Plan'])
         expect(all.find((agent) => agent.id === DEFAULT_AGENT_ID)).toMatchObject({
-          workspaceId: DEFAULT_WORKSPACE_ID,
-          isDefault: true,
-          allowAll: true,
+          projectId: null,
+          isDefault: false,
           systemPromptAppend: '',
           instructions: '',
         })
-        // The workspace's own default outranks the global one.
-        await expect(agents.default(DEFAULT_WORKSPACE_ID)).resolves.toMatchObject({
-          id: DEFAULT_AGENT_ID,
-        })
+        // One global default: the one the seed wrote.
+        await expect(agents.default(ownerId, null)).resolves.toMatchObject({ name: 'Build', projectId: null })
       })
     })
 
-    it('gives a new workspace no agent of its own and answers with the global Build and Plan', async () => {
-      await withAgents(async ({ agents, workspaces, links, tools, ownerId, pool, schema }) => {
+    it('gives a new project no agent of its own and answers with the global Build and Plan', async () => {
+      await withAgents(async ({ agents, projects, links, tools, ownerId, pool, schema }) => {
         // A boot syncs the registry before the seed; here the catalog is written first in the same order.
         await tools.sync(ownerId, [...GLOBAL_PLAN_TOOL_NAMES].map((name) => ({ name })))
         await seedGlobalAgents(pool, schema)
-        const workspace = await otherWorkspace(workspaces, ownerId)
-        const all = await agents.list(workspace.id)
+        const project = await otherProject(projects, ownerId)
+        const all = await agents.listForProject(ownerId, project.id)
         const build = all.find((agent) => agent.name === 'Build')
         const plan = all.find((agent) => agent.name === 'Plan')
 
-        // Only the two globals: a new workspace is not seeded with a pair of its own any more.
-        expect(all).toHaveLength(2)
+        // Only the globals: a new project is not seeded with a pair of its own any more.
+        expect(all).toHaveLength(3)
         expect(build).toMatchObject({
-          workspaceId: null,
+          projectId: null,
           isDefault: true,
           allowAll: true,
           systemPromptAppend: '',
         })
         expect(plan).toMatchObject({
-          workspaceId: null,
+          projectId: null,
           isDefault: false,
           allowAll: false,
           description: 'Read-only: explores and plans, never edits.',
           systemPromptAppend: '',
           instructions: PLAN_AGENT_INSTRUCTIONS,
         })
-        await expect(agents.default(workspace.id)).resolves.toMatchObject({ name: 'Build', workspaceId: null })
+        await expect(agents.default(ownerId)).resolves.toMatchObject({ name: 'Build', projectId: null })
         if (plan === undefined) throw new Error('Plan was not seeded')
         const granted = await links.readAgent(plan.id)
         const catalog = await tools.list(ownerId)
@@ -140,10 +138,10 @@ if (url === undefined) {
     it('creates a global profile once per owner and keeps exactly one global default', async () => {
       await withAgents(async ({ agents, ownerId, pool, schema }) => {
         const global = await agents.createGlobal(ownerId, { name: 'Global reviewer' })
-        expect(global).toMatchObject({ ownerId, workspaceId: null, isDefault: false })
+        expect(global).toMatchObject({ ownerId, projectId: null, isDefault: false })
 
         const globals = await agents.listGlobal(ownerId, 'agent')
-        expect(globals.map((agent) => agent.name)).toEqual(['Build', 'Global reviewer', 'Plan'])
+        expect(globals.map((agent) => agent.name)).toEqual(['Build', 'General', 'Global reviewer', 'Plan'])
         // Another kind is not in this list; sub agents have their own.
         await expect(agents.listGlobal(ownerId, 'subagent')).resolves.toMatchObject([{ name: 'Explore' }])
 
@@ -155,10 +153,10 @@ if (url === undefined) {
     })
 
     it('records a profile with its own instructions', async () => {
-      await withAgents(async ({ agents, workspaces, ownerId }) => {
-        const workspace = await otherWorkspace(workspaces, ownerId)
+      await withAgents(async ({ agents, projects, ownerId }) => {
+        const project = await otherProject(projects, ownerId)
 
-        const agent = await agents.create(workspace.id, {
+        const agent = await agents.createForProject(project.id, {
           name: 'Reviewer',
           allowAll: false,
           systemPromptAppend: 'You review code.',
@@ -166,7 +164,7 @@ if (url === undefined) {
         })
 
         expect(agent).toMatchObject({
-          workspaceId: workspace.id,
+          projectId: project.id,
           name: 'Reviewer',
           isDefault: false,
           allowAll: false,
@@ -177,9 +175,9 @@ if (url === undefined) {
     })
 
     it('narrows an existing agent', async () => {
-      await withAgents(async ({ agents, workspaces, ownerId }) => {
-        const workspace = await otherWorkspace(workspaces, ownerId)
-        const agent = await agents.create(workspace.id, { name: 'Reviewer' })
+      await withAgents(async ({ agents, projects, ownerId }) => {
+        const project = await otherProject(projects, ownerId)
+        const agent = await agents.createForProject(project.id, { name: 'Reviewer' })
 
         expect(agent.allowAll).toBe(true)
         await expect(agents.update(agent.id, { allowAll: false })).resolves.toMatchObject({
@@ -202,45 +200,57 @@ if (url === undefined) {
       })
     })
 
-    it('refuses to archive or delete the default agent', async () => {
-      await withAgents(async ({ agents }) => {
-        await expect(agents.archive(DEFAULT_AGENT_ID)).rejects.toMatchObject({
+    it('refuses to archive or delete the global default agent', async () => {
+      await withAgents(async ({ agents, ownerId }) => {
+        const fallback = await agents.default(ownerId, null)
+        if (fallback === undefined) throw new Error('The global default agent is missing')
+
+        await expect(agents.archive(fallback.id)).rejects.toMatchObject({
           code: 'AGENT_IMMUTABLE',
           statusCode: 403,
         })
-        await expect(agents.archive(DEFAULT_AGENT_ID)).rejects.toMatchObject({
+        await expect(agents.archive(fallback.id)).rejects.toMatchObject({
           code: 'AGENT_IMMUTABLE',
         })
-        await expect(agents.restore(DEFAULT_AGENT_ID)).rejects.toMatchObject({
+        await expect(agents.restore(fallback.id)).rejects.toMatchObject({
           code: 'AGENT_IMMUTABLE',
         })
-        await expect(agents.remove(DEFAULT_AGENT_ID)).rejects.toMatchObject({
+        await expect(agents.remove(fallback.id)).rejects.toMatchObject({
           code: 'AGENT_IMMUTABLE',
         })
       })
     })
 
     it('archives an agent with its threads and restores only the agent', async () => {
-      await withAgents(async ({ agents, workspaces, threads, ownerId }) => {
-        const workspace = await otherWorkspace(workspaces, ownerId)
-        const agent = await agents.create(workspace.id, { name: 'Reviewer' })
+      await withAgents(async ({ agents, projects, threads, ownerId }) => {
+        const project = await otherProject(projects, ownerId)
+        const agent = await agents.createForProject(project.id, { name: 'Reviewer' })
         const thread = await threads.create(ownerId, 1, {
-          workspaceId: workspace.id,
+          projectId: project.id,
           agentId: agent.id,
         })
 
         const archived = await agents.archive(agent.id)
         expect(archived?.archivedAt).toBeInstanceOf(Date)
-        // The workspace's own default agent stays live; the archived listing holds this one alone.
-        await expect(agents.list(workspace.id)).resolves.toMatchObject([{ name: 'Build', isDefault: true }, { name: 'Plan', isDefault: false }])
-        await expect(agents.list(workspace.id, { archived: true })).resolves.toMatchObject([
+        // The global profiles stay live; the archived listing holds this one alone.
+        await expect(agents.listForProject(ownerId, project.id)).resolves.toMatchObject([
+          { name: 'Build', isDefault: true },
+          { name: 'General', isDefault: false },
+          { name: 'Plan', isDefault: false },
+        ])
+        await expect(agents.listForProject(ownerId, project.id, { archived: true })).resolves.toMatchObject([
           { id: agent.id },
         ])
         await expect(threads.list(ownerId)).resolves.toHaveLength(0)
 
         const restored = await agents.restore(agent.id)
         expect(restored?.archivedAt).toBeNull()
-        await expect(agents.list(workspace.id)).resolves.toMatchObject([{ name: 'Build' }, { name: 'Plan' }, { id: agent.id }])
+        await expect(agents.listForProject(ownerId, project.id)).resolves.toMatchObject([
+          { name: 'Build' },
+          { name: 'General' },
+          { name: 'Plan' },
+          { id: agent.id },
+        ])
         await expect(threads.list(ownerId)).resolves.toHaveLength(0)
         await expect(threads.list(ownerId, { archived: true })).resolves.toMatchObject([
           { id: thread.id },
@@ -249,9 +259,9 @@ if (url === undefined) {
     })
 
     it('refuses to remove a live agent', async () => {
-      await withAgents(async ({ agents, workspaces, ownerId }) => {
-        const workspace = await otherWorkspace(workspaces, ownerId)
-        const agent = await agents.create(workspace.id, { name: 'Reviewer' })
+      await withAgents(async ({ agents, projects, ownerId }) => {
+        const project = await otherProject(projects, ownerId)
+        const agent = await agents.createForProject(project.id, { name: 'Reviewer' })
 
         await expect(agents.remove(agent.id)).rejects.toMatchObject({
           code: 'AGENT_NOT_ARCHIVED',
@@ -261,11 +271,11 @@ if (url === undefined) {
     })
 
     it('refuses to remove an archived agent holding a thread restored on its own', async () => {
-      await withAgents(async ({ agents, workspaces, threads, ownerId }) => {
-        const workspace = await otherWorkspace(workspaces, ownerId)
-        const agent = await agents.create(workspace.id, { name: 'Reviewer' })
+      await withAgents(async ({ agents, projects, threads, ownerId }) => {
+        const project = await otherProject(projects, ownerId)
+        const agent = await agents.createForProject(project.id, { name: 'Reviewer' })
         const thread = await threads.create(ownerId, 1, {
-          workspaceId: workspace.id,
+          projectId: project.id,
           agentId: agent.id,
         })
 
@@ -279,26 +289,26 @@ if (url === undefined) {
       })
     })
 
-    it('refuses to add or edit an agent in an archived workspace', async () => {
-      await withAgents(async ({ agents, workspaces, ownerId }) => {
-        const workspace = await otherWorkspace(workspaces, ownerId)
-        const agent = await agents.create(workspace.id, { name: 'Reviewer' })
-        await workspaces.archive(workspace.id)
+    it('refuses to add or edit an agent in an archived project', async () => {
+      await withAgents(async ({ agents, projects, ownerId }) => {
+        const project = await otherProject(projects, ownerId)
+        const agent = await agents.createForProject(project.id, { name: 'Reviewer' })
+        await projects.archive(project.id)
 
-        await expect(agents.create(workspace.id, { name: 'Other' })).rejects.toMatchObject({
-          code: 'WORKSPACE_ARCHIVED',
+        await expect(agents.createForProject(project.id, { name: 'Other' })).rejects.toMatchObject({
+          code: 'PROJECT_ARCHIVED',
           statusCode: 409,
         })
         await expect(agents.update(agent.id, { name: 'Other' })).rejects.toMatchObject({
-          code: 'WORKSPACE_ARCHIVED',
+          code: 'PROJECT_ARCHIVED',
         })
       })
     })
 
     it('deletes an archived agent and answers undefined afterwards', async () => {
-      await withAgents(async ({ agents, workspaces, ownerId }) => {
-        const workspace = await otherWorkspace(workspaces, ownerId)
-        const agent = await agents.create(workspace.id, { name: 'Reviewer' })
+      await withAgents(async ({ agents, projects, ownerId }) => {
+        const project = await otherProject(projects, ownerId)
+        const agent = await agents.createForProject(project.id, { name: 'Reviewer' })
         await agents.archive(agent.id)
 
         await expect(agents.remove(agent.id)).resolves.toBe(true)
