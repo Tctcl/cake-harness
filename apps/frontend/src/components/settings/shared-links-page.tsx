@@ -2,15 +2,13 @@ import { useEffect, useState } from 'react'
 
 import type { ShareLink } from '../../lib/share-api.ts'
 import { listShares, revokeShare, shareUrl } from '../../lib/share-api.ts'
+import { describeScope } from '../../lib/share-scope.ts'
 import { Button } from '../ui/button.tsx'
 
 const describeTarget = (link: ShareLink): string => {
   const name = link.targetName ?? 'a deleted target'
-  if (link.kind === 'artifact') return `Artifact · ${name}`
 
-  return link.entryIds === null
-    ? `Conversation · ${name}`
-    : `Conversation · ${name} · ${String(link.entryIds.length)} messages`
+  return link.kind === 'artifact' ? `Artifact · ${name}` : `Conversation · ${name} · ${describeScope(link.scope)}`
 }
 
 const describeExpiry = (link: ShareLink): string =>
@@ -67,7 +65,7 @@ export function SharedLinksPage() {
   if (links.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
-        No links yet. Share an artifact from its card, or a conversation from the bar above the composer.
+        No links yet. Share an artifact from its card, or a conversation from its menu in the sidebar.
       </p>
     )
   }

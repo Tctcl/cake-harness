@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ShareLink } from '../../lib/share-api.ts'
+import { DEFAULT_SHARE_SCOPE } from '../../lib/share-api.ts'
 import { SharedLinksPage } from './shared-links-page.tsx'
 
 const TOKEN = 'A'.repeat(43)
@@ -12,7 +13,7 @@ const linkOf = (overrides: Partial<ShareLink> = {}): ShareLink => ({
   kind: 'artifact',
   targetId: '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f',
   targetName: 'build.png',
-  entryIds: null,
+  scope: DEFAULT_SHARE_SCOPE,
   createdAt: '2026-01-01T00:00:00.000Z',
   expiresAt: null,
   revokedAt: null,
@@ -42,7 +43,7 @@ describe('SharedLinksPage', () => {
         token: 'B'.repeat(43),
         kind: 'conversation',
         targetName: 'Build the thing',
-        entryIds: [1, 2, 3],
+        scope: { toolCalls: true, subagents: false, artifacts: true, excludedArtifactIds: [] },
         expiresAt: '2026-02-01T00:00:00.000Z',
       }),
     ])
@@ -50,7 +51,7 @@ describe('SharedLinksPage', () => {
     render(<SharedLinksPage />)
 
     expect(await screen.findByText('Artifact · build.png')).toBeInTheDocument()
-    expect(screen.getByText('Conversation · Build the thing · 3 messages')).toBeInTheDocument()
+    expect(screen.getByText('Conversation · Build the thing · Messages · tool calls · files')).toBeInTheDocument()
     expect(screen.getByText(/^No expiry/)).toBeInTheDocument()
     expect(screen.getByText(/^Expires /)).toBeInTheDocument()
     expect(screen.getByText(new RegExp(`/s/${TOKEN}$`))).toBeInTheDocument()

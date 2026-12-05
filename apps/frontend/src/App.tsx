@@ -441,6 +441,9 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
       onArchiveProject={(project) => void archive(project.id)}
       onSelect={setThreadId}
       onReorder={(ids) => void reorder(ids)}
+      onRenamed={renameInList}
+      // The sidebar lists live conversations only, so an archived one leaves it rather than staying as a dead row.
+      onArchived={(id) => setThreads((current) => current.filter((thread) => thread.id !== id))}
     />
   )
 
