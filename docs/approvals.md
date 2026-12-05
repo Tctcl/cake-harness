@@ -3,8 +3,8 @@
 What happens to a single tool call after a grant let the tool exist at all: run it, stop and ask
 a person, or refuse it.
 
-Status: **implemented.** The policy, the durable pause, the chat card, the audit trail and the
-settings editor are on `main`.
+Status: **implemented.** The policy, the durable pause, the chat card, the audit trail, the settings editor and the
+per-conversation permission mode are on `main`.
 
 Scope: **backend, frontend and docs.**
 
@@ -61,10 +61,11 @@ one. An unreadable pattern is refused when it is saved, and an unreadable stored
 to the defaults rather than silently weakening itself.
 
 Sub agents take the project layer and the defaults: their profiles have no policy field in the
-settings UI, so the layer they run under is the one around them. A sub agent's call that stops at
-a gate is answered from the thread that delegated it — its card is drawn in that thread's
-delegation panel, and the decision is recorded in the child conversation it decided, which is the
-transcript that panel shows.
+settings UI, so the layer they run under is the one around them — and the mode of the conversation
+that delegated them. A sub agent's call that stops at a gate is answered from the thread that
+delegated it: its card is drawn in that thread's delegation panel **and** above the main chat's
+composer, labelled with the sub agent's name, and the decision is recorded in the child conversation
+it decided.
 
 ## What "ask" does
 
@@ -94,12 +95,37 @@ A deny by *policy* needs no person: the call ends at once with the rule's own wo
 has no card and no route that could answer it; it is refused with a reason that says so rather
 than run unreviewed.
 
+## The permission mode
+
+Above the policy sits one setting a person flips per conversation, next to the agent and model switches:
+**Ask** (the default) or **YOLO**. It is stored on the conversation (`chat_threads.permission_mode`) and changed through
+`PATCH /threads/:threadId/permission-mode`.
+
+- **Ask** is everything described on this page: the layers decide, and a call that needs an answer waits for one.
+- **YOLO** runs every call that would need an approval without asking.
+
+YOLO is a shortcut for the *prompt*, never for the grant. The tool still has to be in the conversation's selection — an
+agent is not given a tool it was never granted, a project exclusion still hides a shared one, and `deny` is a decision
+rather than a prompt, so it still refuses. What YOLO skips is `ask`: the gate lets the call through and appends the audit
+entry itself, with the decision `yolo`.
+
+- `ApprovalRepository.decisionsFor(conversationId)` reads the policy and the mode in one query, per call.
+- Switching to YOLO also answers the calls the conversation (and its sub agents) were **already** waiting on, each
+  recorded as auto-approved. Leaving one parked would be the one prompt the mode promised to skip.
+- A sub agent has no row of its own: it inherits the mode of the thread that delegated it, which is the same branch of
+  the query that finds its policy layers.
+- A trigger-started conversation starts on Ask like any other; only a person switching it changes that.
+- Every change leaves a display-only `cake.permission-mode` entry in the transcript, rendered as a divider, so the
+  transcript always says from where calls ran unasked.
+
 ## The audit trail
 
-Every decision a person makes is appended to the conversation as a `cake.tool-approval` entry:
-the call id, the tool, the decision and the reason. It is display-only — the model never reads it
-as something typed to it — and the transcript renders it as a divider, so a conversation shows
-what was approved and what was refused, in the order it happened.
+Every decision is appended to the conversation as a `cake.tool-approval` entry: the call id, the
+tool, the decision and the reason. A decision a person made is `once`, `conversation` or `deny`; a call the
+conversation's YOLO mode let through is `yolo`, so a conversation always shows which calls ran
+unasked. It is display-only — the model never reads it as something typed to it — and the transcript
+renders it as a divider, so a conversation shows what was approved and what was refused, in the
+order it happened.
 
 The entry is committed *before* the decision is delivered, in two commits rather than one. A crash
 between them leaves a call still waiting for an answer the person can simply give again; it can
@@ -111,8 +137,10 @@ never lose the record.
   `evaluateApproval()`, all pure.
 - `apps/backend/src/approvals/approval-gate.ts` — the signal, the conversation document, the audit
   entry, and `gateTool()`, which is what a tool's `execute` becomes.
-- `apps/backend/src/approvals/approval-repository.ts` — the layers behind one conversation, read per
+- `apps/backend/src/approvals/approval-repository.ts` — the layers and the mode behind one conversation, read per
   call so an edit decides the next call rather than the next conversation.
+- `apps/backend/src/approvals/permission-mode.ts`, `permission-mode-switch.ts` and `pending-approvals.ts` — the two
+  modes and the transcript line, the switch (row, divider, then the calls already waiting) and the scan for those.
 - `apps/backend/src/agents/tool-registry.ts` — every installed tool is re-installed once with the
   gate in front of its `execute`, so a tool added tomorrow is gated without being remembered. A
   tool that joins a turn's selection *after* the registry — the `skill` tool, an MCP server's

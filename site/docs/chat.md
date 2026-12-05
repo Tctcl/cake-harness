@@ -42,6 +42,7 @@ The conversation controls provide a quick switch for:
 | Agent | Answer with another profile the project sees, global or its own |
 | Model | Use another model from the install's list |
 | Thinking level | Change the reasoning level for this chat |
+| Approvals | **Ask** prompts when a tool call needs approval; **YOLO** runs those calls without asking |
 
 These controls change the conversation without redefining the reusable agent profile. They do not add tool grants and they do not change which account pays: an account belongs to the install and the model's route decides, so configure profiles in **Settings → Agents & prompts** and accounts in **Settings → Providers**.
 
@@ -53,6 +54,15 @@ request that follows — so the correction reaches this turn.
 
 The button beside send stops the run. Everything that happened before the stop stays in the
 transcript and the run is marked **Stopped**, not failed.
+
+**YOLO** is an approval shortcut, not a grant: a tool the agent never had is still missing from its schema,
+project exclusions still apply, and a policy `deny` still refuses. Only the prompts are skipped. The switch is
+warning-coloured while it is on, every change leaves a context line in the transcript, and each call it let
+through is recorded as auto-approved in the approvals audit. Switching to YOLO answers the approvals the
+conversation was already waiting on, and sub agents started from a YOLO conversation inherit it.
+
+An approval a **sub agent** stops on is answerable from the main chat too: its card appears above the
+composer, labelled with the sub agent's name, next to the copy inside the child's own transcript.
 
 `state` pins a short block of decisions, open questions and dead ends. Cake restates it in every
 turn, so it survives a compaction that summarizes the middle of a long conversation. Writing an
