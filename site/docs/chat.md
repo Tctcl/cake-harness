@@ -120,6 +120,7 @@ Right panel **+** opens a view. Several can sit in tabs or a split.
 | Sub agents | The children of this conversation: one row each with model, status and elapsed time, finished ones folded at the bottom |
 | Todos | The task list, each item's checks and results, the children working under it |
 | Terminal | A PTY inside the environment container |
+| Files | The environment's tree, and one file: highlighted source or a rendered Markdown file |
 | Provider usage | The providers this project reaches. The counters still read zero: nothing records usage yet |
 
 ## Live updates and durability

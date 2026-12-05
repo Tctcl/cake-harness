@@ -121,6 +121,7 @@ Container. Das Tool `snapshots` listet diese Turns und holt einen davon zurück;
 | Sub agents | Die Kinder dieser Unterhaltung: je eine Zeile mit Modell, Status und Laufzeit, fertige unten eingeklappt |
 | Todos | Die Aufgabenliste, die Checks und Ergebnisse jedes Items, die Kinder darunter |
 | Terminal | Ein PTY im Container des Environments |
+| Files | Der Dateibaum des Environments und eine Datei: hervorgehobener Quelltext oder eine gerenderte Markdown-Datei |
 | Provider usage | Die Provider, die dieses Projekt erreicht. Die Zähler stehen noch auf null: bisher schreibt nichts Usage mit |
 
 ## Live-Updates und Dauerhaftigkeit
