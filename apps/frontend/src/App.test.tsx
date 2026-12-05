@@ -379,6 +379,71 @@ describe('App', () => {
     expect(created['environmentId']).toBeUndefined()
   })
 
+  it('creates a project from the sidebar and opens its page', async () => {
+    const base = stubBackend()
+    const environment = {
+      id: 'e1',
+      name: 'Node',
+      kind: 'docker-container',
+      folder: '/home/dev/workspace',
+      image: 'node:26',
+      tooling: [],
+      containerId: null,
+      sshPort: 2222,
+      projects: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    const created = project('new-project-id', 'chord-postgres', 'chord-postgres', 2)
+    const list: unknown[] = []
+    const backend = vi.fn((path: string, init?: RequestInit) => {
+      if (path === '/environments') return reply({ environments: [environment] })
+      if (path === '/projects' && init?.method === 'POST') {
+        list.push(created)
+
+        return reply(created)
+      }
+      // The sidebar re-reads the live list after the create, so the new heading comes from here.
+      if (path === '/projects') return reply({ projects: list })
+
+      return base(path, init)
+    })
+    vi.stubGlobal('fetch', backend)
+    vi.stubGlobal(
+      'EventSource',
+      class {
+        addEventListener() {}
+        close() {}
+      },
+    )
+
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'New project' })
+    expect(await within(dialog).findByRole('option', { name: /Node/ })).toBeInTheDocument()
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'chord-postgres' } })
+    fireEvent.change(within(dialog).getByLabelText('Remote URL'), {
+      target: { value: 'https://github.com/Tctcl/chord-postgres.git' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create project' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New project' })).toBeNull())
+
+    const posted = backend.mock.calls.find((call) => call[0] === '/projects' && call[1]?.method === 'POST')
+    expect(JSON.parse(String(posted?.[1]?.body))).toEqual({
+      name: 'chord-postgres',
+      mode: 'clone',
+      environmentId: environment.id,
+      remoteUrl: 'https://github.com/Tctcl/chord-postgres.git',
+    })
+
+    // The new project is a heading in the sidebar, and its page is open over the chat the way the ⋯ menu opens it.
+    expect(await screen.findByRole('button', { name: 'chord-postgres' })).toBeInTheDocument()
+    const page = await screen.findByRole('dialog', { name: 'Project' })
+    expect(within(page).getAllByRole('heading', { name: 'chord-postgres' }).length).toBeGreaterThan(0)
+  })
+
   it('names the agent of the open conversation in the info panel', async () => {
     vi.stubGlobal('fetch', stubBackend())
     vi.stubGlobal(

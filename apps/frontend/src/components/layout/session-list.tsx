@@ -27,6 +27,8 @@ type SessionListProps = {
   /** Project ids and `no-project`: a folded group hides its conversations until it is opened again. */
   collapsed: ReadonlySet<string>
   onToggle: (key: string) => void
+  /** Opens the dialog that creates a project, which then appears as a heading here. */
+  onNewProject: () => void
   /** Start a conversation in a project, or under no project when `null` is given. */
   onCreate: (projectId: string | null) => void
   onOpenProject: (project: Project) => void
@@ -66,6 +68,7 @@ function SessionList({
   loading,
   collapsed,
   onToggle,
+  onNewProject,
   onCreate,
   onOpenProject,
   onProjectSettings,
@@ -110,13 +113,21 @@ function SessionList({
   return (
     <>
       {loading ? <p className="px-2 pb-2 text-xs text-muted-foreground">Loading…</p> : null}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="mb-1 w-full justify-start text-xs text-muted-foreground"
+        onClick={onNewProject}
+      >
+        <PlusIcon /> New project
+      </Button>
       {!loading && empty ? (
         <Empty className="p-2">
           <EmptyHeader>
             <EmptyTitle className="text-sm">No conversations yet.</EmptyTitle>
             <EmptyDescription className="text-xs">
-              A project is a folder a conversation works in; start one from its +, or from the one below for a chat about
-              nothing in particular.
+              A project is a folder a conversation works in; create one above, then start a conversation from its +, or
+              from the one below for a chat about nothing in particular.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
