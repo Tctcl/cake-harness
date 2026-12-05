@@ -4,6 +4,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 
 import type { Agent } from '../agent.js'
 import { AppError } from '../errors.js'
+import { SANDBOXED_FILE_CONTENT_SECURITY_POLICY, servedFileContentDisposition } from '../files/served-file.js'
 import { ShareRateLimit } from '../sharing/public-rate-limit.js'
 import type { SendIndex } from '../static.js'
 
@@ -12,6 +13,9 @@ import type { SendIndex } from '../static.js'
  * no third-party origin, no frame around it, no form and no inline script. `style-src` allows inline styles because the
  * app's styling is generated CSS injected by the bundle, and `img-src` allows `data:` for the same reason fonts and
  * icons do.
+ *
+ * The files a link carries get none of this: their bytes answer under `SANDBOXED_FILE_CONTENT_SECURITY_POLICY`, because a
+ * script this page may load is a script a shared `.html` would run as this origin.
  */
 export const SHARE_CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
@@ -134,10 +138,10 @@ const publicShareSchema = {
 } as const
 
 /** The headers every public answer carries: unindexable, unembeddable, and readable by this origin alone. */
-const publicHeaders = (reply: FastifyReply): FastifyReply =>
+const publicHeaders = (reply: FastifyReply, policy = SHARE_CONTENT_SECURITY_POLICY): FastifyReply =>
   reply
     .header('x-robots-tag', 'noindex, nofollow, noarchive')
-    .header('content-security-policy', SHARE_CONTENT_SECURITY_POLICY)
+    .header('content-security-policy', policy)
     .header('referrer-policy', 'no-referrer')
     .header('x-content-type-options', 'nosniff')
     .header('cross-origin-resource-policy', 'same-origin')
@@ -215,10 +219,11 @@ export const publicShareRoutes: FastifyPluginAsync<PublicShareOptions> = async (
       const content = await options.agent.shares.artifactContent(request.params.token)
       if (content === undefined) throw shareNotFound()
 
-      publicHeaders(reply)
+      // The bytes are not the page: they are sandboxed, so a file that is a document cannot act as this origin.
+      publicHeaders(reply, SANDBOXED_FILE_CONTENT_SECURITY_POLICY)
       reply
         .header('content-type', share.mimeType)
-        .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(share.name)}`)
+        .header('content-disposition', servedFileContentDisposition(share.name, share.mimeType))
         // A share dies before its bytes do: no cache may keep answering after the link is revoked.
         .header('cache-control', 'no-store')
 
@@ -240,10 +245,10 @@ export const publicShareRoutes: FastifyPluginAsync<PublicShareOptions> = async (
       const content = await options.agent.shares.artifactContent(request.params.token, artifact.id)
       if (content === undefined) throw shareNotFound()
 
-      publicHeaders(reply)
+      publicHeaders(reply, SANDBOXED_FILE_CONTENT_SECURITY_POLICY)
       reply
         .header('content-type', artifact.mimeType)
-        .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(artifact.name)}`)
+        .header('content-disposition', servedFileContentDisposition(artifact.name, artifact.mimeType))
         .header('cache-control', 'no-store')
 
       return reply.send(Buffer.from(content))

@@ -9,6 +9,7 @@ import type { Agent } from '../agent.js'
 import type { Actor } from '../auth/actor.js'
 import type { AuthService } from '../auth/service.js'
 import { loadConfig } from '../config.js'
+import { SANDBOXED_FILE_CONTENT_SECURITY_POLICY } from '../files/served-file.js'
 import { SHARE_CONTENT_SECURITY_POLICY } from './public-share.js'
 import { buildServer } from '../server.js'
 import { ShareRateLimit } from '../sharing/public-rate-limit.js'
@@ -19,7 +20,11 @@ const DATABASE_URL = 'postgres://test:test@localhost:5432/cake_test'
 
 /** A token of the shape minting produces: 43 base64url characters. */
 const TOKEN = 'A'.repeat(43)
+const ARTIFACT_TOKEN = 'C'.repeat(43)
 const OTHER_TOKEN = 'B'.repeat(43)
+const HTML_ID = '5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80'
+const IMAGE_ID = '6e5f4a71-8c9d-4e2f-a03b-4c5d6e7f8091'
+const PDF_ID = '7f605b82-9d0e-4f30-b14c-5d6e7f809102'
 
 const OWNER: Actor = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -37,6 +42,22 @@ const conversationShare: PublicShare = {
     { id: 2, role: 'assistant', text: 'It failed.' },
   ],
   truncated: false,
+  // Two of the types a link can carry: the one that would run as the app if it were served as a page, and one a browser
+  // draws.
+  artifacts: [
+    { id: HTML_ID, name: 'report.html', mimeType: 'text/html', size: 24, kind: 'text' },
+    { id: IMAGE_ID, name: 'build.png', mimeType: 'image/png', size: 4, kind: 'image' },
+    { id: PDF_ID, name: 'datasheet.pdf', mimeType: 'application/pdf', size: 9, kind: 'pdf' },
+  ],
+}
+
+/** An artifact share whose file is a document: the same sandbox answer has to hold on the other public route too. */
+const artifactShare: PublicShare = {
+  kind: 'artifact',
+  name: 'report.html',
+  mimeType: 'text/html',
+  size: 24,
+  createdAt: '2026-01-01T00:00:00.000Z',
 }
 
 /**
@@ -59,9 +80,14 @@ const serverOf = (options: { readonly signedIn?: boolean; readonly rateLimit?: S
     capabilities: { skills: {} },
     providers: { logins: async () => [], models: async () => [] },
     shares: {
-      resolve: async (token: string) => (token === TOKEN ? conversationShare : undefined),
+      resolve: async (token: string) => {
+        if (token === TOKEN) return conversationShare
+        if (token === ARTIFACT_TOKEN) return artifactShare
+
+        return undefined
+      },
       artifactContent: async (token: string) =>
-        token === TOKEN ? Buffer.from('shared bytes') : undefined,
+        token === TOKEN || token === ARTIFACT_TOKEN ? Buffer.from('shared bytes') : undefined,
       list: async () => [],
       create: async () => {
         throw new Error('not used')
@@ -130,6 +156,57 @@ describe('the public share surface', () => {
       expect(response.headers['content-type']).toContain('text/html')
       expect(response.headers['x-robots-tag']).toContain('noindex')
       expect(response.body).toContain('Cake')
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('serves every shared file sandboxed, never under the policy the page itself carries', async () => {
+    const server = serverOf()
+    try {
+      for (const url of [
+        `/s/${TOKEN}/artifacts/${HTML_ID}/content`,
+        `/s/${TOKEN}/artifacts/${IMAGE_ID}/content`,
+        `/s/${ARTIFACT_TOKEN}/content`,
+      ]) {
+        const response = await server.inject({ method: 'GET', url })
+        const policy = String(response.headers['content-security-policy'])
+
+        expect(response.statusCode).toBe(200)
+        expect(policy).toBe(SANDBOXED_FILE_CONTENT_SECURITY_POLICY)
+        expect(policy).toContain('sandbox')
+        // The one directive that would let a shared page run as this origin, whichever way it arrived.
+        expect(policy).not.toContain('script-src')
+        expect(policy).toContain("default-src 'none'")
+        // Everything else the public answer promises still holds for the bytes.
+        expect(response.headers['x-content-type-options']).toBe('nosniff')
+        expect(response.headers['cache-control']).toBe('no-store')
+        expect(response.headers['x-robots-tag']).toContain('noindex')
+        expect(response.headers['referrer-policy']).toBe('no-referrer')
+      }
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('keeps the file its own type: a shared HTML file is HTML, and a shared image is an image', async () => {
+    const server = serverOf()
+    try {
+      const html = await server.inject({ method: 'GET', url: `/s/${TOKEN}/artifacts/${HTML_ID}/content` })
+      expect(html.headers['content-type']).toBe('text/html')
+      expect(html.headers['content-disposition']).toBe(
+        `inline; filename="report.html"; filename*=UTF-8''report.html`,
+      )
+
+      const image = await server.inject({ method: 'GET', url: `/s/${TOKEN}/artifacts/${IMAGE_ID}/content` })
+      expect(image.headers['content-type']).toBe('image/png')
+
+      // A PDF cannot be drawn under the sandbox in every browser, so it arrives as a file instead of a blank tab.
+      const pdf = await server.inject({ method: 'GET', url: `/s/${TOKEN}/artifacts/${PDF_ID}/content` })
+      expect(pdf.headers['content-type']).toBe('application/pdf')
+      expect(pdf.headers['content-disposition']).toBe(
+        `attachment; filename="datasheet.pdf"; filename*=UTF-8''datasheet.pdf`,
+      )
     } finally {
       await server.close()
     }
