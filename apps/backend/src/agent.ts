@@ -153,6 +153,7 @@ import type {
 } from './subagents/subagent-repository.js'
 import { DelegationRepository } from './delegations/delegation-repository.js'
 import type { DelegationRecord } from './delegations/delegation-repository.js'
+import { delegationTimingOf } from './delegations/delegation-timing.js'
 import { environmentBootstrapToken } from './environments/bootstrap-token.js'
 import { AuthService } from './auth/service.js'
 import { coAuthorTrailer } from './auth/co-author.js'
@@ -374,6 +375,10 @@ export interface DelegationUpdate {
   readonly subagentId: string
   readonly subagentName: string
   readonly status: 'running' | 'done' | 'failed'
+  /** When the child started, epoch milliseconds: the panel measures a running child's elapsed time from it. */
+  readonly startedAt: number
+  /** When the child finished, epoch milliseconds, or null while it still runs. */
+  readonly finishedAt: number | null
   readonly worktreePath: string | null
   readonly worktreeBranch: string | null
   /** The parent item this delegation was started for, or null when it was started without one. */
@@ -703,6 +708,7 @@ export const readDelegationUpdate = async (
     subagentId: delegation.subagentId,
     subagentName: delegation.subagentName,
     status: delegation.status,
+    ...delegationTimingOf(delegation),
     worktreePath: delegation.worktreePath,
     worktreeBranch: delegation.worktreeBranch,
     todoItemId: delegation.todoItemId,
