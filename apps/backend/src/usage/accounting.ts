@@ -144,6 +144,18 @@ export interface ModelSpend {
   readonly pricedCalls: number
 }
 
+/** One provider account's share of the month, as the ledger attributes it. */
+export interface AccountSpend {
+  readonly accountId: string
+  readonly provider: string
+  readonly label: string
+  readonly calls: number
+  readonly costUsd: number
+  /** How much of `costUsd` is the equivalent API price of a subscription rather than a bill. */
+  readonly estimatedCostUsd: number
+  readonly pricedCalls: number
+}
+
 /** One agent's share of a project's spend. A sub agent's child conversation counts for that sub agent. */
 export interface AgentSpend extends Omit<ModelSpend, 'provider' | 'model'> {
   readonly agentId: string | null

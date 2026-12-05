@@ -27,6 +27,7 @@ import { fileRoutes } from '../routes/files.js'
 import { terminalRoutes } from '../routes/terminals.js'
 import { registerStatic } from '../static.js'
 import { threadRoutes } from '../routes/threads.js'
+import { accountSpendRoutes } from '../routes/account-spend.js'
 import { triggerRoutes } from '../routes/triggers.js'
 import { triggerWebhookRoutes } from '../routes/trigger-webhooks.js'
 import { updateRoutes } from '../routes/updates.js'
@@ -94,6 +95,7 @@ export async function registerPlugins(
   await server.register(credentialRoutes, { agent: options.agent })
   await server.register(providerRoutes, { agent: options.agent })
   await server.register(usageRoutes, { agent: options.agent })
+  await server.register(accountSpendRoutes, { agent: options.agent })
   await server.register(environmentRoutes, { agent: options.agent, terminals })
   await server.register(terminalRoutes, { environments: options.agent.environments, terminals })
   await server.register(updateRoutes, { agent: options.agent })

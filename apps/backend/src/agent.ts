@@ -62,6 +62,8 @@ import { EnvironmentRepository } from './environments/environment-repository.js'
 import { CapabilityLinks } from './capabilities/capability-links.js'
 import { SkillRepository } from './capabilities/text-repository.js'
 import type { TextEntry } from './capabilities/text-repository.js'
+import { createAccountSpendApi } from './usage/account-spend.js'
+import type { AccountSpendApi } from './usage/account-spend.js'
 import { createUsageApi } from './usage/api.js'
 import type { UsageApi } from './usage/api.js'
 import type { TurnSpend } from './usage/accounting.js'
@@ -522,6 +524,8 @@ export interface Agent {
   providers: ProviderApi
   /** What each project has spent this month, per model and per agent, and the cap it may set. */
   usage: UsageApi
+  /** What each provider account was charged this month, split into the estimated and the exact part. */
+  accountSpend: AccountSpendApi
   /** The files agents sent to their conversations, and the bytes a card downloads. */
   readonly artifacts: ArtifactApi
   /** The links that make one artifact or one conversation readable without a session. */
@@ -1297,6 +1301,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   // The plan's windows are read through when a project asks; nothing about them is stored (see `usage/meters.ts`).
   const meters = createMeterReader({ ownerId, accounts: accountRepository, fetchMeters })
   const usage = createUsageApi({ ownerId, usage: usageRepository, meters })
+  const accountSpend = createAccountSpendApi({ ownerId, usage: usageRepository })
   // Chats authenticate with the accounts: each is its own model-runtime provider (`<provider>~<account id>`), and the
   // router in front of them decides which one a model call spends (see `providers/router-models.ts`).
   const accountModels = createModels({
@@ -1363,7 +1368,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
   const validateSubagentSettings = async (
     settings: {
-      readonly credentialId: string | null
       readonly modelId: string
       readonly allowedModels: readonly string[]
     },
@@ -1505,7 +1509,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       // runs in its parent's place, which the cwd seam resolves for it rather than here.
       toolSelection: async (profile) => toolSelectionOf(profile, [], undefined),
       runSettings: async (profile, modelId, thinkingLevel) =>
-        runSettingsOf(profile, { credentialId: null, modelId, thinkingLevel }),
+        runSettingsOf(profile, { modelId, thinkingLevel }),
       promptAppend: (conversationId, agentId, live) => prompts.append(conversationId, agentId, live),
     },
     // Read per call, not per container: turning the setting on or editing the address applies to the next command.
@@ -1968,6 +1972,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     sshKeys,
     providers,
     usage,
+    accountSpend,
     artifacts,
     shares,
     triggers: triggerService,
@@ -2031,7 +2036,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
     async createSubagent(projectId, input) {
       await validateSubagentSettings({
-        credentialId: input.credentialId ?? null,
         modelId: input.modelId,
         allowedModels: input.allowedModels,
       })
@@ -2041,7 +2045,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
     async createGlobalSubagent(input) {
       await validateSubagentSettings({
-        credentialId: input.credentialId ?? null,
         modelId: input.modelId,
         allowedModels: input.allowedModels,
       })
@@ -2053,7 +2056,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       const existing = await subagents.find(id)
       if (existing === undefined) return undefined
       await validateSubagentSettings({
-        credentialId: patch.credentialId === undefined ? existing.credentialId : patch.credentialId,
         modelId: patch.modelId ?? existing.modelId,
         allowedModels: patch.allowedModels ?? existing.allowedModels,
       })
