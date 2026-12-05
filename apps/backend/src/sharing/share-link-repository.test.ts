@@ -165,11 +165,11 @@ if (url === undefined) {
     const client = new Client({ connectionString: url })
     await client.connect()
     try {
-      for (const table of created.toReversed()) {
-        await client.query(`DROP TABLE IF EXISTS ${table} CASCADE`)
-      }
+      // One statement: a drop per table took longer than the hook's budget on a busy database.
+      await client.query(`DROP TABLE IF EXISTS ${created.join(', ')} CASCADE`)
     } finally {
       await client.end()
     }
-  })
+    // Every case's full schema goes in one drop, which can outlast the default 10 s hook budget.
+  }, 60_000)
 }
