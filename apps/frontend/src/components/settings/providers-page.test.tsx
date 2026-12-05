@@ -30,6 +30,18 @@ const ACCOUNTS = [
   },
 ]
 
+const SPEND = [
+  {
+    accountId: 'account-1',
+    provider: 'opencode-go',
+    label: 'Work key',
+    calls: 12,
+    costUsd: 1.5,
+    estimatedCostUsd: 0.5,
+    pricedCalls: 12,
+  },
+]
+
 const model = (overrides: Record<string, unknown> = {}) => ({
   key: 'claude:claude-fable-5',
   name: 'Claude Fable 5',
@@ -67,6 +79,8 @@ const stubFetch = (models: readonly unknown[] = [model()], status = 200): Call[]
 
       let body: unknown = {}
       if (url === '/provider-accounts') body = { accounts: ACCOUNTS }
+      if (url === '/provider-accounts/spend') body = { accounts: SPEND }
+      if (url.startsWith('/provider-accounts/') && init?.method === 'PUT') body = { ...ACCOUNTS[0], label: 'Renamed' }
       if (url === '/models') body = { models }
       if (url === '/providers') body = { providers: [] }
       if (url === '/providers/logins') body = { methods: [] }
@@ -88,6 +102,29 @@ describe('ProvidersPage', () => {
     expect(await screen.findByText('OpenCode Go · Work key')).toBeInTheDocument()
     expect(screen.getByText(/exact cost/)).toBeInTheDocument()
     expect(screen.getByText(/within limits/)).toBeInTheDocument()
+  })
+
+  it("shows this month's spend per account, with the part of it that is an estimate", async () => {
+    stubFetch()
+    render(<ProvidersPage />)
+
+    expect(await screen.findByText('$1.50 this month · 12 calls · $0.50 of it estimated')).toBeInTheDocument()
+  })
+
+  it('renames an account inline and saves the new label', async () => {
+    const calls = stubFetch()
+    render(<ProvidersPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename Work key' }))
+    const field = screen.getByRole('textbox', { name: 'Rename Work key' })
+    fireEvent.change(field, { target: { value: 'Side project' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.url === '/provider-accounts/account-1' && call.init?.method === 'PUT')).toBe(true),
+    )
+    const put = calls.find((call) => call.url === '/provider-accounts/account-1')
+    expect(JSON.parse(String(put?.init?.body))).toEqual({ label: 'Side project' })
   })
 
   it('lists the one model list with the policy that decides who pays', async () => {
@@ -142,7 +179,9 @@ describe('ProvidersPage', () => {
         const body =
           url === '/provider-accounts'
             ? { accounts: [{ ...ACCOUNTS[0], status: 'needs-reauth', statusReason: 'the token expired' }] }
-            : url === '/models'
+            : url === '/provider-accounts/spend'
+              ? { accounts: [] }
+              : url === '/models'
               ? { models: [model()] }
               : url === '/providers'
                 ? { providers: [] }
