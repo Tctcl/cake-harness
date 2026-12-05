@@ -13,7 +13,9 @@ import type { GlobalModel } from '../providers/model-list.js'
 import { buildServer } from '../server.js'
 import { createPool } from '../storage/postgres/db.js'
 import { CURRENT_SCHEMA_VERSION, createSchema, migrate } from '../storage/postgres/schema.js'
+import type { TodoItem } from '../threads/conversation-todos.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
+import { assigneesOf, todoViewOf } from '../threads/todo-view.js'
 import { switchThreadAgent as switchAgent } from '../threads/agent-switch.js'
 import { switchPermissionMode } from '../approvals/permission-mode-switch.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
@@ -110,42 +112,68 @@ const diffFixture = {
   }],
 }
 
-/** One conversation's task list, shaped exactly as the frame and the routes carry it. */
-const todosFixture = {
-  items: [
-    {
-      id: 1,
-      position: 0,
-      title: 'Fix ERC wiring',
-      detail: 'Route the gate drivers to the half bridge.',
-      status: 'in_progress' as const,
-      checks: [{
-        kind: 'command' as const,
-        name: 'erc',
-        command: 'kicad-cli pcb drc',
-        expect: { kind: 'exit' as const, code: 0 },
-        timeoutSeconds: 60,
-      }],
-      results: {
-        erc: { passed: false, exitCode: 3, at: 1_700_000_000_000, durationMs: 1_200, output: '3 unconnected pads' },
-      },
-      verifiedAt: null,
+/** The delegation the fixture's first item belongs to. */
+const ROUTE_DELEGATION_ID = '0f9e8d7c-6b5a-4c3d-2e1f-0a9b8c7d6e5f'
+
+/**
+ * One conversation's task list. Built by the read model itself rather than written out by hand: the route's response
+ * schema is `additionalProperties: false`, so this fixture is what proves every field the panel reads — the assignee,
+ * the item's own timestamps, its outcome and the check output — survives the trip.
+ */
+const todoItems: readonly TodoItem[] = [
+  {
+    id: 1,
+    position: 0,
+    title: 'Fix ERC wiring',
+    detail: 'Route the gate drivers to the half bridge.',
+    status: 'in_progress',
+    checks: [{
+      kind: 'command',
+      name: 'erc',
+      command: 'kicad-cli pcb drc',
+      expect: { kind: 'exit', code: 0 },
+      timeoutSeconds: 60,
+    }],
+    results: {
+      erc: { passed: false, exitCode: 3, at: 1_700_000_000_000, durationMs: 1_200, output: '3 unconnected pads' },
     },
-    {
-      id: 2,
-      position: 1,
-      title: 'BOM',
-      detail: '',
-      status: 'done' as const,
-      checks: [],
-      results: {},
-      verifiedAt: 1_700_000_000_000,
-    },
-  ],
-  done: 1,
-  total: 2,
-  failingChecks: 1,
-}
+    verifiedEntry: null,
+    verifiedAt: null,
+    delegationId: ROUTE_DELEGATION_ID,
+    startedAt: 1_700_000_000_000,
+    finishedAt: null,
+    outcome: '',
+  },
+  {
+    id: 2,
+    position: 1,
+    title: 'BOM',
+    detail: '',
+    status: 'done',
+    checks: [],
+    results: {},
+    verifiedEntry: 12,
+    verifiedAt: 1_700_000_000_000,
+    delegationId: null,
+    startedAt: 1_699_999_000_000,
+    finishedAt: 1_700_000_000_000,
+    outcome: 'Everyone agreed on the alternates.',
+  },
+]
+
+const todosFixture = todoViewOf(todoItems, {
+  outputs: true,
+  commands: true,
+  assignees: assigneesOf([{
+    id: ROUTE_DELEGATION_ID,
+    subagentId: '8a7b6c5d-4e3f-4a2b-9c1d-0e1f2a3b4c5d',
+    subagentName: 'Reviewer',
+    status: 'running',
+    startedAt: new Date(1_700_000_000_000),
+    finishedAt: null,
+    resultSummary: null,
+  }]),
+})
 
 /** The real route, repositories and migration over an isolated set of tables for each case. */
 const url = process.env['DATABASE_URL']
@@ -773,6 +801,13 @@ if (url === undefined) {
         expect(listed.statusCode).toBe(200)
         expect(listed.json()).toEqual(todosFixture)
         expect(listed.json().items[0].results.erc.output).toBe('3 unconnected pads')
+        // The rows the panel reads beside the verdicts: who owns the item, when it ran, and how it ended.
+        expect(listed.json().items[0].assignee).toMatchObject({ name: 'Reviewer', status: 'running' })
+        expect(listed.json().items[0].startedAt).toBe(1_700_000_000_000)
+        expect(listed.json().items[1]).toMatchObject({
+          finishedAt: 1_700_000_000_000,
+          outcome: 'Everyone agreed on the alternates.',
+        })
       } finally {
         await server.close()
       }
