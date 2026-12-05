@@ -33,7 +33,7 @@ Planning has that need, so plan is a mode. Independent verification does not, so
 
 | Mode | Grant ceiling | Loop primitive | Output |
 | --- | --- | --- | --- |
-| ask | none | single call | answer |
+| answer | none | single call | answer |
 | investigate | read, search, git, fetch | ReAct | findings with paths and lines |
 | plan | read, search, git, fetch | plan-execute (plan half) | ordered steps, files, checks, open questions |
 | build | read, write, shell | generate-test-repair | diff + check result |
@@ -49,13 +49,20 @@ Two properties make modes safe:
 Plan mode ends in an approval: the plan is produced, the turn ends, and approving continues in `build` **in the same
 conversation**. No edits in the turn that produced the plan.
 
+### Not the permission mode
+
+The Ask / YOLO switch (`permissionMode`) is a different axis: it decides whether a granted call needs a person's
+approval, not which calls are granted. The two compose — a turn in `plan` under YOLO still cannot edit — and the UI
+keeps them apart: the posture is called the agent's *mode*, the switch stays *Ask / YOLO*. No mode is named `ask` for
+that reason.
+
 ## Roles
 
 Roles are data, not code paths: a grant ceiling, a charter and a loop primitive.
 
 | Role | Default mode | Grants | Typical use |
 | --- | --- | --- | --- |
-| Assistant | ask | none | questions, no repository |
+| Assistant | answer | none by default | questions, no repository |
 | Investigator | investigate | read | "where is X", "how does Y work" |
 | Planner | plan | read | design before implementation |
 | Builder | build | read, write, execute | the default coding agent |
@@ -105,7 +112,7 @@ only when the parent makes parallel calls in one round.
 
 | Existing | Becomes | Behaviour on day one |
 | --- | --- | --- |
-| General | Assistant + all grants | unchanged |
+| General | Assistant role | unchanged: it keeps the grants it has today |
 | Build | Builder role | gains a charter; grants unchanged |
 | Plan | Planner role, **a mode** | grants preserved; the person may switch to Builder without losing context |
 | Explore | Investigator role | unchanged grants; gains the report schema |
