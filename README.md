@@ -40,8 +40,11 @@ agent profile has its own model, key, prompt and tool grants.
   edit, no shell, no snapshot restore. A child can run in a fresh git worktree.
 - A todo list per conversation. The agent writes it with `todo_update`, and the only way to
   `done` is `todo_complete`, which runs the item's checks in the environment's container: exit
-  code, output contains, or regex, with a timeout up to ten minutes. The **Todos** panel
-  shows each item, its checks and the sub agents working under it.
+  code, output contains, or regex, with a timeout up to ten minutes. An item can be assigned to a
+  sub agent and then follows it — in progress while the child runs, blocked with its reason if it
+  fails — so several items move at once. The **Todos** panel shows each item's assignee with the
+  child's live status and elapsed time, its start and finish, every check with its output, and the
+  outcome note the completion leaves.
 - A snapshot after every turn that changed files. A shadow git store in the container takes a
   commit each time; the whole tree or single paths go back from the `snapshots` tool or from
   **Conversation info → Snapshots**. A restore stores an undo point first.

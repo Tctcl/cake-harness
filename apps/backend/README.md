@@ -45,6 +45,8 @@ src/snapshots/        the shadow git store: one commit per turn, the reminder's 
                       turn's diff and reverting a file or one hunk of it
 src/capabilities/snapshots.ts the `snapshots` tool: list a turn or put one back
 src/threads/conversation-todos.ts the per-conversation task list and its checks
+src/threads/todo-view.ts  the list as the routes and the stream frame carry it
+src/delegations/assign-todo.ts the item a delegation moves with it
 src/capabilities/todos.ts the `todo_update` and `todo_complete` tools
 src/capabilities/todo-checks.ts the harness-side check runner
 src/capabilities/todo-entry.ts the `cake.todo-check` entry and its transcript text
@@ -264,7 +266,8 @@ threads, and version 29 drops the tables Cake used to keep the log in, whose dat
 disposable. A release appends a version and never edits one; the ledger is
 `durable_schema`, which keeps its old name because renaming it would strand every
 applied version. Version 30 adds the pinned block, version 31 adds
-`conversation_todo_items` and `delegations.todo_item_id`, and version 47 drops
+`conversation_todo_items` and `delegations.todo_item_id`, version 53 gives each todo item a `delegation_id`
+(the sub agent that owns it), `started_at`, `finished_at` and an `outcome_note`, and version 47 drops
 `workspaces` for good: `projects` become top-level (no `workspace_id`, plus
 `position`), `chat_threads.workspace_id` and `agents.workspace_id` go, and every
 `workspace_*` link table is replaced by a project- or install-owned one. A
@@ -332,8 +335,8 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `GET /threads/:threadId/context` | — | `{ "provider", "modelId", "contextWindow", "used", "remaining", "categories": [{ "kind", "tokens" }] }`, every number estimated at `chars / 4` |
 | `GET /threads/:threadId/insights` | — | `{ "context", "totals", "calls", "compactions", "lanes", "models", "agents", "tools", "truncated" }`: the context per model call, the spend split by model and by agent, the lanes of work, and what fills the context now |
 | `GET /threads/:threadId/tool-calls/:callId` | — | complete arguments and result text for one recorded call |
-| `GET /threads/:threadId/todos` | — | `{ "items", "done", "total", "failingChecks" }`: the conversation's task list, each check's output clipped to 4 KiB |
-| `GET /threads/:threadId/todos/:itemId` | — | one item of that list, with its checks, results and output; `404 THREAD_NOT_FOUND` |
+| `GET /threads/:threadId/todos` | — | `{ "items", "done", "total", "failingChecks" }`: the conversation's task list, each check's output clipped to 4 KiB, and per item its `assignee` (the delegation's sub agent, with its status and timestamps), `startedAt`, `finishedAt` and `outcome` |
+| `GET /threads/:threadId/todos/:itemId` | — | one item of that list, with its checks, results, output and assignee; `404 THREAD_NOT_FOUND` |
 | `GET /threads/:threadId/snapshots` | — | `{ "snapshots": [{ "sha", "turn", "at", "answer", "diff": { "changed", "added", "deleted" } }] }`, newest first; `answer` is the entry the turn answered, which is the line its diff belongs under (`null` for an undo point); empty without a container |
 | `POST /threads/:threadId/snapshots/:turn/restore` | `{ "paths"?: [containerPath] }` | `{ "files", "sha", "undo" }`: what was put back, and the turn the pre-restore state was stored as (`null` when nothing changed); `400 SNAPSHOT_PATH_INVALID`, `404 SNAPSHOT_NOT_FOUND`, `409 SNAPSHOT_NO_CONTAINER` / `SNAPSHOT_RESTORE_FAILED` |
 | `GET /threads/:threadId/snapshots/:turn/diff` | — | `{ "turn", "sha", "base", "truncated", "files": [{ "path", "status", "added", "deleted", "binary", "hunks": [{ "header", "lines" }] }] }`: the turn against its parent, capped at 256 KiB with `truncated` saying the tail is missing; `404 SNAPSHOT_NOT_FOUND`, `409 SNAPSHOT_NO_CONTAINER` / `SNAPSHOT_DIFF_FAILED` |
