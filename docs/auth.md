@@ -93,6 +93,12 @@ open what the old one sealed, and every enrolled authenticator is lost.
 The second factor is turned off with the password, because the thing being
 weakened protects that very account.
 
+Whether a second factor is required at all is one install-wide setting,
+`requireTwoFactor`, written through `PUT /settings` and switched in
+**Settings → Account**. Turning it on cannot lock anyone out: an account with no
+enrolment is taken through `totp-setup` at its next sign-in, and the two routes
+that finish that enrolment are the ones its half-signed-in session may reach.
+
 ## There is no permission model
 
 Every route used to be either signed-in-only or marked
