@@ -4,7 +4,19 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The site-wide link preview. A public share page replaces this whole block with its own tags
+         (apps/backend/src/sharing/link-preview.ts), so the browser title is part of it; keep both markers. og:image stays
+         relative here because the origin is only known at runtime, and every crawler resolves it against the page. -->
+    <!-- social-meta:start -->
     <title>Cake</title>
+    <meta name="description" content="Cake is a self-hosted web interface for coding agents built on Pi." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Cake" />
+    <meta property="og:title" content="Cake" />
+    <meta property="og:description" content="A self-hosted web interface for coding agents built on Pi." />
+    <meta property="og:image" content="/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- social-meta:end -->
     <script>
       // Mirrors lib/theme.ts: the stored palette, applied before the first paint so dark mode never flashes white.
       try {
