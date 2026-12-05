@@ -39,6 +39,12 @@ Ein hinzugefügtes Konto lädt die Modelle, die sein Provider anbietet, aus dem 
 
 Der Key eines Modells ist `vendor:slug`, damit zwei Provider mit gleichnamigem Modell auseinanderbleiben und Schreibweisen zwischen Katalogen zusammengeführt statt verdoppelt werden. Ein Agent nennt ein Modell aus dieser Liste; Cake lehnt ein unbekanntes Modell beim Speichern des Profils ab, statt bei der ersten Nachricht zu scheitern.
 
+## Wenn ein Provider „warte“ sagt
+
+Das **Rate Limit** eines Providers und das **aufgebrauchte Kontingent** eines Plans werden unterschiedlich behandelt, weil sie nicht dasselbe sind. Eine Antwort `Rate limit exceeded` mit einem Reset eine Minute später ist eine Pause: Cake wartet auf diesen Reset — mit etwas Jitter, damit gemeinsam gedrosselte Sessions nicht im Gleichschritt zurückkommen — und fragt erneut, bis zu fünf Minuten pro Aufruf. Ein aufgebrauchtes Kontingent, ein Usage-Limit-Fehler oder ein Reset Stunden später wird sofort abgelehnt, und der Satz sagt, welches von beiden es war: *rate-limited, retry in 45 s* oder *out of allowance*. Ein Run zu stoppen beendet das Warten sofort.
+
+Sechs Sessions auf einem Key reichten, um den Unterschied zu zeigen: der erste Burst wurde 45 Sekunden gedrosselt, und vorher scheiterten alle mit „out of allowance“, obwohl im Plan noch reichlich übrig war.
+
 ## Abos und Anmeldungen
 
 pi-ai kennt auch Abo-Anmeldungen — unter anderem Claude Pro/Max, ChatGPT, SuperGrok, GitHub Copilot, Kimi Code, OpenRouter und Radius. Cake startet die zwei Abläufe, die diese Provider brauchen: einen **Paste**-Ablauf (**Anthropic**, **OpenAI Codex**), bei dem die Seite die Authorize-URL zeigt und du den Code einfügst, den der Provider anzeigt, und einen **Device**-Ablauf (**GitHub Copilot**, **xAI**), bei dem die Seite einen Code für die Adresse des Providers zeigt und wartet, bis er antwortet. Ein Ablauf läuft nach fünfzehn Minuten ab und ist einmal verwendbar. Einen Token, den der Provider später nicht mehr akzeptiert, setzt das Konto auf **needs re-auth**; das Konto erneut hinzuzufügen räumt das auf.
