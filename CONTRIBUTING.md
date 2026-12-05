@@ -43,6 +43,12 @@ pnpm build
 Run them from the repository root; turbo fans out to every workspace. A single
 workspace works too: `pnpm --filter backend test`.
 
+Locally, `pnpm typecheck && pnpm lint && pnpm test:changed` is enough before a commit:
+`test:changed` runs only the test files that depend on what differs from `origin/main`
+(Vitest's `--changed`), so it takes a minute instead of the whole suite. The full gates
+run in CI on every pull request and are required to merge. Run `pnpm test` locally too
+when a change is broad: shared config, the storage schema, test helpers.
+
 Formatting is not a gate: there is no formatter configured, and this repository
 deliberately does not add one without an explicit decision.
 
