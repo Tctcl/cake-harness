@@ -34,8 +34,6 @@ export interface AgentProfile {
   readonly callableByAll: boolean
   readonly systemPromptAppend: string
   readonly instructions: string
-  /** The stored key the agent runs with, or `null` to use the one the owner signed in with. */
-  readonly credentialId: string | null
   /** The model id within the provider, or `null` for the platform default. */
   readonly modelId: string | null
   readonly thinkingLevel: ThinkingLevel
@@ -52,7 +50,6 @@ export interface AgentInput {
   readonly allowAll?: boolean
   readonly systemPromptAppend?: string
   readonly instructions?: string
-  readonly credentialId?: string | null
   readonly modelId?: string | null
   readonly thinkingLevel?: ThinkingLevel
   readonly approvalPolicy?: ApprovalPolicyLayer
@@ -72,7 +69,6 @@ interface AgentRow {
   readonly callable_by_all: boolean
   readonly system_prompt_append: string
   readonly instructions: string
-  readonly credential_id: string | null
   readonly model_id: string | null
   readonly thinking_level: ThinkingLevel
   readonly approval_policy: unknown
@@ -98,7 +94,6 @@ const toAgent = (row: AgentRow): AgentProfile => ({
   callableByAll: row.callable_by_all,
   systemPromptAppend: row.system_prompt_append,
   instructions: row.instructions,
-  credentialId: row.credential_id,
   modelId: row.model_id,
   thinkingLevel: row.thinking_level,
   approvalPolicy: approvalPolicyOf(row.approval_policy),
@@ -119,7 +114,6 @@ const AGENT_COLUMNS = [
   'callable_by_all',
   'system_prompt_append',
   'instructions',
-  'credential_id',
   'model_id',
   'thinking_level',
   'approval_policy',
@@ -241,8 +235,8 @@ export class AgentRepository {
   async #insert(ownerId: string, projectId: string | null, input: AgentInput): Promise<AgentProfile> {
     const text = `INSERT INTO ${this.#schema.tables.agents}
       (id, owner_id, project_id, name, description, allow_all, system_prompt_append, instructions,
-       credential_id, model_id, thinking_level, approval_policy)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb) RETURNING ${COLUMNS}`
+       model_id, thinking_level, approval_policy)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb) RETURNING ${COLUMNS}`
     const rows = await this.#select(text, [
       randomUUID(),
       ownerId,
@@ -253,7 +247,6 @@ export class AgentRepository {
       input.allowAll ?? true,
       input.systemPromptAppend ?? '',
       input.instructions ?? '',
-      input.credentialId ?? null,
       input.modelId ?? null,
       input.thinkingLevel ?? 'low',
       JSON.stringify(input.approvalPolicy ?? EMPTY_APPROVAL_POLICY),
@@ -292,7 +285,6 @@ export class AgentRepository {
     if (patch.allowAll !== undefined) assign('allow_all', patch.allowAll)
     if (patch.systemPromptAppend !== undefined) assign('system_prompt_append', patch.systemPromptAppend)
     if (patch.instructions !== undefined) assign('instructions', patch.instructions)
-    if (patch.credentialId !== undefined) assign('credential_id', patch.credentialId)
     if (patch.modelId !== undefined) assign('model_id', patch.modelId)
     if (patch.thinkingLevel !== undefined) assign('thinking_level', patch.thinkingLevel)
     if (patch.approvalPolicy !== undefined) assignPolicy('approval_policy', patch.approvalPolicy)

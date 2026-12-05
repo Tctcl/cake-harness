@@ -55,7 +55,6 @@ const subagentProfile = (instructions = ''): AgentProfile => ({
   callableByAll: false,
   systemPromptAppend: '',
   instructions,
-  credentialId: null,
   modelId: callable.modelId,
   thinkingLevel: callable.thinkingLevel,
   approvalPolicy: EMPTY_APPROVAL_POLICY,
@@ -193,7 +192,7 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
     areaId: null,
     environmentId: null,
     durableConversationId: parentConversationId,
-    overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+    overrides: { modelId: null, thinkingLevel: null },
     archivedAt: null,
     createdAt: new Date(0),
     updatedAt: new Date(0),
@@ -254,7 +253,7 @@ const setup = async (fixtureOptions: SetupOptions = {}) => {
     runSettings: async (_profile, modelId, thinkingLevel) => {
       runSettingsCalls.push({ modelId, thinkingLevel })
 
-      return { model: { provider: 'faux', modelId }, thinkingLevel, credentialId: 'credential' }
+      return { model: { provider: 'faux', modelId }, thinkingLevel }
     },
   }
   const extension = createDelegateExtension(options)

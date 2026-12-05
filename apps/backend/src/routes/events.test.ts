@@ -22,7 +22,7 @@ const thread: ChatThread = {
   autoTitleEntryId: null,
   agentId: AGENT_ID,
   durableConversationId: 7,
-  overrides: { credentialId: null, modelId: null, thinkingLevel: null },
+  overrides: { modelId: null, thinkingLevel: null },
   projectId: null,
   areaId: null,
   environmentId: null,

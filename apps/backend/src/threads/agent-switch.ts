@@ -86,7 +86,6 @@ export const switchThreadAgent = async (
   const settled = clearedOverrides.length === 0
     ? switched
     : await stores.threads.updateRunSettings(id, {
-        ...(clearedOverrides.includes('credentialId') ? { credentialId: null } : {}),
         ...(clearedOverrides.includes('modelId') ? { modelId: null } : {}),
         ...(clearedOverrides.includes('thinkingLevel') ? { thinkingLevel: null } : {}),
       })

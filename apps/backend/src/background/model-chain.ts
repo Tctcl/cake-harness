@@ -6,7 +6,7 @@ import type { ThinkingLevel } from '../agents/agent-repository.js'
 import { ROUTER_PROVIDER, validateRunSettings } from '../agents/run-settings.js'
 import type { ModelCatalog } from '../agents/run-settings.js'
 
-/** One background job's model choice. Unlike a run, it may move down this list when its key is exhausted. */
+/** One background job's model choice. Unlike a run, it may move down this list when a model is out of usage. */
 export interface BackgroundModelEntry {
   readonly modelId: string
   readonly thinkingLevel: ThinkingLevel

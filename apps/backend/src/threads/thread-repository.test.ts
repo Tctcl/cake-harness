@@ -53,7 +53,7 @@ if (url === undefined) {
         expect(thread.autoTitleEntryId).toBeNull()
         expect(thread.projectId).toBeNull()
         expect(thread.agentId).toBe(DEFAULT_AGENT_ID)
-        expect(thread.overrides).toEqual({ credentialId: null, modelId: null, thinkingLevel: null })
+        expect(thread.overrides).toEqual({ modelId: null, thinkingLevel: null })
         await expect(threads.find(thread.id)).resolves.toMatchObject({ id: thread.id })
         await expect(threads.list(ownerId)).resolves.toHaveLength(1)
       })
@@ -64,10 +64,10 @@ if (url === undefined) {
         const thread = await threads.create(ownerId, 8, TARGET)
 
         const changed = await threads.updateRunSettings(thread.id, { modelId: 'kimi-k3', thinkingLevel: 'high' })
-        expect(changed?.overrides).toEqual({ credentialId: null, modelId: 'kimi-k3', thinkingLevel: 'high' })
+        expect(changed?.overrides).toEqual({ modelId: 'kimi-k3', thinkingLevel: 'high' })
 
         const cleared = await threads.updateRunSettings(thread.id, { modelId: null })
-        expect(cleared?.overrides).toEqual({ credentialId: null, modelId: null, thinkingLevel: 'high' })
+        expect(cleared?.overrides).toEqual({ modelId: null, thinkingLevel: 'high' })
         await expect(threads.updateRunSettings(thread.id, {})).resolves.toEqual(cleared)
       })
     })

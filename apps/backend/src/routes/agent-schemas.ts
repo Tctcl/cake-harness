@@ -106,7 +106,6 @@ export const agentProperties = {
   allowAll: { type: 'boolean' },
   systemPromptAppend: { type: 'string' },
   instructions: { type: 'string' },
-  credentialId: { type: ['string', 'null'] },
   modelId: { type: ['string', 'null'] },
   thinkingLevel: { type: 'string' },
   approvalPolicy: approvalPolicyBody,
@@ -127,7 +126,6 @@ export const agentSchema = {
     'allowAll',
     'systemPromptAppend',
     'instructions',
-    'credentialId',
     'modelId',
     'thinkingLevel',
     'approvalPolicy',
@@ -143,9 +141,8 @@ export const agentListSchema = {
   required: ['agents'],
 } as const
 
-/** What an agent runs with. `null` hands the key or the model back to the install default. */
+/** What an agent runs with. `null` hands the model back to the install default. */
 const runSettingsProperties = {
-  credentialId: { anyOf: [{ type: 'string', pattern: uuid }, { type: 'null' }] },
   modelId: { anyOf: [{ type: 'string', minLength: 1, maxLength: 200 }, { type: 'null' }] },
   thinkingLevel: { type: 'string', enum: [...THINKING_LEVELS] },
 } as const
@@ -204,7 +201,6 @@ export const subagentProperties = {
   callableByAll: { type: 'boolean' },
   systemPromptAppend: { type: 'string' },
   instructions: { type: 'string' },
-  credentialId: { anyOf: [{ type: 'string', pattern: uuid }, { type: 'null' }] },
   modelId: { type: 'string', minLength: 1, maxLength: 200 },
   thinkingLevel: { type: 'string', enum: [...THINKING_LEVELS] },
   allowedModels: {
@@ -231,7 +227,6 @@ export const subagentSchema = {
     'callableByAll',
     'systemPromptAppend',
     'instructions',
-    'credentialId',
     'modelId',
     'thinkingLevel',
     'allowedModels',
@@ -257,7 +252,6 @@ export const createSubagentBody = {
     callableByAll: subagentProperties.callableByAll,
     systemPromptAppend: subagentProperties.systemPromptAppend,
     instructions: subagentProperties.instructions,
-    credentialId: subagentProperties.credentialId,
     modelId: subagentProperties.modelId,
     thinkingLevel: subagentProperties.thinkingLevel,
     allowedModels: subagentProperties.allowedModels,

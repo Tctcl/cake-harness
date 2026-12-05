@@ -62,7 +62,6 @@ export interface RunSettings {
 
 /** One conversation's departures from its agent. Null keeps the agent's setting. */
 export interface RunSettingsOverrides {
-  readonly credentialId: string | null
   readonly modelId: string | null
   readonly thinkingLevel: ThinkingLevel | null
 }
@@ -75,7 +74,6 @@ export type RunSettingsOverrideKey = keyof RunSettingsOverrides
 /** Overlay a conversation's settings without ever writing them back to the agent profile. */
 export const mergeRunSettings = (agent: AgentProfile, overrides: RunSettingsPatch = {}): AgentProfile => ({
   ...agent,
-  credentialId: overrides.credentialId ?? agent.credentialId,
   modelId: overrides.modelId ?? agent.modelId,
   thinkingLevel: overrides.thinkingLevel ?? agent.thinkingLevel,
 })
@@ -114,7 +112,7 @@ export const checkModel = (catalog: ModelCatalog, modelKey: string, selection: b
  * Cake does not know, one the user deactivated, or one whose every account was removed.
  */
 export const validateRunSettings = (
-  settings: { readonly credentialId?: string | null | undefined; readonly modelId?: string | null | undefined },
+  settings: { readonly modelId?: string | null | undefined },
   catalog: ModelCatalog,
 ): void => {
   const { modelId } = settings
@@ -149,7 +147,6 @@ export const unusableOverrides = (
 /** Validate a sub agent's complete model ceiling and its default before the profile is written. */
 export const validateSubagentRunSettings = (
   settings: {
-    readonly credentialId: string | null
     readonly modelId: string
     readonly allowedModels: readonly string[]
   },

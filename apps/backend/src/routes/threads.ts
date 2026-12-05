@@ -141,7 +141,6 @@ const revertResultSchema = {
 } as const
 
 const overrideProperties = {
-  credentialId: { anyOf: [{ type: 'string', pattern: uuid }, { type: 'null' }] },
   modelId: { anyOf: [{ type: 'string', minLength: 1, maxLength: 200 }, { type: 'null' }] },
   thinkingLevel: { anyOf: [{ type: 'string', enum: [...THINKING_LEVELS] }, { type: 'null' }] },
 } as const
@@ -149,7 +148,7 @@ const overrideProperties = {
 const overridesSchema = {
   type: 'object',
   properties: overrideProperties,
-  required: ['credentialId', 'modelId', 'thinkingLevel'],
+  required: ['modelId', 'thinkingLevel'],
   additionalProperties: false,
 } as const
 
@@ -194,7 +193,7 @@ const agentSwitchSchema = {
     ...threadProperties,
     clearedOverrides: {
       type: 'array',
-      items: { type: 'string', enum: ['credentialId', 'modelId', 'thinkingLevel'] },
+      items: { type: 'string', enum: ['modelId', 'thinkingLevel'] },
     },
   },
   required: [...threadRequired, 'clearedOverrides'],
