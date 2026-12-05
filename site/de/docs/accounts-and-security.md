@@ -38,7 +38,7 @@ Ob jede Anmeldung einen zweiten Faktor braucht, ist ein Schalter unter **Setting
 
 ## Provider-Konten
 
-Provider-Secrets werden vor dem Speichern validiert und im Ruhezustand verschlüsselt. Konten gelten für die ganze Installation: eines, das du unter **Settings → Providers** hinzufügst, kann einen Aufruf in jedem Projekt bezahlen, und die Route jedes Modells entscheidet, welches Konto zahlt. In einen Projekt oder ein Profil wird nichts kopiert. GitHub-, MCP- und Web-Search-Keys sind etwas anderes und liegen unter **Settings → Keys**.
+Provider-Secrets werden vor dem Speichern validiert und im Ruhezustand verschlüsselt. Konten gelten für die ganze Installation: eines, das du unter **Settings → Providers** hinzufügst, kann einen Aufruf in jedem Projekt bezahlen, und die Route jedes Modells entscheidet, welches Konto zahlt. In ein Projekt oder ein Profil wird nichts kopiert. GitHub-, MCP- und Web-Search-Keys sind etwas anderes und liegen unter **Settings → Keys**.
 
 Derselbe `SECRET_KEY` schützt die gespeicherten Provider-Secrets. Geht er verloren oder rotierst du ihn ohne Migration, werden sie unlesbar. Sichere die Umgebungsdatei der Installation und beschränke den Zugriff darauf.
 
