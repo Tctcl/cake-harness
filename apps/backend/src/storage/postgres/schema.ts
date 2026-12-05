@@ -20,6 +20,7 @@ import { globalAgentSeedStatements, GLOBAL_PLAN_TOOL_NAMES } from '../../agents/
 import type { Queryable } from './db.js'
 import { credentialColumnsMigration } from './credential-columns-migration.js'
 import { projectOverridesMigration } from './project-overrides-migration.js'
+import { libraryMigration } from './library-migration.js'
 import { workspaceRemovalMigration } from './workspace-removal-migration.js'
 import { withTransaction } from './db.js'
 
@@ -123,6 +124,8 @@ export type PostgresSchema = {
     readonly triggers: string
     /** One fire of a trigger: its event, the conversation it opened, and how it ended. */
     readonly triggerRuns: string
+    /** An item installed from a pantry index: what it became, from where, at which version and trust. */
+    readonly libraryInstalls: string
   }
   readonly indexes: {
     readonly chatThreadsByOwner: string
@@ -182,6 +185,10 @@ export type PostgresSchema = {
     // One run's history, a trigger's newest run, and the dedupe key that makes a redelivery a no-op.
     readonly triggerRunsByTrigger: string
     readonly triggerRunsDedupe: string
+    /** One item from one source is installed once; the other two are what the browse and update reads ask for. */
+    readonly libraryInstallsBySourceName: string
+    readonly libraryInstallsByKind: string
+    readonly libraryInstallsByLocalId: string
   }
 }
 
@@ -256,6 +263,7 @@ const PLATFORM_TABLE_NAMES = {
   projectMcpAuths: 'project_mcp_auths',
   triggers: 'triggers',
   triggerRuns: 'trigger_runs',
+  libraryInstalls: 'library_installs',
 } as const
 
 const PLATFORM_INDEX_NAMES = {
@@ -322,6 +330,9 @@ const PLATFORM_INDEX_NAMES = {
   triggerRunsByTrigger: 'trigger_runs_by_trigger_started',
   // One dedupe key per trigger: a redelivered webhook, or a release the poller has already reported, inserts nothing.
   triggerRunsDedupe: 'trigger_runs_by_trigger_key',
+  libraryInstallsBySourceName: 'library_installs_by_source_name',
+  libraryInstallsByKind: 'library_installs_by_kind',
+  libraryInstallsByLocalId: 'library_installs_by_local_id',
 } as const
 
 const PREFIX = /^[a-z0-9_]*$/
@@ -2051,6 +2062,8 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 46, statements: triggersMigration },
   { version: 47, statements: workspaceRemovalMigration },
   { version: 48, statements: credentialColumnsMigration },
+  // 49 went unused when two features were merged in parallel; the runner applies whatever is missing, gaps included.
+  { version: 50, statements: libraryMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

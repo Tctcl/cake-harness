@@ -62,6 +62,11 @@ export interface Config {
   /** Whether `X-Forwarded-*` from the proxy is believed. Without it a cookie is never `Secure` behind TLS. */
   readonly trustProxy: boolean
   /**
+   * Where the Library reads item manifests from: the pantry index, and the raw host its item files come from. Both are
+   * configuration because a test serves them itself; nothing else may point them elsewhere.
+   */
+  readonly library: { readonly indexPath: string; readonly rawBaseUrl: string }
+  /**
    * Where this install answers browsers, without a trailing slash. An MCP sign-in comes back to
    * `<publicUrl>/settings/mcp`, so it has to be reachable from the machine the browser runs on, not from the container.
    */
@@ -135,6 +140,14 @@ const environmentSchema = z.object({
     .min(0, 'must be 0 or more')
     .default(900_000),
   FRONTEND_DIR: z.string().min(1).optional(),
+  // The Library: the pantry's published index, and the raw host item files are read from. Tests point both at a local
+  // server; an install changes the index only through Settings → Library, never here.
+  LIBRARY_INDEX_URL: z
+    .url({ protocol: /^https?$/, error: 'must be an http:// or https:// URL' })
+    .default('https://github.com/Tctcl/cake-pantry/releases/download/index/index.json'),
+  LIBRARY_RAW_BASE_URL: z
+    .url({ protocol: /^https?$/, error: 'must be an http:// or https:// URL' })
+    .default('https://raw.githubusercontent.com/Tctcl/cake-pantry'),
   // Where a browser reaches this install. Unset, it falls back to DOMAIN over TLS, then to the loopback address the
   // backend listens on — the only two things this process can know without being told.
   PUBLIC_URL: optionalString(z.url({ protocol: /^https?$/, error: 'must be an http:// or https:// URL' })),
@@ -224,6 +237,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     frontendDir: parsed.data.FRONTEND_DIR,
     secrets: secretBox(parsed.data.SECRET_KEY, parsed.data.NODE_ENV, parsed.data.DATABASE_URL),
     trustProxy: parsed.data.TRUST_PROXY,
+    library: { indexPath: parsed.data.LIBRARY_INDEX_URL, rawBaseUrl: parsed.data.LIBRARY_RAW_BASE_URL },
     publicUrl: publicUrlOf(parsed.data.PUBLIC_URL, parsed.data.DOMAIN, parsed.data.PORT),
     terminals: {
       maxSessions: parsed.data.TERMINAL_MAX_SESSIONS,

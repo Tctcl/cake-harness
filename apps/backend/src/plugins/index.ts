@@ -16,6 +16,7 @@ import { registerActor } from './actor.js'
 import { healthRoutes } from '../routes/health.js'
 import { meRoutes } from '../routes/me.js'
 import { capabilityRoutes } from '../routes/capabilities.js'
+import { libraryRoutes } from '../routes/library.js'
 import { mcpRoutes } from '../routes/mcp.js'
 import { credentialRoutes } from '../routes/credentials.js'
 import { projectOverrideRoutes } from '../routes/project-overrides.js'
@@ -90,6 +91,7 @@ export async function registerPlugins(
   await server.register(fileRoutes, { agent: options.agent })
   await server.register(capabilityRoutes, { agent: options.agent })
   await server.register(mcpRoutes, { agent: options.agent })
+  await server.register(libraryRoutes, { agent: options.agent })
   await server.register(projectRoutes, { agent: options.agent })
   await server.register(projectOverrideRoutes, { agent: options.agent })
   await server.register(credentialRoutes, { agent: options.agent })
