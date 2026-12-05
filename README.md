@@ -66,6 +66,10 @@ agent profile has its own model, key, prompt and tool grants.
   reminder and its instructions load on demand through the `skill` tool; a granted MCP server's
   tools appear as `mcp__<server>__<tool>`, called from the backend for an endpoint and run inside
   the environment's container for a command.
+- Share links, for one conversation or one artifact, with a link that needs no account and
+  shows exactly the parts the person chose — messages always, tool calls, sub agents and files
+  by choice. A pasted link previews as a card in chat clients, because the Open Graph tags are
+  in the HTML the page answers with ([`docs/sharing.md`](./docs/sharing.md)).
 
 ## Try it
 
