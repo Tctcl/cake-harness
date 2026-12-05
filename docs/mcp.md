@@ -15,7 +15,7 @@ each of them. Which project may use which server lives in the link tables instea
 | table | what a row is |
 | --- | --- |
 | `mcp_servers` | name, description, icon, transport, and either `command`/`args`/`cwd`/`env` (stdio) or `url` (http) |
-| `mcp_server_auths` | one way of authenticating one server: `none`, `key`, `bearer`, `oauth` or `env` |
+| `mcp_server_auths` | one way of authenticating one server: `none`, `key`, `bearer`, `oauth` or `env`, plus a client registered by hand for `oauth` |
 | `project_mcp_exclusions` | a project hid a server from its own conversations |
 | `project_mcp_auths` | the auth a project's runs use when the agent named none |
 | `agent_mcp_servers` | an agent was granted a server, and the auth its runs use when it named one |
@@ -28,9 +28,11 @@ conversation is in. A grant is never pruned: archiving the server or hiding it i
 the project leaves the row in place, so the agent's editor marks the grant
 **unavailable** and names the reason in the badge's tooltip.
 
-`mcp_server_auths` holds no cleartext: the secret and the OAuth material are
-sealed with the install's `SECRET_KEY`, the same box `user_credentials` uses, and
-a read over HTTP answers `hasSecret` rather than the value. A server is archived
+`mcp_server_auths` holds no cleartext: the secret, the OAuth material and the
+client secret of a hand-registered client are sealed with the install's
+`SECRET_KEY`, the same box `user_credentials` uses, and a read over HTTP answers
+`hasSecret`/`hasClientSecret` rather than the value. The client ID is not a secret
+and is read back, because the sign-in needs it. A server is archived
 rather than deleted while anything still names it; the delete route refuses with
 `CAPABILITY_IN_USE`.
 
@@ -79,7 +81,9 @@ An `oauth` row is completed in the browser, with nothing hardcoded per server:
 2. that RFC 9728 protected-resource metadata names the authorization server;
 3. its RFC 8414 metadata (or `openid-configuration`) gives the endpoints;
 4. RFC 7591 dynamic client registration registers this install, when the
-   authorization server offers it — without it the route answers
+   authorization server offers it. A server that does not is signed in with the
+   client ID — and optional client secret — someone registered with it by hand,
+   which the auth row keeps sealed (migration 49). With neither, the route answers
    `MCP_OAUTH_NO_REGISTRATION` rather than pretending;
 5. the browser is sent to the authorization endpoint with **PKCE S256**, the
    RFC 8707 `resource`, the scopes the metadata advertises, and a redirect to
@@ -93,9 +97,17 @@ redirect needs an absolute origin reachable from the browser, which is
 `PUBLIC_URL`, then `DOMAIN` over TLS, then the loopback address the backend
 listens on.
 
-An access token that has expired, or a row marked `needs-reauth`, is not retried:
-the run reports that the server cannot be used and the section offers "Sign in
-again".
+An access token that has expired is renewed before the call, and a call the server
+refuses with `401` is retried once after the same renewal: `grant_type=refresh_token`
+against the token endpoint discovery found, with the client the sign-in used. A
+rotated access and refresh token are sealed back onto the row. Only one renewal per
+row runs at a time, so a rotating refresh token is not spent twice by two calls
+starting together.
+
+A renewal the server refuses marks the row `needs-reauth`: the run reports that the
+server cannot be used and the section offers "Sign in again". Clients registered by
+hand may have no refresh token at all — a `client_credentials` grant answers
+without one — and then the row is marked the same way.
 
 ## Settings
 
