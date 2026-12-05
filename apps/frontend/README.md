@@ -117,6 +117,19 @@ is no workspace selector any more — the conversation names its workspace, so t
 heading is a label and a fold, never a filter — and adding, renaming or archiving
 a workspace happens in the workspace manager (account menu → Workspaces).
 
+A conversation row is also a menu about that conversation:
+`src/components/layout/conversation-row.tsx` offers **Rename** (inline, saved
+through `PATCH /threads/:id`), **Share…**, **Manage sharing…** and **Archive**
+(`POST /threads/:id/archive`) on a right click and from the `⋯` button that
+appears on hover. The two surfaces render one array — `conversationMenu` in
+`src/lib/conversation-menu.ts` — through `components/ui/menu-entries.tsx`, so
+they cannot list different things. The share dialogs are
+`components/share/create-share-dialog.tsx` (the scope: tool calls, sub agents,
+files and their exclusions, expiry) and
+`components/share/manage-sharing-dialog.tsx` (the conversation's live links, with
+copy, edit scope and revoke); `components/share/share-page.tsx` is what the
+signed-out visitor reads, and it draws only what the link carries.
+
 Both lists are live. `src/lib/live-lists.ts` keeps one `EventSource` per tab on
 the backend's `GET /events`, whose frames are invalidations rather than rows: a
 `threads` frame means the conversation list is out of date, a `workspaces` frame
@@ -318,7 +331,8 @@ src/components/auth/              auth-gate.tsx: session check, sign-in, second 
 src/App.tsx                       the shell: conversations left, chat + panels right; settings and the
                                   workspace manager replace it
 src/components/layout/            sidebar.tsx (columns, resize, split grab strip), session-list.tsx
-                                  (workspace groups + conversations), right-panel.tsx (tab groups and splits),
+                                  (workspace groups + conversations), conversation-row.tsx (a conversation,
+                                  its menu and its share dialogs), right-panel.tsx (tab groups and splits),
                                   panel-body.tsx (what a tab holds + the launcher), panel-kinds.tsx (icons),
                                   thread-info.tsx, info-section.tsx (collapsible section + rule),
                                   insights-panel.tsx, insights-charts.tsx (the hand-written, bucketed charts),

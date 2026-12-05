@@ -1,6 +1,6 @@
 ---
 title: Artefakte und Freigaben
-description: Dateien aus einer Unterhaltung senden, als Vorschau ansehen und herunterladen und ein Artefakt oder ausgewählte Nachrichten mit einem Link teilen, für den niemand ein Konto braucht.
+description: Dateien aus einer Unterhaltung senden, als Vorschau ansehen und herunterladen und ein Artefakt oder eine Unterhaltung mit einem Link teilen, für den niemand ein Konto braucht.
 sidebar:
   order: 10
   label: Artefakte und Freigaben
@@ -8,7 +8,7 @@ sidebar:
 
 Ein Artefakt ist eine Datei, die ein Agent dir übergibt: ein Screenshot, ein Diagramm, ein Log, ein Bericht, ein Patch. Cake legt eine Kopie in der Unterhaltung ab, damit Karte und Download auch dann noch funktionieren, wenn der Container, der die Datei erzeugt hat, längst weg ist.
 
-Freigabe-Links sind die andere Hälfte. Ein Link öffnet genau ein Artefakt oder genau eine Unterhaltung — vollständig oder nur die Nachrichten, die du angekreuzt hast — für jemanden ohne Konto und ohne Zugang zum Rest deiner Installation.
+Freigabe-Links sind die andere Hälfte. Ein Link öffnet genau ein Artefakt oder genau eine Unterhaltung und genau die Teile davon, die du gewählt hast — für jemanden ohne Konto und ohne Zugang zum Rest deiner Installation.
 
 ## Ein Artefakt senden
 
@@ -45,12 +45,24 @@ Wähle die Freigabe-Schaltfläche auf der Karte eines Artefakts, entscheide, wie
 
 ## Eine Unterhaltung freigeben
 
-**Teilen** über dem Eingabefeld bietet zwei Möglichkeiten:
+Teilen ist Sache der Unterhaltung, deshalb liegt es auf ihrer Zeile in der Sidebar. Ein Rechtsklick auf eine Unterhaltung — oder der **⋯**-Button, der beim Hovern erscheint — öffnet ein Menü mit **Umbenennen**, **Teilen…**, **Freigaben verwalten…** und **Archivieren**.
 
-- **Die ganze Unterhaltung** — jede Nachricht, die sie enthält.
-- **Nachrichten auswählen** — das Transcript zeigt dann an jeder Zeile ein Kästchen, und eine Leiste zählt mit, was du ausgewählt hast. Mit **N teilen** entsteht der Link genau für diese Nachrichten.
+**Teilen…** fragt zuerst, was der Link zeigen darf:
 
-Eine geteilte Unterhaltung enthält nur die Worte: deine Nachrichten und die Antworten des Agenten, als Text. Sie enthält kein Thinking, keine Tool-Aufrufe und deren Ausgaben, keine Compaction-Zeilen, keine Ergebnisse von Hintergrund-Jobs, nicht den System-Prompt, nicht die angebotenen Tools, nicht das Projekt-Namen, nicht den Agenten und nicht das Modell. Genau das wäre eine Beschreibung deiner Installation statt der Unterhaltung.
+| Teil | Auswahl |
+| --- | --- |
+| Nachrichten | immer enthalten — deine Zeilen und die Antworten des Agenten, als Text |
+| Tool-Aufrufe | an oder aus, jeweils mit Argumenten und Ausgabe |
+| Sub-Agents | an oder aus, jeder mit den Worten seines eigenen Transcripts |
+| Artefakte und Dateien | an oder aus, und dann lässt sich jede gesendete Datei einzeln weglassen |
+
+Danach wählst du, wie lange der Link gelten soll — eine Stunde, einen Tag, sieben Tage, dreißig Tage oder bis du ihn widerrufst — und kopierst die URL. Der Link lautet `https://dein-host/s/<token>`.
+
+Was angekreuzt wurde, ist das, was die Seite enthält: das Backend speichert den Scope am Link und filtert bei jedem Lesen danach. Ein Teil, der nicht gewählt wurde, fehlt auf der Seite und im JSON dahinter. Eine weggelassene Datei antwortet mit 404, genau wie eine, die es nicht gibt.
+
+Unabhängig vom Scope enthält eine geteilte Unterhaltung nie Thinking, Compaction-Zeilen, Ergebnisse von Hintergrund-Jobs, den System-Prompt, die angebotenen Tools, den Projekt-Namen, den Agenten, das Modell oder irgendetwas aus einer anderen Unterhaltung.
+
+**Freigaben verwalten…** listet die aktiven Links zu dieser Unterhaltung — was jeder zeigt, wann er erzeugt wurde, wann er abläuft und seine URL — mit **Kopieren**, **Scope bearbeiten** und **Widerrufen**. Ein geänderter Scope behält die URL, die jemand schon hat; ein Widerruf beendet den Link sofort, die nächste Anfrage auf diese Seite ist ein 404.
 
 ## Was eine Freigabeseite ist
 
@@ -65,7 +77,7 @@ Wer die URL hat, kann lesen, worauf sie zeigt. Behandle einen Freigabe-Link wie 
 
 ## Widerrufen
 
-Einstellungen → **Geteilte Links** listet jeden aktiven Link, den du erzeugt hast, was er öffnet, wann er abläuft und seine URL. **Widerrufen** beendet ihn sofort: die nächste Anfrage auf diese Seite ist ein 404.
+Einstellungen → **Geteilte Links** listet jeden aktiven Link, den du erzeugt hast, was er öffnet, wann er abläuft und seine URL. Die Links einer Unterhaltung findest du außerdem direkt über **Freigaben verwalten…** in ihrem Menü in der Sidebar. **Widerrufen** beendet einen Link sofort: die nächste Anfrage auf diese Seite ist ein 404.
 
 Ein Widerruf löscht weder das Artefakt noch die Unterhaltung, und wer eines von beiden löscht, lässt den Link auf nichts zeigen — auch das ist ein 404.
 
@@ -76,5 +88,5 @@ Ein Widerruf löscht weder das Artefakt noch die Unterhaltung, und wer eines von
 | Größe eines Artefakts | 25 MiB |
 | Wo die Bytes liegen | Postgres, in einer eigenen Tabelle neben den Metadaten des Artefakts |
 | Lebensdauer eines Links | 1 Stunde bis 365 Tage, oder bis zum Widerruf |
-| Nachrichten pro geteilter Unterhaltung | alle, die die Unterhaltung hat, oder bis zu 500 ausgewählte |
+| Nachrichten pro geteilter Unterhaltung | alle, die die Unterhaltung hat |
 | Token | 32 zufällige Bytes, base64url |

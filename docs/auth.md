@@ -130,14 +130,15 @@ request — the actor's id has to reach the handlers instead of the captured
 ## The public surface
 
 Exactly one prefix answers without a session: `/s/`. It is the share links — an
-artifact, or a conversation and the messages chosen from it — and it is a
-bearer-capability surface, not a reduced one:
+artifact, or a conversation and whatever its link was allowed to show — and it
+is a bearer-capability surface, not a reduced one:
 
 | Route | Answers | Session |
 | --- | --- | --- |
 | `GET /s/:token` | the SPA's share page (the built `index.html`) | none |
 | `GET /s/:token/data` | only the shared target, as JSON | none |
-| `GET /s/:token/content` | an artifact's bytes under its token | none |
+| `GET /s/:token/content` | an artifact share's bytes under its token | none |
+| `GET /s/:token/artifacts/:artifactId/content` | one file a conversation share carries | none |
 
 How it is kept narrow:
 
@@ -149,13 +150,24 @@ How it is kept narrow:
   request. Unknown, revoked and expired tokens all answer
   `404 SHARE_NOT_FOUND`, so a probe cannot tell a link that existed from one
   that did not.
+- **What a link shows is a scope stored on the row, and the resolver filters by
+  it** (`sharing/scope.ts`, `sharing/api.ts`). The messages are always part of a
+  conversation share; tool calls, sub agents with their transcripts, and the
+  files the conversation sent are each on or off, and a file can be left out by
+  id. An absent key in the JSON is a part the link does not carry — not a
+  field the page hides.
 - The view is built from the link alone. An artifact share answers five fields —
   name, type, size, creation time — and never its id. A conversation share
-  answers a title and `{ id, role, text }` lines: the reduction to user and
-  assistant text happens in `sharing/shared-message.ts`, before anything is
-  serialised, so thinking, tool calls and their results, context lines (which
-  carry the system prompt), job and check results and switch markers cannot
-  reach a page.
+  answers a title and `{ id, role, text }` lines: the reduction happens in
+  `sharing/shared-message.ts`, before anything is serialised, so thinking,
+  context lines (which carry the system prompt), job and check results and
+  switch markers cannot reach a page whatever the scope says.
+- A conversation share may name the ids of the files its scope carries — those,
+  and no other: the file route looks the id up through an owner-scoped,
+  conversation-scoped artifact read, so a file of another conversation, another
+  owner's file and a file the link left out all answer the same 404. Nothing else
+  of the conversation's machinery — no thread id, no artifact id, no sub agent
+  worktree — appears.
 - Every response sets `X-Robots-Tag: noindex, nofollow, noarchive`, a
   `Content-Security-Policy` of `default-src 'none'` with `script-src 'self'`,
   `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`. The page
@@ -163,11 +175,13 @@ How it is kept narrow:
 - Requests are limited per client address in this process: 60 a minute, then
   `429 SHARE_RATE_LIMITED` with `Retry-After`. One instance serves an install, so
   there is no second counter to keep in step.
-- Creating a link is an ordinary authenticated route. Ownership is checked where
-  the target is read: artifacts are read through a repository scoped by owner, so
-  a file of another owner is not found, and a conversation is compared against
-  its thread's `owner_id` (`403 SHARE_TARGET_FORBIDDEN`). `GET /shares` and
-  `DELETE /shares/:id` are scoped to the caller in the same way.
+- Creating, changing and revoking a link are ordinary authenticated routes.
+  Ownership is checked where the target is read: artifacts are read through a
+  repository scoped by owner, so a file of another owner is not found, and a
+  conversation is compared against its thread's `owner_id`
+  (`403 SHARE_TARGET_FORBIDDEN`). `GET /shares`, `PATCH /shares/:id` and
+  `DELETE /shares/:id` are scoped to the caller in the same way, and a revoked
+  link cannot be edited back to life.
 
 The share page itself is a route of the SPA, not a second build: `main.tsx` reads
 the path and loads the page instead of the app shell, so a visitor without a
