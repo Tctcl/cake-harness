@@ -1,7 +1,9 @@
 # Harness telemetry
 
-Status: **proposed**. Nothing here is implemented. The events, tables and metrics below are the specification the
-telemetry issues build against.
+Status: **partly implemented**. Issue #185 built the `harness_events` table, the buffered writer behind it and five of
+the events below: `turn.started`, `turn.finished`, `prompt.render`, `tool.call` and `check.run`. The raw rows expire
+after 90 days. Everything else in this document — the rest of the event kinds, `turn_metrics`, the dashboards — is the
+specification the follow-up issues build against.
 
 ## Why
 
@@ -43,17 +45,19 @@ between identical runs.
 
 ## Events
 
-Written to `harness_events` (§ Storage), append-only, best-effort.
+Written to `harness_events` (§ Storage), append-only, best-effort. The five marked *emitted* are what this build writes
+(the module is `apps/backend/src/telemetry/`); a row carries what its emitter knows, so the payloads that belong to the
+rollup — turn token totals and cost, `edits`, `testEdits`, `verified` — arrive with `turn_metrics`, not before it.
 
 | Event | Payload that is not a promoted column |
 | --- | --- |
-| `turn.started` | agent, model, thinking level, mode, `promptHash`, `appendHash`, `toolSetHash`, `featureSetHash`, `reminderMode`, `isSteer`, `userChars` |
-| `turn.finished` | steps, toolCalls, edits, checksRun, checksFailed, testEdits, stopReason, durationMs, token totals, cost |
-| `prompt.render` | `layerTokens` and `layerBytes` per layer, tool/skill/subagent counts, repo instruction files, history live vs masked |
+| `turn.started` *(emitted)* | agent, model, thinking level, mode, `promptHash`, `appendHash`, `toolSetHash`, `featureSetHash`, `reminderMode`, `isSteer`, `userChars` |
+| `turn.finished` *(emitted)* | steps, toolCalls, checksRun, checksFailed, stopReason, durationMs |
+| `prompt.render` *(emitted)* | `layerTokens` and `layerBytes` per layer, tool/skill/subagent counts, repo instruction files, history live vs masked |
 | `prompt.changed` | changed sections, previous hash, cause (`config`/`file`/`release`) |
-| `tool.call` | tool, `argsHash`, durationMs, ok, `errorClass`, output bytes, truncated, background, edited files |
+| `tool.call` *(emitted)* | tool, `argsHash`, durationMs, ok, `errorClass`, output bytes, truncated |
 | `tool.result.truncated` | original bytes, kept bytes, strategy |
-| `check.run` | source, name, exit code, durationMs, phase (`before`/`after`), todoId, trigger |
+| `check.run` *(emitted)* | source, name, exit code, durationMs, phase (`before`/`after`), todoId, trigger |
 | `check.gate` | todoId, failed checks, attempt |
 | `edit.applied` | path (project-relative), isTestFile, added, removed, attribution |
 | `context.compaction` | reason, tokens before/after, dropped entries, whether the pinned block survived |
@@ -126,9 +130,13 @@ CREATE TABLE turn_metrics (
 No foreign key on `conversation_id`: a conversation may be reset while the record of what happened stays useful, the
 same reasoning `usage_calls` already uses. `project_id` carries no foreign key either, for the same reason.
 
+`harness_events` exists (migration 56) and no other table in this section does yet: `turn_metrics` is the rollup of the
+follow-up issue, which is why the two queries that read it are still unreadable. `harness_events` itself is exactly the
+statement above — a plain table, no `workspace_id`, no partitions.
+
 Cake is single-user, so the volume is one person's traffic: a plain table is enough. Raw events older than 90 days are
-deleted by a periodic sweep; `turn_metrics` is kept. Partitioning and rollups wait until a real
-install shows the table is too large to delete from.
+deleted by a sweep the backend runs at boot; `turn_metrics`, once it exists, is kept. Partitioning and rollups wait until
+a real install shows the table is too large to delete from.
 
 ## What is not collected
 
