@@ -115,6 +115,23 @@ describe('FilesPanel', () => {
     await screen.findByText('export const app = 1')
     expect(asked.some((url) => url.includes('/content?') && url.includes('path=src%2Fapp.ts'))).toBe(true)
     expect(file).toHaveAttribute('aria-selected', 'true')
+    // The viewer's highlighter is loaded lazily, so the tokens arrive after the text does.
+    await waitFor(() => {
+      expect(document.querySelector('[data-highlighted="typescript"]')).toBeInTheDocument()
+    })
+  })
+
+  it('previews a Markdown file rendered, and keeps its source one press away', async () => {
+    const { stub } = stubBackend()
+    vi.stubGlobal('fetch', stub)
+    renderPanel()
+
+    fireEvent.click(await screen.findByRole('treeitem', { name: /README\.md/ }))
+
+    expect(await screen.findByRole('heading', { name: 'Cake' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))
+
+    expect(document.querySelector('[data-line="1"] [data-line-text]')).toHaveTextContent('# Cake')
   })
 
   it('renders an image preview through the raw URL rather than inline bytes', async () => {
