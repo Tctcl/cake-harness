@@ -7,7 +7,7 @@ import { AppError } from '../errors.js'
 import { EXCLUSION_KINDS } from '../projects/overrides.js'
 import type { ExclusionKind } from '../projects/overrides.js'
 import type { ProjectRow, ProjectServer } from '../projects/overrides-api.js'
-import { agentSchema, createAgentBody, toAgent, updateAgentBody, withPolicy } from './agent-schemas.js'
+import { agentListSchema, agentSchema, createAgentBody, toAgent, updateAgentBody, withPolicy } from './agent-schemas.js'
 
 const uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
@@ -254,6 +254,21 @@ export const projectOverrideRoutes: FastifyPluginAsync<{ agent: Agent }> = async
       await projectOverrides.setMcpAuth(projectId, serverId, request.body.authId)
 
       return { serverId, authId: request.body.authId }
+    },
+  )
+
+  // What a new conversation in this project may run with: its own agents plus the shared ones it did not exclude. The
+  // Agents tab reads the whole catalogue from `/capabilities` instead, because it must show the excluded rows too.
+  server.get<{ Params: { projectId: string } }>(
+    '/projects/:projectId/agents',
+    { schema: { params: projectParams, response: { 200: agentListSchema } } },
+    async (request) => {
+      const { projectId } = request.params
+      await requireProject(projectId)
+      const exclusions = await projectOverrides.exclusions(projectId)
+      const rows = await projectOverrides.agents(projectId, exclusions.agents)
+
+      return { agents: rows.filter((row) => !row.excluded).map((row) => toAgent(row.item)) }
     },
   )
 
