@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { FastifyInstance } from 'fastify'
-import { Client } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import type { Agent, ChatMessage, ToolCallView } from '../agent.js'
@@ -19,13 +18,17 @@ import { createShareApi } from '../sharing/api.js'
 import { conversationShareSource } from '../sharing/conversation-share.js'
 import type { ConversationShareSource } from '../sharing/conversation-share.js'
 import { ShareLinkRepository } from '../sharing/share-link-repository.js'
-import { openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
+import type { TestDatabase } from '../test/postgres/database.js'
 import { ThreadRepository } from '../threads/thread-repository.js'
 
 /**
  * Link previews through their real routes: the `index.html` the backend reads at startup, the real share service over
  * Postgres, and the page a crawler with no session would receive. Nothing about the card is faked — its values come from
  * links created the way the app creates them, and the page is the build the image ships.
+ *
+ * `DATABASE_URL` must point at a disposable database whose user may create databases: the cases share one database of
+ * their own, copied from the run's migrated template.
  */
 const url = process.env['DATABASE_URL']
 
@@ -125,9 +128,7 @@ if (url === undefined) {
 } else {
   describe('share link previews', () => {
     const page = pageOf()
-    const prefix = `preview${Math.random().toString(36).slice(2, 8)}_`
-    let tables: string[] = []
-    let database: Awaited<ReturnType<typeof openCakeDatabase>> | undefined
+    let opened: TestDatabase | undefined
     let server: FastifyInstance | undefined
     let issued: Issued | undefined
 
@@ -139,11 +140,11 @@ if (url === undefined) {
     }
 
     beforeAll(async () => {
-      database = await openCakeDatabase(url, { prefix })
-      tables = Object.values(database.schema.tables)
+      opened = await openTestDatabase()
+      const { pool, schema } = opened.database
 
-      const threads = new ThreadRepository(database.pool, database.schema)
-      const stored = new ArtifactRepository(database.pool, database.schema)
+      const threads = new ThreadRepository(pool, schema)
+      const stored = new ArtifactRepository(pool, schema)
       const artifacts = createArtifactApi({
         ownerId: OWNER_ID,
         artifacts: stored,
@@ -157,7 +158,7 @@ if (url === undefined) {
         // Artifacts are filed by the tool in production; this suite writes the rows the read path needs.
         threadOfConversation: async () => undefined,
       })
-      const links = new ShareLinkRepository(database.pool, database.schema)
+      const links = new ShareLinkRepository(pool, schema)
 
       const shared = await conversation()
       const build = await threads.create(
@@ -206,12 +207,12 @@ if (url === undefined) {
 
       const config = loadConfig({
         NODE_ENV: 'test',
-        DATABASE_URL: url,
+        DATABASE_URL: opened.url,
         SECRET_KEY: 'a-test-secret-key',
         PUBLIC_URL,
         FRONTEND_DIR: page.directory,
       })
-      const auth = new AuthService({ pool: database.pool, schema: database.schema, secrets: config.secrets })
+      const auth = new AuthService({ pool, schema, secrets: config.secrets })
       // Registration reads a few of these and the routes under test read the rest; no request here needs a session.
       const agent = {
         auth,
@@ -246,18 +247,9 @@ if (url === undefined) {
 
     afterAll(async () => {
       await server?.close()
-      await database?.close()
+      await opened?.dispose()
       page.cleanup()
-      if (tables.length === 0) return
-      const client = new Client({ connectionString: url })
-      await client.connect()
-      try {
-        // One statement: a drop per table takes longer than this hook's budget on a busy database.
-        await client.query(`DROP TABLE IF EXISTS ${tables.join(', ')} CASCADE`)
-      } finally {
-        await client.end()
-      }
-    }, 120_000)
+    })
 
     /** The request a chat client's crawler makes: no cookie, no JavaScript, just the page. */
     const visit = async (path: string) => {

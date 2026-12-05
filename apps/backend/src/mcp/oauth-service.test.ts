@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import { createSecretBox } from '../auth/secret-box.js'
 import type { AppError } from '../errors.js'
-import { openCakeDatabase } from '../storage/postgres/index.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { ensureLocalUser } from '../threads/local-user.js'
 import { McpServerAuthRepository } from './auth-repository.js'
 import { createMcpOauthService } from './oauth-service.js'
@@ -15,7 +15,8 @@ import { McpServerRepository } from './server-repository.js'
 
 /**
  * A sign-in against an authorization server that only exists in this process: discovery, the code exchange, and the
- * question that decides between them — whether the server registers clients itself.
+ * question that decides between them — whether the server registers clients itself. Every case gets a database of its
+ * own, copied from the run's migrated template.
  */
 const url = process.env['DATABASE_URL']
 
@@ -104,9 +105,6 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-
   interface World {
     readonly servers: McpServerRepository
     readonly auths: McpServerAuthRepository
@@ -122,8 +120,8 @@ if (url === undefined) {
     input: { readonly clientId?: string; readonly clientSecret?: string },
     use: (world: World) => Promise<void>,
   ): Promise<void> => {
-    const prefix = `mo${run}_${caseIndex++}_`
-    const database = await openCakeDatabase(url, { prefix })
+    const opened = await openTestDatabase()
+    const { database } = opened
     try {
       const schema = database.schema
       const ownerId = await ensureLocalUser(database.pool, schema)
@@ -148,7 +146,7 @@ if (url === undefined) {
 
       await use({ servers, auths, service, ownerId, serverId: server.id, authId: auth.id })
     } finally {
-      await database.close()
+      await opened.dispose()
     }
   }
 

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { InjectOptions, LightMyRequestResponse } from 'fastify'
-import { afterAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import fastify from 'fastify'
 
@@ -15,9 +15,8 @@ import { loadConfig } from '../config.js'
 import { registerErrorHandling } from '../error-handler.js'
 import { McpServerAuthRepository } from '../mcp/auth-repository.js'
 import { McpServerRepository } from '../mcp/server-repository.js'
-import { createPool } from '../storage/postgres/db.js'
-import { createSchema, migrate } from '../storage/postgres/schema.js'
 import { SubagentRepository } from '../subagents/subagent-repository.js'
+import { openTestDatabase } from '../test/postgres/database.js'
 import { LOCAL_USER_ID } from '../threads/local-user.js'
 import { createLibraryApi } from './api.js'
 import type { LibraryApi } from './api.js'
@@ -29,7 +28,8 @@ import { libraryRoutes } from '../routes/library.js'
  * shape — an index JSON plus files addressed by commit — is exactly what the pantry publishes.
  *
  * The routes are exercised through `inject` against the same API, so a route the frontend calls is proven to exist and
- * to reach this code, not just to be registered.
+ * to reach this code, not just to be registered. `DATABASE_URL` must point at a disposable database whose user may
+ * create databases: every case gets one of its own, copied from the run's migrated template.
  */
 const url = process.env['DATABASE_URL']
 
@@ -165,23 +165,13 @@ if (url === undefined) {
     it('is covered against a live server only', () => {})
   })
 } else {
-  const run = Math.random().toString(36).slice(2, 8)
-  let caseIndex = 0
-  const pools: ReturnType<typeof createPool>[] = []
-
-  afterAll(async () => {
-    await Promise.all(pools.map(async (pool) => await pool.end()))
-  })
-
   const harness = async (options: { readonly models?: readonly { key: string; name: string }[] } = {}) => {
     const site = await startSite()
-    const pool = createPool(url, { max: 4 })
-    pools.push(pool)
-    const schema = createSchema(`lib${run}_${String(caseIndex++)}_`)
-    await migrate(pool, schema)
+    const opened = await openTestDatabase({ max: 4 })
+    const { pool, schema } = opened.database
     const config = loadConfig({
       NODE_ENV: 'test',
-      DATABASE_URL: url,
+      DATABASE_URL: opened.url,
       SECRET_KEY: 'a-test-secret-key',
       LIBRARY_INDEX_URL: site.indexUrl,
       LIBRARY_RAW_BASE_URL: site.rawBaseUrl,
@@ -232,6 +222,7 @@ if (url === undefined) {
       close: async (): Promise<void> => {
         await server.close()
         await site.close()
+        await opened.dispose()
       },
     }
   }
