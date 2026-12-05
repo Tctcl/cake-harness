@@ -17,6 +17,7 @@ vi.mock('../../lib/chat-api.ts', async (importOriginal) => {
       areaId: null,
       environmentId: null,
       agentId: '4c3d2e5f-6a7b-4c9d-8e1f-2a3b4c5d6e7f',
+      permissionMode: 'ask',
       overrides: { modelId: null, thinkingLevel: null },
     }),
     listAgents: async () => [
@@ -208,6 +209,26 @@ describe('ChatPane', () => {
     expect(await screen.findByText('1.2k in · 340 out · $0.004')).toBeInTheDocument()
     // One line, on the answer: the person's own message is not a spend.
     expect(screen.getAllByLabelText('Tokens and cost of this turn')).toHaveLength(1)
+  })
+
+  it('shows a permission mode change as a divider, amber while calls run unasked', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => reply({ messages: [], nextCursor: null })))
+
+    render(<ChatPane threadId={THREAD_ID} />)
+    await waitFor(() => {
+      expect(FakeStream.opened).toHaveLength(1)
+    })
+
+    stream()?.emit(STREAM_EVENT, frame([
+      chatMessage(4, 'permission', 'Auto-approve on — every tool call that needs approval now runs without asking'),
+      chatMessage(5, 'permission', 'Auto-approve off — a tool call that needs approval asks again'),
+    ]))
+
+    const on = await screen.findByText('Auto-approve on — every tool call that needs approval now runs without asking')
+    // The line a reader scans for when asking "why did that command run without a card?" is not a quiet one.
+    expect(on.parentElement?.className).toContain('amber')
+    const off = screen.getByText('Auto-approve off — a tool call that needs approval asks again')
+    expect(off.parentElement?.className).not.toContain('amber')
   })
 
   it('opens the thread, shows its newest page and follows the stream', async () => {

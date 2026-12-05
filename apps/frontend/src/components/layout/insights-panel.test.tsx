@@ -43,6 +43,7 @@ const thread: ChatThread = {
   agentId: 'agent-1',
   areaId: null,
   environmentId: null,
+  permissionMode: 'ask',
   overrides: { modelId: null, thinkingLevel: null },
 }
 

@@ -563,6 +563,20 @@ function Line({
     )
   }
 
+  // A change of the auto-approve setting: a divider, so the transcript says from where calls ran unasked. Amber while it
+  // is on, because those calls did not ask.
+  if (message.role === 'permission') {
+    const on = message.text.startsWith('Auto-approve on')
+
+    return (
+      <div className={`flex items-center gap-3 text-xs ${on ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground'}`}>
+        <hr className={`flex-1 border-border ${on ? 'border-amber-500/40' : ''}`} />
+        <span className="text-center">{message.text}</span>
+        <hr className={`flex-1 border-border ${on ? 'border-amber-500/40' : ''}`} />
+      </div>
+    )
+  }
+
   // A job posted its result back into the conversation, so the model read it as an input. It is not the person's words:
   // it shows as a card naming the job, with the output it brought collapsed under it.
   if (message.role === 'job') {

@@ -13,6 +13,7 @@ const threadOf = (): ChatThread => ({
   titleSource: 'user',
   projectId: '7d3a2b44-8c1e-4f60-9a05-3b2c1d4e5f60',
   agentId: '9e4b3c22-1d0f-4a66-8b77-2c3d4e5f6a70',
+  permissionMode: 'ask',
   overrides: { modelId: null, thinkingLevel: null },
   areaId: null,
   environmentId: null,
