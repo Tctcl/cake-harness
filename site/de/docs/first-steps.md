@@ -1,6 +1,6 @@
 ---
 title: Erste Schritte
-description: Anmelden, ein Provider-Konto hinzufügen, einen Projekt und ein Environment anlegen und die erste Unterhaltung in Cake starten.
+description: Anmelden, ein Provider-Konto hinzufügen, ein Projekt und ein Environment anlegen und die erste Unterhaltung in Cake starten.
 sidebar:
   order: 4
   label: Erste Schritte

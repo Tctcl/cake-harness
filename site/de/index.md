@@ -1,6 +1,6 @@
 ---
 title: Cake
-description: Eine selbst gehostete Weboberfläche für Coding-Agents auf Basis von Pi, in der jedas Projekt in einem eigenen Docker-Container läuft und mehrere Agent-Profile enthält.
+description: Eine selbst gehostete Weboberfläche für Coding-Agents auf Basis von Pi, in der jedes Projekt in einem eigenen Docker-Container läuft und mehrere Agent-Profile enthält.
 ---
 
 Cake ist eine Weboberfläche für Coding-Agents auf Basis von [Pi](https://pi.dev) von Earendil.

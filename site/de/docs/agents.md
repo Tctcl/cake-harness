@@ -32,7 +32,7 @@ Dieses Profil untersucht Code und öffentliche Dokumentation und gibt dann einen
 
 ### 1. Profil anlegen und Tools auswählen
 
-**Plan** existiert einmal für die Installation und jedas Projekt sieht es, mit genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` und `project_link`. Für ein eigenes Profil öffnest du **Agents**, wählst **New agent** und nennst es **Plan**. Schalte **All tools available here** aus und vergib nur diese elf Tools. Vergib nicht `write`, `edit`, `bash`, `codemode` oder die schreibenden `project_*`-Tools: ein Plan schreibt die Liste, die er plant, er schließt keine Arbeit ab, die er nie getan hat.
+**Plan** existiert einmal für die Installation und jedes Projekt sieht es, mit genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` und `project_link`. Für ein eigenes Profil öffnest du **Agents**, wählst **New agent** und nennst es **Plan**. Schalte **All tools available here** aus und vergib nur diese elf Tools. Vergib nicht `write`, `edit`, `bash`, `codemode` oder die schreibenden `project_*`-Tools: ein Plan schreibt die Liste, die er plant, er schließt keine Arbeit ab, die er nie getan hat.
 
 Der Tool-Katalog der Registry wird beim Start synchronisiert, ein manueller Sync-Schritt entfällt. Andere Agents im selben Projekt können unabhängig davon Bearbeitungs- und Shell-Tools behalten.
 
