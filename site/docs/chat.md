@@ -77,13 +77,22 @@ exit code, output contains a text, or output matches a regex.
 
 - At most 40 items, 8 checks per item, one completion run within ten minutes in total, and the
   stored output of a check is clipped to 4,096 characters.
-- Only one item is `in_progress` at a time. Parallel work belongs to sub agents, each with its
-  own list.
+- Only one item is `in_progress` at a time for the work the agent does itself. Parallel work
+  belongs to sub agents: `delegate` takes the id of the item it works on and links it, and
+  `todo_update` accepts the delegation id directly. Items owned by sub agents may all be
+  `in_progress` at once.
+- An assigned item follows its sub agent: a running child makes the item `in_progress`, and a
+  failed one blocks it with the child's reason. Finishing does not make an item `done` — that
+  is still only `todo_complete` and its checks.
 - A failing check leaves the item `in_progress` with the exit code and the tail of the output.
   A check line appears in the transcript only when the checks ran and the outcome differs from
   the last recorded run.
 - An item without checks is taken at the agent's word; Cake says so instead of writing evidence
   it does not have.
+- Each item carries its own record: the assignee (the agent itself or a sub agent), when it
+  started and finished, the result of every check with an excerpt of its output, and a short
+  outcome note `todo_complete` sets. The **Todos** panel shows all of it; the chat itself no
+  longer summarises the list.
 
 A repository can declare its checks once, in `.cake/checks.json` at the root of the work tree,
 and an item can name one instead of spelling the command out:
@@ -128,7 +137,7 @@ Right panel **+** opens a view. Several can sit in tabs or a split.
 | Conversation info | The conversation, its **Snapshots**, the environment and its SSH details |
 | Insights | Context composition, tokens and cost over the turns, spend per model and per agent, tool time |
 | Sub agents | The children of this conversation: one row each with model, status and elapsed time, finished ones folded at the bottom |
-| Todos | The task list, each item's checks and results, the children working under it |
+| Todos | The task list: each item's assignee with the sub agent's live status and elapsed time, its start and finish, its checks with pass/fail and output, and its outcome |
 | Terminal | A PTY inside the environment container |
 | Files | The environment's tree, and one file: highlighted source or a rendered Markdown file |
 | Provider usage | The providers this project reaches. The counters still read zero: nothing records usage yet |

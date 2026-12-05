@@ -24,8 +24,8 @@ Jeder Agent bekommt entweder alle Tools, die dort verfügbar sind, wo die Unterh
 | `web_search` | Sucht im Web über das konfigurierte Backend und liefert pro Treffer Titel, URL und Snippet | Verfügbar als Tool ohne Umgebung |
 | `codemode` | Führt JavaScript in einer QuickJS-Sandbox aus; Skripte können nur die Tools aufrufen, die dieser Unterhaltung angeboten werden | Verfügbar, aber Skripte können nur die Tools aufrufen, die dieser Unterhaltung angeboten werden |
 | `ask_user` | Stellt eine blockierende Frage im Chat und wartet auf eine Antwort | Verfügbar als Tool ohne Umgebung |
-| `todo_update` | Schreibt die Aufgabenliste der Unterhaltung, in Reihenfolge, mit den Checks der einzelnen Items | Verfügbar; die Liste hängt an keinem Container |
-| `todo_complete` | Führt die Checks eines Items im Container des Environments aus und ist der einzige Weg zu `done` | Nur für ein Item ohne Checks; mit Checks wird es abgelehnt |
+| `todo_update` | Schreibt die Aufgabenliste der Unterhaltung, in Reihenfolge, mit den Checks der einzelnen Items und optional der Delegation des Sub Agents, dem ein Item gehört | Verfügbar; die Liste hängt an keinem Container |
+| `todo_complete` | Führt die Checks eines Items im Container des Environments aus, schreibt die Outcome-Notiz und ist der einzige Weg zu `done` | Nur für ein Item ohne Checks; mit Checks wird es abgelehnt |
 | `snapshots` | Listet die Snapshots pro Turn und holt einen Turn zurück, ganz oder nach Pfad | Nicht verfügbar |
 | `render` | Macht aus einem Bild, einem SVG oder einer PDF-Seite im Projekt etwas, das das Modell ansehen kann | Nicht verfügbar |
 | `state` | Pinnt einen kurzen Block aus Entscheidungen, offenen Fragen und Sackgassen, der in jedem Turn erneut erscheint | Verfügbar als Tool ohne Umgebung |

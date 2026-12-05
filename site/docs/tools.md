@@ -24,8 +24,8 @@ Each agent either receives every tool available in its project or exactly its se
 | `web_search` | Searches the web through the configured backend and returns a title, URL and snippet per result | Available as the environment-free tool |
 | `codemode` | Runs JavaScript in a QuickJS sandbox; scripts can call only the tools offered to that conversation | Available, but scripts can call only the tools offered to that conversation |
 | `ask_user` | Asks a blocking question in the chat and waits for an answer | Available as the environment-free tool |
-| `todo_update` | Writes the conversation's task list, in order, with the checks each item carries | Available; the list is not tied to a container |
-| `todo_complete` | Runs an item's checks in the environment container and is the only way to `done` | Only for an item without checks; with checks it is refused |
+| `todo_update` | Writes the conversation's task list, in order, with the checks each item carries and, optionally, the delegation of the sub agent that owns it | Available; the list is not tied to a container |
+| `todo_complete` | Runs an item's checks in the environment container, records the outcome note, and is the only way to `done` | Only for an item without checks; with checks it is refused |
 | `snapshots` | Lists the per-turn snapshots and restores one turn, whole or by path | Unavailable |
 | `render` | Turns an image, an SVG or a PDF page from the project into something the model can look at | Unavailable |
 | `state` | Pins a short block of decisions, open questions and dead ends that is restated every turn | Available as the environment-free tool |
