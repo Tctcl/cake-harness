@@ -3,10 +3,19 @@ import type { InputEntry, InputSubmissionDraft } from '@earendil-works/pi-durabl
 import type { EnvironmentCapabilities } from '../environments/capabilities.js'
 import type { RepoChecks } from '../capabilities/repo-checks.js'
 import { repoChecksLine } from '../capabilities/repo-checks.js'
+import type { PromptValues } from '../prompts/compose.js'
+import { render } from '../prompts/compose.js'
+import { fragment } from '../prompts/registry.js'
 import type { CallableSubagent } from '../subagents/subagent-repository.js'
 import type { TodoItem } from '../threads/conversation-todos.js'
 import type { TodoLinkSummary } from '../threads/todo-render.js'
 import { renderTodoSection } from '../threads/todo-render.js'
+
+/**
+ * The reminder's fixed text, from the registry: every label and block here is a fragment with slots the caller fills
+ * from the rows it read, so a sentence never lives in the code that assembles the reminder.
+ */
+const text = (id: string, values?: PromptValues): string => render(fragment(id), values)
 
 /** The entry kind a user input carrying a reminder is placed as, so the transcript can split the two apart again. */
 export const TURN_INPUT_KIND = 'cake.turn'
@@ -101,15 +110,15 @@ const environmentSection = (environment: EnvironmentCapabilities, restored: bool
     environment.sudo === 'unavailable' ? null : `sudo ${environment.sudo}`,
     uptime === null ? null : `up ${uptimeLabel(uptime)}`,
   ].filter((fact): fact is string => fact !== null)
-  const lines = [`Environment: ${facts.join(', ')}`]
-  if (environment.present.length > 0) lines.push(`Installed: ${environmentList(environment.present)}`)
-  if (environment.absent.length > 0) lines.push(`Not installed: ${environmentList(environment.absent)}`)
-  // The one fact that explains a command which worked earlier and is missing now: say it before the agent guesses.
-  if (restored) {
-    lines.push('Restored since your last message: the container was recreated for its image, so everything installed in'
-      + ' /usr is gone. Reinstall what you need; /home/dev survived.')
+  const lines = [text('offer.environment', { facts: facts.join(', ') })]
+  if (environment.present.length > 0) {
+    lines.push(text('offer.environment.present', { present: environmentList(environment.present) }))
   }
-  lines.push('Persistence: /home/dev survives a container recreate; packages installed in /usr do not.')
+  if (environment.absent.length > 0) {
+    lines.push(text('offer.environment.absent', { absent: environmentList(environment.absent) }))
+  }
+  if (restored) lines.push(text('offer.environment.restored'))
+  lines.push(text('offer.environment.persistence'))
 
   return lines.join('\n')
 }
@@ -127,19 +136,24 @@ export const toolPurpose = (description: string): string => {
   return `${sentence.slice(0, PURPOSE_LIMIT - 1).trimEnd()}…`
 }
 
-const heading = 'Cake appends this to every message you answer. The user did not write it.'
+const heading = text('contract.reminder-heading')
 
-const toolLine = (tool: ReminderTool): string => `${tool.name} (${toolPurpose(tool.description)})`
+const toolLine = (tool: ReminderTool): string =>
+  text('offer.tool', { name: tool.name, purpose: toolPurpose(tool.description) })
 
-const subagentLine = (subagent: CallableSubagent): string => {
-  const purpose = subagent.description.trim() === '' ? '' : `: ${subagent.description.trim()}`
-
-  return `${subagent.name} (${subagent.id})${purpose}\n`
-    + `  default model ${subagent.modelId}; allowed models ${subagent.allowedModels.join(', ')}`
-}
+const subagentLine = (subagent: CallableSubagent): string =>
+  text('offer.subagent', {
+    name: subagent.name,
+    id: subagent.id,
+    purpose: subagent.description.trim() === '' ? '' : `: ${subagent.description.trim()}`,
+    model: subagent.modelId,
+    models: subagent.allowedModels.join(', '),
+  })
 
 const skillLine = (skill: ReminderSkill): string =>
-  skill.description.trim() === '' ? skill.name : `${skill.name} (${skill.description.trim()})`
+  skill.description.trim() === ''
+    ? text('offer.skill', { name: skill.name })
+    : text('offer.skill.described', { name: skill.name, description: skill.description.trim() })
 
 /**
  * The reminder that follows every user message: the agent's instructions, then a compact account of what it can use in
@@ -167,15 +181,12 @@ const stableSections = (input: TurnReminderInput): string[] => {
   const instructions = input.instructions.trim()
   const sections: string[] = []
 
-  if (instructions !== '') sections.push(`Instructions\n${instructions}`)
-  if (input.tools.length > 0) sections.push(`Tools: ${input.tools.map(toolLine).join(', ')}`)
+  if (instructions !== '') sections.push(text('offer.instructions', { instructions }))
+  if (input.tools.length > 0) sections.push(text('offer.tools', { tools: input.tools.map(toolLine).join(', ') }))
   if (input.subagents.length > 0) {
-    sections.push(
-      `Sub agents for delegate (id as subagentId; omit the model unless another is genuinely better):\n`
-        + `${input.subagents.map(subagentLine).join('\n')}`,
-    )
+    sections.push(text('offer.subagents', { subagents: input.subagents.map(subagentLine).join('\n') }))
   }
-  if (input.skills.length > 0) sections.push(`Skills: ${input.skills.map(skillLine).join(', ')}`)
+  if (input.skills.length > 0) sections.push(text('offer.skills', { skills: input.skills.map(skillLine).join(', ') }))
   // The repository's own checks: what an item may name instead of spelling a command out. Stable, because a changed file
   // changes the offer the same way a changed tool grant does.
   const repoChecks = input.repoChecks === undefined ? undefined : repoChecksLine(input.repoChecks)
@@ -217,7 +228,7 @@ const todoSections = (input: TurnReminderInput, now: number): string[] => {
  * because a compaction can summarize the turn that carried it — the one loss the pin exists to survive.
  */
 const stateSections = (input: TurnReminderInput): string[] =>
-  input.state === undefined ? [] : [`Pinned state (yours, from earlier turns):\n${input.state}`]
+  input.state === undefined ? [] : [text('memory.pinned', { state: input.state })]
 
 /** The text a turn compares to decide whether the offer changed: the stable sections, without the heading. */
 export const reminderBasis = (input: TurnReminderInput): string => stableSections(input).join('\n\n')
@@ -238,11 +249,7 @@ export const renderUnchangedReminder = (input: TurnReminderInput): string | unde
       : [`${String(input.subagents.length)} ${input.subagents.length === 1 ? 'sub agent' : 'sub agents'}`]),
   ]
 
-  return [
-    heading,
-    `Unchanged since your last turn: ${counts.join(', ')}. The full account is in the turn that carried it.`,
-    ...sections,
-  ].join('\n\n')
+  return [heading, text('offer.unchanged', { counts: counts.join(', ') }), ...sections].join('\n\n')
 }
 
 /**
