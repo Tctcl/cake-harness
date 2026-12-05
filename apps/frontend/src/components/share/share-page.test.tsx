@@ -72,6 +72,67 @@ describe('SharePage', () => {
     await waitFor(() => expect(download).toHaveAttribute('download', 'build.png'))
   })
 
+  it('draws a tool call under the answer that made it, and the files under the conversation', async () => {
+    stubFetch({
+      ...conversation,
+      tools: [
+        {
+          entryId: 2,
+          name: 'bash',
+          arguments: '{"command":"pnpm build"}',
+          result: 'error TS2304',
+          status: 'error',
+          truncated: false,
+        },
+      ],
+      artifacts: [
+        {
+          id: '5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80',
+          name: 'build.png',
+          mimeType: 'image/png',
+          size: 2048,
+          kind: 'image',
+        },
+      ],
+    })
+
+    render(<SharePage token={tokenOf('E')} />)
+
+    expect(await screen.findByText(/Tool call · bash · error/)).toBeInTheDocument()
+    expect(screen.getByText('error TS2304')).toBeInTheDocument()
+    // The file is fetched under this link's token, and only while the scope includes it.
+    expect(screen.getByRole('link', { name: 'build.png' })).toHaveAttribute(
+      'href',
+      `/s/${tokenOf('E')}/artifacts/5d4e3f60-7b8c-4d1e-9f2a-3b4c5d6e7f80/content`,
+    )
+    expect(screen.getByText('2.0 KiB')).toBeInTheDocument()
+  })
+
+  it('draws a sub agent’s own transcript when the link carries one', async () => {
+    stubFetch({
+      ...conversation,
+      subagents: [
+        { name: 'Reviewer', status: 'done', messages: [{ id: 9, role: 'assistant', text: 'Looks fine to me.' }] },
+      ],
+    })
+
+    render(<SharePage token={tokenOf('F')} />)
+
+    expect(await screen.findByText('Reviewer · done')).toBeInTheDocument()
+    expect(screen.getByText('Looks fine to me.')).toBeInTheDocument()
+  })
+
+  it('draws nothing the link did not carry: no files, no sub agents, no tool calls', async () => {
+    stubFetch(conversation)
+
+    render(<SharePage token={tokenOf('G')} />)
+
+    expect(await screen.findByText('Build the thing')).toBeInTheDocument()
+    expect(screen.queryByText('Files')).not.toBeInTheDocument()
+    expect(screen.queryByText('Sub agents')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Tool call/)).not.toBeInTheDocument()
+  })
+
   it('offers a PDF as a link rather than an embed', async () => {
     stubFetch({
       kind: 'artifact',

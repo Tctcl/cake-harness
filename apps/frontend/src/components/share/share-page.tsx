@@ -2,8 +2,8 @@ import { DownloadIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { formatArtifactSize } from '../../lib/artifact-api.ts'
-import type { PublicShare } from '../../lib/share-api.ts'
-import { publicArtifactPath, readPublicShare } from '../../lib/share-api.ts'
+import type { PublicShare, SharedSubagent, SharedToolCall } from '../../lib/share-api.ts'
+import { conversationArtifactPath, publicArtifactPath, readPublicShare } from '../../lib/share-api.ts'
 import { Markdown } from '../chat/markdown.tsx'
 import { Button } from '../ui/button.tsx'
 
@@ -84,7 +84,11 @@ function TextBody({ source, markdown }: { source: string; markdown: boolean }) {
   )
 }
 
-function ConversationShare({ share }: { share: Extract<PublicShare, { kind: 'conversation' }> }) {
+function ConversationShare({ share, token }: { share: Extract<PublicShare, { kind: 'conversation' }>; token: string }) {
+  const tools = share.tools ?? []
+  const subagents = share.subagents ?? []
+  const artifacts = share.artifacts ?? []
+
   return (
     <>
       <header className="border-b pb-3">
@@ -111,13 +115,100 @@ function ConversationShare({ share }: { share: Extract<PublicShare, { kind: 'con
             ) : (
               <Markdown text={message.text} />
             )}
+            {/* A tool call belongs under the answer that asked for it; the entry id is what places it there. */}
+            {tools
+              .filter((call) => call.entryId === message.id)
+              .map((call) => (
+                <ToolCall key={`${String(call.entryId)}-${call.name}`} call={call} />
+              ))}
           </li>
         ))}
       </ol>
+
+      {artifacts.length === 0 ? null : (
+        <section className="flex flex-col gap-2 border-t pt-3">
+          <h2 className="text-sm font-semibold">Files</h2>
+          <ul className="flex flex-col gap-1">
+            {artifacts.map((artifact) => (
+              <li key={artifact.id} className="flex flex-wrap items-center gap-2 text-sm">
+                <a
+                  className="min-w-0 flex-1 truncate underline"
+                  href={conversationArtifactPath(token, artifact.id)}
+                  download={artifact.name}
+                >
+                  {artifact.name}
+                </a>
+                <span className="text-xs text-muted-foreground">{formatArtifactSize(artifact.size)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {subagents.length === 0 ? null : (
+        <section className="flex flex-col gap-2 border-t pt-3">
+          <h2 className="text-sm font-semibold">Sub agents</h2>
+          {subagents.map((subagent) => (
+            <Subagent key={subagent.name} subagent={subagent} />
+          ))}
+        </section>
+      )}
+
       {share.truncated ? (
         <p className="text-xs text-muted-foreground">The oldest messages of this conversation are not part of the link.</p>
       ) : null}
     </>
+  )
+}
+
+/** One tool call of a shared conversation: collapsed, because a result can be long. */
+function ToolCall({ call }: { call: SharedToolCall }) {
+  return (
+    <details className="mt-1 rounded-md border border-border/60 px-3 py-2 text-xs">
+      <summary className="cursor-pointer text-muted-foreground">
+        Tool call · {call.name} · {call.status}
+      </summary>
+      {call.arguments === null ? null : (
+        <>
+          <span className="mt-2 block text-xs text-muted-foreground">Arguments</span>
+          <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-sm bg-muted p-2 font-mono">
+            {call.arguments}
+          </pre>
+        </>
+      )}
+      {call.result === null ? null : (
+        <>
+          <span className="mt-2 block text-xs text-muted-foreground">Result</span>
+          <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-sm bg-muted p-2 font-mono">
+            {call.result}
+          </pre>
+        </>
+      )}
+      {call.truncated ? (
+        <p className="mt-1 text-xs text-muted-foreground">This output was cut at the conversation's own limit.</p>
+      ) : null}
+    </details>
+  )
+}
+
+/** One sub agent, with its transcript as text: the same words-only rule as the conversation around it. */
+function Subagent({ subagent }: { subagent: SharedSubagent }) {
+  return (
+    <details className="rounded-md border border-border/60 px-3 py-2 text-sm">
+      <summary className="cursor-pointer">
+        {subagent.name} · {subagent.status}
+      </summary>
+      <ol className="mt-2 flex flex-col gap-2">
+        {subagent.messages.map((message) => (
+          <li key={message.id} className="text-sm">
+            <span className="text-xs text-muted-foreground">
+              {message.role === 'user' ? 'Person' : 'Assistant'}
+            </span>
+            <p className="whitespace-pre-wrap break-words">{message.text}</p>
+          </li>
+        ))}
+      </ol>
+    </details>
   )
 }
 
@@ -169,7 +260,11 @@ export function SharePage({ token }: { token: string }) {
 
   return (
     <Shell>
-      {share.kind === 'artifact' ? <ArtifactShare share={share} token={token} /> : <ConversationShare share={share} />}
+      {share.kind === 'artifact' ? (
+        <ArtifactShare share={share} token={token} />
+      ) : (
+        <ConversationShare share={share} token={token} />
+      )}
       <footer className="mt-6 border-t pt-3 text-xs text-muted-foreground">Shared with Cake.</footer>
     </Shell>
   )

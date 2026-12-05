@@ -369,6 +369,10 @@ export const renameThread = async (id: string, title: string | null): Promise<Ch
 export const readThread = async (id: string): Promise<ChatThread> =>
   await request<ChatThread>(`/threads/${id}`)
 
+/** Archiving is not deleting: the conversation leaves the live list and stays readable until it is restored. */
+export const archiveThread = async (id: string): Promise<ChatThread> =>
+  await request<ChatThread>(`/threads/${id}/archive`, { method: 'POST' })
+
 export const listThreads = async (projectId: string | null): Promise<ChatThread[]> => {
   const query = projectId === null ? '' : `?projectId=${encodeURIComponent(projectId)}`
 

@@ -40,7 +40,6 @@ import {
 import { Spinner } from '../ui/spinner.tsx'
 import { runningBashRuns, useAgentShellAutoOpen } from '../../lib/agent-shell-tabs.ts'
 import { ArtifactOrToolCall, ArtifactProvider } from './artifact-context.tsx'
-import { ConversationShare, SelectableLine } from './conversation-share.tsx'
 import { Markdown } from './markdown.tsx'
 import { BudgetBanner } from './budget-banner.tsx'
 import { PromptInput } from './prompt-input.tsx'
@@ -186,9 +185,6 @@ export function ChatPane({
           </MessageScroller>
         </ArtifactProvider>
       </MessageScrollerProvider>
-
-      {/* Sharing is a conversation-level act, so it sits above the composer rather than in a panel beside the chat. */}
-      <ConversationShare threadId={threadId} messages={state.messages} />
 
       {chatError === null ? null : (
         <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-destructive">
@@ -374,17 +370,15 @@ function Transcript({
           {inReceivedOrder(state.messages).map((message) => (
             <Fragment key={message.id}>
               <MessageScrollerItem messageId={String(message.id)}>
-                <SelectableLine threadId={threadId} entryId={message.id}>
-                  <Line
-                    message={message}
-                    tools={toolsById}
-                    streaming={streaming}
-                    firstContext={message.id === firstContextId}
-                    threadId={threadId}
-                    turnChanges={turnChanges}
-                    subagentNames={subagentNames}
-                  />
-                </SelectableLine>
+                <Line
+                  message={message}
+                  tools={toolsById}
+                  streaming={streaming}
+                  firstContext={message.id === firstContextId}
+                  threadId={threadId}
+                  turnChanges={turnChanges}
+                  subagentNames={subagentNames}
+                />
               </MessageScrollerItem>
 
               {state.pending
