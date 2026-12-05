@@ -8,6 +8,8 @@ sidebar:
 
 Ein Projekt sagt, worum es in einer Unterhaltung geht: ein Ordner in einem Environment, mit eigenen Unterhaltungen, eigenen Agent-Profilen, eigenem Ausgabenlimit und eigener Sicht auf den geteilten Skill- und MCP-Katalog. Ein Ort zum Laufen gehört nicht dazu: das ist ein Environment, das das Projekt oder eine Unterhaltung ohne Projekt nennt.
 
+Lege eines mit **New project** in der Seitenleiste an: gib ihm einen Namen, wähle das Environment, in dem es liegt, und entscheide, wie sein Ordner entsteht — eine Remote-URL klonen (optional mit Branch), ein leeres Repository starten oder einen Ordner übernehmen, der im Environment schon existiert. Das neue Projekt erscheint in der Seitenleiste und öffnet sich auf seiner eigenen Seite.
+
 ## Ein Projekt und eine Unterhaltung ohne Projekt
 
 | | Eine Unterhaltung ohne Projekt | Ein Projekt |
@@ -51,7 +53,7 @@ Jeder neue Projekt startet nicht mit einem eigenen Paar:
 - **Plan** ist ein rein lesendes Profil mit genau `read`, `grep`, `find`, `ls`, `git`, `web_fetch`, `ask_user`, `todo_update`, `project_read`, `project_item_add` und `project_link`;
 - **Explore** ist ein Sub Agent mit rein lesenden Grants, den jeder Agent aufrufen kann, ohne vorher einen Sub Agent anzulegen.
 
-Diese drei werden einmal pro Installation angelegt, und jedas Projekt sieht sie. Du kannst die eigenen Profile eines Projekts umbenennen und neu konfigurieren oder weitere hinzufügen, etwa einen Agent **Review**, der nur `read` hat. Globale Profile bearbeitest du unter **Settings → Agents & prompts**; der Tab des Projekts listet sie nur lesend und nennt die Grants, die dieses Projekt nicht verknüpft. Tools, die einen Container brauchen, sind dort als nicht verfügbar markiert, wo die Unterhaltung nirgends läuft. Die Felder eines Profils und die Anweisungen zum Planen stehen unter [Agents](../agents/).
+Diese drei werden einmal pro Installation angelegt, und jedes Projekt sieht sie. Du kannst die eigenen Profile eines Projekts umbenennen und neu konfigurieren oder weitere hinzufügen, etwa einen Agent **Review**, der nur `read` hat. Globale Profile bearbeitest du unter **Settings → Agents & prompts**; der Tab des Projekts listet sie nur lesend und nennt die Grants, die dieses Projekt nicht verknüpft. Tools, die einen Container brauchen, sind dort als nicht verfügbar markiert, wo die Unterhaltung nirgends läuft. Die Felder eines Profils und die Anweisungen zum Planen stehen unter [Agents](../agents/).
 
 ## Was ein Projekt ausblendet
 

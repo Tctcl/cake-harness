@@ -8,6 +8,8 @@ sidebar:
 
 A project is what a conversation is about: one folder, inside an environment, with its own conversations, its own agent profiles, its own spend cap and its own view of the shared skill and MCP catalogue. A place to run is not part of it: that is an environment, named by the project or by a conversation that has none.
 
+Create one with **New project** in the sidebar: give it a name, pick the environment it lives in, and choose how its folder comes to exist — clone a remote URL (optionally naming its branch), start an empty repository, or adopt a folder that is already in the environment. The new project appears in the sidebar and opens on its own page.
+
 ## A project, and a conversation with none
 
 | | A conversation with no project | A project |
