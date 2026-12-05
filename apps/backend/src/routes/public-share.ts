@@ -5,6 +5,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import type { Agent } from '../agent.js'
 import { AppError } from '../errors.js'
 import { SANDBOXED_FILE_CONTENT_SECURITY_POLICY, servedFileContentDisposition } from '../files/served-file.js'
+import { previewOf, shareHead } from '../sharing/link-preview.js'
 import { ShareRateLimit } from '../sharing/public-rate-limit.js'
 import type { SendIndex } from '../static.js'
 
@@ -150,11 +151,14 @@ export interface PublicShareOptions {
   readonly agent: Agent
   /** The built SPA's `index.html`; absent in development, where Vite serves the page. */
   readonly sendIndex: SendIndex | undefined
+  /** The absolute origin this install answers on, so a card's `og:url` points where the link does. */
+  readonly publicUrl: string
   readonly rateLimit?: ShareRateLimit | undefined
 }
 
 /**
- * The signed-out surface: four routes and nothing else. `/s/:token` answers the SPA, which renders only the share page;
+ * The signed-out surface: four routes and nothing else. `/s/:token` answers the SPA, which renders only the share page,
+ * with that share's Open Graph tags in its head — a crawler never runs the bundle, so the card has to be in the HTML;
  * `/s/:token/data` answers the target as JSON; `/s/:token/content` answers an artifact share's bytes, and
  * `/s/:token/artifacts/:artifactId/content` the bytes of one file a conversation share carries. None of them reads a
  * session, and none of them says anything about the workspace, the agent or any other conversation — the view is built by
@@ -188,7 +192,8 @@ export const publicShareRoutes: FastifyPluginAsync<PublicShareOptions> = async (
       }
 
       publicHeaders(reply)
-      options.sendIndex(reply)
+      // The tags go into the page itself: a crawler in a chat client does not run the bundle.
+      options.sendIndex(reply, shareHead(previewOf(share, options.publicUrl, request.params.token)))
 
       return reply
     },

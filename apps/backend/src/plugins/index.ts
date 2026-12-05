@@ -105,7 +105,7 @@ export async function registerPlugins(
   await server.register(shareRoutes, { agent: options.agent })
   await server.register(triggerRoutes, { agent: options.agent })
   // Last, and public by route: the signed-out surface never sees the session hook, so nothing it answers depends on one.
-  await server.register(publicShareRoutes, { agent: options.agent, sendIndex })
+  await server.register(publicShareRoutes, { agent: options.agent, sendIndex, publicUrl: config.publicUrl })
   // Also public by route, because the caller is a webhook: its own plugin, so the raw-body parser it needs exists for
   // this route alone and every other JSON route keeps Fastify's parser.
   await server.register(triggerWebhookRoutes, { agent: options.agent })
