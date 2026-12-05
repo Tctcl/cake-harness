@@ -53,6 +53,8 @@ src/insights.ts       a thread's context and spend over time, derived from its t
 src/routes/projects.ts /projects, their areas, items and overview, and the capabilities a project owns or hides
 src/routes/agents.ts  /agents and /subagents, global or filed under a project
 src/routes/capabilities.ts /tools, /skills, /mcp/servers and the grants of an agent
+src/library/          the pantry index, the manifests it lists, and what installing one becomes
+src/routes/library.ts /library: browse, install, update, export and import
 src/routes/providers.ts   the provider catalog, /providers/logins, /providers/models and the one routed model list
 src/agent.ts          harness, one conversation per thread, the model it runs
 src/threads/          users/chat_threads rows: local-user bootstrap and repository
@@ -184,6 +186,8 @@ Environment variables, validated once at startup by `src/config.ts`:
 | `TERMINAL_MAX_SESSIONS` | integer 1–32 | `8` | terminals one environment may hold at once |
 | `TERMINAL_SCROLLBACK_BYTES` | integer 0–4194304 | `262144` | output replayed to a client that reattaches |
 | `TERMINAL_IDLE_TIMEOUT_MS` | integer ≥ 0 | `1800000` | reap a terminal with no client attached; `0` never reaps |
+| `LIBRARY_INDEX_URL` | http(s) URL | the pantry's `index.json` | the Library index read first; further sources are settings, not variables |
+| `LIBRARY_RAW_BASE_URL` | http(s) URL | `https://raw.githubusercontent.com` | where an item's files are fetched from, checked against the index's sha256 |
 
 `process.loadEnvFile()` reads `apps/backend/.env` if it exists, so local
 development needs no exports; elsewhere set the variables in the shell, compose

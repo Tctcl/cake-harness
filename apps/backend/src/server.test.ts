@@ -233,6 +233,18 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
   return {
     auth: authOf(),
     capabilities: capabilitiesOf(),
+    // The Library routes register against this; the library suite owns their behaviour.
+    library: {
+      browse: unused,
+      detail: unused,
+      install: unused,
+      installed: async () => [],
+      update: unused,
+      settings: unused,
+      saveSettings: unused,
+      exportItem: unused,
+      importBundle: unused,
+    },
     // The MCP routes register against these; a test that exercises them stubs the whole surface instead.
     mcp: {
       servers: {

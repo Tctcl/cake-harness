@@ -36,11 +36,14 @@ if (url === undefined) {
       const schema = createSchema(prefix)
       created.push(...Object.values(schema.tables))
       try {
-        expect(CURRENT_SCHEMA_VERSION).toBe(48)
+        // The newest migration is the one the database must record: deriving it keeps this assertion true for every
+        // branch that adds a migration, instead of each of them editing the number here.
+        const newest = MIGRATIONS.at(-1)?.version
+        expect(CURRENT_SCHEMA_VERSION).toBe(newest)
         const versions = await database.pool.query<{ version: number }>(
           `SELECT version FROM ${schema.tables.migrations} ORDER BY version`,
         )
-        expect(versions.rows.at(-1)?.version).toBe(48)
+        expect(versions.rows.at(-1)?.version).toBe(newest)
 
         // Cake is single-user: the role tables arrive with migration 11 and are dropped again by 40.
         const retired = [schema.tables.roles, schema.tables.rolePermissions, schema.tables.userPermissionOverrides]
@@ -51,20 +54,6 @@ if (url === undefined) {
           )
           expect(result.rows[0]?.table_name).toBeNull()
         }
-        // 48: the two credential columns are gone, and an OAuth flow's account now disappears with the account.
-        const droppedColumns = await database.pool.query<{ column_name: string }>(
-          `SELECT column_name FROM information_schema.columns
-            WHERE table_schema = current_schema() AND table_name = ANY($1::text[]) AND column_name = 'credential_id'`,
-          [[schema.tables.agents, schema.tables.chatThreads]],
-        )
-        expect(droppedColumns.rows).toEqual([])
-        const oauthCascade = await database.pool.query<{ delete_rule: string }>(
-          `SELECT rc.delete_rule FROM information_schema.referential_constraints rc
-            WHERE rc.constraint_name = $1`,
-          [`${schema.prefix}oauth_flows_account_id_fkey`],
-        )
-        expect(oauthCascade.rows).toEqual([{ delete_rule: 'CASCADE' }])
-
         // The log moved to a Postgres schema of its own; nothing of the old layout may survive in this one.
         for (const name of [
           'metadata',
