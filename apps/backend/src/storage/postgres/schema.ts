@@ -129,6 +129,8 @@ export type PostgresSchema = {
     readonly libraryInstalls: string
     /** One row per thing the harness did, append-only and best-effort: the raw material of every harness metric. */
     readonly harnessEvents: string
+    /** One run of background work: an automatic title, what it used and how it ended. Never a transcript. */
+    readonly backgroundJobRuns: string
   }
   readonly indexes: {
     readonly chatThreadsByOwner: string
@@ -195,6 +197,8 @@ export type PostgresSchema = {
     /** One conversation's events in turn order, and the sweep that deletes everything older than 90 days. */
     readonly harnessEventsConversation: string
     readonly harnessEventsAt: string
+    /** The runs view reads newest first, and the 30-day sweep reads the same column. */
+    readonly backgroundJobRunsStarted: string
   }
 }
 
@@ -271,6 +275,7 @@ const PLATFORM_TABLE_NAMES = {
   triggerRuns: 'trigger_runs',
   libraryInstalls: 'library_installs',
   harnessEvents: 'harness_events',
+  backgroundJobRuns: 'background_job_runs',
 } as const
 
 const PLATFORM_INDEX_NAMES = {
@@ -343,6 +348,7 @@ const PLATFORM_INDEX_NAMES = {
   // The doc's own names (`docs/harness-telemetry.md`): reads walk one conversation's turns, and the 90-day sweep reads `at`.
   harnessEventsConversation: 'harness_events_conversation',
   harnessEventsAt: 'harness_events_at',
+  backgroundJobRunsStarted: 'background_job_runs_started',
 } as const
 
 const PREFIX = /^[a-z0-9_]*$/
@@ -1008,6 +1014,31 @@ const harnessEventsMigration = (schema: PostgresSchema): readonly string[] => {
     )`,
     `CREATE INDEX ${indexes.harnessEventsConversation} ON ${tables.harnessEvents} (conversation_id, turn)`,
     `CREATE INDEX ${indexes.harnessEventsAt} ON ${tables.harnessEvents} (at)`,
+  ]
+}
+
+/**
+ * Every run of background work — automatic titles today — as one row, so a person can see what ran, with which model, and
+ * why it ended the way it did. `detail` is one redacted line: a failure's signature or the reason a job was skipped, never
+ * a prompt and never a transcript. A plain table with no foreign key on `thread_id`, for the reason `harness_events` has
+ * none: a conversation may be deleted while the record of what it set off stays useful. Rows expire after 30 days (see
+ * `background/run-log.ts`).
+ */
+const backgroundJobRunsMigration = (schema: PostgresSchema): readonly string[] => {
+  const { tables, indexes } = schema
+
+  return [
+    `CREATE TABLE ${tables.backgroundJobRuns} (
+      id bigserial PRIMARY KEY,
+      kind text NOT NULL,
+      thread_id uuid,
+      model_id text,
+      started_at timestamptz NOT NULL,
+      finished_at timestamptz NOT NULL,
+      outcome text NOT NULL CHECK (outcome IN ('succeeded', 'failed', 'skipped')),
+      detail text NOT NULL DEFAULT ''
+    )`,
+    `CREATE INDEX ${indexes.backgroundJobRunsStarted} ON ${tables.backgroundJobRuns} (started_at DESC)`,
   ]
 }
 
@@ -2149,6 +2180,7 @@ export const MIGRATIONS: readonly { version: number; statements: (schema: Postgr
   { version: 54, statements: todoAssignmentMigration },
   { version: 55, statements: buildCharterMigration },
   { version: 56, statements: harnessEventsMigration },
+  { version: 57, statements: backgroundJobRunsMigration },
 ]
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0

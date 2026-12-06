@@ -64,6 +64,12 @@ export const isOutOfUsageFailure = (failure: unknown): boolean => {
   return /(?:provider is not configured|authentication failed|invalid (?:api.?key|credential|token)|(?:api.?key|credential|token) (?:is )?(?:invalid|expired|revoked))/i.test(text)
 }
 
+/** One model's answer, and which entry of the chain paid for it: a fallback is not the model the setting names first. */
+export interface BackgroundCompletion {
+  readonly message: AssistantMessage
+  readonly modelId: string
+}
+
 /**
  * Make one non-durable completion. The next entry is attempted only after an explicit quota/auth failure; an ordinary
  * error is thrown on the spot, and a chain whose keys are all exhausted throws the last of those failures.
@@ -72,7 +78,7 @@ export const completeWithBackgroundChain = async (
   models: BackgroundModels,
   chain: BackgroundModelChain,
   context: Context,
-): Promise<AssistantMessage> => {
+): Promise<BackgroundCompletion> => {
   if (chain.length === 0) throw new Error('the background model chain is empty')
 
   let exhausted: unknown
@@ -85,7 +91,7 @@ export const completeWithBackgroundChain = async (
       const result = await models.completeSimple(model, context, options)
       if (result.stopReason === 'error') throw new Error(result.errorMessage ?? 'Background model failed')
 
-      return result
+      return { message: result, modelId: entry.modelId }
     } catch (failure) {
       if (!isOutOfUsageFailure(failure)) throw failure
       exhausted = failure

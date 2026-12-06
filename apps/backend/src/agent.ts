@@ -208,6 +208,8 @@ import { resumeInterruptedRuns } from './threads/resume-runs.js'
 import { AgentSwitchEntry, switchThreadAgent, switchedAgentOf } from './threads/agent-switch.js'
 import type { AgentSwitch } from './threads/agent-switch.js'
 import { completeWithBackgroundChain } from './background/model-chain.js'
+import type { BackgroundJobRuns } from './background/run-log.js'
+import { createBackgroundRunLog } from './background/run-log.js'
 import { AutoTitles, titleTranscript } from './threads/auto-title.js'
 import { createTitleOnRunEnd } from './threads/title-on-run-end.js'
 import { TriggerRepository } from './triggers/repository.js'
@@ -556,6 +558,8 @@ export interface Agent {
   readonly shares: ShareApi
   /** Work that arrives without a person: webhooks, schedules and polled releases, and what each one fired. */
   readonly triggers: TriggerApi
+  /** What the install did on its own, newest first: an automatic title today. */
+  readonly backgroundJobs: BackgroundJobRuns
   /** What this install runs and whether a newer release exists, as of the last check. */
   updateStatus(): UpdateStatus
   /** Ask now rather than waiting for the interval. */
@@ -1315,6 +1319,9 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     // module). It is joined to the job further down, after `AutoTitles` exists.
     onRunFinished: (conversationId) => titleOnRunEnd.onRunFinished(conversationId),
   })
+  // Every background job leaves one row here, so what the install did on its own can be read back (Settings →
+  // Background jobs). The wrapper writes it, not the job.
+  const backgroundRuns = createBackgroundRunLog({ store: database.pool, schema: database.schema, log })
   const environmentRepository = new EnvironmentRepository(database.pool, database.schema, config.sshPortRange)
   // Rows created before SSH ports existed get one here: a later boot finds no nulls and writes nothing.
   await environmentRepository.ensureSshPorts()
@@ -1395,6 +1402,8 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   await oauth.sweep()
   // Raw harness events expire; the rollups that outlive them are a later table. Swept at boot, like the OAuth flows above.
   await telemetry.sweep()
+  // Same shape, shorter window: a background run is a recent history, not a baseline anyone reads a quarter later.
+  await backgroundRuns.sweep()
   const providers = createProviderApi({ ownerId, accounts: accountRepository, routing: routingRepository, router, oauth, log })
   // The user's own keys, apart from the MCP credentials a server definition carries: a key outlives the server it serves.
   const credentialRepository = new CredentialRepository(database.pool, database.schema, config.secrets)
@@ -1769,9 +1778,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       return titleTranscript(chatMessages(page.items.toReversed()))
     },
     complete: async (chain, context) => await completeWithBackgroundChain(models, chain, context),
-    log: (failure) => {
-      if (config.nodeEnv !== 'test') console.error('automatic title generation failed', failure)
-    },
+    runs: backgroundRuns,
   })
   // From here on a run that ends anywhere — a terminal, another browser, a trigger — is a title job.
   titleOnRunEnd.attach({ titles: autoTitles, threads })
@@ -2103,6 +2110,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
     artifacts,
     shares,
     triggers: triggerService,
+    backgroundJobs: backgroundRuns,
 
     updateStatus() {
       return updates.status()

@@ -269,7 +269,9 @@ disposable. A release appends a version and never edits one; the ledger is
 `durable_schema`, which keeps its old name because renaming it would strand every
 applied version. Version 30 adds the pinned block, version 31 adds
 `conversation_todo_items` and `delegations.todo_item_id`, version 53 gives each todo item a `delegation_id`
-(the sub agent that owns it), `started_at`, `finished_at` and an `outcome_note`, and version 47 drops
+(the sub agent that owns it), `started_at`, `finished_at` and an `outcome_note`, version 56 adds
+`harness_events`, version 57 adds `background_job_runs` — one row per run of background work, kept for 30 days
+([`docs/background-jobs.md`](../../docs/background-jobs.md)) — and version 47 drops
 `workspaces` for good: `projects` become top-level (no `workspace_id`, plus
 `position`), `chat_threads.workspace_id` and `agents.workspace_id` go, and every
 `workspace_*` link table is replaced by a project- or install-owned one. A
@@ -344,6 +346,7 @@ row; it is refused with `409 NOT_ARCHIVED` while the row is live, and with
 | `GET /threads/:threadId/snapshots/:turn/diff` | — | `{ "turn", "sha", "base", "truncated", "files": [{ "path", "status", "added", "deleted", "binary", "hunks": [{ "header", "lines" }] }] }`: the turn against its parent, capped at 256 KiB with `truncated` saying the tail is missing; `404 SNAPSHOT_NOT_FOUND`, `409 SNAPSHOT_NO_CONTAINER` / `SNAPSHOT_DIFF_FAILED` |
 | `POST /threads/:threadId/snapshots/:turn/revert` | `{ "path", "hunk"? }` | `{ "path", "hunk", "undo" }`: what went back to the parent's version, and the turn the pre-revert state was stored as; the patch is rebuilt from the store, so a client never sends one. `409 SNAPSHOT_HUNK_NOT_FOUND` / `SNAPSHOT_REVERT_FAILED` |
 | `GET/PUT /settings` | `{ "systemPrompt"?, "subagentSystemPrompt"?, "backgroundModel"?, "addCoAuthor"?, "coAuthorName"?, "coAuthorEmail"? }` | application settings and the built-in `defaultSystemPrompt`; the co-author pair is validated (`400 settings.invalid_co_author`) |
+| `GET /background-jobs?limit=` | — | `{ "runs": [{ "id", "kind", "threadId", "threadTitle", "modelId", "startedAt", "finishedAt", "outcome", "detail" }] }`, newest first, 1–50 runs; what the install did on its own (`docs/background-jobs.md`) |
 | `POST /threads/:threadId/messages` | `{ "message": "..." }` | `{ "reply": "..." }` |
 | `POST /threads/:threadId/resume` | — | `202 { "resumed": true }`: a run on the context as it is, without a new message; `409 RUN_IN_PROGRESS` while a run is going, `409 THREAD_ARCHIVED` |
 | `PATCH /threads/:threadId/agent` | `{ "agentId" }` | the thread from its next message on, plus `clearedOverrides` for any override the project no longer honours |
@@ -528,7 +531,9 @@ to go stale.
 
 Routes publish after a write went through, never from a repository that may have been refused. `threads` follows a
 conversation being created, renamed, archived, restored, deleted, moved to another agent, and its automatic title being
-written by the background model. `projects` follows the project list itself. Archiving a project or an agent hides
+written by the background model — a title job starts when the run ends, watched or not, and leaves a row in
+`background_job_runs` ([`docs/background-jobs.md`](../../docs/background-jobs.md)). `projects` follows the project list
+itself. Archiving a project or an agent hides
 conversations below it, so those writes publish `threads` as well. Nothing publishes a payload: a client that receives
 an event fetches the list it names.
 

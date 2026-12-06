@@ -1,6 +1,8 @@
-import type { AssistantMessage, Context } from '@earendil-works/pi-ai'
+import type { Context } from '@earendil-works/pi-ai'
 
+import type { BackgroundCompletion } from '../background/model-chain.js'
 import type { BackgroundModelChain } from '../background/model-chain.js'
+import type { BackgroundJobResult, BackgroundRunLog } from '../background/run-log.js'
 import { cakeEvents } from '../events/bus.js'
 import type { ChatThread, ThreadRepository } from './thread-repository.js'
 
@@ -38,7 +40,7 @@ export const titleTranscript = (messages: readonly TitleLine[]): TitleTranscript
 }
 
 /** Keep the model's answer to one bare, short title even when it adds wrapping quotes or a final period anyway. */
-export const cleanTitle = (answer: AssistantMessage): string | null => {
+export const cleanTitle = (answer: BackgroundCompletion['message']): string | null => {
   const text = answer.content
     .filter((block) => block.type === 'text')
     .map((block) => block.text)
@@ -66,13 +68,16 @@ interface AutoTitleDependencies {
   readonly threads: Pick<ThreadRepository, 'find' | 'setAutoTitle'>
   readonly settings: { currentSettings(): Promise<{ readonly backgroundModel: BackgroundModelChain }> }
   readonly readTranscript: (thread: ChatThread) => Promise<TitleTranscript | null>
-  readonly complete: (chain: BackgroundModelChain, context: Context) => Promise<AssistantMessage>
-  readonly log: (failure: unknown) => void
+  readonly complete: (chain: BackgroundModelChain, context: Context) => Promise<BackgroundCompletion>
+  /** The one wrapper that writes the row this job is remembered by: the job itself knows no table. */
+  readonly runs: Pick<BackgroundRunLog, 'run'>
 }
 
 /**
- * Serializes title jobs per thread, so overlapping stream watchers cannot spend duplicate requests or write an older
- * title over a newer one. A queued repeat normally finds the same entry id and exits without a model call.
+ * Serializes title jobs per thread, so two runs that end together cannot spend duplicate requests or write an older title
+ * over a newer one. A queued repeat normally finds the same entry id and exits without a model call.
+ *
+ * How a job ended is not written here: it is returned, and `background/run-log.ts` records it.
  */
 export class AutoTitles {
   readonly #dependencies: AutoTitleDependencies
@@ -98,10 +103,9 @@ export class AutoTitles {
   runFinished(threadId: string): void {
     const previous = this.#jobs.get(threadId) ?? Promise.resolve()
     const job = previous
-      .then(() => this.#generate(threadId))
-      .catch((failure: unknown) => {
-        this.#dependencies.log(failure)
-      })
+      .then(() => this.#dependencies.runs.run({ kind: 'title', threadId }, async () => await this.#generate(threadId)))
+      // A chain must survive a job that threw: the next run of this thread is still titled.
+      .catch(() => undefined)
       .finally(() => {
         if (this.#jobs.get(threadId) === job) this.#jobs.delete(threadId)
       })
@@ -113,23 +117,33 @@ export class AutoTitles {
     this.#listeners.clear()
   }
 
-  async #generate(threadId: string): Promise<void> {
+  async #generate(threadId: string): Promise<BackgroundJobResult> {
     const { threads, settings, readTranscript, complete } = this.#dependencies
     const [thread, current] = await Promise.all([threads.find(threadId), settings.currentSettings()])
-    if (thread === undefined || thread.titleSource === 'user' || current.backgroundModel.length === 0) return
+    if (thread === undefined) return { outcome: 'skipped', detail: 'the conversation is gone' }
+    if (thread.titleSource === 'user') return { outcome: 'skipped', detail: 'a person named this conversation' }
+    if (current.backgroundModel.length === 0) {
+      return { outcome: 'skipped', detail: 'no background model is configured' }
+    }
 
     const transcript = await readTranscript(thread)
-    if (transcript === null || transcript.latestEntryId === thread.autoTitleEntryId) return
+    if (transcript === null) return { outcome: 'skipped', detail: 'there is nothing to read yet' }
+    if (transcript.latestEntryId === thread.autoTitleEntryId) {
+      return { outcome: 'skipped', detail: 'nothing new since the last title' }
+    }
 
-    const answer = await complete(current.backgroundModel, titleContext(transcript.text))
+    const { message: answer, modelId } = await complete(current.backgroundModel, titleContext(transcript.text))
     if (answer.stopReason === 'error') throw new Error(answer.errorMessage ?? 'Title generation failed')
     const title = cleanTitle(answer)
     if (title === null) throw new Error('Title generation returned no title')
 
     const updated = await threads.setAutoTitle(threadId, title, transcript.latestEntryId)
-    if (updated === undefined) return
+    // A rename that landed mid-flight is not overwritten and nothing is announced.
+    if (updated === undefined) return { outcome: 'skipped', detail: 'a person named this conversation meanwhile' }
     // The list draws the title, and the client that reads it may not have this conversation open, so it is told too.
     cakeEvents.publish({ type: 'threads' })
     for (const listener of this.#listeners.get(threadId) ?? []) listener()
+
+    return { outcome: 'succeeded', modelId }
   }
 }
