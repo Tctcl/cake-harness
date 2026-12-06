@@ -30,11 +30,11 @@ const answer = (stopReason: AssistantMessage['stopReason'] = 'stop', errorMessag
 
 /** The router is the provider every model of the merged list answers on, so a test names no account at all. */
 const modelsWith = (complete: (modelKey: string, reasoning: string | undefined) => Promise<AssistantMessage>) => {
-  const calls: { modelKey: string; reasoning: string | undefined }[] = []
+  const calls: { modelKey: string; reasoning: string | undefined; sessionId?: string | undefined }[] = []
   const models = {
     getModel: (provider: string, id: string) => (provider === 'router' ? { provider, id } : undefined),
-    completeSimple: async (model: { id: string }, _context: unknown, options: { reasoning?: string }) => {
-      calls.push({ modelKey: model.id, reasoning: options.reasoning })
+    completeSimple: async (model: { id: string }, _context: unknown, options: { reasoning?: string; sessionId?: string }) => {
+      calls.push({ modelKey: model.id, reasoning: options.reasoning, sessionId: options.sessionId })
       return complete(model.id, options.reasoning)
     },
   } as unknown as BackgroundModels
@@ -58,21 +58,22 @@ describe('completeWithBackgroundChain', () => {
         : answer(),
     )
 
-    await expect(completeWithBackgroundChain(models, CHAIN, context)).resolves.toMatchObject({
+    await expect(completeWithBackgroundChain(models, CHAIN, context, 'cake-title-1')).resolves.toMatchObject({
       message: { stopReason: 'stop' },
       // The second entry answered, so the second entry is what the run is recorded as having used.
       modelId: SECOND.modelId,
     })
+    // Every attempt carries the job's session: OpenCode refuses a request without `x-opencode-session`.
     expect(calls).toEqual([
-      { modelKey: FIRST.modelId, reasoning: 'low' },
-      { modelKey: SECOND.modelId, reasoning: 'high' },
+      { modelKey: FIRST.modelId, reasoning: 'low', sessionId: 'cake-title-1' },
+      { modelKey: SECOND.modelId, reasoning: 'high', sessionId: 'cake-title-1' },
     ])
   })
 
   it('does not fall back after an ordinary provider error', async () => {
     const { models, calls } = modelsWith(async () => answer('error', '502 upstream temporarily unavailable'))
 
-    await expect(completeWithBackgroundChain(models, CHAIN, context)).rejects.toThrow('502 upstream')
+    await expect(completeWithBackgroundChain(models, CHAIN, context, 'cake-title-1')).rejects.toThrow('502 upstream')
     expect(calls).toHaveLength(1)
   })
 
@@ -81,7 +82,7 @@ describe('completeWithBackgroundChain', () => {
       if (modelKey === FIRST.modelId) throw new Error('401 invalid api key')
       return answer()
     })
-    await expect(completeWithBackgroundChain(models, CHAIN, context)).resolves.toMatchObject({
+    await expect(completeWithBackgroundChain(models, CHAIN, context, 'cake-title-1')).resolves.toMatchObject({
       message: { stopReason: 'stop' },
       modelId: SECOND.modelId,
     })
@@ -91,7 +92,7 @@ describe('completeWithBackgroundChain', () => {
       getModel: (provider: string, id: string) => (provider === 'router' ? undefined : { provider, id }),
       completeSimple: async () => answer(),
     } as unknown as BackgroundModels
-    await expect(completeWithBackgroundChain(missing, CHAIN, context)).rejects.toThrow('not installed')
+    await expect(completeWithBackgroundChain(missing, CHAIN, context, 'cake-title-1')).rejects.toThrow('not installed')
   })
 })
 

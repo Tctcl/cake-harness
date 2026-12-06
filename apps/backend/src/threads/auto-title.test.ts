@@ -103,7 +103,7 @@ describe('AutoTitles', () => {
 
     expect(complete).toHaveBeenCalledWith(CHAIN, expect.objectContaining({
       messages: [expect.objectContaining({ content: 'Conversation:\nuser: hello\nassistant: world' })],
-    }))
+    }), 'cake-title-thread')
     expect(current()).toMatchObject({ title: 'A useful title', titleSource: 'auto', autoTitleEntryId: 12 })
     expect(listener).toHaveBeenCalledOnce()
     // The model that answered is the one the row names, which a fallback down the chain would have made a lie.

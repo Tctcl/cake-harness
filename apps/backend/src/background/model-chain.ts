@@ -78,6 +78,11 @@ export const completeWithBackgroundChain = async (
   models: BackgroundModels,
   chain: BackgroundModelChain,
   context: Context,
+  /**
+   * The job's own session: a provider that routes per conversation (OpenCode answers 400 `MissingSessionID` without
+   * `x-opencode-session`) gets one stable id per job subject, and pi-ai adds the header from it.
+   */
+  sessionId: string,
 ): Promise<BackgroundCompletion> => {
   if (chain.length === 0) throw new Error('the background model chain is empty')
 
@@ -87,7 +92,7 @@ export const completeWithBackgroundChain = async (
       // A background job names a model of the merged list: which account pays is the router's decision, not the setting's.
       const model = models.getModel(ROUTER_PROVIDER, entry.modelId)
       if (model === undefined) throw new Error(`Background model is not installed: ${entry.modelId}`)
-      const options = entry.thinkingLevel === 'off' ? {} : { reasoning: entry.thinkingLevel }
+      const options = entry.thinkingLevel === 'off' ? { sessionId } : { sessionId, reasoning: entry.thinkingLevel }
       const result = await models.completeSimple(model, context, options)
       if (result.stopReason === 'error') throw new Error(result.errorMessage ?? 'Background model failed')
 
