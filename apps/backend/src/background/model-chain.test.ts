@@ -58,7 +58,11 @@ describe('completeWithBackgroundChain', () => {
         : answer(),
     )
 
-    await expect(completeWithBackgroundChain(models, CHAIN, context)).resolves.toMatchObject({ stopReason: 'stop' })
+    await expect(completeWithBackgroundChain(models, CHAIN, context)).resolves.toMatchObject({
+      message: { stopReason: 'stop' },
+      // The second entry answered, so the second entry is what the run is recorded as having used.
+      modelId: SECOND.modelId,
+    })
     expect(calls).toEqual([
       { modelKey: FIRST.modelId, reasoning: 'low' },
       { modelKey: SECOND.modelId, reasoning: 'high' },
@@ -77,7 +81,10 @@ describe('completeWithBackgroundChain', () => {
       if (modelKey === FIRST.modelId) throw new Error('401 invalid api key')
       return answer()
     })
-    await expect(completeWithBackgroundChain(models, CHAIN, context)).resolves.toMatchObject({ stopReason: 'stop' })
+    await expect(completeWithBackgroundChain(models, CHAIN, context)).resolves.toMatchObject({
+      message: { stopReason: 'stop' },
+      modelId: SECOND.modelId,
+    })
     expect(calls).toHaveLength(2)
 
     const missing = {

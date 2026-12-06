@@ -11,6 +11,7 @@ import { shareRoutes } from '../routes/shares.js'
 import { agentRoutes } from '../routes/agents.js'
 import { agentRunRoutes } from '../routes/agent-runs.js'
 import { authRoutes } from '../routes/auth.js'
+import { backgroundJobRoutes } from '../routes/background-jobs.js'
 import { settingsRoutes } from '../routes/settings.js'
 import { registerActor } from './actor.js'
 import { healthRoutes } from '../routes/health.js'
@@ -97,6 +98,7 @@ export async function registerPlugins(
   await server.register(credentialRoutes, { agent: options.agent })
   await server.register(providerRoutes, { agent: options.agent })
   await server.register(usageRoutes, { agent: options.agent })
+  await server.register(backgroundJobRoutes, { agent: options.agent })
   await server.register(accountSpendRoutes, { agent: options.agent })
   await server.register(environmentRoutes, { agent: options.agent, terminals })
   await server.register(terminalRoutes, { environments: options.agent.environments, terminals })

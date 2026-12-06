@@ -9,6 +9,7 @@ import { chatMessages } from '../agent.js'
 import { DEFAULT_AGENT_ID } from '../agents/defaults.js'
 import type { BackgroundModelChain } from '../background/model-chain.js'
 import { completeWithBackgroundChain } from '../background/model-chain.js'
+import { createBackgroundRunLog } from '../background/run-log.js'
 import { silentLogger } from '../logger.js'
 import { createHarnessTelemetry } from '../telemetry/emitter.js'
 import { createTurnTelemetry } from '../telemetry/turns.js'
@@ -97,6 +98,8 @@ if (url === undefined) {
     if (options.userTitle !== undefined) await threads.rename(created.id, options.userTitle)
 
     const chain = options.chain ?? [{ modelId: MODEL_ID, thinkingLevel: 'off' }]
+    // The product's own wrapper, on the case's database: a job's outcome is a row, and the test reads the title it writes.
+    const runs = createBackgroundRunLog({ store: pool, schema, log: silentLogger })
     let settingsReads = 0
     let titleCalls = 0
     const titles = new AutoTitles({
@@ -117,7 +120,7 @@ if (url === undefined) {
         titleCalls += 1
         return await completeWithBackgroundChain(titleModels, modelChain, context)
       },
-      log: () => undefined,
+      runs,
     })
     runEnd.attach({ titles, threads })
 

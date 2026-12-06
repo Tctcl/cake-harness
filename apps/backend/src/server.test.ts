@@ -294,6 +294,8 @@ function stubAgent(overrides: Partial<Agent> = {}): Agent {
       start: () => undefined,
       close: async () => undefined,
     },
+    // Nothing has run in this process; the run log's own suite covers what a row is.
+    backgroundJobs: { list: async () => [] },
     answerQuestion: async () => 'not-found',
     approveToolCall: async () => 'not-found',
     // Same rule for the provider routes: the stub answers only what registration needs.
