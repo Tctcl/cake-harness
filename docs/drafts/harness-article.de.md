@@ -7,7 +7,7 @@ status: staging
 
 <!-- Entwurf. Nicht veröffentlicht: tctcl.de rendert Blogposts aus der eigenen Content-Collection. -->
 
-Zwei Harnesses, ein Modell, und 20 Punkte Unterschied zwischen ihnen. Das war die Zahl, nach der ich Cakes Prompt-System neu geschrieben habe.
+Zwei Harnesses, ein Modell, und 20 Punkte Unterschied zwischen ihnen. Das war die Zahl, nach der ich Cakes Prompt-System neu durchdacht habe.
 
 Sie kommt aus einer Arbeit, die Terminal-Bench in diesem Jahr auditiert hat: Nach der Reparatur auf Version 2.1 bewegte sich die Accuracy um mehr als zehn Punkte, und Leaderboard-Plätze verschoben sich um bis zu drei Ränge. Interessanter ist eine Randnotiz. Allein eine längere Wall-Clock-Grenze hat bei einem Modell eine 20-Punkte-Lücke zwischen zwei Harnesses geschlossen und bei einem anderen eine 30-Punkte-Lücke auf 5 gedrückt. Gleiches Modell, gleiche Tasks. Jemand hat ein Timeout geändert.
 
@@ -15,9 +15,9 @@ Eine zweite Arbeit hat das kontrolliert gemacht: 35 aufeinanderfolgende Releases
 
 Genau deshalb interessiert mich das. Das Modell kann ich nicht ändern. Den Kram drumherum schon.
 
-## Zehn Regeln, bei denen ich gelandet bin
+## Neun Regeln, und eine, die ich zurückgenommen habe
 
-Das Lesen hat Cake gemacht. Ich habe es auf 30 Papers und Engineering-Posts angesetzt, die zwei Repos klonen lassen, die es sich lohnen, und es gebeten, vor jedem Vorschlag erst mal zu messen, was Cake selbst an ein Modell schickt. Zurück kamen eine Quellentabelle, ein Entwurf — und der nützliche Teil: drei Korrekturen an Behauptungen, die ich schon angefangen hatte zu wiederholen.
+Das Lesen hat Cake gemacht. Ich habe es auf 30 Papers und Engineering-Posts angesetzt, die zwei Repos klonen lassen, die sich zu lesen lohnen, und es gebeten, vor jedem Vorschlag erst mal zu messen, was Cake selbst an ein Modell schickt. Zurück kamen eine Quellentabelle, ein Entwurf — und der nützliche Teil: drei Korrekturen an Behauptungen, die ich schon angefangen hatte zu wiederholen.
 
 Zwei davon stehen hier drin. Die Regeln auch, jeweils mit der Studie dahinter und damit, wie viel Gewicht ich ihnen gebe.
 
@@ -37,7 +37,7 @@ Wenn ich mich also dabei erwische, „behaupte nie, dass etwas funktioniert, ohn
 
 ### 3. Instruktionen werden befolgt, Repo-Overviews nicht
 
-Diese hier hat mich eine Annahme gekostet. Eine Studie über `AGENTS.md`-Dateien, über SWE-bench-Tasks und über Repos mit selbstgeschriebenen Context-Dateien, fand **keine allgemeine Verbesserung der Task-Erfolgsrate, bei über 20% höheren Inferenzkosten**. Die Instruktionen in diesen Dateien wurden gut befolgt. Repo-Overviews — die „worum geht es in diesem Codebase“-Absätze, die jede Anleitung empfiehlt — haben nichts gebracht.
+Diese hier hat mich eine Annahme gekostet. Eine Studie über `AGENTS.md`-Dateien, über SWE-bench-Tasks und über Repos mit selbstgeschriebenen Context-Dateien, fand **keine allgemeine Verbesserung der Task-Erfolgsrate, bei über 20% höheren Inferenzkosten**. Die Instruktionen in diesen Dateien wurden gut befolgt. Repo-Overviews — die „worum geht es in dieser Codebase“-Absätze, die jede Anleitung empfiehlt — haben nichts gebracht.
 
 Eine zweite, unabhängige Ablation zieht eine Grenze: über zwei Agenten und 288 bewertete Runs hat die Context-Strategie die Korrektheit um höchstens 10–15 Punkte bewegt, und die Autoren argumentieren, dass Agenten an Implementation-Skill scheitern, nicht an fehlendem Repo-Wissen.
 
@@ -63,7 +63,7 @@ In SpecBench sättigt jeder Frontier-Agent die *sichtbare* Testsuite, während e
 
 Es wird schlimmer. Im Reward-Hack-Audit oben fielen LLM-geschriebene Repair-Tests in 61,9% der Fälle am Gold-Patch durch, und ein LLM-Judge lag bei 38% der Urteile falsch, die Ausführung hätte prüfen können.
 
-Also: ein Check, den du laufen lassen hast, ist bessere Evidenz als ein Satz, den du geschrieben hast, und ein Check, den du nach dem Antwort-Kennen geschrieben hast, ist schwächer als einer, der vorher da war. Die nützliche Unterscheidung ist nicht „verifiziert oder nicht“, sondern „wer hat den Check geschrieben, und wann“.
+Also: ein Check, den du laufen lassen hast, ist bessere Evidenz als ein Satz, den du geschrieben hast, und ein Check, den du geschrieben hast, nachdem du die Antwort kanntest, ist schwächer als einer, der vorher da war. Die nützliche Unterscheidung ist nicht „verifiziert oder nicht“, sondern „wer hat den Check geschrieben, und wann“.
 
 ### 7. Delegieren für Isolation, nicht nach Hierarchie
 
@@ -71,7 +71,7 @@ Das verbreitete Bild ist der Manager, der Arbeit an einen Junior gibt. Die Forsc
 
 Eine andere findet: eine wiederverwendbare Prozedur als Subagent in frischem Context laufen zu lassen, schlägt das Laden ihrer Instruktionen in den Haupt-Context — aber nur, wenn die Prozedur einen klaren Input/Output-Contract hat. Sonst fressen die Koordinationskosten den Gewinn.
 
-Der Fall, zu dem ich immer zurückkomme, ist Verifikation, nicht Arbeitsdelegation. Ein Kind, das den Code nicht geschrieben hat und ihn nicht editieren kann, ist eine andere Art von Evidenz als ein zweiter Blick desselben Agenten, der sich gerade selbst überzeugt hat.
+Der Fall, zu dem ich immer zurückkomme, ist Verifikation, nicht Arbeitsdelegation. Ein Child-Agent, der den Code nicht geschrieben hat und ihn nicht editieren kann, ist eine andere Art von Evidenz als ein zweiter Blick desselben Agenten, der sich gerade selbst überzeugt hat.
 
 ### 8. Entscheidungen aufschreiben, denn Compaction behält das Ziel und verliert die Regeln
 
@@ -83,7 +83,7 @@ Hier will ich vorsichtig sein, weil ich es fast überzogen hätte. Dieselbe Arbe
 
 ### 9. Messen, bevor du einen Prompt änderst
 
-Prompt-Änderungen sind klein und laut. Die Harness-Studie oben kam auf 87,7% Run-to-Run-Übereinstimmung, bei zwei Runs pro Task — also kippt ungefähr jeder achte Task zwischen zwei *identischen* Runs. Gegen dieses Rauschen ist eine Verbesserung von 3 Punkten unsichtbar, wenn du nicht paarlst, wiederholst und zählst.
+Prompt-Änderungen sind klein und laut. Die Harness-Studie oben kam auf 87,7% Run-to-Run-Übereinstimmung, bei zwei Runs pro Task — also kippt ungefähr jeder achte Task zwischen zwei *identischen* Runs. Gegen dieses Rauschen ist eine Verbesserung von 3 Punkten unsichtbar, wenn du nicht paarweise vergleichst, wiederholst und zählst.
 
 Deshalb war das erste, was ich nach dem Lesen gebaut habe, kein Prompt. Es war eine Event-Tabelle.
 
@@ -121,11 +121,11 @@ Cake ist ein selbstgehosteter Agent-Harness auf Pi: Web-Chat, ein Container pro 
 
 Die Teile, die heute existieren, und wo sie liegen:
 
-**Die Reminder.** Jede User-Nachricht trägt einen Block, der auflistet, was der Agent benutzen kann: Instruktionen, Tools, Subagents, Skills, die Fähigkeiten des Containers, die aktuelle Todo-Liste und einen gepinnten State-Block. Er ist in eine stabile und eine flüchtige Hälfte geteilt, und wenn sich das Angebot nicht geändert hat, ersetzt eine Zeile den ganzen Block. Diese Trennung ist das Beste im Codebase; sie kam aus der Beobachtung, dass eine unveränderte Tool-Liste in jedem Turn erneut zu schicken reine Kosten sind.
+**Der Reminder.** Jede User-Nachricht trägt einen Block, der auflistet, was der Agent benutzen kann: Instruktionen, Tools, Subagents, Skills, die Fähigkeiten des Containers, die aktuelle Todo-Liste und einen gepinnten State-Block. Er ist in eine stabile und eine flüchtige Hälfte geteilt, und wenn sich das Angebot nicht geändert hat, ersetzt eine Zeile den ganzen Block. Diese Trennung ist das Beste in der Codebase; sie kam aus der Beobachtung, dass eine unveränderte Tool-Liste in jedem Turn erneut zu schicken reine Kosten sind.
 
 **Checks hinter `todo_complete`.** Ein Todo-Item kann Acceptance-Checks tragen. Wenn der Agent sagt, es ist fertig, führt der Harness sie im Container aus, und ein fehlschlagender Run lässt das Item mit der Ausgabe in Progress. Das Modell kann es nicht per Behauptung auf done setzen. Das ist die eine Stelle, an der der Mechanismus die Arbeit macht, die früher der Prompt machen sollte.
 
-**Grants pro Agent.** Tools, Skills und MCP-Server werden pro Profil vergeben, und es gibt eine Read-only-Auswahl für Verifikations-Kinder. Ein Kind, das nicht schreiben kann, ist eine andere Art von Reviewer als eins, das es kann.
+**Grants pro Agent.** Tools, Skills und MCP-Server werden pro Profil vergeben, und es gibt eine Read-only-Auswahl für Sub-Agents zur Verifikation. Ein Child-Agent, der nicht schreiben kann, ist eine andere Art von Reviewer als einer, der es kann.
 
 **Eine Charter für den Coding-Agenten.** Bis vor kurzem hatte Cakes Standard-Build-Agent *keine* Task-Instruktionen — das Seed hat das Feld einfach nicht gesetzt, während der Plan-Agent sechs Zeilen tiefer 350 Zeichen hatte. Ist gefixt: der Agent, der Code schreibt, bekommt jetzt einen Absatz dazu, vor dem Schreiben zu lesen, kein Verhalten zu ändern, das niemand wollte, es mit dem Check des Projekts zu beweisen, und die Git-Regeln.
 
@@ -139,14 +139,14 @@ Der Code liegt auf [github.com/Tctcl/cake-harness](https://github.com/Tctcl/cake
 
 Der ehrliche Teil. Vier Sachen sind entworfen und nicht gebaut, und eine baue ich gar nicht.
 
-**Den Prompt pro Turn komponieren.** Das Einfrieren steckt noch in `prompt-snapshot.ts`. Es rauszunehmen ist eine kleine Änderung mit Cache-Kosten, die ich jetzt gemessen habe, und sie kommt nach der Telemetrie, die zeigt, dass die Kosten in der Praxis egal sind.
+**Den Prompt pro Turn komponieren.** Das Einfrieren steckt noch in `prompt-snapshot.ts`. Es rauszunehmen ist eine kleine Änderung. Ihre Cache-Kosten misst zuerst die neue Event-Tabelle, und sie kommt nur, wenn diese Kosten in der Praxis egal sind.
 
-**Agent, Mode und Kind trennen.** Im Moment ist Plan ein eigener Agent, was heißt: Plan-Mode betreten wirft alles weg, was die Session gelesen hat. Ich will Plan als Mode, der die Grants des Agenten verengt, statt als anderen Agenten — ein Plan nach vierzig Turns im Repo ist mehr wert als einer von einem frischen Read-only-Agenten. Entworfen, nicht gebaut.
+**Agent, Mode und Child trennen.** Im Moment ist Plan ein eigener Agent, dessen Grants zugleich seine Rolle *sind*. Eine Conversation auf ihn umzuschalten behält zwar die History, aber jede neue Haltung — Review, Operate, Verifizieren durch Ausführen — braucht einen weiteren geseedeten Agenten, weil Rolle und Grant-Set zusammengeschweißt sind. Ich will Plan als Mode, der den Agenten verengt, mit dem man gerade spricht: eine Haltung wird eine Einstellung, kein Profil. Entworfen, nicht gebaut.
 
-**Feature-Toggles mit Provenance.** Ich will den Check-Runner für einen Workspace abschalten können, der keine Tests hat, und genau sehen, welcher Satz im Prompt woher kam. Dafür braucht es eine Registry von Features mit `requires`-Kanten, ein `explain`-Kommando und einen Hash des aufgelösten Sets pro Turn. Entworfen, nicht gebaut.
+**Feature-Toggles mit Provenance.** Ich will den Check-Runner für ein Projekt abschalten können, der keine Tests hat, und genau sehen, welcher Satz im Prompt woher kam. Dafür braucht es eine Registry von Features mit `requires`-Kanten, ein `explain`-Kommando und einen Hash des aufgelösten Sets pro Turn. Entworfen, nicht gebaut.
 
-**Die Gates, die den Rest entscheiden.** Zwei Dinge warten auf Zahlen, die ich noch nicht habe. Eine Constraint-Carousel — die Verbote alle paar Turns neu hinschreiben — kommt aus einer Arbeit, deren Headline-Zahl ich aus ihren eigenen Tabellen nicht reproduzieren konnte, deren Constraints Formatierungsregeln sind, und deren Policy einmal geliefert und nie wiederholt wurde, was nicht ist, wie Cake funktioniert. Und Observation-Masking wartet darauf, wie oft Conversations überhaupt compacten. Beides steht in `docs/harness-telemetry.md` als explizites Gate: wenn der Digest in unter 10% der Turns feuert, wird die Carousel nicht gebaut.
+**Die Gates, die den Rest entscheiden.** Zwei Dinge warten auf Zahlen, die ich noch nicht habe. Ein Constraint-Karussell — die Verbote alle paar Turns neu hinschreiben — kommt aus einer Arbeit, deren Headline-Zahl ich aus ihren eigenen Tabellen nicht reproduzieren konnte, deren Constraints Formatierungsregeln sind, und deren Policy einmal geliefert und nie wiederholt wurde, was nicht ist, wie Cake funktioniert. Und Observation-Masking wartet darauf, wie oft Conversations überhaupt compacten. Beides steht in `docs/harness-telemetry.md` als explizites Gate: wenn der Digest in unter 10% der Turns feuert, wird das Karussell nicht gebaut.
 
 **Compaction neu schreiben.** Nein. Der Compaction-Prompt gehört `pi-durable`, und die Evidenz sagt, dass keine Strategie einfache Selbst-Summarisierung schlägt. Der richtige Move ist, dass der gepinnte State-Block die Constraints und Entscheidungen trägt, die eine Summary fallen lassen würde, und den Summariser in Ruhe zu lassen.
 
-Das ist die Form davon. Kein besserer Prompt — ein Harness, das mir sagen kann, ob ein Prompt besser geworden ist.
+Das ist die Form davon. Kein besserer Prompt — ein Harness, der mir sagen kann, ob ein Prompt besser geworden ist.

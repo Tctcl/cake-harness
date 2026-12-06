@@ -7,7 +7,7 @@ status: staging
 
 <!-- Draft source text. Not published: tctcl.de renders blog posts from its own content collection. -->
 
-Two harnesses, one model, and a 20-point gap between them. That was the number that made me rewrite Cake's prompt system.
+Two harnesses, one model, and a 20-point gap between them. That was the number that made me rethink Cake's prompt system.
 
 It comes from a paper that audited Terminal-Bench this year: when the benchmark was repaired to 2.1, accuracy moved more than ten points and leaderboard positions shifted by up to three ranks. More interesting is a side result. Extending the wall-clock limit alone closed a 20-point gap between harnesses on one model, and shrank a 30-point gap to 5 on another. Same model, same tasks. Somebody changed a timeout.
 
@@ -15,7 +15,7 @@ A second paper did the controlled version. It took 35 sequential releases of the
 
 That is the whole reason I care about this. I cannot edit the model. I can edit the thing around it.
 
-## Ten rules I ended up with
+## Nine rules, and one I took back
 
 I had Cake do the reading. I pointed it at 30 papers and engineering posts, had it clone the two repositories worth reading, and asked it to measure what Cake itself sends to a model before proposing anything. It came back with a source table, a draft design, and — the useful part — three corrections to claims I had already started repeating.
 
@@ -139,11 +139,11 @@ The code is at [github.com/Tctcl/cake-harness](https://github.com/Tctcl/cake-har
 
 The honest part. There are four things I designed and haven't built, and one thing I'm not going to build at all.
 
-**Composing the prompt per turn.** The freeze is still in `prompt-snapshot.ts`. Removing it is a small change with a caching cost I've now measured, and it lands after the telemetry that proves the cost is irrelevant in practice.
+**Composing the prompt per turn.** The freeze is still in `prompt-snapshot.ts`. Removing it is a small change. Its caching cost is what the new event table will measure first, and it lands only if that cost turns out to be irrelevant in practice.
 
-**Separating agent, mode and child.** Right now Plan is a whole separate agent, which means entering plan mode throws away everything the session had read. I want plan to be a mode that narrows the agent's grants rather than a different agent, because a plan written after forty turns in the repository is worth more than one written by a fresh read-only agent. Designed; not built.
+**Separating agent, mode and child.** Right now Plan is a separate agent whose grants *are* its role. Switching a conversation to it keeps the history, but every new posture — review, operate, verify-by-running — needs another seeded agent, because the role and the grant set are welded together. I want plan to be a mode that narrows whatever agent you are already talking to: a posture becomes a setting, not a profile. Designed; not built.
 
-**Feature toggles with provenance.** I want to be able to turn off, say, the check runner for a workspace that doesn't have tests, and see exactly which sentence of the prompt came from where. That needs a registry of features with `requires` edges, an `explain` command, and a hash of the resolved set on every turn. Designed; not built.
+**Feature toggles with provenance.** I want to be able to turn off, say, the check runner for a project that doesn't have tests, and see exactly which sentence of the prompt came from where. That needs a registry of features with `requires` edges, an `explain` command, and a hash of the resolved set on every turn. Designed; not built.
 
 **The gates that decide the rest.** Two things are waiting on numbers I don't have yet. A constraint carousel — restating the prohibitions every few turns — comes from a paper whose headline number I could not reproduce from its own tables, whose constraints are formatting rules, and whose policy was delivered once and never repeated, which is not how Cake works. And observation masking waits on how often conversations actually compact. Both are in `docs/harness-telemetry.md` as explicit gates: if the digest fires in under 10% of turns, the carousel doesn't get built.
 
