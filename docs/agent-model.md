@@ -7,8 +7,9 @@ Status: **proposed**. Replaces the inherited Build / Plan / Explore taxonomy and
 An agent is a profile — grants, instructions, model — and Plan and Explore are separate profiles whose *grants* are
 also their *role*. Two consequences:
 
-1. Switching to Plan means switching agents, which loses the working context. A plan written after forty turns in the
-   repository is better than one written by a fresh read-only agent that must re-explore.
+1. Switching to Plan switches the conversation's agent (`threads/agent-switch.ts`). The history stays, but the identity
+   changes with it — instructions, model and grants — so "plan this, then build it" is two agents taking turns, and
+   going back to Build is a second manual switch rather than the end of a plan.
 2. Every new posture — review, operate, research — needs a new seeded agent, because role and grant set are welded
    together.
 
@@ -114,7 +115,7 @@ only when the parent makes parallel calls in one round.
 | --- | --- | --- |
 | General | Assistant role | unchanged: it keeps the grants it has today |
 | Build | Builder role | gains a charter; grants unchanged |
-| Plan | Planner role, **a mode** | grants preserved; the person may switch to Builder without losing context |
+| Plan | Planner role, **a mode** | grants preserved; approving a plan continues in `build` without an agent switch |
 | Explore | Investigator role | unchanged grants; gains the report schema |
 | `delegate(mode: 'verify')` | Verifier role | gains execute-without-write |
 
