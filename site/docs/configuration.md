@@ -45,6 +45,8 @@ The shared **System prompt** is edited in **Settings → Agents & prompts**, not
 
 **Web search** is chosen in **Settings → Application**, because one backend serves the whole install: `web_search` is offered to an agent only while that backend is usable. **Off** withholds it everywhere. **Brave Search API** spends a key added on the **Keys** page as a **Brave Search key**, checked against Brave when it is saved. **SearXNG** spends the base URL of your own instance, which must be an absolute `http://` or `https://` URL; a saved address that is not one is refused rather than stored, and the address survives switching to another backend. Neither value is an environment variable, because both change without a restart.
 
+The **background model** in the same section is what Cake spends when it works on its own: an automatic conversation title, generated when a run ends. It is a list of models, tried in order, and the next entry is used only when the one before cannot run. **Settings → Background jobs** shows what those jobs did: the conversation, the model, when it ran, how long it took, the outcome and a reason or a redacted error. No prompt and no transcript is stored there, and rows are kept for 30 days.
+
 ## Backend environment reference
 
 | Variable | Default | Validation and meaning |
