@@ -2,6 +2,7 @@ import {
   BlocksIcon,
   BoxesIcon,
   FingerprintIcon,
+  HistoryIcon,
   KeyRoundIcon,
   LibraryBigIcon,
   LinkIcon,
@@ -23,6 +24,7 @@ export type SectionId =
   | 'agents'
   | 'appearance'
   | 'application'
+  | 'background-jobs'
   | 'shared-links'
   | 'library'
 
@@ -114,6 +116,14 @@ export const SECTIONS = [
     icon: SettingsIcon,
     title: 'Application',
     description: 'Which web search backend agents may spend, and what runs when they do not need to think.',
+  },
+  {
+    id: 'background-jobs',
+    label: 'Background jobs',
+    icon: HistoryIcon,
+    title: 'Background jobs',
+    description:
+      'What Cake ran on its own, newest first: an automatic conversation title, the model it used, and how it ended. Rows are kept for 30 days.',
   },
   {
     id: 'shared-links',

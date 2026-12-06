@@ -397,6 +397,11 @@ function App({ onSignOut }: { onSignOut?: (() => void) | undefined } = {}) {
             onSectionChange={openSettings}
             onOpenSshKeys={() => openSettings('ssh')}
             onOpenTerminal={openTerminal}
+            onOpenThread={(id) => {
+              setThreadId(id)
+              setError(null)
+              closeOverlay()
+            }}
           />
         ) : projectTarget === null ? null : (
           <ProjectWindow
