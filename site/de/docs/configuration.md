@@ -45,6 +45,8 @@ Der gemeinsame **System prompt** wird unter **Settings → Agents & prompts** be
 
 **Web search** wird unter **Settings → Application** gewählt, denn ein Backend bedient die ganze Installation: `web_search` wird einem Agent nur angeboten, solange dieses Backend nutzbar ist. **Off** nimmt es überall weg. **Brave Search API** verbraucht einen Schlüssel, der auf der Seite **Keys** als **Brave Search key** hinterlegt und beim Speichern gegen Brave geprüft wird. **SearXNG** verbraucht die Basis-URL deiner eigenen Instanz, die eine absolute `http://`- oder `https://`-URL sein muss; eine gespeicherte Adresse, die keine ist, wird abgelehnt statt gespeichert, und die Adresse überlebt den Wechsel auf ein anderes Backend. Beide Werte sind keine Umgebungsvariablen, weil sich beide ohne Neustart ändern lassen.
 
+Das **Background model** im selben Abschnitt ist das, was Cake ausgibt, wenn es von selbst arbeitet: ein automatischer Titel für eine Unterhaltung, erzeugt am Ende eines Runs. Es ist eine Liste von Modellen, die der Reihe nach versucht wird; der nächste Eintrag wird nur genutzt, wenn der davor nicht laufen kann. **Settings → Background jobs** zeigt, was diese Jobs getan haben: die Unterhaltung, das Modell, den Zeitpunkt, die Dauer, das Ergebnis und einen Grund oder einen redigierten Fehler. Weder Prompt noch Transkript werden dort gespeichert, und die Zeilen bleiben 30 Tage.
+
 ## Referenz der Backend-Umgebung
 
 | Variable | Standard | Validierung und Bedeutung |
