@@ -76,8 +76,13 @@ const isLiveDoc = (change: CommitChange): change is Extract<CommitChange, { type
 export const createTurnTelemetry = (options: {
   readonly telemetry: HarnessTelemetry
   readonly log: Logger
+  /**
+   * Called when a run of that conversation ends — watched or not, which is the whole point of reading `pi.live` here.
+   * It is what a finished run is allowed to set off (an automatic title), and it never sees the run itself.
+   */
+  readonly onRunFinished?: ((conversationId: number) => void) | undefined
 }): TurnTelemetry => {
-  const { telemetry, log } = options
+  const { telemetry, log, onRunFinished } = options
   const runs = new Map<number, RunState>()
   const starts = new Map<number, StartState>()
   /**
@@ -101,6 +106,15 @@ export const createTurnTelemetry = (options: {
     const run = runs.get(conversationId)
     if (run === undefined) return
     runs.delete(conversationId)
+    try {
+      onRunFinished?.(conversationId)
+    } catch (error) {
+      // Also inside a commit: a listener that throws costs its own log line, never the turn.
+      log.warn(
+        { err: error instanceof Error ? error.message : String(error), conversationId },
+        'could not pass a finished run on',
+      )
+    }
     const startedRow = recorded.get(conversationId) ?? Promise.resolve()
     const endedAt = Date.now()
     void startedRow.then(() => writeFinished(conversationId, live, run, endedAt))

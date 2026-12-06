@@ -209,6 +209,7 @@ import { AgentSwitchEntry, switchThreadAgent, switchedAgentOf } from './threads/
 import type { AgentSwitch } from './threads/agent-switch.js'
 import { completeWithBackgroundChain } from './background/model-chain.js'
 import { AutoTitles, titleTranscript } from './threads/auto-title.js'
+import { createTitleOnRunEnd } from './threads/title-on-run-end.js'
 import { TriggerRepository } from './triggers/repository.js'
 import type { TriggerApi } from './triggers/service.js'
 import { TriggerService } from './triggers/service.js'
@@ -1304,7 +1305,16 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
   const threads = new ThreadRepository(database.pool, database.schema)
   // The harness event stream: buffered, batched and best effort, so a turn never waits for it and never fails on it.
   const telemetry: HarnessTelemetry = createHarnessTelemetry({ store: database.pool, schema: database.schema, log })
-  const turnTelemetry = createTurnTelemetry({ telemetry, log })
+  // The run-end hook automatic titles hang off. It is built before the job it feeds, because the telemetry below needs it
+  // and `AutoTitles` needs a repository the telemetry does not; `attach` joins the two halves further down.
+  const titleOnRunEnd = createTitleOnRunEnd(log)
+  const turnTelemetry = createTurnTelemetry({
+    telemetry,
+    log,
+    // A run's end is the one signal a title job needs, and it arrives whether or not a browser is watching (see the
+    // module). It is joined to the job further down, after `AutoTitles` exists.
+    onRunFinished: (conversationId) => titleOnRunEnd.onRunFinished(conversationId),
+  })
   const environmentRepository = new EnvironmentRepository(database.pool, database.schema, config.sshPortRange)
   // Rows created before SSH ports existed get one here: a later boot finds no nulls and writes nothing.
   await environmentRepository.ensureSshPorts()
@@ -1763,13 +1773,13 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
       if (config.nodeEnv !== 'test') console.error('automatic title generation failed', failure)
     },
   })
+  // From here on a run that ends anywhere — a terminal, another browser, a trigger — is a title job.
+  titleOnRunEnd.attach({ titles: autoTitles, threads })
   /**
    * The frame counter. One counter for every thread, so a frame's sequence never goes backwards: a client that receives a
    * lower number than before is looking at a different server, not at an older frame.
    */
   let frameSequence = 0
-  const runIsActive = (live: LiveActivity): boolean =>
-    live.turns > 0 || live.compacting > 0 || live.blocks.length > 0 || live.tools.length > 0
 
   /**
    * The current grant intersection, resolved on creation and again on every turn. `callable` is passed in because the
@@ -2782,7 +2792,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
         let pending = false
         let stopped = false
         let draining: Promise<void> | undefined
-        let running = false
         // The newest frame built, so a failure can be reported on top of the transcript the reader already has.
         let last: ThreadUpdate | undefined
         // One notice is enough: a later `schedule()` on a dead Session would fail again and repeat it.
@@ -2867,10 +2876,6 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
           }
           last = update
           frames.push(update)
-          // The raw run marker covers a run that fails before publishing its first text, tool or turn.
-          const active = live?.run !== undefined || runIsActive(activity)
-          if (running && !active) autoTitles.runFinished(threadId)
-          running = active
         }
         const schedule = (): void => {
           if (stopped) return
