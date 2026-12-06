@@ -3,6 +3,7 @@ import { AccountSection } from './account-section.tsx'
 import { AgentsPromptsSection } from './agents-prompts-section.tsx'
 import { AppearanceSection } from './appearance-section.tsx'
 import { ApplicationSection } from './application-section.tsx'
+import { BackgroundJobsSection } from './background-jobs-section.tsx'
 import { CredentialsPage } from './credentials-page.tsx'
 import { EnvironmentsSection } from './environments-section.tsx'
 import { LibraryPage } from './library-page.tsx'
@@ -18,11 +19,13 @@ function SectionBody({
   onSectionChange,
   onOpenSshKeys,
   onOpenTerminal,
+  onOpenThread,
 }: {
   section: Section
   onSectionChange: (id: SectionId) => void
   onOpenSshKeys: () => void
   onOpenTerminal: (environmentId: string) => void
+  onOpenThread: ((threadId: string) => void) | undefined
 }) {
   switch (section.id) {
     case 'account':
@@ -45,6 +48,8 @@ function SectionBody({
       return <AppearanceSection />
     case 'application':
       return <ApplicationSection />
+    case 'background-jobs':
+      return <BackgroundJobsSection onOpenThread={onOpenThread} />
     case 'shared-links':
       return <SharedLinksPage />
     default:
@@ -68,6 +73,7 @@ export function SettingsPage({
   onSectionChange,
   onOpenSshKeys,
   onOpenTerminal,
+  onOpenThread,
 }: {
   /** The section on show. */
   section: SectionId
@@ -76,6 +82,8 @@ export function SettingsPage({
   onOpenSshKeys: () => void
   /** Close Settings and open a terminal tab pinned to that environment. */
   onOpenTerminal: (environmentId: string) => void
+  /** Close Settings and open that conversation: a background run names one, and the name is a way back to it. */
+  onOpenThread?: ((threadId: string) => void) | undefined
 }) {
   const narrow = useNarrowScreen()
   const current = sectionOf(section)
@@ -121,6 +129,7 @@ export function SettingsPage({
             onSectionChange={onSectionChange}
             onOpenSshKeys={onOpenSshKeys}
             onOpenTerminal={onOpenTerminal}
+            onOpenThread={onOpenThread}
           />
         </div>
       </main>

@@ -48,6 +48,7 @@ describe('SettingsSectionMenu', () => {
       'Library',
       'Appearance',
       'Application',
+      'Background jobs',
       'Shared links',
     ])
     expect(screen.getByRole('menuitemradio', { name: 'MCP' })).toHaveAttribute('aria-checked', 'true')

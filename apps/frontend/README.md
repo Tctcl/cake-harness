@@ -144,8 +144,9 @@ phone that slept through a change holds a socket that died without an error.
 `src/components/settings/settings-page.tsx` is a screen, not a pane: opening it
 from the account menu at the foot of the left sidebar replaces all three columns,
 and the one control at the top of its section list brings them back untouched.
-Sections run down the left — Account, Providers, Keys, MCP, SSH, Agents &
-prompts, Appearance, Application and Shared links — and each one has an address
+Sections run down the left — Account, Providers, Keys, MCP, Environments, SSH, Agents &
+prompts, Library, Appearance, Application, Background jobs and Shared links — and each
+one has an address
 (`/settings/mcp`, `lib/settings-history.ts`), so a reload, the back button and an
 MCP sign-in callback all land where they came from.
 
@@ -153,6 +154,14 @@ What belongs to one workspace is *not* here: a skill, a tool, an environment, th
 agents and the projects are edited in the workspace manager. MCP servers and
 provider accounts are install-wide — described once, with a per-workspace enable
 list on the server — so they have sections of their own.
+
+**Background jobs** (`components/settings/background-jobs-section.tsx`) lists what
+the install ran on its own — an automatic conversation title today — with the model
+it used, when, how long it took, how it ended and the redacted detail. A row's
+conversation is a button that closes Settings and opens that chat, which is why
+`SettingsPage` takes an `onOpenThread`. A run is written by the backend's one
+wrapper around background work and kept for 30 days
+([`docs/background-jobs.md`](../../docs/background-jobs.md)).
 
 ## Workspace manager
 
