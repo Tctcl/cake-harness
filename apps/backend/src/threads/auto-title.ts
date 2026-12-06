@@ -68,7 +68,7 @@ interface AutoTitleDependencies {
   readonly threads: Pick<ThreadRepository, 'find' | 'setAutoTitle'>
   readonly settings: { currentSettings(): Promise<{ readonly backgroundModel: BackgroundModelChain }> }
   readonly readTranscript: (thread: ChatThread) => Promise<TitleTranscript | null>
-  readonly complete: (chain: BackgroundModelChain, context: Context) => Promise<BackgroundCompletion>
+  readonly complete: (chain: BackgroundModelChain, context: Context, sessionId: string) => Promise<BackgroundCompletion>
   /** The one wrapper that writes the row this job is remembered by: the job itself knows no table. */
   readonly runs: Pick<BackgroundRunLog, 'run'>
 }
@@ -132,7 +132,7 @@ export class AutoTitles {
       return { outcome: 'skipped', detail: 'nothing new since the last title' }
     }
 
-    const { message: answer, modelId } = await complete(current.backgroundModel, titleContext(transcript.text))
+    const { message: answer, modelId } = await complete(current.backgroundModel, titleContext(transcript.text), `cake-title-${threadId}`)
     if (answer.stopReason === 'error') throw new Error(answer.errorMessage ?? 'Title generation failed')
     const title = cleanTitle(answer)
     if (title === null) throw new Error('Title generation returned no title')

@@ -116,9 +116,9 @@ if (url === undefined) {
 
         return titleTranscript(chatMessages(page.items.toReversed()))
       },
-      complete: async (modelChain, context) => {
+      complete: async (modelChain, context, sessionId) => {
         titleCalls += 1
-        return await completeWithBackgroundChain(titleModels, modelChain, context)
+        return await completeWithBackgroundChain(titleModels, modelChain, context, sessionId)
       },
       runs,
     })

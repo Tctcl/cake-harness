@@ -1777,7 +1777,7 @@ export async function createAgent(config: Config, log: Logger = loggerFor(config
 
       return titleTranscript(chatMessages(page.items.toReversed()))
     },
-    complete: async (chain, context) => await completeWithBackgroundChain(models, chain, context),
+    complete: async (chain, context, sessionId) => await completeWithBackgroundChain(models, chain, context, sessionId),
     runs: backgroundRuns,
   })
   // From here on a run that ends anywhere — a terminal, another browser, a trigger — is a title job.
