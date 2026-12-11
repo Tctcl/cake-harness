@@ -117,7 +117,7 @@ describe('ObservedConnection', () => {
 })
 
 describe('forgetConnection', () => {
-  const fake = (): CachedEnvironment => ({ connection: { close: vi.fn() } as unknown as Connection })
+  const fake = (): CachedEnvironment => ({ connection: { close: vi.fn(async () => {}) } as unknown as Connection })
 
   it('evicts the connection it was given and closes it', () => {
     const cached = new Map<string, CachedEnvironment>()
