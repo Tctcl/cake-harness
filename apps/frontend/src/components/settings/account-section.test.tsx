@@ -65,7 +65,8 @@ describe('AccountSection', () => {
     vi.stubGlobal('fetch', (path: string) => Promise.resolve(
       path === '/auth/session'
         ? json(401, { error: { code: 'auth.unauthenticated', message: 'Sign in to continue.' } })
-        : json(200, {}),
+        // The signed-out view still shows the git identity card, which reads this route as soon as it mounts.
+        : json(200, path === '/account/git' ? { name: '', email: '' } : {}),
     ))
 
     render(<AccountSection />)
