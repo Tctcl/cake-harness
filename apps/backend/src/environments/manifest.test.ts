@@ -13,7 +13,7 @@ describe('buildManifest', () => {
   it('serves the tooling the repository pins, with no store involved', async () => {
     const manifest = await buildManifest(noSecrets)
 
-    expect(manifest.tooling).toEqual({ schemaVersion: 1, tools: [{ id: 'node', version: '26.13.1' }] })
+    expect(manifest.tooling).toEqual({ schemaVersion: 1, tools: [{ id: 'node', version: '26.15.0' }] })
     expect(manifest.credentials).toEqual({ schemaVersion: 1, credentials: [] })
   })
 

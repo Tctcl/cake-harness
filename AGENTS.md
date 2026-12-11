@@ -93,7 +93,7 @@ styling and build; do not add Astro files, CSS or build tooling here, and keep
 links between those pages relative (`./install/`) because the project is mounted
 under `/apps/cake/`.
 
-Runtime: Node `26.13.1`, pnpm `12.16.1`. Both are pinned; do not bump one without
+Runtime: Node `26.15.0`, pnpm `12.29.0`. Both are pinned; do not bump one without
 the other.
 
 ## Commands

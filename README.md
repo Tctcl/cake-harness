@@ -114,7 +114,7 @@ no secrets store, no Docker socket.
 
 ## Work on it
 
-Requirements are pinned: Node.js `26.13.1` (`.node-version`) and pnpm `12.16.1` (the
+Requirements are pinned: Node.js `26.15.0` (`.node-version`) and pnpm `12.29.0` (the
 `packageManager` field).
 
 ```bash
