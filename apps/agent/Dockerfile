@@ -3,7 +3,7 @@
 # The base image provides the runtime for the bootstrap and the floor of tooling;
 # everything above that floor is installed by reconciliation against the desired
 # configuration the backend serves. See docs/remote-development.md.
-FROM node:26.13.1-bookworm-slim
+FROM node:26.15.0-bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
     DEV_ENV_INSTALL_RECORD=/home/dev/.local/share/cake/installed.json \
@@ -51,7 +51,7 @@ RUN userdel --remove --force node \
 # pnpm comes from Corepack, while npm's global packages belong to dev on the persistent home volume.
 RUN npm install --global corepack \
  && corepack enable pnpm \
- && sudo -u dev -H corepack prepare pnpm@12.16.1 --activate
+ && sudo -u dev -H corepack prepare pnpm@12.29.0 --activate
 
 # npm i -g needs no root. Cover Docker exec, SSH login shells and non-login interactive bash alike.
 # hadolint ignore=SC2016 — $HOME and $PATH expand in the user's shell, not while building.

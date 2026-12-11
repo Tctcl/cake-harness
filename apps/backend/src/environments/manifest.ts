@@ -46,7 +46,7 @@ export interface ManifestOptions {
 }
 
 /** The runtime floor stays managed by the image/reconciler; user packages are additional entries. */
-const toolFloor = [{ id: 'node', version: '26.13.1' }] as const
+const toolFloor = [{ id: 'node', version: '26.15.0' }] as const
 
 const gitConfigValue = (value: string): string => JSON.stringify(value)
 

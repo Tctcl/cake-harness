@@ -693,7 +693,7 @@ not reach into the container by magic — only through an `ExecutionEnv` or
 - **Secrets.** Model keys in the backend. `.env*` stays out of Git (AGENTS.md #1).
   Already surfaced: HTTP response detail is env-gated, not secret-safe by accident.
 - **Node.** Durable is ESM-only TypeScript; `pi-coding-agent` requires Node ≥ 22.19.
-  We pin Node 26.13.1, fine.
+  We pin Node 26.15.0, fine.
 
 ## Open questions
 

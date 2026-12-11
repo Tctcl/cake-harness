@@ -7,9 +7,9 @@
 # gets compiled. `docker build -f Dockerfile .` from the root; see docs/deployment.md for the channels.
 
 # The exact Node of .node-version: pnpm refuses any other runtime, and the floating `26` tag moves on its own.
-FROM node:26.13.1-bookworm-slim AS build
+FROM node:26.15.0-bookworm-slim AS build
 
-RUN npm install --global pnpm@12.16.1
+RUN npm install --global pnpm@12.29.0
 
 WORKDIR /repo
 
@@ -32,7 +32,7 @@ RUN pnpm --filter backend build \
  # other workspace package, so `--prod` is the whole runtime dependency set.
  && pnpm --filter backend deploy --prod /out
 
-FROM node:26.13.1-bookworm-slim AS runtime
+FROM node:26.15.0-bookworm-slim AS runtime
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
