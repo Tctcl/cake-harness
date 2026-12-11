@@ -69,14 +69,14 @@ export class ObservedConnection extends Connection {
     }
   }
 
-  override close(): void {
+  override async close(): Promise<void> {
     this.#liveness.stop()
-    super.close()
+    await super.close()
   }
 
   #declareUnresponsive(): void {
     this.#unresponsive = true
-    this.close()
+    dropConnection(this)
     this.#onLost()
   }
 }
@@ -91,7 +91,15 @@ export const forgetConnection = (
   entry: CachedEnvironment,
 ): void => {
   if (cached.get(environmentId) === entry) cached.delete(environmentId)
-  entry.connection.close()
+  dropConnection(entry.connection)
+}
+
+/**
+ * Close a connection nobody uses any more without waiting for it. pi-env 1.9 made `close` async; a connection being
+ * dropped has nothing left to report, so a failed close changes nothing for the caller that dropped it.
+ */
+const dropConnection = (connection: Connection): void => {
+  connection.close().catch(() => undefined)
 }
 
 export interface ExecutionEnvironmentOptions {
@@ -156,7 +164,7 @@ export const createExecutionEnvironment = (
       cached.set(environmentId, entry)
       return entry
     } catch (error) {
-      connection.close()
+      dropConnection(connection)
       throw error
     }
   }
@@ -221,7 +229,7 @@ export const createExecutionEnvironment = (
     async close() {
       closed = true
       await Promise.allSettled(opening.values())
-      for (const { connection } of cached.values()) connection.close()
+      await Promise.allSettled([...cached.values()].map(({ connection }) => connection.close()))
       cached.clear()
     },
   }

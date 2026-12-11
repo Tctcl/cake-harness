@@ -6,7 +6,7 @@ import Docker from 'dockerode'
 
 import type { DockerConnection } from './docker-connection.js'
 
-export const PI_ENV_VERSION = '1.8.0'
+export const PI_ENV_VERSION = '1.9.1'
 export const PI_ENV_DAEMON_PATH = `/home/dev/.local/share/cake/pi-env-${PI_ENV_VERSION}`
 const DAEMON_DIRECTORY = '/home/dev/.local/share/cake'
 
