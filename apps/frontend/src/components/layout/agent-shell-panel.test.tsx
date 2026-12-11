@@ -134,7 +134,8 @@ describe('AgentShellPanel', () => {
 
     expect(await screen.findByText('Agent shell')).toBeTruthy()
     expect(screen.getByText('read-only')).toBeTruthy()
-    expect(screen.getByText('120×32')).toBeTruthy()
+    // The size comes from the run list, which loads after the panel's title renders.
+    expect(await screen.findByText('120×32')).toBeTruthy()
     expect(screen.getByText('make build')).toBeTruthy()
     expect(screen.getByText(/running/)).toBeTruthy()
   })
