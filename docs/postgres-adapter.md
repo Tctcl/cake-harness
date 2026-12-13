@@ -10,9 +10,9 @@ entry is pi-durable's own `StoreStorage` over a Postgres chord store — the sam
 shape, without Cake maintaining a fork of it. The log's tables now live in a Postgres
 schema of their own (`cake_durable`); Cake keeps only its own tables and their migration
 history. The old tables are dropped by migration 29, and the data in them was declared
-disposable rather than migrated. The pins follow pi's release line: `pi-durable@1.9.1`
-with `chord-postgres@0.3.0` today, recorded in
-[`docs/port-pi-durable-1.8.0-to-1.9.1.md`](./port-pi-durable-1.8.0-to-1.9.1.md).
+disposable rather than migrated. The pins follow pi's release line: `pi-durable@1.10.0`
+with `chord-postgres@0.4.0` today, recorded in
+[`docs/port-pi-durable-1.9.1-to-1.10.0.md`](./port-pi-durable-1.9.1-to-1.10.0.md).
 
 This note is kept as the record of what was built here and what it cost: `apps/backend`
 carried ~1,900 lines of storage code, a `commit` implementation with the document engine
