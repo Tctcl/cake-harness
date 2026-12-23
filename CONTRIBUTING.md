@@ -17,7 +17,7 @@ instead of expanding the pull request.
 
 ## Setting up
 
-Requirements are pinned: Node.js `26.15.0` (`.node-version`) and pnpm `12.29.0`
+Requirements are pinned: Node.js `26.15.1` (`.node-version`) and pnpm `12.30.1`
 (the `packageManager` field). Node ships Corepack, so:
 
 ```bash
