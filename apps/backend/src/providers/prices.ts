@@ -30,7 +30,7 @@ export const OPENCODE_GO_PRICES: readonly GoPrice[] = [
   { model: 'qwen3.7-plus', name: 'Qwen3.7 Plus', input: 0.4, output: 1.6, cacheRead: 0.04, cacheWrite: 0.5 },
   {
     model: 'deepseek-v4.1-flash',
-    name: 'DeepSeek V4.1 Flash 1017',
+    name: 'DeepSeek V4.1 Flash 1214',
     input: 0.15,
     output: 0.6,
     cacheRead: 0.003,
