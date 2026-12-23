@@ -350,9 +350,13 @@ describe('App', () => {
   it('asks where a conversation with no project runs before it starts one', async () => {
     const backend = stubBackend()
     vi.stubGlobal('fetch', backend)
+    const streams: string[] = []
     vi.stubGlobal(
       'EventSource',
       class {
+        constructor(url: string) {
+          streams.push(url)
+        }
         addEventListener() {}
         close() {}
       },
@@ -377,6 +381,8 @@ describe('App', () => {
     expect(created['agentId']).toBe('ag1')
     expect(created['projectId']).toBeUndefined()
     expect(created['environmentId']).toBeUndefined()
+    // The new conversation opens its stream after the dialog closes; ending before that would run it without the stub.
+    await waitFor(() => expect(streams).not.toHaveLength(0))
   })
 
   it('creates a project from the sidebar and opens its page', async () => {
