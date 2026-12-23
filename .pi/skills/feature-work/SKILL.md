@@ -28,7 +28,7 @@ stopping condition. Ask before proceeding if any of these is unknown:
    introduce a second way of doing something that already exists.
 
 Established facts (verified, do not re-litigate): Node `v26.15.1`,
-pnpm `12.30.1`, turbo `2.11.13`; `backend` = Fastify `^5.12.8` + `tsx`;
+pnpm `12.30.1`, turbo `2.11.17`; `backend` = Fastify `^5.12.10` + `tsx`;
 `frontend` = React `19.3.1` + Vite `8.3.6` + `oxlint`; `agent` = plain `tsc`;
 `@cake-harness/typescript-config` provides shared tsconfig bases.
 
