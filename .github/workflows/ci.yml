@@ -39,6 +39,11 @@ jobs:
         run: pnpm typecheck
 
       - name: Test
+        env:
+          GIT_AUTHOR_NAME: Cake CI
+          GIT_AUTHOR_EMAIL: ci@cake.local
+          GIT_COMMITTER_NAME: Cake CI
+          GIT_COMMITTER_EMAIL: ci@cake.local
         run: pnpm test
 
       - name: Zero hardcoded hex check (apps/web/src)

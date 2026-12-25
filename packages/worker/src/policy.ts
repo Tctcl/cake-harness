@@ -106,7 +106,9 @@ export function resolveAcpBinaryId(binaryOrId: string): AcpBinaryId | null {
   if (!trimmed) {
     return null;
   }
-  const base = basename(trimmed).toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/i, '');
+  const normalized = trimmed.replace(/\\/g, '/');
+  const lastSegment = normalized.slice(normalized.lastIndexOf('/') + 1);
+  const base = basename(lastSegment).toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/i, '');
   return Object.hasOwn(ACP_BINARY_ALIAS_MAP, base) ? (ACP_BINARY_ALIAS_MAP[base] ?? null) : null;
 }
 
