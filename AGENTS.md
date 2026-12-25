@@ -19,16 +19,18 @@ Full product contract, 5-screen scope, and explicit anti-scope list live in [`de
 
 ## Operating Philosophy
 
-1. **Move fast, break things — do not get attached to code.**
+1. **Bridge, don't reinvent (copy, reference, compose wherever possible).**
+   Our resources are limited — Cake's job is to be the high-leverage **bridge** between existing best-in-class tools (`@earendil-works/pi-*`, `chord-postgres`, ACP CLIs, NVIDIA NOCA controllers, Ghosthands, MCP Apps, and proven v1 modules on `main`). Never rebuild what already exists cleanly upstream or in v1.
+2. **Move fast, break things — do not get attached to code.**
    Prototype UI, layouts, prompts, views, and spikes quickly. If something feels clunky in daily use, delete and rewrite it instead of layering abstractions on top.
-2. **Except the 4 Sacred Zones (strict care, clear contracts, thorough tests):**
+3. **Except the 4 Sacred Zones (strict care, clear contracts, thorough tests):**
    - **User data** (`ChordStore` on `chord-postgres`/SQLite, scoped Markdown lessons, `runs.jsonl`, cross-platform shadow git snapshots)
    - **Secrets & credentials** (invite-only multi-tenant `userId` isolation, per-user HKDF AES-256-GCM encryption at rest, zero plaintext secrets in logs/transcripts/env vars, never scrape/proxy consumer OAuth tokens from other apps)
    - **Permissions & approvals** (unified gate across built-in/MCP/ACP/children, mode ceilings, destructive command gates, untrusted-data isolation)
    - **Env worker** (outbound-only WSS, one-time pairing + Ed25519 key pinning, worker-side policy enforcement on `pi-env` frames & local ACP/MCP bridges, instant revoke & process-group/Job-Object kill, append-only activity log)
-3. **Check assumptions against facts and data.**
+4. **Check assumptions against facts and data.**
    Do not design around guesses or vibes. Verify provider policies, protocol capabilities, benchmarks, and performance tradeoffs before building around them.
-4. **Guard against v1 feature bloat.**
+5. **Guard against v1 feature bloat.**
    v1 grew to ~78k LOC and stalled under its own weight. Check the **"Will NOT Build"** list in `design/v2-spec.md` before adding any screen, setting, or subsystem. Every new feature must earn its place in daily use.
 
 ## Shared Principles (with Ghosthands)

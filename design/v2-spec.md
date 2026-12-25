@@ -1,7 +1,9 @@
 # Cake v2 — Master Architecture & Product Specification
 
-> **Status:** Spec v1.6 (Pre-code — ready for UI design in Claude Code/Opus and technical validation spikes).  
-> **Core Rule:** *Nothing exists without a reason. Every feature must make the app strictly better; otherwise it makes it worse by adding complexity.*
+> **Status:** Spec v1.7 (Pre-code — ready for technical validation spikes & Slice 1 build).  
+> **Core Rules:**
+> 1. *Nothing exists without a reason. Every feature must make the app strictly better; otherwise it makes it worse by adding complexity.*
+> 2. *Bridge, don't reinvent. Cake is the thin, high-leverage bridge connecting best-in-class existing tools (`pi-*`, `chord-postgres`, ACP CLIs, NVIDIA NOCA, Ghosthands, MCP Apps, proven v1 code). Copy, reference, and compose wherever possible.*
 
 ---
 
@@ -90,6 +92,20 @@ Cake Harness is designed to be a **clean, universal, MIT-licensed AI agent harne
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
+### Bridge, Don't Reinvent — Reuse Map (Mandatory Before Building Anything)
+
+| Capability | Reuse / Bridge Existing Solution | What Cake Writes (Thin Glue Only) |
+| --- | --- | --- |
+| Durable chat, compaction, steering, task graphs | `@earendil-works/pi-durable` + `pi-ai` | Hub wiring + `runs.jsonl` hook |
+| Postgres + SQLite dual storage | `@earendil-works/chord` + `chord-postgres` | 5-line store factory + ~6 small `defineTable` schemas |
+| Cross-platform files, `fd` search, ConPTY, Windows Job Objects | `@earendil-works/pi-env` (prebuilt Rust binaries, 8 targets) | Thin outbound WSS policy wrapper (`cake-worker`) |
+| External coding agents & local subscriptions | `@agentclientprotocol/sdk` → `claude-agent-acp`, `gemini --acp`, `opencode acp` | Stdio↔WSS bridge + built-in `cake-core` MCP backloop |
+| Browser (CDP/DOM) & Desktop GUI (UIA/AX/AT-SPI) | NVIDIA NOCA Controllers (`NVIDIA/NOCA`, Apache-2.0) | Bridge through `cake-worker` + permission toggles |
+| Android phone control | Ghosthands (local MCP + MCP Apps) | Zero phone code in Cake |
+| Interactive tool UIs | MCP Apps (`SEP-1865`, `@modelcontextprotocol/ext-apps`) | One shared sandboxed `iframe` for Artifacts + MCP Apps |
+| Proven v1 logic (`main` branch in `tlabs-platform`) | v1 `sharing/` (OG tags, scope redaction, rate limit), `snapshots/` (ported to direct `git` argv), `providers/` (429 throttle vs quota), `prompts/` fragments | Copy & strip down — never rebuild from zero |
+| Frontend primitives | `shiki`, `streamdown`, `@xterm/xterm`, `design/brand/tokens.css` | Thin React views matching `design/brand/build.md` |
+
 ### Complexity Justification for Every Stack Choice
 
 | Decision | Reason & Evidence | Simpler Alternative Rejected (and Why) |
@@ -126,6 +142,10 @@ The UI renders **Cake Pi** and **External ACP Agents** in the exact same interle
 Using `@agentclientprotocol/sdk` (JSON-RPC 2.0):
 - **PC Worker as Local ACP Runner:** When you start a Claude Code, Gemini CLI, or OpenCode session (from desktop *or* phone), the Hub sends a `spawn_acp` RPC over the authenticated WSS tunnel to your PC worker. The PC worker spawns the unmodified local CLI over `stdio` and multiplexes its ACP JSON-RPC messages back over the tunnel.
 - **ACP Client-Broker (`fs/*`, `terminal/*`, `session/request_permission`, MCP handoff):** Cake declares `fs.readTextFile`, `fs.writeTextFile`, `terminal.create`, and hands MCP configs in `session/new`. Spike A verifies for each CLI whether it honors client-brokered `fs`/`terminal` (allowing a PC-authenticated ACP CLI to even target a remote VPS/Docker workspace!) or touches local disk directly.
+- **Built-In `cake-core` MCP Backloop (Giving External ACP Agents Cake Superpowers):** When Cake starts any external ACP session (`session/new` `mcpServers`), Cake automatically attaches a lightweight, user-scoped **`cake-core` MCP server** exposing:
+  - `emit_artifact` — lets **Claude Code (Opus)**, **Gemini CLI**, or **OpenCode** emit first-class interactive Cake Artifacts (HTML/React/SVG/Mermaid/Markdown) straight into Cake's sandboxed drawer, plus Cake auto-detects written `.html`/`.svg` preview files for 1-click Artifact viewing.
+  - `session_spawn` / `session_message` / `session_read` / `session_list` — **inter-session orchestration across BOTH Pi and ACP!** One session (e.g., Gemini Neon planning architecture) can spin up a sibling session (e.g., Claude Code Opus designing a brand/UI artifact, or DeepSeek 4.1 Flash running tests), send messages to it, and pull results/knowledge back — all strictly scoped to the same `userId`, capped by recursion/spawn budget, visible live in the **Running Strip**, and haltable via **Pause All**.
+  - `knowledge_read` / `knowledge_propose` — lets external ACP agents read your scoped `brand.md`, `scope.md`, and proven `lessons/` and propose new lessons into Cake's measurable pipeline.
 - **`cake-agent --acp` (for Ghosthands):** A tiny local CLI on your PC speaking ACP over `stdio` to Ghosthands and proxying turns to your Cake Hub's Pi agent so Ghosthands gets Cake's Pi agent, lessons, and benchmark logging too.
 
 ### 3.3 Subscription & ToS Reality Check (Verified 2026)
@@ -142,7 +162,7 @@ v1 conflated agent identity with posture (forcing separate `Build`, `Plan`, `Exp
    - `Plan` — `read`: explores codebase, outputs ordered steps + checks + open questions, ends with **Approve & Build** on the **same conversation**.
    - `Build` — `read + write + execute`: full generate-test-repair loop.
    - `Verify` *(child/subagent posture)* — `read + execute` (**no `write`**): fixes v1's bug where `verify` stripped shell access and broke test suites that write cache files.
-3. **Child (Subagent — isolated context):** Spawned *only* for **independence** (uncontaminated verification/review), **separation** (parallel sub-tasks), or **isolation** (long noisy search/debug procedure that would pollute parent context). Empirical evidence from v1 (`[S-25]`): multi-agent setups cost ~15× chat tokens, so depth defaults to `1` and subagents must be explicitly justified.
+3. **Child & Peer Sessions (Cross-Engine Orchestration):** Built directly on `pi-durable`'s native task-graph primitives (`createConversation`, `background` tasks, `SubmissionSettled`) plus the `cake-core` MCP tools (`session_spawn`, `session_message`, `session_read`) so **both Pi and external ACP agents** can spawn sibling sessions, pass briefs, and pull knowledge/results across sessions (e.g., a Gemini Neon session spawning a Claude Code Opus session for a brand/UI artifact). Spawned *only* for **independence** (uncontaminated verification/review), **separation** (specialized model/engine or parallel work), or **isolation** (noisy procedures that would pollute parent context). Default max depth = `1` (evidence `[S-25]`: multi-agent costs ~15× chat tokens when abused).
 
 ### 3.5 Provider Resilience (Salvaged from v1 `docs/providers.md`)
 - **Distinguish HTTP `429` throttle vs. quota exhaustion:** Check response body first, then short reset windows (≤2 min). Transparently sleep + jitter on short throttles instead of marking an account dead (which killed 6 concurrent OpenCode Go sessions at once in v1).
