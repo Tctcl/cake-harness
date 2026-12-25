@@ -1,0 +1,19 @@
+appId: com.cake.desktop
+productName: Cake
+icon: ../../design/brand/icon/cake-icon-512.png
+files:
+  - dist/**/*
+  - package.json
+extraResources:
+  - from: ../../design/brand/icon/cake-icon-512.png
+    to: cake-icon-512.png
+win:
+  target:
+    - nsis
+    - portable
+mac:
+  target:
+    - dmg
+linux:
+  target:
+    - AppImage

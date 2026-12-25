@@ -128,6 +128,16 @@ Plain, short and calm. Say what happened and what the person can do.
 - Real data only. Write "Not checked" or "Not tested" when that is the truth.
 - Cake jokes belong in the pictures, not the words. Buttons say Pause All, not "Blow out".
 
+## Help
+
+Discord is the first place to send people: <https://discord.gg/8jUj3m6ceK>. The link opens `#cake` on the tctcl server. Use this link for Cake and no other, so you can see who comes from here.
+
+- Write "Ask on Discord". GitHub and mail stay as the other ways to reach us.
+- Put it in the README, on the website, in the app under Settings, and on anything we share.
+- Security problems never go to Discord. Send people to the private report on GitHub or security@tctcl.de.
+- Ask people to remove passwords, keys and tokens from logs before they post them.
+- Do not promise a reply time.
+
 ## Family
 
 - Credit line: "by Luke Hohlin (tctcl)". No joint logo.

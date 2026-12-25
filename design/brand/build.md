@@ -71,6 +71,7 @@ The status SVGs read the `--cake-*` tokens only when they are inline in the page
 
 - Kickstart waits for the user between its two steps.
 - The pairing dialog asks the user to compare a key with the one on the new machine.
+- Settings, Account ends with a row "Help", "Ask on Discord", which opens <https://discord.gg/8jUj3m6ceK> in the browser. It is not in the pictures yet. Cake never sends logs or chats there by itself.
 - Moving a chat offers another agent when the current one can't come along.
 
 ## Accessibility

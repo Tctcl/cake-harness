@@ -1,0 +1,10 @@
+.git
+.github
+.cake-data
+.cake-worker
+node_modules
+**/node_modules
+**/dist
+*.log
+.env
+deploy/.env

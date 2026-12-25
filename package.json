@@ -1,0 +1,15 @@
+{
+  "name": "cake-v2",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "dev:hub": "pnpm --filter @cake/hub dev",
+    "dev:web": "pnpm --filter @cake/web dev",
+    "desktop": "pnpm --filter @cake/desktop start",
+    "tui": "pnpm --filter @cake/tui start",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  }
+}
