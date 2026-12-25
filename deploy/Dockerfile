@@ -39,12 +39,12 @@ ENV NODE_ENV=production \
     DATA_DIR=/data \
     WEB_DIST_DIR=/app/apps/web/dist
 
-COPY --from=prod-deps /app /app
-COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
-COPY --from=builder /app/apps/hub/dist ./apps/hub/dist
-COPY --from=builder /app/apps/web/dist ./apps/web/dist
+COPY --chown=node:node --from=prod-deps /app /app
+COPY --chown=node:node --from=builder /app/packages/shared/dist ./packages/shared/dist
+COPY --chown=node:node --from=builder /app/apps/hub/dist ./apps/hub/dist
+COPY --chown=node:node --from=builder /app/apps/web/dist ./apps/web/dist
 
-RUN mkdir -p /data && chown -R node:node /app /data
+RUN mkdir -p /data && chown node:node /data
 USER node
 
 EXPOSE 3100

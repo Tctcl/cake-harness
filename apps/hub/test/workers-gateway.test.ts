@@ -1009,12 +1009,15 @@ describe('Slice 2: Worker Gateway, Ed25519 Auth, Policy Clamping, NOCA/MCP, ACP 
     // Verify Spike B fast-fail: openRemoteEnv rejects IMMEDIATELY on WS disconnect instead of stalling 30s!
     const remoteEnv = await hub.workerGateway.openRemoteEnv(aliceUser!.id, worker.id);
     const infoPromise = remoteEnv.connection.info();
+    // Attach rejection handler before closing the socket so Linux's synchronous TCP close
+    // never triggers an UnhandledRejection before `await expect(...)` runs.
+    const infoRejection = expect(infoPromise).rejects.toThrow();
     const piOpenMsg = await ws.waitForMessage('pienv_open');
     expect(piOpenMsg.token).toBeTruthy();
 
     const startDisconnectMs = Date.now();
     await ws.close();
-    await expect(infoPromise).rejects.toThrow();
+    await infoRejection;
     const elapsedMs = Date.now() - startDisconnectMs;
     expect(elapsedMs).toBeLessThan(2000);
   });
