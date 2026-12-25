@@ -1,13 +1,23 @@
+# Cake as a lean 2-container Coolify resource (zero Docker socket required).
+#
+# Coolify terminates TLS and routes the domain assigned to `app` (https://cake.tctcl.de)
+# straight to `app:3100` over the external `coolify` network.
+# No top-level `name:` so Coolify owns the Compose project name.
+
 services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-cake}
-      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES:?Set SERVICE_PASSWORD_POSTGRES or POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       POSTGRES_DB: ${POSTGRES_DB:-cake}
     volumes:
       - cake_pg_data:/var/lib/postgresql/data
+    networks:
+      default:
+        aliases:
+          - cake-postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cake} -d ${POSTGRES_DB:-cake}"]
       interval: 10s
@@ -15,24 +25,23 @@ services:
       retries: 5
       start_period: 10s
 
-  cake-hub:
+  app:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
     restart: unless-stopped
+    expose:
+      - "3100"
     depends_on:
       postgres:
         condition: service_healthy
-    expose:
-      - "3100"
     environment:
-      SERVICE_FQDN_CAKE_HUB_3100: ${SERVICE_FQDN_CAKE_HUB_3100:-}
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: "3100"
       DATA_DIR: /data
       WEB_DIST_DIR: /app/apps/web/dist
-      DATABASE_URL: postgres://${POSTGRES_USER:-cake}:${SERVICE_PASSWORD_POSTGRES:?Set SERVICE_PASSWORD_POSTGRES or POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-cake}
+      DATABASE_URL: postgres://${POSTGRES_USER:-cake}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@cake-postgres:5432/${POSTGRES_DB:-cake}
       CAKE_MASTER_KEY: ${CAKE_MASTER_KEY:?CAKE_MASTER_KEY is required (32-byte hex or base64)}
       CAKE_SECURE_COOKIES: ${CAKE_SECURE_COOKIES:-1}
       CAKE_VAPID_SUBJECT: ${CAKE_VAPID_SUBJECT:-mailto:cake@tctcl.de}
@@ -43,12 +52,20 @@ services:
       CAKE_DASH_MCP_URL: ${CAKE_DASH_MCP_URL:-}
     volumes:
       - cake_hub_data:/data
+    networks:
+      - default
+      - coolify
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 20s
       timeout: 5s
       retries: 5
       start_period: 15s
+
+networks:
+  coolify:
+    external: true
+    name: ${CAKE_DOCKER_NETWORK:-coolify}
 
 volumes:
   cake_pg_data:
