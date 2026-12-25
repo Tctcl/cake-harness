@@ -1,0 +1,31 @@
+{
+  "slug": "cake",
+  "name": "Cake",
+  "kind": "app",
+  "tagline": {
+    "en": "Always-on personal and team AI harness with synced Desktop, Phone PWA, and Terminal surfaces.",
+    "de": "Durchgehend erreichbarer KI-Harness für dich und dein Team – mit synchronisiertem Desktop, Phone-PWA und Terminal."
+  },
+  "repo": "Tctcl/cake-harness",
+  "license": "MIT",
+  "status": "active",
+  "links": [
+    {
+      "label": "Install",
+      "href": "docs/install.md"
+    },
+    {
+      "label": "First steps",
+      "href": "docs/first-steps.md"
+    },
+    {
+      "label": "Architecture",
+      "href": "docs/architecture.md"
+    },
+    {
+      "label": "GitHub",
+      "href": "https://github.com/Tctcl/cake-harness"
+    }
+  ],
+  "order": 1
+}

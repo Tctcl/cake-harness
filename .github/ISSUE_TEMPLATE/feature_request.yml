@@ -1,0 +1,28 @@
+name: Feature Request
+description: Propose a focused improvement or integration for Cake
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Workflow Gap
+      description: What real daily-use problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the cleanest minimal design, protocol, or UX change.
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope & Sacred Zones Check
+      options:
+        - label: Fits Cake's lean harness scope without adding unnecessary complexity
+          required: true
+        - label: Preserves the 4 Sacred Zones (User Data, Secrets, Approvals, Env Workers)
+          required: true

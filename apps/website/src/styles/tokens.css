@@ -1,0 +1,139 @@
+/* Cake design tokens: warm espresso dark & warm cream light.
+   All palette colors live here and in website.css; never in .tsx files. */
+
+:root {
+  color-scheme: light;
+
+  /* Core surfaces & ink (Light Cream) */
+  --cake-bg: #fdfbf7;
+  --cake-surface-low: #f4f0e8;
+  --cake-surface-high: #ffffff;
+  --cake-surface-inset: #ede7dc;
+  --cake-line: #e6ddd0;
+  --cake-line-strong: #d5c8b6;
+
+  --cake-ink: #2a1d18;
+  --cake-ink-2: #5c4c43;
+  --cake-ink-muted: #6f5d53;
+
+  --cake-button: #2a1d18;
+  --cake-button-ink: #fdfbf7;
+  --cake-button-hover: #3c2b24;
+
+  /* Candle-amber accent & status semantics */
+  --cake-amber: #d97706;
+  --cake-amber-soft: rgba(217, 119, 6, 0.12);
+  --cake-amber-border: rgba(217, 119, 6, 0.32);
+  --cake-flame: #d97706;
+  --cake-flame-ink: #8f4900;
+
+  --cake-strawberry: #b92e57;
+  --cake-strawberry-tint: #fdecef;
+  --cake-strawberry-border: rgba(185, 46, 87, 0.28);
+
+  --cake-wax: #94857a;
+  --cake-added: #2b6e35;
+  --cake-added-bg: #eaf4e8;
+  --cake-removed: #a83a28;
+  --cake-removed-bg: #fbe9e4;
+
+  /* Header glass & subtle frame border shadow */
+  --cake-header-bg: rgba(253, 251, 247, 0.84);
+  --cake-frame-shadow: 0 24px 60px -28px rgba(42, 29, 24, 0.18);
+  --cake-grid-dot: rgba(42, 29, 24, 0.08);
+
+  /* Terminal frame (always dark espresso slate for TUI authenticity) */
+  --cake-term-bg: #14110f;
+  --cake-term-bar: #1e1916;
+  --cake-term-border: #342a25;
+  --cake-term-ink: #f3eae0;
+  --cake-term-muted: #a6958a;
+  --cake-term-amber: #f59e0b;
+  --cake-term-green: #9fd3a2;
+  --cake-term-rose: #ff8fa8;
+
+  /* Brand mark fixed palette (chocolate candle on light) */
+  --cake-mark-sponge: #8d4f36;
+  --cake-mark-vanilla: #fff3d6;
+  --cake-mark-frosting: #ff7d9c;
+  --cake-mark-candle: #8d4f36;
+  --cake-mark-flame: #ffb02e;
+  --cake-mark-flame-core: #fff3c4;
+
+  /* Typography & geometry */
+  --cake-font-ui: Figtree, system-ui, -apple-system, sans-serif;
+  --cake-font-code: 'Geist Mono', ui-monospace, Consolas, monospace;
+  --cake-radius-control: 9px;
+  --cake-radius-card: 14px;
+  --cake-radius-composer: 16px;
+  --cake-radius-phone: 34px;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Core surfaces & ink (Dark Espresso) */
+  --cake-bg: #161412;
+  --cake-surface-low: #1e1b18;
+  --cake-surface-high: #26211d;
+  --cake-surface-inset: #110f0d;
+  --cake-line: #342c27;
+  --cake-line-strong: #493d35;
+
+  --cake-ink: #f3eae0;
+  --cake-ink-2: #cfc2b8;
+  --cake-ink-muted: #a6958a;
+
+  --cake-button: #f3eae0;
+  --cake-button-ink: #161412;
+  --cake-button-hover: #fff8f0;
+
+  /* Candle-amber accent & status semantics */
+  --cake-amber: #f59e0b;
+  --cake-amber-soft: rgba(245, 158, 11, 0.14);
+  --cake-amber-border: rgba(245, 158, 11, 0.34);
+  --cake-flame: #f59e0b;
+  --cake-flame-ink: #ffb84d;
+
+  --cake-strawberry: #ff8fa8;
+  --cake-strawberry-tint: #2f1e1f;
+  --cake-strawberry-border: rgba(255, 143, 168, 0.32);
+
+  --cake-wax: #8f7f75;
+  --cake-added: #9fd3a2;
+  --cake-added-bg: #1c291d;
+  --cake-removed: #f2a093;
+  --cake-removed-bg: #321f1c;
+
+  --cake-header-bg: rgba(22, 20, 18, 0.84);
+  --cake-frame-shadow: 0 28px 70px -28px rgba(0, 0, 0, 0.65);
+  --cake-grid-dot: rgba(243, 234, 224, 0.06);
+
+  /* Vanilla candle on dark espresso */
+  --cake-mark-candle: #fff3d6;
+}
+
+/* Slow living candle flame when an agent run is active */
+.cake-flame {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: cake-flame 2.4s ease-in-out infinite;
+}
+
+@keyframes cake-flame {
+  0%, 100% {
+    transform: scale(1, 1);
+  }
+  35% {
+    transform: scale(0.95, 1.05) rotate(-2deg);
+  }
+  70% {
+    transform: scale(1.03, 0.96) rotate(2deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cake-flame {
+    animation: none;
+  }
+}

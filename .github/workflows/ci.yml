@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Build, Test & Style Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Build
+        run: pnpm build
+
+      - name: Test
+        run: pnpm test
+
+      - name: Zero hardcoded hex check (apps/web/src)
+        run: |
+          node --input-type=module - <<'EOF'
+          import { readdirSync, readFileSync, statSync } from 'node:fs';
+          import { join, posix, sep } from 'node:path';
+
+          const allowed = new Set([
+            'apps/web/src/styles/tokens.css',
+            'apps/web/src/styles/app.css',
+          ]);
+          const hits = [];
+
+          const walk = (dir) => {
+            for (const entry of readdirSync(dir)) {
+              const full = join(dir, entry);
+              if (statSync(full).isDirectory()) {
+                walk(full);
+                continue;
+              }
+              if (!/\.(ts|tsx|css)$/i.test(entry)) continue;
+              const norm = full.split(sep).join(posix.sep);
+              if (allowed.has(norm)) continue;
+              const lines = readFileSync(full, 'utf8').split(/\r?\n/);
+              lines.forEach((line, idx) => {
+                const matches = line.match(/#[0-9a-fA-F]{3,8}\b/g);
+                if (matches) {
+                  hits.push(`${norm}:${idx + 1}: ${matches.join(', ')}`);
+                }
+              });
+            }
+          };
+
+          walk('apps/web/src');
+          if (hits.length > 0) {
+            console.error('Hardcoded hex colors found outside theme stylesheets:\n' + hits.join('\n'));
+            process.exit(1);
+          }
+          console.log('Zero-hex check passed for apps/web/src.');
+          EOF
