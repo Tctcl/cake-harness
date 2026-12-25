@@ -1,0 +1,87 @@
+/* Cake brand tokens. Names say what a colour is for; see brand.md.
+   Light is the default, the system setting decides, and data-theme on <html> overrides it. */
+:root {
+  color-scheme: light;
+  --cake-bg: #fdfbf7;
+  --cake-surface-low: #f6f1e8;
+  --cake-surface-high: #ffffff;
+  --cake-line: #e6ddd0;
+  --cake-ink: #2a1d18;
+  --cake-ink-muted: #6f5d53;
+  --cake-button: #2a1d18;
+  --cake-button-ink: #fdfbf7;
+  --cake-flame: #cc6d00;
+  --cake-strawberry: #b92e57;
+  --cake-strawberry-tint: #fdecef;
+  --cake-wax: #94857a;
+  --cake-added: #2b6e35;
+  --cake-added-bg: #eaf4e8;
+  --cake-removed: #a83a28;
+  --cake-removed-bg: #fbe9e4;
+
+  --cake-font-ui: Figtree, system-ui, sans-serif;
+  --cake-font-code: 'Geist Mono', ui-monospace, Consolas, monospace;
+
+  --cake-radius-control: 9px;
+  --cake-radius-card: 14px;
+  --cake-radius-composer: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --cake-bg: #1b1513;
+    --cake-surface-low: #16110f;
+    --cake-surface-high: #261e1b;
+    --cake-line: #3a2f2a;
+    --cake-ink: #f3eae0;
+    --cake-ink-muted: #b5a59a;
+    --cake-button: #f3eae0;
+    --cake-button-ink: #1b1513;
+    --cake-flame: #ffb84d;
+    --cake-strawberry: #ff8fa8;
+    --cake-strawberry-tint: #33201f;
+    --cake-wax: #8f7f75;
+    --cake-added: #9fd3a2;
+    --cake-added-bg: #1f2a1f;
+    --cake-removed: #f2a093;
+    --cake-removed-bg: #33201c;
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --cake-bg: #1b1513;
+  --cake-surface-low: #16110f;
+  --cake-surface-high: #261e1b;
+  --cake-line: #3a2f2a;
+  --cake-ink: #f3eae0;
+  --cake-ink-muted: #b5a59a;
+  --cake-button: #f3eae0;
+  --cake-button-ink: #1b1513;
+  --cake-flame: #ffb84d;
+  --cake-strawberry: #ff8fa8;
+  --cake-strawberry-tint: #33201f;
+  --cake-wax: #8f7f75;
+  --cake-added: #9fd3a2;
+  --cake-added-bg: #1f2a1f;
+  --cake-removed: #f2a093;
+  --cake-removed-bg: #33201c;
+}
+
+/* The only looping motion in the app: a flame, and only while something runs. */
+.cake-flame {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: cake-flame 2.4s ease-in-out infinite;
+}
+
+@keyframes cake-flame {
+  0%, 100% { transform: scale(1, 1); }
+  35% { transform: scale(0.95, 1.05) rotate(-2deg); }
+  70% { transform: scale(1.03, 0.96) rotate(2deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cake-flame { animation: none; }
+}
