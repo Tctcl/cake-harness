@@ -28,13 +28,18 @@ services:
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
-      PORT: ${PORT:-3100}
+      PORT: "3100"
       DATA_DIR: /data
       WEB_DIST_DIR: /app/apps/web/dist
       DATABASE_URL: postgres://${POSTGRES_USER:-cake}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-cake}
       CAKE_MASTER_KEY: ${CAKE_MASTER_KEY:?CAKE_MASTER_KEY is required}
       CAKE_VAPID_SUBJECT: ${CAKE_VAPID_SUBJECT:-mailto:cake@localhost}
       CAKE_ENABLE_HUB_DOCKER: ${CAKE_ENABLE_HUB_DOCKER:-0}
+      CAKE_SECURE_COOKIES: ${CAKE_SECURE_COOKIES:-}
+      CAKE_INSTANCE_NAME: ${CAKE_INSTANCE_NAME:-Cake}
+      CAKE_INSTANCE_PROFILE: ${CAKE_INSTANCE_PROFILE:-personal}
+      CAKE_DASH_MCP_NAME: ${CAKE_DASH_MCP_NAME:-}
+      CAKE_DASH_MCP_URL: ${CAKE_DASH_MCP_URL:-}
     volumes:
       - cake_hub_data:/data
     ports:

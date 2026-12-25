@@ -11,6 +11,8 @@ COPY packages/worker/package.json ./packages/worker/
 COPY apps/hub/package.json ./apps/hub/
 COPY apps/web/package.json ./apps/web/
 COPY apps/desktop/package.json ./apps/desktop/
+COPY apps/tui/package.json ./apps/tui/
+COPY apps/website/package.json ./apps/website/
 RUN pnpm install --frozen-lockfile --filter @cake/shared --filter @cake/web --filter @cake/hub
 
 COPY packages/shared ./packages/shared
@@ -25,6 +27,8 @@ COPY packages/worker/package.json ./packages/worker/
 COPY apps/hub/package.json ./apps/hub/
 COPY apps/web/package.json ./apps/web/
 COPY apps/desktop/package.json ./apps/desktop/
+COPY apps/tui/package.json ./apps/tui/
+COPY apps/website/package.json ./apps/website/
 RUN pnpm install --prod --frozen-lockfile --filter @cake/shared --filter @cake/hub
 
 FROM node:24-slim AS runner
