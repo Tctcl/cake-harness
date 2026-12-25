@@ -50,6 +50,7 @@ services:
       CAKE_INSTANCE_PROFILE: ${CAKE_INSTANCE_PROFILE:-personal}
       CAKE_DASH_MCP_NAME: ${CAKE_DASH_MCP_NAME:-}
       CAKE_DASH_MCP_URL: ${CAKE_DASH_MCP_URL:-}
+      PUBLIC_URL: ${PUBLIC_URL:-${SERVICE_URL_APP_3100:-}}
     volumes:
       - cake_hub_data:/data
     networks:
