@@ -18,6 +18,7 @@ export interface HubConfig {
   readonly instanceProfile: InstanceProfile;
   readonly defaultDashMcpName: string | null;
   readonly defaultDashMcpUrl: string | null;
+  readonly bootstrapToken: string | null;
 }
 
 export interface ConfigOverrides {
@@ -33,6 +34,7 @@ export interface ConfigOverrides {
   instanceProfile?: InstanceProfile;
   defaultDashMcpName?: string | null;
   defaultDashMcpUrl?: string | null;
+  bootstrapToken?: string | null;
 }
 
 function parseMasterKey(raw: string | Buffer): Buffer {
@@ -139,7 +141,8 @@ export async function loadConfig(overrides: ConfigOverrides = {}): Promise<HubCo
     overrides.webDistDir ?? process.env.WEB_DIST_DIR ?? defaultWebDist,
   );
   const secureCookies =
-    overrides.secureCookies ?? parseSecureCookies(process.env.SECURE_COOKIES);
+    overrides.secureCookies ??
+    parseSecureCookies(process.env.CAKE_SECURE_COOKIES ?? process.env.SECURE_COOKIES);
 
   const rawInstanceName = overrides.instanceName ?? process.env.CAKE_INSTANCE_NAME;
   const instanceName =
@@ -164,6 +167,13 @@ export async function loadConfig(overrides: ConfigOverrides = {}): Promise<HubCo
       : process.env.CAKE_DASH_MCP_URL;
   const defaultDashMcpUrl =
     rawDashMcpUrl && rawDashMcpUrl.trim() !== '' ? rawDashMcpUrl.trim() : null;
+
+  const rawBootstrapToken =
+    overrides.bootstrapToken !== undefined
+      ? overrides.bootstrapToken
+      : process.env.CAKE_BOOTSTRAP_TOKEN;
+  const bootstrapToken =
+    rawBootstrapToken && rawBootstrapToken.trim() !== '' ? rawBootstrapToken.trim() : null;
 
   const rawMaster = overrides.masterKey ?? process.env.CAKE_MASTER_KEY;
   let masterKey: Buffer;
@@ -190,5 +200,6 @@ export async function loadConfig(overrides: ConfigOverrides = {}): Promise<HubCo
     instanceProfile,
     defaultDashMcpName,
     defaultDashMcpUrl,
+    bootstrapToken,
   };
 }

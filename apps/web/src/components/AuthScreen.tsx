@@ -5,6 +5,7 @@ import { BrandMark } from './BrandMark.tsx';
 
 export interface AuthScreenProps {
   needsBootstrap: boolean;
+  bootstrapTokenRequired?: boolean | undefined;
   initialInviteToken: string | null;
   onAuthenticated: (user: UserPublic) => void;
 }
@@ -34,6 +35,7 @@ function extractInviteToken(input: string): string {
 
 export function AuthScreen({
   needsBootstrap,
+  bootstrapTokenRequired = false,
   initialInviteToken,
   onAuthenticated,
 }: AuthScreenProps) {
@@ -44,6 +46,7 @@ export function AuthScreen({
   });
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [bootstrapToken, setBootstrapToken] = useState('');
   const [inviteInput, setInviteInput] = useState(initialInviteToken ?? '');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -75,7 +78,16 @@ export function AuthScreen({
     setSubmitting(true);
     try {
       if (mode === 'bootstrap') {
-        const res = await bootstrapAdmin({ username: trimmedUser, password });
+        const trimmedToken = bootstrapToken.trim();
+        if (bootstrapTokenRequired && !trimmedToken) {
+          setError('Enter the first-run setup token from your Hub env or startup logs.');
+          return;
+        }
+        const res = await bootstrapAdmin({
+          username: trimmedUser,
+          password,
+          ...(trimmedToken ? { bootstrapToken: trimmedToken } : {}),
+        });
         onAuthenticated(res.user);
       } else if (mode === 'invite') {
         const token = extractInviteToken(inviteInput);
@@ -124,6 +136,21 @@ export function AuthScreen({
             <div className="auth-error" role="alert">
               {error}
             </div>
+          )}
+
+          {mode === 'bootstrap' && bootstrapTokenRequired && (
+            <label className="auth-field">
+              <span className="auth-field__label">Setup token</span>
+              <input
+                type="password"
+                className="cake-input cake-mono"
+                autoComplete="off"
+                placeholder="CAKE_BOOTSTRAP_TOKEN from server env or logs"
+                value={bootstrapToken}
+                onChange={(e) => setBootstrapToken(e.target.value)}
+                required
+              />
+            </label>
           )}
 
           {mode === 'invite' && (

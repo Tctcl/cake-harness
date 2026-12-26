@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -113,6 +114,7 @@ describe('Sacred Zone #2: Crypto, Auth, Rate Limiting & Multi-Tenant Isolation',
     expect(statusBefore.statusCode).toBe(200);
     expect(statusBefore.json()).toEqual({
       needsBootstrap: true,
+      bootstrapTokenRequired: false,
       authenticated: false,
       user: null,
       instance: {
@@ -170,6 +172,7 @@ describe('Sacred Zone #2: Crypto, Auth, Rate Limiting & Multi-Tenant Isolation',
     const reuseRes = await hub.app.inject({
       method: 'POST',
       url: '/api/auth/join',
+      remoteAddress: '198.51.100.1',
       payload: { token: inviteToken, username: 'charlie', password: 'charlie-password-123' },
     });
     expect(reuseRes.statusCode).toBe(400);
@@ -208,6 +211,7 @@ describe('Sacred Zone #2: Crypto, Auth, Rate Limiting & Multi-Tenant Isolation',
     const joinRevokedRes = await hub.app.inject({
       method: 'POST',
       url: '/api/auth/join',
+      remoteAddress: '198.51.100.3',
       payload: { token: invite2Token, username: 'dave', password: 'dave-password-123' },
     });
     expect(joinRevokedRes.statusCode).toBe(400);
@@ -427,5 +431,85 @@ describe('Sacred Zone #2: Crypto, Auth, Rate Limiting & Multi-Tenant Isolation',
     });
     expect(throttled.statusCode).toBe(429);
     expect(throttled.headers['retry-after']).toBeDefined();
+  });
+
+  it('enforces CAKE_BOOTSTRAP_TOKEN on first-run admin bootstrap (and auto-generates one in production)', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cake-hub-boot-'));
+    tempDirs.push(dataDir);
+
+    const hub = await createHubServer({
+      sqlitePath: ':memory:',
+      config: {
+        dataDir,
+        masterKey: crypto.randomBytes(32),
+        bootstrapToken: 'super-secret-setup-token',
+      },
+      loginMaxAttempts: 5,
+      loginWindowMs: 60_000,
+    });
+    servers.push(hub);
+
+    const statusBefore = await hub.app.inject({ method: 'GET', url: '/api/auth/status' });
+    expect(statusBefore.statusCode).toBe(200);
+    expect(statusBefore.json().needsBootstrap).toBe(true);
+    expect(statusBefore.json().bootstrapTokenRequired).toBe(true);
+
+    const missingRes = await hub.app.inject({
+      method: 'POST',
+      url: '/api/auth/bootstrap',
+      payload: { username: 'stranger', password: 'stranger-password-123' },
+    });
+    expect(missingRes.statusCode).toBe(403);
+
+    const wrongRes = await hub.app.inject({
+      method: 'POST',
+      url: '/api/auth/bootstrap',
+      payload: {
+        username: 'stranger',
+        password: 'stranger-password-123',
+        bootstrapToken: 'wrong-token',
+      },
+    });
+    expect(wrongRes.statusCode).toBe(403);
+
+    const okRes = await hub.app.inject({
+      method: 'POST',
+      url: '/api/auth/bootstrap',
+      payload: {
+        username: 'owner',
+        password: 'owner-password-123',
+        bootstrapToken: 'super-secret-setup-token',
+      },
+    });
+    expect(okRes.statusCode).toBe(201);
+    expect(okRes.json().user.username).toBe('owner');
+
+    const statusAfter = await hub.app.inject({ method: 'GET', url: '/api/auth/status' });
+    expect(statusAfter.json().needsBootstrap).toBe(false);
+    expect(statusAfter.json().bootstrapTokenRequired).toBe(false);
+
+    // Production without explicit CAKE_BOOTSTRAP_TOKEN auto-generates a one-time token.
+    const prodDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cake-hub-prod-boot-'));
+    tempDirs.push(prodDir);
+    const prodHub = await createHubServer({
+      sqlitePath: ':memory:',
+      config: {
+        dataDir: prodDir,
+        masterKey: crypto.randomBytes(32),
+        nodeEnv: 'production',
+        bootstrapToken: null,
+      },
+    });
+    servers.push(prodHub);
+
+    expect(prodHub.config.bootstrapToken).toBeTruthy();
+    const prodStatus = await prodHub.app.inject({ method: 'GET', url: '/api/auth/status' });
+    expect(prodStatus.json().bootstrapTokenRequired).toBe(true);
+    const prodReject = await prodHub.app.inject({
+      method: 'POST',
+      url: '/api/auth/bootstrap',
+      payload: { username: 'stranger', password: 'stranger-password-123' },
+    });
+    expect(prodReject.statusCode).toBe(403);
   });
 });

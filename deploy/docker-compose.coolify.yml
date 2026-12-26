@@ -1,6 +1,6 @@
 # Cake as a lean 2-container Coolify resource (zero Docker socket required).
 #
-# Coolify terminates TLS and routes the domain assigned to `app` (https://cake.tctcl.de)
+# Coolify terminates TLS and routes the domain assigned to `app`
 # straight to `app:3100` over the external `coolify` network.
 # No top-level `name:` so Coolify owns the Compose project name.
 
@@ -12,6 +12,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-cake}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       POSTGRES_DB: ${POSTGRES_DB:-cake}
+      PGDATA: /var/lib/postgresql/data/${CAKE_PGDATA_SUBDIR:-pg17}
     volumes:
       - cake_pg_data:/var/lib/postgresql/data
     networks:
@@ -43,8 +44,9 @@ services:
       WEB_DIST_DIR: /app/apps/web/dist
       DATABASE_URL: postgres://${POSTGRES_USER:-cake}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@cake-postgres:5432/${POSTGRES_DB:-cake}
       CAKE_MASTER_KEY: ${CAKE_MASTER_KEY:?CAKE_MASTER_KEY is required (32-byte hex or base64)}
+      CAKE_BOOTSTRAP_TOKEN: ${CAKE_BOOTSTRAP_TOKEN:-}
       CAKE_SECURE_COOKIES: ${CAKE_SECURE_COOKIES:-1}
-      CAKE_VAPID_SUBJECT: ${CAKE_VAPID_SUBJECT:-mailto:cake@tctcl.de}
+      CAKE_VAPID_SUBJECT: ${CAKE_VAPID_SUBJECT:-mailto:admin@example.com}
       CAKE_ENABLE_HUB_DOCKER: ${CAKE_ENABLE_HUB_DOCKER:-0}
       CAKE_INSTANCE_NAME: ${CAKE_INSTANCE_NAME:-Cake}
       CAKE_INSTANCE_PROFILE: ${CAKE_INSTANCE_PROFILE:-personal}

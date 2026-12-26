@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import fastifyCookie from '@fastify/cookie';
@@ -71,13 +72,28 @@ export interface HubServerInstance {
 export async function createHubServer(
   options: CreateHubServerOptions = {},
 ): Promise<HubServerInstance> {
-  const config = await loadConfig(options.config);
+  const loadedConfig = await loadConfig(options.config);
 
   const store = await HubStore.open({
-    databaseUrl: config.databaseUrl,
+    databaseUrl: loadedConfig.databaseUrl,
     sqlitePath: options.sqlitePath,
-    dataDir: config.dataDir,
+    dataDir: loadedConfig.dataDir,
   });
+
+  let bootstrapToken = loadedConfig.bootstrapToken;
+  if (loadedConfig.nodeEnv === 'production' && bootstrapToken === null) {
+    const existingUsers = await store.countUsers();
+    if (existingUsers === 0) {
+      bootstrapToken = crypto.randomBytes(24).toString('hex');
+      console.warn(
+        `[cake-hub] First-run setup token (required to create the initial admin account): ${bootstrapToken}`,
+      );
+    }
+  }
+  const config: HubConfig =
+    bootstrapToken === loadedConfig.bootstrapToken
+      ? loadedConfig
+      : { ...loadedConfig, bootstrapToken };
 
   const runsLogger = new RunsLogger(store, config.dataDir);
   const eventHub = new EventStreamHub(store);

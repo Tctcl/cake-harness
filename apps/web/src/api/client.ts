@@ -65,6 +65,7 @@ export class ApiError extends Error {
 
 export interface AuthStatusResponse {
   needsBootstrap: boolean;
+  bootstrapTokenRequired?: boolean | undefined;
   authenticated: boolean;
   user: UserPublic | null;
   instance?: InstanceInfo | undefined;
@@ -171,6 +172,7 @@ export async function getAuthStatus(): Promise<AuthStatusResponse> {
 export async function bootstrapAdmin(input: {
   username: string;
   password: string;
+  bootstrapToken?: string | undefined;
 }): Promise<{ user: UserPublic }> {
   const data = await requestJson<unknown>('/api/auth/bootstrap', {
     method: 'POST',

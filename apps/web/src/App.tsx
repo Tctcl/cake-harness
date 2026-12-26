@@ -182,6 +182,7 @@ export function App() {
 function AuthenticatedApp() {
   const [authChecked, setAuthChecked] = useState(false);
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
+  const [bootstrapTokenRequired, setBootstrapTokenRequired] = useState(false);
   const [user, setUser] = useState<UserPublic | null>(null);
   const [instanceInfo, setInstanceInfo] = useState<InstanceInfo | null>(null);
   const [inviteToken] = useState<string | null>(() => getInitialInviteToken());
@@ -417,6 +418,7 @@ function AuthenticatedApp() {
       .then((status) => {
         if (!active) return;
         setNeedsBootstrap(status.needsBootstrap);
+        setBootstrapTokenRequired(Boolean(status.bootstrapTokenRequired));
         setUser(status.authenticated ? status.user : null);
         setInstanceInfo(status.instance ?? null);
       })
@@ -872,9 +874,11 @@ function AuthenticatedApp() {
     return (
       <AuthScreen
         needsBootstrap={needsBootstrap}
+        bootstrapTokenRequired={bootstrapTokenRequired}
         initialInviteToken={inviteToken}
         onAuthenticated={(authedUser) => {
           setNeedsBootstrap(false);
+          setBootstrapTokenRequired(false);
           setUser(authedUser);
         }}
       />

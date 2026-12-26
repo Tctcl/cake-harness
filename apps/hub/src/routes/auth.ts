@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { InstanceInfo } from '@cake/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -22,6 +23,16 @@ const CredentialsSchema = z.object({
     .regex(/^[a-zA-Z0-9_.-]+$/, 'Username may only contain letters, numbers, _, ., -'),
   password: z.string().min(8).max(256),
 });
+
+const BootstrapSchema = CredentialsSchema.extend({
+  bootstrapToken: z.string().trim().max(512).optional(),
+});
+
+function timingSafeTokenEquals(provided: string, expected: string): boolean {
+  const a = crypto.createHash('sha256').update(provided, 'utf8').digest();
+  const b = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 const LoginSchema = z.object({
   username: z.string().trim().min(1).max(64),
@@ -57,6 +68,7 @@ export function registerAuthRoutes(app: FastifyInstance, services: HubServices):
     };
     return {
       needsBootstrap: userCount === 0,
+      bootstrapTokenRequired: userCount === 0 && services.config.bootstrapToken !== null,
       authenticated: auth !== undefined,
       user: auth?.user ?? null,
       instance,
@@ -64,9 +76,24 @@ export function registerAuthRoutes(app: FastifyInstance, services: HubServices):
   });
 
   app.post('/api/auth/bootstrap', async (request, reply) => {
-    const parsed = CredentialsSchema.safeParse(request.body);
+    const rate = services.loginRateLimiter.check(request.ip);
+    if (!rate.allowed) {
+      reply.header('Retry-After', String(rate.retryAfterSeconds));
+      return reply.status(429).send({ error: 'Too many setup attempts. Try again shortly.' });
+    }
+
+    const parsed = BootstrapSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.issues[0]?.message ?? 'Invalid input' });
+    }
+
+    if (services.config.bootstrapToken !== null) {
+      const provided = parsed.data.bootstrapToken ?? '';
+      if (!provided || !timingSafeTokenEquals(provided, services.config.bootstrapToken)) {
+        return reply.status(403).send({
+          error: 'A valid setup token (CAKE_BOOTSTRAP_TOKEN) is required to create the initial admin account.',
+        });
+      }
     }
 
     const passwordHash = await hashPassword(parsed.data.password);
