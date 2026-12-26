@@ -1,0 +1,33 @@
+{
+  "name": "@cake/tui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "cake": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "tsx src/cli.ts",
+    "start": "node ./dist/cli.js"
+  },
+  "dependencies": {
+    "@cake/shared": "workspace:*",
+    "@earendil-works/pi-tui": "^1.11.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.23.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.2.0"
+  }
+}

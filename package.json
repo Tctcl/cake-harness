@@ -1,35 +1,17 @@
 {
-  "name": "cake-harness",
-  "version": "0.0.1",
+  "name": "cake-v2",
   "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
-    "prepare": "husky",
-    "dev": "turbo run dev --filter=backend --filter=frontend",
-    "dev:agent": "turbo run dev --filter=@cake-harness/agent",
-    "dev:backend": "turbo run dev --filter=backend",
-    "dev:frontend": "turbo run dev --filter=frontend",
-    "build": "turbo run build",
-    "typecheck": "turbo run typecheck",
-    "lint": "turbo run lint",
-    "test": "turbo run test",
-    "test:changed": "turbo run test:changed"
-  },
-  "packageManager": "pnpm@12.30.1",
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": "12.30.1"
-    },
-    "runtime": {
-      "name": "node",
-      "version": "26.15.1",
-      "onFail": "error"
-    }
-  },
-  "devDependencies": {
-    "@commitlint/cli": "^21.3.0",
-    "@commitlint/config-conventional": "^21.3.0",
-    "husky": "^9.1.7",
-    "turbo": "^2.11.17"
+    "dev:hub": "pnpm --filter @cake/hub dev",
+    "dev:web": "pnpm --filter @cake/web dev",
+    "desktop": "pnpm --filter @cake/desktop start",
+    "tui": "pnpm --filter @cake/tui start",
+    "build": "pnpm -r --filter \"!@cake/website\" build",
+    "build:website": "pnpm --filter @cake/website build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r --filter \"!@cake/website\" test",
+    "test:website": "pnpm --filter @cake/website test"
   }
 }

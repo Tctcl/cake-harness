@@ -1,0 +1,120 @@
+# syntax=docker/dockerfile:1
+
+FROM node:24-slim AS builder
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@12.29.0 --activate
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages/shared/package.json ./packages/shared/
+COPY packages/worker/package.json ./packages/worker/
+COPY apps/hub/package.json ./apps/hub/
+COPY apps/web/package.json ./apps/web/
+COPY apps/desktop/package.json ./apps/desktop/
+COPY apps/tui/package.json ./apps/tui/
+COPY apps/website/package.json ./apps/website/
+RUN pnpm install --frozen-lockfile --filter @cake/shared --filter @cake/worker
+
+COPY packages/shared ./packages/shared
+COPY packages/worker ./packages/worker
+RUN pnpm --filter @cake/shared build && pnpm --filter @cake/worker build && pnpm --filter @cake/worker run --if-present bundle
+
+FROM node:24-slim AS runner
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      bash \
+      ca-certificates \
+      curl \
+      git \
+      ripgrep \
+    && rm -rf /var/lib/apt/lists/* \
+    && corepack enable && corepack prepare pnpm@12.29.0 --activate
+
+RUN useradd --create-home --home-dir /home/cake --shell /bin/bash cake \
+    && mkdir -p /opt/cake /home/cake/workspace /home/cake/.cake-worker /home/cake/.npm-global /home/cake/.local/bin \
+    && chown -R cake:cake /opt/cake /home/cake
+
+COPY --chown=cake:cake --from=builder /app/packages/worker/dist/cake-worker-bundle.mjs /opt/cake/cake-worker.mjs
+
+COPY --chmod=0755 <<'EOF' /opt/cake/entrypoint.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+export HOME=/home/cake
+export NPM_CONFIG_PREFIX=/home/cake/.npm-global
+export PATH="/home/cake/.npm-global/bin:/home/cake/.local/bin:$PATH"
+
+STATE_DIR="${CAKE_WORKER_STATE_DIR:-/home/cake/.cake-worker}"
+ROOT_DIR="${CAKE_WORKER_ROOT:-/home/cake/workspace}"
+
+mkdir -p "$ROOT_DIR" "$STATE_DIR" "$NPM_CONFIG_PREFIX/bin" /home/cake/.local/bin
+
+if [ -n "${CAKE_PREINSTALL_ACP:-}" ]; then
+  MARKER_FILE="$STATE_DIR/.preinstalled_acp"
+  CURRENT_MARKER=""
+  if [ -f "$MARKER_FILE" ]; then
+    CURRENT_MARKER="$(cat "$MARKER_FILE")"
+  fi
+  if [ "$CURRENT_MARKER" != "$CAKE_PREINSTALL_ACP" ]; then
+    IFS=',' read -ra AGENTS <<< "$CAKE_PREINSTALL_ACP"
+    for raw_agent in "${AGENTS[@]}"; do
+      agent="$(printf '%s' "$raw_agent" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+      case "$agent" in
+        opencode)
+          npm install -g opencode-ai || echo "[cloud-env] Warning: failed to install opencode-ai" >&2
+          ;;
+        claude)
+          npm install -g @zed-industries/claude-agent-acp || echo "[cloud-env] Warning: failed to install @zed-industries/claude-agent-acp" >&2
+          ;;
+        gemini)
+          npm install -g @google/gemini-cli || echo "[cloud-env] Warning: failed to install @google/gemini-cli" >&2
+          ;;
+        codex)
+          npm install -g @zed-industries/codex-acp || echo "[cloud-env] Warning: failed to install @zed-industries/codex-acp" >&2
+          ;;
+        copilot)
+          npm install -g @github/copilot || echo "[cloud-env] Warning: failed to install @github/copilot" >&2
+          ;;
+        "")
+          ;;
+        *)
+          echo "[cloud-env] Skipping unknown preinstall ACP target: $agent" >&2
+          ;;
+      esac
+    done
+    printf '%s' "$CAKE_PREINSTALL_ACP" > "$MARKER_FILE"
+  fi
+fi
+
+IDENTITY_FILE="$STATE_DIR/identity.json"
+NEEDS_PAIR=1
+if [ -f "$IDENTITY_FILE" ] && grep -q '"workerId"' "$IDENTITY_FILE"; then
+  NEEDS_PAIR=0
+fi
+
+if [ "$NEEDS_PAIR" -eq 1 ] && [ -n "${CAKE_HUB_URL:-}" ] && [ -n "${CAKE_PAIR_CODE:-}" ]; then
+  node /opt/cake/cake-worker.mjs pair \
+    --hub "$CAKE_HUB_URL" \
+    --code "$CAKE_PAIR_CODE" \
+    --root "$ROOT_DIR" \
+    --name "${CAKE_WORKER_NAME:-Cloud Env}" \
+    --kind "${CAKE_WORKER_KIND:-docker}" \
+    --state-dir "$STATE_DIR"
+fi
+
+if [ -n "${CAKE_HUB_URL:-}" ]; then
+  exec node /opt/cake/cake-worker.mjs start --state-dir "$STATE_DIR" --hub "$CAKE_HUB_URL"
+fi
+
+exec node /opt/cake/cake-worker.mjs start --state-dir "$STATE_DIR"
+EOF
+
+USER cake
+WORKDIR /home/cake/workspace
+
+ENV HOME=/home/cake \
+    NPM_CONFIG_PREFIX=/home/cake/.npm-global \
+    PATH=/home/cake/.npm-global/bin:/home/cake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    CAKE_WORKER_STATE_DIR=/home/cake/.cake-worker \
+    CAKE_WORKER_ROOT=/home/cake/workspace \
+    CAKE_WORKER_KIND=docker
+
+ENTRYPOINT ["/opt/cake/entrypoint.sh"]

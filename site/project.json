@@ -2,19 +2,20 @@
   "slug": "cake",
   "name": "Cake",
   "kind": "app",
-  "tagline": "A web interface for coding agents built on Pi, where each workspace runs in its own Docker container and holds several agent profiles.",
-  "i18n": {
-    "de": {
-      "tagline": "Eine Weboberfläche für Coding-Agents auf Basis von Pi, in der jeder Workspace in einem eigenen Docker-Container läuft und mehrere Agent-Profile enthält."
-    }
-  },
+  "tagline": "Run AI agents on your own server and reach them from your computer, your phone and the terminal.",
   "repo": "Tctcl/cake-harness",
   "license": "MIT",
   "status": "early",
   "links": [
-    { "label": "Install", "href": "docs/install/" },
-    { "label": "First steps", "href": "docs/first-steps/" },
+    { "label": "Website", "href": "https://candleon.top/" },
+    { "label": "Architecture", "href": "docs/architecture/" },
+    { "label": "Local development", "href": "docs/local-development/" },
     { "label": "GitHub", "href": "https://github.com/Tctcl/cake-harness" }
   ],
-  "order": 1
+  "order": 1,
+  "i18n": {
+    "de": {
+      "tagline": "KI-Agenten auf dem eigenen Server, erreichbar am Computer, am Handy und im Terminal."
+    }
+  }
 }

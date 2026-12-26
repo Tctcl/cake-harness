@@ -1,24 +1,19 @@
-# What changed
+## Summary
 
-<!-- One paragraph. Link the issue it closes: "Closes #12". -->
+<!-- What changed and why? Keep it concise and factual. -->
 
-## Why
+## Sacred Zones Checklist
 
-<!-- The problem this solves. Skip if it is obvious from the title. -->
+- [ ] **User Data:** `userId` isolation, `ChordStore` contracts, and shadow snapshots remain intact.
+- [ ] **Secrets & Credentials:** Zero plaintext secrets in logs, transcripts, or client bundles.
+- [ ] **Permissions & Approvals:** Approval gates, mode ceilings, and `callHash` checks are preserved.
+- [ ] **Env Workers:** Outbound WSS framing, Ed25519 pinning, `policy.json`, and process-tree kill remain enforced.
+- [ ] **Web Styling:** Zero hardcoded `#hex` colors added outside `apps/web/src/styles/tokens.css` and `apps/web/src/styles/app.css`.
 
-## How it was verified
+## Verification
 
-<!--
-"pnpm typecheck && pnpm lint && pnpm test:changed" passing locally is the floor;
-the full gates run in CI.
-Add what you did beyond that: manual checks, the command you ran, the input you
-tried. "It should work" is not verification.
--->
+List exact commands run and observed results:
 
-## Checklist
-
-- [ ] The pull request title is a Conventional Commit (`feat(backend): …`) — it becomes the commit on `main`
-- [ ] `pnpm typecheck && pnpm lint && pnpm test:changed` passes locally (CI runs the full gates)
-- [ ] Documentation updated in the same change (README, `AGENTS.md`, `docs/`) if a script, workspace, env var or dependency changed
-- [ ] No secrets, credentials or `.env` files are included
-- [ ] The change is one logical change; unrelated refactors are left out or split off
+- `pnpm typecheck`:
+- `pnpm build`:
+- `pnpm test`:

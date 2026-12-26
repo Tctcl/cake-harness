@@ -1,68 +1,40 @@
 # Security Policy
 
-## Supported versions
+## Reporting a Vulnerability
 
-This project is pre-1.0 and ships from `main`. Only the latest release line
-receives security fixes.
+If you discover a security vulnerability in **Cake**, **do not open a public GitHub issue**.
 
-| Version | Supported |
-| --- | --- |
-| latest `0.x` release | ✅ |
-| any older `0.x` | ❌ — upgrade to the latest release |
+Please report it privately using **GitHub Private Vulnerability Reporting** (`Security` -> `Advisories` -> `Report a vulnerability` on [`Tctcl/cake-harness`](https://github.com/Tctcl/cake-harness/security/advisories)) with:
 
-## Reporting a vulnerability
+- A clear description of the issue and potential impact
+- Minimal reproduction steps or proof of concept
+- Affected files, endpoints, or worker/client surfaces
 
-**Do not open a public issue, pull request or discussion.** A public report tells
-everyone, including people who would exploit it, before a fix exists.
+You can expect an acknowledgment within **72 hours** and coordinated remediation before any public disclosure.
 
-Report privately through either channel:
+## Security Model: The 4 Sacred Zones
 
-1. **GitHub private vulnerability reporting** — repository → *Security* →
-   *Report a vulnerability*. This creates a private advisory and a temporary
-   private fork for the fix. Preferred, because the whole disclosure stays on
-   one platform.
-2. **Email [security@tctcl.de](mailto:security@tctcl.de)** if you cannot use
-   GitHub, or the report also affects something outside this repository.
+Cake isolates high-risk boundaries behind four strictly enforced invariants:
 
-Please include:
+1. **User Data (`ChordStore`, `runs.jsonl`, shadow git snapshots)**
+   - Every row, secret, and worker is strictly scoped by `userId`.
+   - Cake is invite-only multi-tenant with explicit `isAdmin`, `canUseHubDocker`, `invites`, and `project_members` checks — never open public signup.
 
-- what is affected (workspace, route, dependency) and the version or commit,
-- the impact you believe it has,
-- reproduction steps or a proof of concept,
-- whether you intend to publish the finding, and on what timeline.
+2. **Secrets & Credentials**
+   - Per-user secrets are encrypted at rest with **HKDF-derived AES-256-GCM** keys from `CAKE_MASTER_KEY`.
+   - Plaintext secrets are never written to logs, transcripts, or exported run artifacts.
+   - Cake never scrapes or proxies consumer OAuth tokens from external desktop applications.
 
-## What happens next
+3. **Permissions & Approvals**
+   - A single approval gate governs built-in, MCP, ACP, and subagent tool calls.
+   - Destructive actions enforce mode ceilings and exact-call **`callHash`** verification.
+   - Untrusted external content (web pages, files, tool outputs, other users) is treated strictly as data and cannot escalate permissions.
 
-This is a maintainer-run project without a paid on-call rotation, so the
-following are targets, not guarantees:
+4. **Env Workers (`cake-worker`)**
+   - Workers initiate **outbound-only WSS** connections to the Hub — zero open inbound ports required.
+   - Pairing uses one-time codes with mutual **Ed25519 key pinning**.
+   - Workers enforce local `policy.json` boundaries, kill full process trees (Windows Job Objects / POSIX process groups), maintain append-only activity logs, and honor instant **Pause All** and **Revoke** signals.
 
-| Step | Target |
-| --- | --- |
-| Acknowledgement of your report | within 7 days |
-| Initial assessment and severity call | within 14 days |
-| Fix or mitigation for a confirmed issue | as soon as practical, coordinated with you |
-| Public disclosure | after a fix is released, credit given unless you ask otherwise |
+## Supported Versions
 
-The process is deliberately small: triage the report, decide severity, prepare
-the fix on a private branch, release a patch through the normal release pipeline
-(a `fix:` commit reaches the changelog automatically), then publish the advisory
-and credit the reporter.
-
-## Scope
-
-In scope: the code in this repository — the apps under `apps/`, the shared
-configuration under `packages/`, the workflows under `.github/`, and the
-dependency set pinned by `pnpm-lock.yaml`.
-
-Out of scope: vulnerabilities in third-party dependencies that you have not
-demonstrated affect this project (report those upstream), anything requiring
-physical access to the maintainer's machine, and findings from automated scanners
-with no demonstrated impact.
-
-## Automated checks
-
-There is no continuous security scanning beyond what GitHub provides: Renovate
-opens npm update pull requests weekly (`renovate.json`), Dependabot does the same
-for GitHub Actions and Docker images (`.github/dependabot.yml`), and GitHub's
-dependency graph alerts on known advisories. There is no SAST or secret-scanning
-gate in CI yet — this section must be updated if one is added.
+Security fixes are applied directly to the `main` branch and published container images (`ghcr.io/tctcl/cake-hub`).

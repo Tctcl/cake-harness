@@ -1,0 +1,57 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+@import '../styles/tokens.css';
+/* In a layer, so the resets for the start page never win over the docs styles. */
+@import '../styles/site.css' layer(components);
+
+/* The docs take their colours and fonts from the same tokens as the start page. */
+:root,
+.dark,
+.dark #nd-sidebar {
+  --color-fd-background: var(--cake-bg);
+  --color-fd-foreground: var(--cake-ink);
+  --color-fd-muted: var(--cake-surface-low);
+  --color-fd-muted-foreground: var(--cake-ink-muted);
+  --color-fd-popover: var(--cake-surface-high);
+  --color-fd-popover-foreground: var(--cake-ink);
+  --color-fd-card: var(--cake-surface-low);
+  --color-fd-card-foreground: var(--cake-ink);
+  --color-fd-border: var(--cake-line);
+  --color-fd-primary: var(--cake-flame-ink);
+  --color-fd-primary-foreground: var(--cake-bg);
+  --color-fd-secondary: var(--cake-surface-low);
+  --color-fd-secondary-foreground: var(--cake-ink);
+  --color-fd-accent: var(--cake-surface-inset);
+  --color-fd-accent-foreground: var(--cake-ink);
+  --color-fd-ring: var(--cake-amber);
+}
+
+.dark {
+  --color-fd-accent: var(--cake-surface-high);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+#nd-page h1 {
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+#nd-page img {
+  border: 1px solid var(--cake-line);
+  border-radius: var(--cake-radius-card);
+}
+
+.docs-edit {
+  margin-top: 48px;
+  font-size: 14px;
+}
+
+#nd-page img[src*='phone'] {
+  max-width: min(320px, 100%);
+}

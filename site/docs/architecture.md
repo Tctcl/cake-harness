@@ -1,129 +1,53 @@
 ---
 title: Architecture
-description: Reference Cake's Compose services, Docker networks, project tool path, images, and on-disk state.
+description: The parts of Cake and how they talk to each other.
 sidebar:
-  order: 17
-  label: Architecture
+  order: 1
 ---
 
-One Cake install is one host, one domain, and one Compose project. Traefik terminates TLS; the Cake app serves the browser interface and API from the same origin. Environment containers are created dynamically by the backend rather than declared as Compose services.
-
-## Request and service map
+Cake has one server, called the Hub, and any number of machines that run a worker. The Hub keeps the state and talks to the models. Work on files happens on the workers.
 
 ```text
-                              :80 / :443
-                                  |
-                            +-----------+
-internet ------------------>|  Traefik  |
-                            +-----------+
-                                  | cake-edge
-                                  v
-                         Cake app, port 8080
-                       Fastify + browser interface
-                       /       |         \
-             cake_db   /        |          \  cake_secrets (internal)
-          (internal)  /         |           \
-                     v          |            v
-                 Postgres       |        Secrets store
-                                |        REST on 8400; UI off
-                 +--------------+--------------+
-                 |                             |
-          cake_api-rw                    cake-workspaces
-                 |                             |
-       read-write socket proxy          environment containers
-                 |                        pi-env tool daemon
-                 v                        browser terminals
-       /var/run/docker.sock
-
-Traefik -> read-only socket proxy -> /var/run/docker.sock
+Desktop app, phone, terminal
+            |  HTTPS + server-sent events
+            v
+  Hub (Fastify) ---- Postgres
+     ^           \
+     |  WSS       \ HTTP
+  Workers          MCP servers
 ```
 
-Postgres stores platform state and pi-durable conversations. The app uses the read-write proxy to create environment containers and exec terminals. Tools in a conversation that runs in an environment go through its pi-env daemon; they do not execute in the backend and require no published container ports.
+## The packages
 
-## Compose services
+| Path | What it is |
+| --- | --- |
+| [`apps/hub`](https://github.com/Tctcl/cake-harness/tree/main/apps/hub) | The server: API, storage, accounts, agents, approvals, notifications |
+| [`apps/web`](https://github.com/Tctcl/cake-harness/tree/main/apps/web) | The React interface for the browser, the phone and the desktop app |
+| [`apps/desktop`](https://github.com/Tctcl/cake-harness/tree/main/apps/desktop) | An Electron window around the web interface, plus a tray menu and a built-in worker |
+| [`apps/tui`](https://github.com/Tctcl/cake-harness/tree/main/apps/tui) | The terminal app |
+| [`apps/website`](https://github.com/Tctcl/cake-harness/tree/main/apps/website) | candleon.top and the user guide |
+| [`packages/worker`](https://github.com/Tctcl/cake-harness/tree/main/packages/worker) | The worker, and `cake-agent` |
+| [`packages/shared`](https://github.com/Tctcl/cake-harness/tree/main/packages/shared) | Types and the protocol between Hub and worker |
 
-| Service | Image | Role |
-| --- | --- | --- |
-| `traefik` | `traefik:v3.8` | Publishes 80/443, redirects to HTTPS, obtains Let's Encrypt certificates |
-| `socket-proxy-ro` | `tecnativa/docker-socket-proxy` | Read-only containers/networks/info/events view for Traefik; `POST` disabled |
-| `socket-proxy-rw` | `tecnativa/docker-socket-proxy` | Backend's scoped container, exec, image, volume, and network access |
-| `postgres` | `postgres:19-alpine` | Durable conversations and platform tables |
-| `ciphergate` | `${CAKE_CIPHERGATE_IMAGE}` | Encrypted secrets store on an internal network |
-| `app` | `${CAKE_IMAGE}` | Fastify and the compiled product browser interface on one origin |
+## Storage
 
-The app has no CORS or second route table to maintain because its browser interface and API share an origin. The documentation lives in the repository's `site/` directory and is rendered by tctcl.de; it is not part of this Compose stack or product image.
+With `DATABASE_URL` set, the Hub uses Postgres through [`chord-postgres`](https://github.com/Tctcl/chord-postgres). Without it, it uses the SQLite that comes with Node.js. Both go through the same code in [`store.ts`](https://github.com/Tctcl/cake-harness/blob/main/apps/hub/src/db/store.ts).
 
-## Networks
+Some things are plain files in the data folder, so you can read them without Cake: notes and skills are Markdown, and `runs.jsonl` has one line for each finished run with its result, time, tokens and cost.
 
-| Compose network | Docker name | Members and purpose |
-| --- | --- | --- |
-| `edge` | `cake-edge` | Traefik and app; the only inbound web route |
-| `db` | `cake_db` | App and Postgres; `internal: true` |
-| `api-ro` | `cake_api-ro` | Traefik and its read-only Docker proxy |
-| `api-rw` | `cake_api-rw` | App and its read-write Docker proxy |
-| `workspaces` | `cake-workspaces` | App and dynamically created environment containers |
-| `secrets` | `cake_secrets` | App and secrets store; `internal: true` |
+## Events
 
-A container joins `cake-workspaces`, where it can reach the app. It does not join `db`, either Docker API network, or `secrets`.
+A run belongs to the Hub, not to an open browser tab. Every event in a chat gets a number and is saved before it is sent out. A client subscribes to `/api/events` with the last number it has seen (`afterSeq`) and gets everything after it. That is how a phone catches up after it wakes.
 
-Compose sets both `WORKSPACE_NETWORK=cake-workspaces` and `WORKSPACE_BACKEND_URL=http://app:8080`. The backend rejects a configuration with only one of them. The container uses this connection for its backend document flow; tool execution still happens locally through pi-env.
+A client that falls more than 4 MiB behind is disconnected, and the run goes on. It can subscribe again and catch up.
 
-Traefik's Docker provider is explicitly pinned to `cake-edge`. Container labels opt services into routing, and the app rule matches `Host(${DOMAIN})` on the HTTPS entrypoint.
+## Two kinds of agents
 
-## Docker socket scope
+- **Coding tools over ACP.** The worker starts a tool such as Claude Code or OpenCode and passes messages between it and the Hub. The tool keeps its own sign-in.
+- **Cake's own agent.** It runs in the Hub, calls the model API directly and uses workers for files and commands. `cake-agent --acp` offers the same agent to other programs that speak ACP.
 
-The read-only proxy allows only the reads Traefik needs. The read-write proxy enables containers, exec, images, volumes, networks, info, events, `POST`, and start/stop/restart. Swarm, secrets, configs, plugins, nodes, sessions, and system endpoints remain off.
+Both go through the same [approval gate](../security/#approvals).
 
-Neither socket proxy is on `edge` or `cake-workspaces`. This keeps Docker API access away from environment containers. The read-write capability is nevertheless root-equivalent on the host; endpoint filtering is not a replacement for rootless Docker or a privileged-container isolation boundary.
+## Snapshots
 
-## State and code on the host
-
-```text
-/opt/cake-harness/                 deployment code, replaced by upgrades
-  compose.yaml
-  install.sh
-  updater.sh
-  cake-updater.socket
-  cake-updater@.service
-  .env.example
-
-/var/lib/cake-harness/             state, preserved by upgrades
-  .env                             generated once, mode 0600
-  traefik/acme.json                Let's Encrypt state, mode 0600
-  ciphergate/gateway.db            secrets-store database
-  ciphergate/gateway.key           root of trust for stored secrets
-  workspaces/<id>/                 environment container state
-  backups/
-  updater.log                      update helper output
-  first-run-credentials            remove after saving the generated credentials
-
-/run/cake/updater.sock             root:cake-updater, mode 0660
-```
-
-Postgres is the exception to bind-mounted state. Its named volume is `cake_postgres-data`, mounted at `/var/lib/postgresql`; use `pg_dump`, not a live directory copy, for logical backups.
-
-The secrets-store service runs as uid/gid `1000:1000`. Its `gateway.key` encrypts values in `gateway.db`; back up the keyfile separately from the database.
-
-## Update socket
-
-The installer enables `cake-updater.socket`. Systemd accepts a connection and starts `cake-updater@.service`, which runs the host update helper. Versions are validated as strict semantic versions before the installer runs, and output is appended to `updater.log`.
-
-The socket accepts an `UPDATE X.Y.Z` request and returns start/progress plus success or error output. The backend does not currently drive this socket; upgrades are explicit installer runs on the host.
-
-## Images and channels
-
-Three first-party images are published for `linux/amd64`:
-
-```text
-ghcr.io/tctcl/cake-harness             product: Fastify + product browser interface
-ghcr.io/tctcl/cake-harness/workspace   project tools and pi-env environment
-ghcr.io/tctcl/cake-harness/ciphergate  secrets store
-```
-
-| Channel | Tags | Source |
-| --- | --- | --- |
-| Production | `X.Y.Z`, `X.Y`, and moving `latest` | Published release |
-| Staging | Moving `staging` | Every push to `main` |
-| Development | No published install tag | Local checkout |
-
-The installer resolves production `latest` to a concrete `X.Y.Z` and records that version. Staging intentionally has no fixed `CAKE_VERSION`.
+In Build mode the worker takes a snapshot of the workspace on every turn. It uses Git with a separate index and a separate folder, so your own repository and its history stay as they are. Restoring takes a new snapshot first, which makes a restore undoable too.

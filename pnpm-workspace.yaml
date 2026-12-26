@@ -1,22 +1,8 @@
 packages:
-  - 'apps/*'
-  - 'packages/*'
+  - packages/*
+  - apps/*
 
 allowBuilds:
   esbuild: true
-  '@google/genai': false
-  protobufjs: false
-  # dockerode's optional SSH transport. The backend talks to Docker over a unix socket or the read-write proxy, never
-  # over SSH, so the two native addons behind it are blocked and the pure-JS fallback is what actually runs.
-  ssh2: false
-  cpu-features: false
-
-minimumReleaseAgeExclude:
-  - chord-postgres@0.5.0
-  - '@earendil-works/chord@1.11.0'
-  - '@earendil-works/pi-ai@1.11.0'
-  - '@earendil-works/pi-codemode@1.11.0'
-  - '@earendil-works/pi-durable@1.11.0'
-  - '@earendil-works/pi-env@1.11.0'
-  - '@earendil-works/pi-schema@1.11.0'
-  - '@earendil-works/pi-telemetry@1.11.0'
+  protobufjs: true
+  electron: true

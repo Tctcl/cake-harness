@@ -1,0 +1,488 @@
+name: Alpha Release
+
+on:
+  push:
+    tags:
+      - 'v*-alpha*'
+      - 'v[0-9]*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0-alpha.1)'
+        required: true
+        type: string
+
+concurrency:
+  group: release-alpha-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  worker-bundle:
+    name: Build & Publish Worker Bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          PRERELEASE="false"
+          if [[ "$TAG" == *alpha* || "$TAG" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @cake/shared and @cake/worker
+        run: |
+          pnpm --filter @cake/shared build
+          pnpm --filter @cake/worker build
+
+      - name: Package cake-worker.mjs, metadata & Windows 11 installers
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p release-assets
+          cp packages/worker/dist/cake-worker-bundle.mjs release-assets/cake-worker.mjs
+          (cd release-assets && sha256sum cake-worker.mjs > cake-worker.mjs.sha256)
+          cat release-assets/cake-worker.mjs.sha256
+
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const bytes = fs.readFileSync("release-assets/cake-worker.mjs");
+            const meta = {
+              version: process.env.RELEASE_VERSION,
+              sha256: crypto.createHash("sha256").update(bytes).digest("hex").toLowerCase(),
+              sizeBytes: bytes.byteLength,
+              updatedAt: new Date().toISOString(),
+            };
+            fs.writeFileSync("release-assets/cake-worker.meta.json", JSON.stringify(meta, null, 2) + "\n");
+          '
+
+          RELEASE_BASE_URL="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}"
+
+          cat <<EOF > release-assets/cake-worker-install-win11.ps1
+          param(
+            [string]\$HubUrl = '',
+            [string]\$Code = '',
+            [string]\$RootPath = '',
+            [string]\$WorkerName = '',
+            [switch]\$FromGitHubRelease
+          )
+
+          \$ErrorActionPreference = 'Stop'
+
+          \$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+          if (-not \$nodeCmd) {
+            Write-Error 'Node.js >= 20 is required. Install it with: winget install OpenJS.NodeJS.LTS'
+            exit 1
+          }
+
+          \$nodeVersionRaw = (& node -v).Trim() -replace '^v', ''
+          \$nodeMajor = 0
+          if (-not [int]::TryParse((\$nodeVersionRaw.Split('.')[0]), [ref]\$nodeMajor) -or \$nodeMajor -lt 20) {
+            Write-Error "Node.js >= 20 is required (found v\$nodeVersionRaw). Upgrade with: winget install OpenJS.NodeJS.LTS"
+            exit 1
+          }
+
+          if ([string]::IsNullOrWhiteSpace(\$HubUrl)) {
+            \$HubUrl = \$env:CAKE_HUB_URL
+          }
+          if ([string]::IsNullOrWhiteSpace(\$HubUrl)) {
+            \$HubUrl = (Read-Host 'Enter Cake Hub URL (e.g. https://cake.example.com)').Trim()
+          }
+          \$HubUrl = \$HubUrl.TrimEnd('/')
+          if (\$HubUrl -notmatch '^https?://') {
+            Write-Error 'Hub URL must start with http:// or https://'
+            exit 1
+          }
+
+          if ([string]::IsNullOrWhiteSpace(\$RootPath)) {
+            \$RootPath = (Get-Location).Path
+          }
+
+          \$WorkerDir = Join-Path \$HOME '.cake-worker'
+          New-Item -ItemType Directory -Force -Path \$WorkerDir | Out-Null
+          \$WorkerPath = Join-Path \$WorkerDir 'cake-worker.mjs'
+          \$TmpWorkerPath = "\$WorkerPath.tmp.\$PID"
+
+          \$GhMetaUrl = '${RELEASE_BASE_URL}/cake-worker.meta.json'
+          \$GhDownloadUrl = '${RELEASE_BASE_URL}/cake-worker.mjs'
+          \$HubMetaUrl = "\$HubUrl/downloads/cake-worker.meta.json"
+          \$HubDownloadUrl = "\$HubUrl/downloads/cake-worker.mjs"
+
+          if (\$FromGitHubRelease) {
+            \$MetaUrl = \$GhMetaUrl
+            \$DownloadUrl = \$GhDownloadUrl
+          } else {
+            \$MetaUrl = \$HubMetaUrl
+            \$DownloadUrl = \$HubDownloadUrl
+          }
+
+          try {
+            Write-Host "Fetching worker metadata from \$MetaUrl ..."
+            \$meta = Invoke-RestMethod -UseBasicParsing -Uri \$MetaUrl
+          } catch {
+            if (-not \$FromGitHubRelease) {
+              Write-Host "Hub metadata unavailable; falling back to GitHub Release ..."
+              \$MetaUrl = \$GhMetaUrl
+              \$DownloadUrl = \$GhDownloadUrl
+              \$meta = Invoke-RestMethod -UseBasicParsing -Uri \$MetaUrl
+            } else {
+              throw
+            }
+          }
+
+          \$expectedSha = ([string]\$meta.sha256).Trim().ToLowerInvariant()
+          if (\$expectedSha -notmatch '^[a-f0-9]{64}\$') {
+            Write-Error 'Invalid SHA-256 metadata.'
+            exit 1
+          }
+
+          Write-Host "Downloading cake-worker (\$(\$meta.version)) from \$DownloadUrl ..."
+          Invoke-WebRequest -UseBasicParsing -Uri \$DownloadUrl -OutFile \$TmpWorkerPath
+
+          \$actualSha = (Get-FileHash -Path \$TmpWorkerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (\$actualSha -ne \$expectedSha) {
+            Remove-Item -Force -ErrorAction SilentlyContinue \$TmpWorkerPath
+            Write-Error "SHA-256 verification failed! Expected \$expectedSha, got \$actualSha"
+            exit 1
+          }
+
+          Move-Item -Force -Path \$TmpWorkerPath -Destination \$WorkerPath
+
+          \$BinDir = Join-Path \$WorkerDir 'bin'
+          New-Item -ItemType Directory -Force -Path \$BinDir | Out-Null
+          \$ShimPath = Join-Path \$BinDir 'cake-worker.cmd'
+          \$ShimContent = "@echo off\`r\`nnode \`"\$WorkerPath\`" %*\`r\`n"
+          [System.IO.File]::WriteAllText(\$ShimPath, \$ShimContent, [System.Text.Encoding]::ASCII)
+
+          \$UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          \$PathParts = @()
+          if (-not [string]::IsNullOrWhiteSpace(\$UserPath)) {
+            \$PathParts = \$UserPath -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace(\$_) }
+          }
+          \$HasBin = \$false
+          foreach (\$part in \$PathParts) {
+            if (\$part.Trim().TrimEnd('\').Equals(\$BinDir.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+              \$HasBin = \$true
+              break
+            }
+          }
+          if (-not \$HasBin) {
+            \$NewUserPath = if ([string]::IsNullOrWhiteSpace(\$UserPath)) { \$BinDir } else { "\$UserPath;\$BinDir" }
+            [Environment]::SetEnvironmentVariable('Path', \$NewUserPath, 'User')
+            \$env:Path = "\$env:Path;\$BinDir"
+            Write-Host "Added \$BinDir to User PATH."
+          }
+
+          & node \$WorkerPath service install --state-dir \$WorkerDir --hub \$HubUrl
+          if (\$LASTEXITCODE -ne 0) {
+            exit \$LASTEXITCODE
+          }
+
+          \$IdentityPath = Join-Path \$WorkerDir 'identity.json'
+          \$AlreadyPaired = \$false
+          if (Test-Path \$IdentityPath) {
+            try {
+              \$idJson = Get-Content -Path \$IdentityPath -Raw | ConvertFrom-Json
+              if (-not [string]::IsNullOrWhiteSpace(\$idJson.workerId) -and -not [string]::IsNullOrWhiteSpace(\$idJson.hubPublicKeyPem)) {
+                \$AlreadyPaired = \$true
+              }
+            } catch {
+              \$AlreadyPaired = \$false
+            }
+          }
+
+          if ([string]::IsNullOrWhiteSpace(\$Code)) {
+            \$Code = \$env:CAKE_PAIR_CODE
+          }
+
+          if (\$AlreadyPaired -and [string]::IsNullOrWhiteSpace(\$Code)) {
+            Write-Host 'Updated cake-worker cleanly!'
+            & node \$WorkerPath start --state-dir \$WorkerDir --hub \$HubUrl
+            exit \$LASTEXITCODE
+          }
+
+          if ([string]::IsNullOrWhiteSpace(\$Code)) {
+            \$Code = (Read-Host 'Enter 6-digit pairing code from Cake Hub').Trim()
+          }
+          if (\$Code -notmatch '^\\d{6}\$') {
+            Write-Error 'Pairing code must be a 6-digit number.'
+            exit 1
+          }
+
+          \$pairArgs = @(\$WorkerPath, 'pair', '--hub', \$HubUrl, '--code', \$Code, '--root', \$RootPath)
+          if (-not [string]::IsNullOrWhiteSpace(\$WorkerName)) {
+            \$pairArgs += @('--name', \$WorkerName)
+          }
+          & node @pairArgs
+          exit \$LASTEXITCODE
+          EOF
+
+          cat <<EOF > release-assets/cake-worker-install-win11.cmd.unix
+          @echo off
+          setlocal EnableExtensions
+          echo ============================================
+          echo  Cake v2 Worker Installer (Windows 11)
+          echo ============================================
+          echo.
+          set /p "HUB_URL=Enter Cake Hub URL (e.g. https://cake.example.com): "
+          if "%HUB_URL%"=="" (
+            echo Hub URL is required.
+            pause
+            exit /b 1
+          )
+          set /p "PAIR_CODE=Enter 6-digit pairing code (leave blank if already paired): "
+          set "PS_SCRIPT=%~dp0cake-worker-install-win11.ps1"
+          if not exist "%PS_SCRIPT%" (
+            set "PS_SCRIPT=%TEMP%\cake-worker-install-win11.ps1"
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -UseBasicParsing -Uri '${RELEASE_BASE_URL}/cake-worker-install-win11.ps1' -OutFile '%TEMP%\cake-worker-install-win11.ps1'"
+          )
+          if "%PAIR_CODE%"=="" (
+            powershell -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" -HubUrl "%HUB_URL%" -FromGitHubRelease
+          ) else (
+            powershell -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" -HubUrl "%HUB_URL%" -Code "%PAIR_CODE%" -FromGitHubRelease
+          )
+          if errorlevel 1 (
+            echo.
+            echo Installation failed. Review the error above.
+            pause
+            exit /b 1
+          )
+          EOF
+          sed 's/$/\r/' release-assets/cake-worker-install-win11.cmd.unix > release-assets/cake-worker-install-win11.cmd
+          rm -f release-assets/cake-worker-install-win11.cmd.unix
+
+      - name: Upload worker bundle to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          files: |
+            release-assets/cake-worker.mjs
+            release-assets/cake-worker.mjs.sha256
+            release-assets/cake-worker.meta.json
+            release-assets/cake-worker-install-win11.ps1
+            release-assets/cake-worker-install-win11.cmd
+
+  docker-images:
+    name: Build & Push Docker Images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Resolve release metadata
+        id: meta
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          IS_ALPHA="false"
+          if [[ "$TAG" == *alpha* ]]; then
+            IS_ALPHA="true"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "is_alpha=$IS_ALPHA" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract cake-harness Docker metadata
+        id: harness_meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/cake-harness
+          tags: |
+            type=raw,value=${{ steps.meta.outputs.version }}
+            type=raw,value=alpha,enable=${{ steps.meta.outputs.is_alpha == 'true' }}
+            type=raw,value=latest,enable=${{ steps.meta.outputs.is_alpha != 'true' }}
+
+      - name: Build and push cake-harness image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: true
+          tags: ${{ steps.harness_meta.outputs.tags }}
+          labels: ${{ steps.harness_meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Extract cake-harness/cloud-env Docker metadata
+        id: cloud_env_meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}/cloud-env
+          tags: |
+            type=raw,value=${{ steps.meta.outputs.version }}
+            type=raw,value=alpha,enable=${{ steps.meta.outputs.is_alpha == 'true' }}
+            type=raw,value=latest,enable=${{ steps.meta.outputs.is_alpha != 'true' }}
+
+      - name: Build and push cake-harness-cloud-env image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.cloud-env
+          push: true
+          tags: ${{ steps.cloud_env_meta.outputs.tags }}
+          labels: ${{ steps.cloud_env_meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  desktop-installers:
+    name: Build Desktop Installer (${{ matrix.os }})
+    needs: worker-bundle
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
+          - ubuntu-latest
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          PRERELEASE="false"
+          if [[ "$TAG" == *alpha* || "$TAG" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        shell: bash
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @cake/shared, @cake/worker, and @cake/desktop
+        shell: bash
+        run: |
+          pnpm --filter @cake/shared build
+          pnpm --filter @cake/worker build
+          pnpm --filter @cake/desktop build
+
+      - name: Package desktop installer with electron-builder
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ matrix.os == 'macos-latest' && secrets.CSC_LINK != '' && 'true' || 'false' }}
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            mkdir -p /c/eb
+            npm install --prefix /c/eb --no-save electron-builder
+            cd apps/desktop
+            /c/eb/node_modules/.bin/electron-builder --config electron-builder.yml --publish never
+          else
+            cd apps/desktop
+            pnpm dlx electron-builder --config electron-builder.yml --publish never
+          fi
+
+      - name: Notarize macOS DMG (optional for unsigned Alpha)
+        if: matrix.os == 'macos-latest'
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [ -n "${{ secrets.APPLE_ID }}" ] && [ -n "${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}" ]; then
+            for dmg in apps/desktop/release/*.dmg release/*.dmg; do
+              [ -f "$dmg" ] || continue
+              xcrun notarytool submit "$dmg" \
+                --apple-id "${{ secrets.APPLE_ID }}" \
+                --password "${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}" \
+                --team-id "${{ secrets.APPLE_TEAM_ID }}" \
+                --wait
+            done
+          else
+            echo "Skipping Apple notarization for unsigned macOS Alpha build."
+            exit 1
+          fi
+
+      - name: Collect built installer artifacts
+        shell: bash
+        run: |
+          mkdir -p release-artifacts
+          shopt -s nullglob
+          for artifact in \
+            apps/desktop/release/*.exe \
+            apps/desktop/release/*.dmg \
+            apps/desktop/release/*.AppImage \
+            release/*.exe \
+            release/*.dmg \
+            release/*.AppImage; do
+            cp "$artifact" release-artifacts/
+          done
+          (cd release-artifacts && for f in *.exe *.dmg *.AppImage; do [ -f "$f" ] || continue; (sha256sum "$f" || shasum -a 256 "$f") > "${f}.sha256"; done)
+          ls -lh release-artifacts
+          test -n "$(ls -A release-artifacts)"
+
+      - name: Upload desktop installer to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          files: |
+            release-artifacts/*.exe
+            release-artifacts/*.dmg
+            release-artifacts/*.AppImage
+            release-artifacts/*.sha256

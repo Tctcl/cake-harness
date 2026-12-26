@@ -1,25 +1,12 @@
-# Build inputs only. Anything the two compiled apps do not need stays out, and so does anything machine-local: the
-# agent's `dev/` directory holds generated SSH keys and credential fixtures.
-
 .git
 .github
-docs
-deploy
-infrastructure
-site
-
+.cake-data
+.cake-worker
 node_modules
 **/node_modules
-
-dist
 **/dist
-
-.turbo
-**/.turbo
-
-*.tsbuildinfo
-**/*.tsbuildinfo
-
+**/.next
+**/.source
+*.log
 .env
-.env.*
-apps/agent/dev
+deploy/.env
