@@ -1,7 +1,8 @@
+'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import {
   DESKTOP_THREADS,
-  GITHUB_URL,
   INSPECTOR_FILES,
   STATUS_LEGEND,
   type ApprovalResolution,
@@ -19,6 +20,7 @@ import {
   PlayIcon,
   TerminalIcon,
 } from './Icons.tsx';
+import { site } from '../site.config.ts';
 
 function getThreadDisplayStatus(
   baseStatus: CakeStatus,
@@ -51,26 +53,26 @@ export function SurfaceShowcase() {
         <div className="hero-head">
           <div className="hero-eyebrow">
             <CakeStatusSign status={pausedAll ? 'paused' : 'running'} size={13} />
-            <span>Invite-only 2-container VPS Hub · Outbound WSS workers</span>
+            <span>Early alpha · Free and open source</span>
           </div>
 
           <h1 className="hero-title">One calm AI harness. Everywhere you work.</h1>
 
           <p className="hero-subtitle">
-            Desktop Electron, Phone PWA, and <code>tmux</code>/<code>psmux</code> TUI — synced in
-            real time over a 2-container VPS Hub with outbound workers, 7 coding CLIs, live cost
-            ROI, and 4-tier verification.
+            Run AI agents on your own server and reach them from your computer, your phone and the
+            terminal. Start a task at your desk and approve the next step from your phone.
           </p>
 
           <div className="hero-ctas">
-            <a href="#deploy" className="btn btn--primary">
-              <span>Get started in 60s</span>
+            <a href="#download" className="btn btn--primary">
+              <span>Download the alpha</span>
               <ArrowRightIcon size={15} />
             </a>
+            <Link href="/docs/" className="btn btn--outline">
+              Read the docs
+            </Link>
             <a
-              href={GITHUB_URL}
-              target="_blank"
-              rel="noreferrer"
+              href={site.repo}
               className="btn btn--outline"
             >
               <GitHubIcon size={15} />
@@ -78,7 +80,7 @@ export function SurfaceShowcase() {
             </a>
           </div>
 
-          <div className="status-legend" aria-label="Cake five-state status signs">
+          <div className="status-legend" aria-label="What the signs mean">
             {STATUS_LEGEND.map((item) => (
               <span key={item.status} className="status-legend__item">
                 <CakeStatusSign status={item.status} size={13} />
@@ -90,7 +92,7 @@ export function SurfaceShowcase() {
 
         <div className="showcase-shell">
           <div className="surface-tabs-bar">
-            <div className="surface-tabs" role="tablist" aria-label="Cake client surfaces">
+            <div className="surface-tabs" role="tablist" aria-label="Where you use Cake">
               <button
                 type="button"
                 role="tab"
@@ -99,7 +101,7 @@ export function SurfaceShowcase() {
                 onClick={() => setActiveSurface('desktop')}
               >
                 <MonitorIcon size={15} />
-                <span>Desktop (Electron)</span>
+                <span>Desktop</span>
               </button>
               <button
                 type="button"
@@ -109,7 +111,7 @@ export function SurfaceShowcase() {
                 onClick={() => setActiveSurface('phone')}
               >
                 <PhoneIcon size={15} />
-                <span>Phone PWA (390px)</span>
+                <span>Phone</span>
               </button>
               <button
                 type="button"
@@ -119,14 +121,14 @@ export function SurfaceShowcase() {
                 onClick={() => setActiveSurface('tui')}
               >
                 <TerminalIcon size={15} />
-                <span>Terminal TUI (psmux)</span>
+                <span>Terminal</span>
               </button>
             </div>
 
             <div className="showcase-sync-note">
               <CakeStatusSign status={activeThreadStatus} size={13} />
               <span>
-                Synced thread: <code>fix/approval-hash-replay</code>
+                The same chat on all three: <code>fix/approval-hash-replay</code>
               </span>
               {approval !== 'pending' && (
                 <button
@@ -134,7 +136,7 @@ export function SurfaceShowcase() {
                   className="btn btn--sm btn--outline"
                   onClick={() => setApproval('pending')}
                 >
-                  Reset prompt
+                  Ask again
                 </button>
               )}
             </div>
@@ -152,7 +154,7 @@ export function SurfaceShowcase() {
                   <div className="window-titlebar__center">
                     <span>cake-desktop</span>
                     <span>·</span>
-                    <span>hub: cake.tctcl.de</span>
+                    <span>hub: cake.example.com</span>
                   </div>
                   <button
                     type="button"
@@ -375,7 +377,7 @@ export function SurfaceShowcase() {
                             </div>
                             <div className="inspector-kv">
                               <span className="inspector-kv__label">OpenCode Go pool</span>
-                              <span className="inspector-kv__val">10x multiplier</span>
+                              <span className="inspector-kv__val">62% used</span>
                             </div>
                           </>
                         )}
@@ -406,7 +408,7 @@ export function SurfaceShowcase() {
                     <CakeStatusSign status={subagentStatus} size={14} />
                     <span>
                       {pausedAll
-                        ? 'All candles paused across Desktop, Phone, and TUI'
+                        ? 'Everything is paused, on every device'
                         : '2 active · Home PC (Claude Code) & VPS audit (OpenCode Go)'}
                     </span>
                   </div>
@@ -425,10 +427,10 @@ export function SurfaceShowcase() {
 
           {activeSurface === 'phone' && (
             <div className="showcase-stage phone-stage-wrap" key="phone">
-              <div className="phone-frame" aria-label="Cake Phone PWA 390px frame">
+              <div className="phone-frame" aria-label="Cake on a phone, with example data">
                 <div className="phone-statusbar">
                   <span>9:41</span>
-                  <span>cake.tctcl.de · PWA</span>
+                  <span>cake.example.com · PWA</span>
                 </div>
 
                 <div className="phone-header">
@@ -506,26 +508,26 @@ export function SurfaceShowcase() {
 
                 <nav className="phone-nav" aria-label="Phone navigation">
                   <span className="phone-nav__item">Start</span>
-                  <span className="phone-nav__item phone-nav__item--active">Chats</span>
+                  <span className="phone-nav__item phone-nav__item--active">Chat</span>
                   <span className="phone-nav__item">Changes</span>
-                  <span className="phone-nav__item">Workers</span>
-                  <span className="phone-nav__item">Settings</span>
+                  <span className="phone-nav__item">Environments</span>
+                  <span className="phone-nav__item">Learning</span>
                 </nav>
               </div>
 
               <div className="phone-aside-notes">
                 <div className="phone-aside-card">
-                  <h3>Exact parity at 390 px</h3>
+                  <h3>The same Cake, in your pocket</h3>
                   <p>
-                    Start a thread on your workstation, step away, and approve the exact{' '}
-                    <code>callHash</code> command from your phone over Web Push.
+                    Your phone gets a notification when an agent needs you. You see the exact command and
+                    allow it or say no.
                   </p>
                 </div>
                 <div className="phone-aside-card">
-                  <h3>44 px touch targets &amp; live Pause All</h3>
+                  <h3>Pause All is always there</h3>
                   <p>
-                    Dialogs stop above the Running Strip so Pause All stays within thumb reach on
-                    every screen.
+                    One button stops every agent on every machine, and it stays within reach on every
+                    screen.
                   </p>
                 </div>
               </div>
@@ -534,10 +536,10 @@ export function SurfaceShowcase() {
 
           {activeSurface === 'tui' && (
             <div className="showcase-stage" key="tui">
-              <div className="tui-frame" aria-label="Cake Terminal TUI psmux split panes">
+              <div className="tui-frame" aria-label="Cake in the terminal, with example data">
                 <div className="tui-topbar">
                   <span>psmux · session: cake-main · layout: main-vertical (60/40)</span>
-                  <span>hub: wss://cake.tctcl.de</span>
+                  <span>hub: wss://cake.example.com</span>
                 </div>
 
                 <div className="tui-panes">
@@ -570,7 +572,7 @@ export function SurfaceShowcase() {
                     </div>
 
                     <div className="tui-muted">
-                      cake&gt; type message, /verify, /move-chat, or press Alt+P to pause all
+                      cake&gt; type message, /verify, /move, or press Alt+P to pause all
                     </div>
                   </div>
 
@@ -584,7 +586,7 @@ export function SurfaceShowcase() {
                       </div>
                       <pre className="tui-log">
 {`model: DeepSeek V4.1 Flash · $0.004
-pool : OpenCode Go (10x)
+pool : OpenCode Go
 scan : 48 files · 0 leaked secrets
 check: HKDF salt & callHash verified`}
                       </pre>
@@ -592,16 +594,16 @@ check: HKDF salt & callHash verified`}
 
                     <div className="tui-mini-pane">
                       <div className="tui-pane-label">
-                        <strong>[2] cake --mini · writeoff-vat</strong>
+                        <strong>[2] cake --mini · recipe-import</strong>
                         <span className={pausedAll ? 'tui-muted' : 'tui-green'}>
                           {pausedAll ? 'paused' : 'running'}
                         </span>
                       </div>
                       <pre className="tui-log">
 {`model: DeepSeek V4.1 Flash · $0.004
-repo : writeoff-api (ZDR enforced)
-check: 14/14 accounting invariants ok
-roi  : saved $0.38 vs frontier pass`}
+repo : recipe-box
+check: 14/14 import tests passed
+time : 2m 14s`}
                       </pre>
                     </div>
                   </div>
@@ -624,6 +626,9 @@ roi  : saved $0.38 vs frontier pass`}
               </div>
             </div>
           )}
+          <p className="example-note">
+            A demo with example data. The names, prices and usage numbers are made up.
+          </p>
         </div>
       </div>
     </section>

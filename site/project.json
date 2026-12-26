@@ -2,30 +2,20 @@
   "slug": "cake",
   "name": "Cake",
   "kind": "app",
-  "tagline": {
-    "en": "Always-on personal and team AI harness with synced Desktop, Phone PWA, and Terminal surfaces.",
-    "de": "Durchgehend erreichbarer KI-Harness für dich und dein Team – mit synchronisiertem Desktop, Phone-PWA und Terminal."
-  },
+  "tagline": "Run AI agents on your own server and reach them from your computer, your phone and the terminal.",
   "repo": "Tctcl/cake-harness",
   "license": "MIT",
-  "status": "active",
+  "status": "early",
   "links": [
-    {
-      "label": "Install",
-      "href": "docs/install.md"
-    },
-    {
-      "label": "First steps",
-      "href": "docs/first-steps.md"
-    },
-    {
-      "label": "Architecture",
-      "href": "docs/architecture.md"
-    },
-    {
-      "label": "GitHub",
-      "href": "https://github.com/Tctcl/cake-harness"
-    }
+    { "label": "Website", "href": "https://candleon.top/" },
+    { "label": "Architecture", "href": "docs/architecture/" },
+    { "label": "Local development", "href": "docs/local-development/" },
+    { "label": "GitHub", "href": "https://github.com/Tctcl/cake-harness" }
   ],
-  "order": 1
+  "order": 1,
+  "i18n": {
+    "de": {
+      "tagline": "KI-Agenten auf dem eigenen Server, erreichbar am Computer, am Handy und im Terminal."
+    }
+  }
 }

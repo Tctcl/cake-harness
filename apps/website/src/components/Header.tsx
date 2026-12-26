@@ -1,20 +1,24 @@
-import { GITHUB_URL, type ThemeMode } from '../data/showcaseData.ts';
+'use client';
+import { useTheme } from 'next-themes';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import { site } from '../site.config.ts';
 import { CakeMark, CakeWord, GitHubIcon, MoonIcon, SunIcon } from './Icons.tsx';
 
-interface HeaderProps {
-  readonly theme: ThemeMode;
-  readonly onToggleTheme: () => void;
-}
+const SECTIONS = [
+  { href: '#surfaces', label: 'Tour' },
+  { href: '#architecture', label: 'How it works' },
+  { href: '#security', label: 'Safety' },
+  { href: '#download', label: 'Download' },
+] as const;
 
-const NAV_ITEMS: ReadonlyArray<{ readonly href: string; readonly label: string }> = [
-  { href: '#surfaces', label: 'Surfaces' },
-  { href: '#architecture', label: 'Architecture' },
-  { href: '#verification', label: 'Verification' },
-  { href: '#security', label: 'Security' },
-  { href: '#deploy', label: 'Deploy' },
-];
+export function Header() {
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  // The page is built with the dark theme, so the first render has to match it.
+  const dark = !mounted || resolvedTheme !== 'light';
 
-export function Header({ theme, onToggleTheme }: HeaderProps) {
   return (
     <header className="site-header">
       <div className="site-container site-header__inner">
@@ -24,30 +28,31 @@ export function Header({ theme, onToggleTheme }: HeaderProps) {
         </a>
 
         <nav className="site-nav" aria-label="Primary">
-          {NAV_ITEMS.map((item) => (
-            <a key={item.href} href={item.href} className="site-nav__link">
+          {SECTIONS.map((item) => (
+            <a key={item.href} href={item.href} className="site-nav__link site-nav__link--section">
               {item.label}
             </a>
           ))}
+          <Link href="/docs/" className="site-nav__link">
+            Docs
+          </Link>
+          <a href={site.developers} className="site-nav__link">
+            Developers
+          </a>
         </nav>
 
         <div className="site-header__actions">
           <button
             type="button"
             className="theme-toggle"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light cream theme' : 'Switch to dark espresso theme'}
+            onClick={() => setTheme(dark ? 'light' : 'dark')}
+            aria-label={dark ? 'Use the light theme' : 'Use the dark theme'}
           >
-            {theme === 'dark' ? <SunIcon size={15} /> : <MoonIcon size={15} />}
-            <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+            {dark ? <SunIcon size={15} /> : <MoonIcon size={15} />}
+            <span>{dark ? 'Light' : 'Dark'}</span>
           </button>
 
-          <a
-            href={GITHUB_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="btn btn--sm btn--primary"
-          >
+          <a href={site.repo} className="btn btn--sm btn--primary site-header__github">
             <GitHubIcon size={15} />
             <span>GitHub</span>
           </a>

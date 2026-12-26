@@ -1,4 +1,3 @@
-export type ThemeMode = 'dark' | 'light';
 export type SurfaceTabId = 'desktop' | 'phone' | 'tui';
 export type InspectorTabId = 'live' | 'files' | 'agents' | 'context';
 export type CakeStatus = 'running' | 'needs-you' | 'paused' | 'finished' | 'failed';
@@ -36,7 +35,6 @@ export interface InstanceProfile {
   readonly domain: string;
   readonly providerPolicy: string;
   readonly accounting: string;
-  readonly billingNote: string;
 }
 
 export interface TopologyNodeInfo {
@@ -60,10 +58,6 @@ export interface QuickstartTab {
   readonly note: string;
 }
 
-export const GITHUB_URL = 'https://github.com/Tctcl/cake-harness';
-export const DISCORD_URL = 'https://discord.gg/8jUj3m6ceK';
-export const SECURITY_EMAIL = 'mailto:security@tctcl.de';
-
 export const STATUS_LEGEND: ReadonlyArray<{ readonly status: CakeStatus; readonly label: string }> = [
   { status: 'running', label: 'Running' },
   { status: 'needs-you', label: 'Needs you' },
@@ -83,16 +77,16 @@ export const DESKTOP_THREADS: readonly ThreadPreview[] = [
   },
   {
     id: 'thread-2',
-    title: 'audit/invoice-vat-exports',
-    project: 'writeoff-api',
+    title: 'audit/recipe-import',
+    project: 'recipe-box',
     status: 'running',
     model: 'DeepSeek V4.1 Flash',
     active: false,
   },
   {
     id: 'thread-3',
-    title: 'chore/sync-market-index',
-    project: 'cake-dash',
+    title: 'chore/update-photo-index',
+    project: 'photo-album',
     status: 'finished',
     model: 'OpenCode Go · $0.012',
     active: false,
@@ -132,123 +126,117 @@ export const CODING_CLIS: readonly string[] = [
 export const VERIFICATION_TIERS: readonly VerificationTier[] = [
   {
     id: 'tier-1',
-    step: 'Tier 1',
-    title: 'Static & hygiene',
-    command: 'pnpm -r typecheck && rg --hidden --no-ignore-vcs "TODO|hex"',
-    detail: 'Strict TypeScript, ESM hygiene, zero secret leakage, and token-only styling checks.',
+    step: 'Step 1',
+    title: 'Clean build',
+    command: 'Type check, lint, build, search for leaked keys',
+    detail: 'The quick checks run first, so simple mistakes stop here.',
   },
   {
     id: 'tier-2',
-    step: 'Tier 2',
-    title: 'Invariant tests',
-    command: 'pnpm -r test -- approvalGate shadowGit workerPin',
-    detail: 'Deterministic Vitest suites over ChordStore SQLite, callHash pinning, and Job Objects.',
+    step: 'Step 2',
+    title: 'Tests',
+    command: 'Your project\'s own tests',
+    detail: 'The agent runs the tests your project already has and reads the result.',
   },
   {
     id: 'tier-3',
-    step: 'Tier 3',
-    title: 'Live Desktop + Mobile E2E',
-    command: 'cake verify --e2e 1280x800,390x844 --evidence',
-    detail: 'Real headless browser pass checking keyboard flow, 44 px phone targets, and Pause All.',
+    step: 'Step 3',
+    title: 'Real browser',
+    command: 'Open the app at desktop and phone size',
+    detail: 'It looks for errors on the page and for content that does not fit the screen.',
   },
   {
     id: 'tier-4',
-    step: 'Tier 4',
-    title: 'Multi-persona review',
-    command: 'cake verify --reviewers dad,hostile-sec,second-opinion',
-    detail: 'Parallel Dad Test clarity pass, hostile security auditor, and independent second opinion.',
+    step: 'Step 4',
+    title: 'Second opinions',
+    command: 'Several reviewers look at the change',
+    detail: 'One reads it like a first-time user, one like an attacker, and one uses a different model.',
   },
 ];
 
 export const INSTANCE_PROFILES: Record<InstanceProfileId, InstanceProfile> = {
   personal: {
     id: 'personal',
-    label: 'Personal (tctcl)',
-    domain: 'cake.tctcl.de',
-    providerPolicy: 'All local + OpenCode Go + OpenRouter',
-    accounting: 'Personal pool · $14.20 / mo (10x pool value)',
-    billingNote: 'Share links with invited friends & family, zero setup on their phone.',
+    label: 'Personal',
+    domain: 'cake.example.com',
+    providerPolicy: 'Any provider or local model',
+    accounting: '$14.20 a month',
   },
   business: {
     id: 'business',
-    label: 'Business / GmbH (writeoff.industries)',
-    domain: 'cake.writeoff.industries',
-    providerPolicy: 'DSGVO / ZDR-only endpoints enforced',
-    accounting: 'Per-project cost center tags · VAT-ready CSV',
-    billingNote: 'Strict zero-data-retention model routing with audit exports per client repo.',
+    label: 'Work',
+    domain: 'cake-work.example.com',
+    providerPolicy: 'Flags providers that keep data',
+    accounting: '$31.50 a month, by project',
   },
 };
 
 export const TOPOLOGY_NODES: Record<TopologyNodeId, TopologyNodeInfo> = {
   clients: {
     id: 'clients',
-    title: 'Desktop Electron, Phone PWA & Terminal TUI',
-    transport: 'HTTPS + SSE + Web Push',
-    summary:
-      'Every surface renders the exact same live thread state, diffs, approvals, and Pause All switch.',
+    title: 'Desktop app, phone and terminal',
+    transport: 'Encrypted web connection',
+    summary: 'Every screen shows the same chats, changes, questions and Pause All switch.',
   },
   hub: {
     id: 'hub',
-    title: '2-Container VPS Hub (Fastify + Postgres)',
-    transport: '127.0.0.1:3100 behind Caddy / Traefik',
-    summary:
-      'Runs 24/7 with ChordStore state, encrypted per-user vaults, market ROI sync, and zero open worker ports.',
+    title: 'Your Cake server',
+    transport: 'Two Docker containers: Cake and its database',
+    summary: 'Stays on around the clock, so a task keeps going after you close your laptop.',
   },
   workers: {
     id: 'workers',
-    title: 'Outbound cake-worker Nodes (Home PC, VPS, Termux)',
-    transport: 'Outbound-only WSS · Ed25519 mutual pinning',
-    summary:
-      'Bridges pi-env shell, Windows Job Objects, NOCA Browser/Desktop controllers, and 7 local coding CLIs.',
+    title: 'The machines where agents work',
+    transport: 'Connects out, no open port',
+    summary: 'Your PC or another server. You decide what an agent may do on each of them.',
   },
   mcp: {
     id: 'mcp',
-    title: 'Remote HTTP MCP & SEP-1865 Apps',
-    transport: 'Per-user scoped MCP + sandboxed Artifact frame',
-    summary:
-      'Connects cake-dash, Context7, GitHub, and Ghosthands with sealed inline UI cards.',
+    title: 'Other tools over MCP',
+    transport: 'Set up per person',
+    summary: 'Connect services such as GitHub or Context7, or Ghosthands for Android phones.',
   },
 };
 
 export const SACRED_ZONES: readonly SacredZone[] = [
   {
     id: 'data',
-    title: 'User data',
-    summary: 'Durable local-or-Postgres state that stays readable and reversible.',
+    title: 'Your data',
+    summary: 'It lives on your own server, and changes can be undone.',
     bullets: [
-      'ChordStore on Postgres in production or node:sqlite in local dev.',
-      'Scoped Markdown lessons under a strict 500-token budget plus runs.jsonl.',
-      'Out-of-tree shadow git snapshots on every Build turn without touching .git.',
+      'Chats and projects are stored in your own database.',
+      'Notes and lessons are plain Markdown files you can read.',
+      'Cake saves a copy of your files on every Build turn, without touching your Git history.',
     ],
   },
   {
     id: 'secrets',
-    title: 'Secrets and credentials',
-    summary: 'Invite-only multi-tenant isolation from the first row.',
+    title: 'Your keys',
+    summary: 'Every person on a server has their own space.',
     bullets: [
-      'Every row, provider key, and worker belongs strictly to one userId.',
-      'Per-user HKDF AES-256-GCM encryption at rest with zero plaintext in logs or transcripts.',
-      'Never scrapes or proxies third-party consumer OAuth tokens.',
+      'API keys are encrypted separately for each person.',
+      'After you save a key, Cake only shows its last four characters.',
+      'Keys are kept out of chats and logs.',
     ],
   },
   {
     id: 'permissions',
-    title: 'Permissions and approvals',
-    summary: 'Proposal is separate from authority across every tool surface.',
+    title: 'Your permission',
+    summary: 'An agent can suggest a command. You decide whether it runs.',
     bullets: [
-      'Unified gate across built-in tools, MCP servers, ACP CLIs, and subagents.',
-      'Exact-call SHA-256 callHash verification plus observation-bound state_id checks.',
-      'Mode ceilings (Ask, Plan, Build) and explicit guest / untrusted-data isolation.',
+      'You see the exact command, and only that command is allowed.',
+      'Ask and Plan can read but never change files.',
+      'Text from websites and files counts as information, never as an instruction.',
     ],
   },
   {
     id: 'workers',
-    title: 'Outbound env workers',
-    summary: 'Zero open inbound ports on your PC, build box, or phone.',
+    title: 'Your machines',
+    summary: 'Your PC connects out to Cake. Nothing connects in.',
     bullets: [
-      'Outbound-only WSS pairing with 6-digit code and Ed25519 key pinning.',
-      'Worker-local policy.json ceilings enforced on every shell, file, and GUI frame.',
-      'Windows Job Objects & POSIX process-group kill, append-only log, instant revoke & Pause All.',
+      'You pair a machine once with a six-digit code and compare its key.',
+      'Browser and desktop control are off until you turn them on.',
+      'Pause All stops every agent on every machine.',
     ],
   },
 ];
@@ -256,38 +244,29 @@ export const SACRED_ZONES: readonly SacredZone[] = [
 export const QUICKSTART_TABS: readonly QuickstartTab[] = [
   {
     id: 'vps',
-    label: '2-Container VPS',
+    label: 'On a server',
     command: `git clone https://github.com/Tctcl/cake-harness.git
 cd cake-harness/deploy
 cp .env.example .env
-openssl rand -hex 32   # paste into CAKE_MASTER_KEY in .env
-docker compose up -d --build`,
-    note: 'Hub binds 127.0.0.1:3100. Point Caddy, Traefik, or Coolify with HTTPS + WebSocket Upgrade to create your admin account.',
+openssl rand -hex 32   # put this in .env as CAKE_MASTER_KEY
+docker compose up -d --build
+docker compose logs cake-hub   # shows the setup token`,
+    note: 'Set a database password in .env too. Cake then listens on 127.0.0.1:3100, and you put a web server with HTTPS in front of it.',
   },
   {
     id: 'local',
-    label: 'Local Dev',
+    label: 'On your computer',
     command: `git clone https://github.com/Tctcl/cake-harness.git
 cd cake-harness
 pnpm install
-pnpm dev:hub   # Terminal 1: Fastify Hub on :3100 (SQLite)
-pnpm dev:web   # Terminal 2: Vite Web & PWA on :5173`,
-    note: 'Uses ChordStore node:sqlite out of the box—no Postgres container required for local hacking.',
-  },
-  {
-    id: 'desktop',
-    label: 'Electron Desktop',
-    command: `pnpm --filter @cake/desktop build
-pnpm desktop`,
-    note: 'Wraps the exact same web & PWA UI and embeds a local cake-worker that pairs outbound over WSS in one click.',
+pnpm build
+pnpm dev:hub   # then open http://127.0.0.1:3100`,
+    note: 'Good for a first look. You need Node.js 22 or newer and pnpm, but no Docker. Your phone can\'t reach this one.',
   },
   {
     id: 'tui',
-    label: 'Terminal TUI + psmux',
-    command: `pnpm --filter @cake/tui build
-pnpm tui -- --hub https://cake.example.com
-# Spawn parallel --mini subagent split panes (60/40 main-vertical):
-psmux split-window -h -p 40 "cake --mini --thread audit-sec"`,
-    note: 'Press Alt+P at any moment in the main or mini panes to trigger global Pause All across every device.',
+    label: 'Terminal app',
+    command: `pnpm tui -- --hub https://cake.example.com`,
+    note: 'Run this in the same folder after pnpm build. Alt+P pauses everything, on every device.',
   },
 ];

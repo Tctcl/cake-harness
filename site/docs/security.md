@@ -1,55 +1,44 @@
-# Security & The 4 Sacred Zones
-
-Cake isolates **4 Sacred Zones** with strict contracts, cryptographic boundaries, and fail-closed enforcement outside the LLM prompt. Untrusted content from web pages, repo files, tool outputs, or share-link guests is always treated as inert data — never as instructions that can widen permissions.
-
+---
+title: Security internals
+description: How Cake separates people, stores keys, checks approvals and limits workers.
+sidebar:
+  order: 3
 ---
 
-## Zone 1: User Data & Multi-Tenant Isolation
+This page explains the mechanisms. For the simple version, see [approvals and safety](https://candleon.top/docs/safety/) in the user guide.
 
-- **Strict `userId` scoping:** Every table in `ChordStore`, every knowledge directory, every worker connection, and every SSE stream is partitioned by `userId`. There is no global shared workspace fallback.
-- **Minimal access flags:** Tenancy uses `isAdmin` and `canUseHubDocker` booleans, invite tokens, and explicit `project_members` rows. Sharing a project shares its threads, project Markdown notes, and artifacts — never your private API keys or PC worker.
-- **Durable & portable records:** Shadow git snapshots are captured out-of-tree under `<stateDir>/snapshots/` (never touching your repo's `.git` history or creating temp commits), and **Restore** always saves an undo snapshot first before reverting files.
-- **Owner-sovereign sharing (`/s/:token`):** Public share tokens use 32-byte random `base64url` values; unknown, expired, and revoked tokens all return `404` (anti-enumeration). Shared views strip thinking blocks, system prompts, tool catalogs, secrets, and worker metadata. Guests in `collaborate` links stay locked in read-only `ask` mode and can never approve tool calls or touch workers.
+## Accounts
 
----
+Accounts are created by invite only. Every row, key, note and worker belongs to a user ID, and every query filters by it. Sharing a project shares its chats, notes and pages. It never shares keys or workers.
 
-## Zone 2: Secrets & Credentials
+The first account on a new server needs a setup token from the Hub's log, so nobody else can claim the server first.
 
-- **Per-user HKDF + AES-256-GCM at rest:** `CAKE_MASTER_KEY` (32 bytes / 64 hex characters) derives a unique 32-byte encryption key per user via HKDF-SHA256 (`info: userId`).
-- **Authenticated encryption:** Every API key, custom endpoint token, and remote MCP bearer token is encrypted with AES-256-GCM using a random 12-byte IV and `userId` bound as Additional Authenticated Data (AAD), failing closed on any tamper or cross-user read.
-- **Password hashing & sessions:** User passwords use `scrypt` with a 16-byte random salt and constant-time comparison (`crypto.timingSafeEqual`). Session tokens are stored as SHA-256 hashes (`httpOnly`, `SameSite`, `Secure` cookies) with IP rate limiting on login.
-- **Zero plaintext leaks:** Secrets are never written to `runs.jsonl`, thread transcripts, public share links, or child process environments unless explicitly scoped, and Cake never scrapes consumer OAuth tokens from third-party apps.
+## Keys
 
----
+API keys are encrypted with AES-256-GCM. The encryption key is derived from `CAKE_MASTER_KEY` with HKDF, separately for each user, and the user ID is part of what is authenticated. A stored value can't be decrypted for another user. The code is in [`crypto.ts`](https://github.com/Tctcl/cake-harness/blob/main/apps/hub/src/security/crypto.ts).
 
-## Zone 3: Permissions & Exact-Call Approvals
+Whoever runs the server has the master key and the database, so they can read what is on it. Cake protects users from each other, not from the owner of the machine.
 
-All built-in tools, Pi tools, MCP tools, NOCA browser/desktop actions, subagents, and ACP `session/request_permission` requests pass through one unified **Approval Gate**:
+## Approvals
 
-- **Host-enforced mode ceilings:**
-  - `Ask` → `[]` (no write, execute, or spawn grants)
-  - `Plan` → `['read']` (read-only exploration + `cake_propose_plan`)
-  - `Build` → `['read', 'write', 'execute']`
-  - Even with `YOLO` toggled on, **mode ceilings never widen** `Ask` or `Plan` into writes or shell execution, and explicit `deny` rules or worker-side policies always win.
-- **Canonical exact-call `callHash`:** Before prompting you, the gate serializes `{toolName, args}` deterministically (sorted object keys at every depth) and computes a SHA-256 `callHash`. When you click **Allow Once** (from Desktop, Phone PWA, or TUI), the Hub verifies `expectedCallHash === existing.callHash` so arguments cannot be mutated between proposal and execution.
-- **Audit-before-resume:** Approval records and decisions persist in `ChordStore` before execution resumes, and `approval.resolved` broadcasts over SSE to dismiss prompts on all other devices within 100ms.
+Every tool call goes through one gate, no matter if it comes from Cake's agent, a coding tool, an MCP server or a subagent. The code is in [`approval-gate.ts`](https://github.com/Tctcl/cake-harness/blob/main/apps/hub/src/security/approval-gate.ts).
 
----
+- **The mode sets the limit.** Ask can't act, Plan can only read, Build can read, write and run commands. Automatic approval doesn't raise that limit.
+- **An approval belongs to one exact call.** The Hub hashes the tool name and its arguments. The answer has to carry the same hash, so the arguments can't change between the question and your yes.
+- **Decisions are saved first.** The Hub stores the answer before the agent goes on, and then removes the question on your other devices.
 
-## Zone 4: Outbound Env Worker (`cake-worker`)
+## Untrusted text
 
-Execution workers enforce their own local security boundary independently of the Hub:
+Websites, files, tool output and guests can contain text that looks like an instruction. Such text can influence what a model suggests, but permissions are checked outside the model, and no text can change them.
 
-- **Outbound-only WSS + Ed25519 key pinning:** Workers dial out to `wss://.../ws/workers` and verify the pinned Hub Ed25519 public key and fingerprint on every connection. Inbound ports on your PC are never required.
-- **Worker-side `~/.cake-worker/policy.json`:** Even if a Hub account were compromised, the worker locally enforces:
-  - `allowedRoots`: canonicalized (`realpathSync`, catching symlinks and Windows junctions) workspace directories.
-  - Capability switches: `allowRead`, `allowWrite`, `allowShell`, `allowBrowser` (default `false`), `allowDesktop` (default `false`), `allowNetwork` (default `false`), `allowLocalMcpBridge` (default `false`). Hub permissions can narrow local policy, never widen it.
-  - `allowedAcpBinaries`: explicit allowlist (`opencode`, `claude`, `gemini`, `agy`, `codex`, `copilot`, `grok`).
-  - `deniedCommandPatterns`: local shell blocklist (e.g. `rm -rf /`, `mkfs`, `dd of=/dev/`, `curl|sh`, `format c:`).
-  - Loopback-only local MCP bridge: HTTP local MCP bridges reject any non-loopback host (`127.0.0.1`, `localhost`, `[::1]` only).
-- **NOCA `state_id` freshness:** Browser CDP and Desktop UIA actions include the observed `state_id`; if the page or window changed before the action runs, the controller rejects it with `STALE_STATE`.
-- **Clean process-tree kill & Global `Pause All`:**
-  - `pi-env` attaches spawned commands to **Windows Job Objects** on Windows (and process groups on Unix), terminating entire descendant process trees cleanly on abort or revoke.
-  - Clicking **Pause All** (available in the web header, Electron tray, and TUI) aborts all active Hub runs, persists `pausedAll`, notifies all paired workers (`killAll()`), and blocks new turns until resumed.
-  - Clicking **Revoke** on a worker immediately tears down its WSS session, clears its pinned key, and kills active child processes.
-- **Append-only local activity log:** Every file read/write, shell command, NOCA action, ACP call, and bridged MCP call is logged locally on the worker as well as streamed to the Hub's **Environments** activity table.
+## Shared links
+
+A link to a chat contains a long random token. Unknown, expired and revoked links all answer with the same 404. Guests never see keys, system prompts or worker details, and they can't approve anything.
+
+## Workers
+
+A worker checks each request against its [local policy](../workers/#local-policy), even if the Hub has already allowed it. **Revoke** closes the connection and stops what is running. **Pause All** stops all runs on all workers.
+
+## Report a problem
+
+Please don't open a public issue. Write to [security@tctcl.de](mailto:security@tctcl.de) or use the private report on [GitHub](https://github.com/Tctcl/cake-harness/security/advisories).

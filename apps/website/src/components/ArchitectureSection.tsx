@@ -1,3 +1,4 @@
+'use client';
 import { useState } from 'react';
 import {
   CODING_CLIS,
@@ -24,12 +25,11 @@ export function ArchitectureSection() {
     <section id="architecture" className="band band--alt">
       <div className="site-container">
         <div className="section-header">
-          <span className="section-kicker">Architecture · Zero inbound ports</span>
-          <h2 className="section-title">One 2-container Hub. Outbound workers everywhere.</h2>
+          <span className="section-kicker">How it works</span>
+          <h2 className="section-title">One server in the middle. Your machines do the work.</h2>
           <p className="section-lead">
-            The VPS Hub stays online 24/7 with Fastify and Postgres. Your PC, remote servers, and
-            Android phone connect outbound over WSS—no open firewall ports or Docker socket
-            required. Click any node to inspect its link.
+            Your Cake server is always on and keeps your chats. Your PC and other machines connect out
+            to it, so you don&apos;t open a port at home. Select a box to read more.
           </p>
         </div>
 
@@ -38,7 +38,7 @@ export function ArchitectureSection() {
             className="topology-svg"
             viewBox="0 0 960 270"
             role="img"
-            aria-label="Cake zero inbound ports topology diagram"
+            aria-label="Diagram: your devices and your machines both connect to your Cake server, which can use other tools over MCP"
           >
             {/* Connection lines */}
             <path
@@ -71,7 +71,7 @@ export function ArchitectureSection() {
               fontSize="11"
               fontFamily="var(--cake-font-code)"
             >
-              HTTPS / SSE
+              HTTPS
             </text>
             <text
               x="654"
@@ -81,7 +81,7 @@ export function ArchitectureSection() {
               fontSize="11"
               fontFamily="var(--cake-font-code)"
             >
-              outbound WSS
+              connects out
             </text>
             <text
               x="654"
@@ -91,7 +91,7 @@ export function ArchitectureSection() {
               fontSize="11"
               fontFamily="var(--cake-font-code)"
             >
-              HTTP MCP
+              MCP
             </text>
 
             {/* Node 1: Clients */}
@@ -99,7 +99,7 @@ export function ArchitectureSection() {
               className="topology-node"
               tabIndex={0}
               role="button"
-              aria-label="Inspect Desktop, Phone, and TUI clients"
+              aria-label="About the desktop, phone and terminal apps"
               onClick={() => setSelectedNode('clients')}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -135,7 +135,7 @@ export function ArchitectureSection() {
                 fontSize="12.5"
                 fontFamily="var(--cake-font-ui)"
               >
-                Electron, 390px PWA, psmux
+                The same chats everywhere
               </text>
               <rect
                 x="36"
@@ -153,7 +153,7 @@ export function ArchitectureSection() {
                 fontSize="12"
                 fontFamily="var(--cake-font-code)"
               >
-                Live diffs &amp; approvals
+                See and approve
               </text>
               <text
                 x="48"
@@ -162,7 +162,7 @@ export function ArchitectureSection() {
                 fontSize="11.5"
                 fontFamily="var(--cake-font-code)"
               >
-                Global Pause All synced
+                Pause All on each one
               </text>
             </g>
 
@@ -171,7 +171,7 @@ export function ArchitectureSection() {
               className="topology-node"
               tabIndex={0}
               role="button"
-              aria-label="Inspect 2-Container VPS Hub"
+              aria-label="About your Cake server"
               onClick={() => setSelectedNode('hub')}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -198,7 +198,7 @@ export function ArchitectureSection() {
                 fontWeight="600"
                 fontFamily="var(--cake-font-ui)"
               >
-                2-Container VPS Hub
+                Your Cake server
               </text>
               <text
                 x="374"
@@ -207,7 +207,7 @@ export function ArchitectureSection() {
                 fontSize="12.5"
                 fontFamily="var(--cake-font-code)"
               >
-                Fastify + chord-postgres
+                Runs in Docker
               </text>
               <rect
                 x="374"
@@ -225,7 +225,7 @@ export function ArchitectureSection() {
                 fontSize="12"
                 fontFamily="var(--cake-font-code)"
               >
-                • Invite-only userId vault
+                • Accounts by invite
               </text>
               <text
                 x="388"
@@ -234,7 +234,7 @@ export function ArchitectureSection() {
                 fontSize="12"
                 fontFamily="var(--cake-font-code)"
               >
-                • Market ROI &amp; runs.jsonl
+                • Your chats and keys
               </text>
               <text
                 x="388"
@@ -243,7 +243,7 @@ export function ArchitectureSection() {
                 fontSize="12"
                 fontFamily="var(--cake-font-code)"
               >
-                • 0 open worker ports
+                • Always on
               </text>
             </g>
 
@@ -252,7 +252,7 @@ export function ArchitectureSection() {
               className="topology-node"
               tabIndex={0}
               role="button"
-              aria-label="Inspect Outbound cake-worker nodes"
+              aria-label="About your machines"
               onClick={() => setSelectedNode('workers')}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -279,7 +279,7 @@ export function ArchitectureSection() {
                 fontWeight="600"
                 fontFamily="var(--cake-font-ui)"
               >
-                cake-worker (Outbound WSS)
+                Your machines
               </text>
               <text
                 x="720"
@@ -288,7 +288,7 @@ export function ArchitectureSection() {
                 fontSize="12"
                 fontFamily="var(--cake-font-code)"
               >
-                Home PC · VPS · Termux
+                Home PC, other servers
               </text>
               <text
                 x="720"
@@ -297,7 +297,7 @@ export function ArchitectureSection() {
                 fontSize="12"
                 fontFamily="var(--cake-font-code)"
               >
-                pi-env Job Objects · 7 CLIs
+                Files, shell, 7 coding tools
               </text>
               <text
                 x="720"
@@ -306,7 +306,7 @@ export function ArchitectureSection() {
                 fontSize="12"
                 fontFamily="var(--cake-font-code)"
               >
-                NOCA Browser &amp; Desktop GUI
+                Browser, if you allow it
               </text>
             </g>
 
@@ -315,7 +315,7 @@ export function ArchitectureSection() {
               className="topology-node"
               tabIndex={0}
               role="button"
-              aria-label="Inspect Remote HTTP MCP and SEP-1865 apps"
+              aria-label="About other tools"
               onClick={() => setSelectedNode('mcp')}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -342,7 +342,7 @@ export function ArchitectureSection() {
                 fontWeight="600"
                 fontFamily="var(--cake-font-ui)"
               >
-                Remote HTTP MCP
+                Other tools (MCP)
               </text>
               <text
                 x="720"
@@ -351,7 +351,7 @@ export function ArchitectureSection() {
                 fontSize="12"
                 fontFamily="var(--cake-font-code)"
               >
-                cake-dash · Context7 · GitHub
+                Context7, GitHub
               </text>
               <text
                 x="720"
@@ -360,7 +360,7 @@ export function ArchitectureSection() {
                 fontSize="12"
                 fontFamily="var(--cake-font-code)"
               >
-                Ghosthands + SEP-1865 apps
+                Ghosthands for Android
               </text>
             </g>
           </svg>
@@ -378,11 +378,11 @@ export function ArchitectureSection() {
           {/* Card 1: 7 Coding CLIs + Any Open/Local Model */}
           <article className="bento-card bento-card--wide">
             <div className="bento-card__top">
-              <span className="bento-card__kicker">01 · Universal ACP &amp; Model Bridge</span>
-              <h3 className="bento-card__title">7 Coding CLIs + Any Open or Local Model</h3>
+              <span className="bento-card__kicker">01 · Agents and models</span>
+              <h3 className="bento-card__title">Seven coding tools, or any model you like</h3>
               <p className="bento-card__desc">
-                Drive native coding agents over ACP from your desktop or phone, alongside Cake&apos;s
-                built-in Pi runtime and local or open-weight endpoints.
+                Use the coding tools already on your PC from any device, or Cake&apos;s own agent with a
+                provider key or a model on your own hardware.
               </p>
             </div>
             <div className="chip-row">
@@ -397,21 +397,22 @@ export function ArchitectureSection() {
           {/* Card 2: Live Market & Subscription ROI */}
           <article className="bento-card">
             <div className="bento-card__top">
-              <span className="bento-card__kicker">02 · Live Market &amp; ROI</span>
-              <h3 className="bento-card__title">Live Market &amp; Subscription ROI</h3>
+              <span className="bento-card__kicker">02 · Costs</span>
+              <h3 className="bento-card__title">See what it costs</h3>
               <p className="bento-card__desc">
-                Auto-syncs <code>models.dev</code>, OpenRouter, Aider Polyglot, SWE-bench, and UGI
-                plus exact per-project spend and subsidy multipliers.
+                Cake compares model prices from public lists and adds up what each run and project
+                cost you.
               </p>
             </div>
+            <span className="example-tag">Example data</span>
             <div className="stat-row">
               <div className="stat-box">
-                <span className="stat-box__val">10,977+</span>
-                <span className="stat-box__label">Models indexed</span>
+                <span className="stat-box__val">$3.80</span>
+                <span className="stat-box__label">Spent this week</span>
               </div>
               <div className="stat-box">
-                <span className="stat-box__val">10x pool</span>
-                <span className="stat-box__label">OpenCode Go ROI</span>
+                <span className="stat-box__val">42</span>
+                <span className="stat-box__label">Runs this week</span>
               </div>
             </div>
           </article>
@@ -419,34 +420,33 @@ export function ArchitectureSection() {
           {/* Card 3: Shadow Git Snapshots & git bundle Move Chat */}
           <article className="bento-card">
             <div className="bento-card__top">
-              <span className="bento-card__kicker">03 · Reversible Workspaces</span>
-              <h3 className="bento-card__title">Shadow Git Snapshots &amp; Move Chat</h3>
+              <span className="bento-card__kicker">03 · Undo</span>
+              <h3 className="bento-card__title">Go back, or move to another machine</h3>
               <p className="bento-card__desc">
-                Every Build turn snapshots out-of-tree without touching <code>.git</code>. Undo-first
-                restore, hunk-level revert, and zero-pollution cross-machine{' '}
-                <code>git bundle</code> Move Chat.
+                Cake keeps a copy of your files for every Build turn. Undo one change, a file or a
+                whole turn, or move a chat with its open changes to another machine.
               </p>
             </div>
             <div className="chip-row">
-              <span className="chip">Out-of-tree .git</span>
-              <span className="chip">Hunk revert</span>
-              <span className="chip">git bundle transfer</span>
+              <span className="chip">Undo a turn</span>
+              <span className="chip">Undo one change</span>
+              <span className="chip">Move a chat</span>
             </div>
           </article>
 
-          {/* Card 4: 4-Tier Autonomous Verification (/verify) */}
+          {/* Card 4: Ask it to check its work */}
           <article id="verification" className="bento-card bento-card--wide">
             <div className="bento-card__top">
-              <span className="bento-card__kicker">04 · Evidence-Gated Completion</span>
-              <h3 className="bento-card__title">4-Tier Autonomous Verification (/verify)</h3>
+              <span className="bento-card__kicker">04 · Checks</span>
+              <h3 className="bento-card__title">Ask it to check its work</h3>
               <p className="bento-card__desc">
-                Runs only finish with recorded check and observation IDs. Step through the 4
-                verification tiers from static hygiene to adversarial multi-persona review.
+                Type <code>/verify</code> in a chat and the agent works through four steps. A run only
+                counts as checked when a real check or a person confirmed it.
               </p>
             </div>
 
             <div className="verify-tiers">
-              <div className="verify-pills" role="tablist" aria-label="Verification tiers">
+              <div className="verify-pills" role="tablist" aria-label="Steps of /verify">
                 {VERIFICATION_TIERS.map((tier, idx) => (
                   <button
                     key={tier.id}
@@ -464,7 +464,7 @@ export function ArchitectureSection() {
 
               {activeTier && (
                 <div className="verify-detail">
-                  <code className="verify-detail__cmd">$ {activeTier.command}</code>
+                  <code className="verify-detail__cmd">{activeTier.command}</code>
                   <span className="verify-detail__note">{activeTier.detail}</span>
                 </div>
               )}
@@ -474,11 +474,11 @@ export function ArchitectureSection() {
           {/* Card 5: Personal & Business Dual-Instance */}
           <article className="bento-card">
             <div className="bento-card__top">
-              <span className="bento-card__kicker">05 · Dual-Instance Isolation</span>
-              <h3 className="bento-card__title">Personal &amp; Business Dual-Instance</h3>
+              <span className="bento-card__kicker">05 · Separate servers</span>
+              <h3 className="bento-card__title">One for home, one for work</h3>
               <p className="bento-card__desc">
-                Separate personal tinkering from GmbH client workloads with hard DSGVO/ZDR provider
-                guardrails.
+                Run two servers that share nothing. The desktop app switches between them from the tray
+                menu.
               </p>
 
               <div className="instance-toggle" role="tablist" aria-label="Instance profile">
@@ -498,43 +498,43 @@ export function ArchitectureSection() {
                   className={`instance-toggle__btn ${profileId === 'business' ? 'instance-toggle__btn--active' : ''}`}
                   onClick={() => setProfileId('business')}
                 >
-                  Business / GmbH
+                  Work
                 </button>
               </div>
             </div>
 
+            <span className="example-tag">Example data</span>
             <div className="instance-panel">
               <div className="instance-panel__line">
-                <span>Hub</span>
+                <span>Address</span>
                 <code>{profile.domain}</code>
               </div>
               <div className="instance-panel__line">
-                <span>Routing</span>
+                <span>Models</span>
                 <code>{profile.providerPolicy}</code>
               </div>
               <div className="instance-panel__line">
-                <span>Ledger</span>
+                <span>Spent</span>
                 <code>{profile.accounting}</code>
               </div>
             </div>
           </article>
 
-          {/* Card 6: Companion cake-dash Control Plane */}
+          {/* Card 6: Connect the services you use */}
           <article className="bento-card bento-card--wide">
             <div className="bento-card__top">
-              <span className="bento-card__kicker">06 · Composable Control Plane</span>
-              <h3 className="bento-card__title">Companion cake-dash Control Plane</h3>
+              <span className="bento-card__kicker">06 · Other tools</span>
+              <h3 className="bento-card__title">Connect the services you use</h3>
               <p className="bento-card__desc">
-                Connect your self-evolving personal dashboard over per-user scoped MCP and render
-                live interactive apps inline via <code>SEP-1865</code> inside Cake&apos;s sealed
-                sandboxed Artifact frame—while Cake stays focused strictly on the MIT AI harness.
+                Cake talks to other tools over MCP, an open standard. Each person connects their own, and
+                tools that bring a small app of their own show it right in the chat.
               </p>
             </div>
             <div className="chip-row">
-              <span className="chip">Scoped HTTP MCP</span>
-              <span className="chip">SEP-1865 inline apps</span>
-              <span className="chip">cake-agent --acp</span>
-              <span className="chip">Ghosthands Android bridge</span>
+              <span className="chip">GitHub</span>
+              <span className="chip">Context7</span>
+              <span className="chip">Your own MCP server</span>
+              <span className="chip">Ghosthands for Android</span>
             </div>
           </article>
         </div>

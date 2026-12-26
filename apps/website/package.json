@@ -4,20 +4,29 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "typecheck": "tsc --noEmit",
-    "test": "node -e \"import { accessSync, statSync } from 'node:fs'; accessSync('dist/index.html'); if (statSync('dist/index.html').size < 100) process.exit(1); console.log('@cake/website smoke ok');\""
+    "dev": "next dev",
+    "build": "next build && node scripts/flatten-prefetch.mjs",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "node scripts/check-site.mjs"
   },
   "dependencies": {
+    "fumadocs-core": "17.0.4",
+    "fumadocs-mdx": "16.1.6",
+    "fumadocs-ui": "17.0.4",
+    "next": "16.5.0",
+    "next-themes": "^0.4.6",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "remark-directive": "^4.0.0"
   },
   "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/mdx": "^2.0.14",
+    "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^4.3.0",
-    "typescript": "^5.8.2",
-    "vite": "^6.0.0"
+    "postcss": "^8.5.34",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.2"
   }
 }

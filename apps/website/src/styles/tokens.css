@@ -61,8 +61,8 @@
   --cake-mark-flame-core: #fff3c4;
 
   /* Typography & geometry */
-  --cake-font-ui: Figtree, system-ui, -apple-system, sans-serif;
-  --cake-font-code: 'Geist Mono', ui-monospace, Consolas, monospace;
+  --cake-font-ui: var(--font-figtree), Figtree, system-ui, -apple-system, sans-serif;
+  --cake-font-code: var(--font-geist-mono), 'Geist Mono', ui-monospace, Consolas, monospace;
   --cake-radius-control: 9px;
   --cake-radius-card: 14px;
   --cake-radius-composer: 16px;

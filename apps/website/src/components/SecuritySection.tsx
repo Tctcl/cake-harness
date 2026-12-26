@@ -19,11 +19,11 @@ export function SecuritySection() {
     <section id="security" className="band">
       <div className="site-container">
         <div className="section-header">
-          <span className="section-kicker">Security architecture · The 4 Sacred Zones</span>
-          <h2 className="section-title">Strict boundaries where mistakes cannot happen.</h2>
+          <span className="section-kicker">Safety</span>
+          <h2 className="section-title">You stay in charge.</h2>
           <p className="section-lead">
-            Cake moves fast on surfaces and prompts while holding four non-negotiable zones behind
-            cryptographic pinning, exact-call hashing, and tenant isolation.
+            Agents make mistakes. These four things have fixed rules that an agent can&apos;t talk its way
+            around.
           </p>
         </div>
 

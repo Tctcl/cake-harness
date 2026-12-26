@@ -1,4 +1,6 @@
+'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { QUICKSTART_TABS } from '../data/showcaseData.ts';
 import { CheckIcon, CopyIcon } from './Icons.tsx';
 
@@ -33,17 +35,17 @@ export function QuickstartSection() {
     <section id="deploy" className="band band--alt">
       <div className="site-container">
         <div className="section-header">
-          <span className="section-kicker">60-second quickstart</span>
-          <h2 className="section-title">Run on your VPS, laptop, or terminal in under a minute.</h2>
+          <span className="section-kicker">Set up a server</span>
+          <h2 className="section-title">Run Cake yourself</h2>
           <p className="section-lead">
-            Pick your deployment target. Everything shares the exact same workspace, database layer,
-            and outbound worker protocol.
+            You need a bit of command line for this part. The{' '}
+            <Link href="/docs/server/">server guide</Link> goes through it step by step.
           </p>
         </div>
 
         <div className="quickstart-card">
           <div className="quickstart-bar">
-            <div className="quickstart-tabs" role="tablist" aria-label="Deployment targets">
+            <div className="quickstart-tabs" role="tablist" aria-label="Where to run Cake">
               {QUICKSTART_TABS.map((tab) => (
                 <button
                   key={tab.id}
@@ -65,7 +67,7 @@ export function QuickstartSection() {
               aria-label={`Copy ${activeTab.label} commands`}
             >
               {isCopied ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
-              <span>{isCopied ? 'Copied!' : 'Copy'}</span>
+              <span>{isCopied ? 'Copied' : 'Copy'}</span>
             </button>
           </div>
 
