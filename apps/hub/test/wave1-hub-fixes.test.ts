@@ -559,7 +559,7 @@ describe('Wave 1 Hub Fixes & Remote HTTP MCP Support', () => {
       headers: { cookie: adminCookie },
       payload: {
         name: 'Tctcl Dash',
-        url: 'https://dash.tctcl.de/mcp',
+        url: 'https://dash.example.com/mcp',
         authToken: secretToken,
       },
     });

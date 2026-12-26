@@ -950,14 +950,19 @@ export function SettingsModal({
     url: string;
     subtitle: string;
   }> = [
-    {
-      id: 'dash',
-      name:
-        instanceInfo?.defaultDashMcpName ??
-        (instanceInfo?.profile === 'business' ? 'Business Dash' : 'Personal Dash'),
-      url: instanceInfo?.defaultDashMcpUrl ?? 'https://dash.tctcl.de/mcp',
-      subtitle: 'Brands, projects, commitments & Compose deploys',
-    },
+    // Only when this server has its own dashboard. There is no default one to connect to.
+    ...(instanceInfo?.defaultDashMcpUrl
+      ? [
+          {
+            id: 'dash',
+            name:
+              instanceInfo.defaultDashMcpName ??
+              (instanceInfo.profile === 'business' ? 'Business Dash' : 'Personal Dash'),
+            url: instanceInfo.defaultDashMcpUrl,
+            subtitle: 'Brands, projects, commitments & Compose deploys',
+          },
+        ]
+      : []),
     {
       id: 'context7',
       name: 'Context7',
@@ -1361,7 +1366,7 @@ export function SettingsModal({
             type="text"
             className="cake-input"
             aria-label="Invite note"
-            placeholder="Note (e.g. For wa1ter)"
+            placeholder="Note (e.g. For Mia)"
             value={inviteNote}
             onChange={(e) => setInviteNote(e.target.value)}
           />
@@ -2378,7 +2383,7 @@ export function SettingsModal({
                                 </span>
                               ) : (
                                 <>
-                                  {preset.id === 'dash' && instanceInfo?.defaultDashMcpUrl && (
+                                  {preset.id === 'dash' && (
                                     <button
                                       type="button"
                                       className="cake-btn cake-btn--primary cake-btn--sm"
@@ -2430,7 +2435,7 @@ export function SettingsModal({
                             id="remote-mcp-url"
                             type="url"
                             className="cake-input cake-mono"
-                            placeholder="https://dash.tctcl.de/mcp"
+                            placeholder="https://dash.example.com/mcp"
                             value={mcpUrl}
                             onChange={(e) => setMcpUrl(e.target.value)}
                           />
