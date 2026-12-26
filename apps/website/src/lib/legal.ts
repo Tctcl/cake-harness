@@ -32,7 +32,7 @@ export function imprint(language: Language): LegalText {
       title: 'Impressum',
       description: 'Anbieterangaben für candleon.top.',
       blocks: [
-        { heading: 'Angaben gemäß § 5 DDG', text: [site.owner, `${address}, Deutschland`] },
+        { heading: 'Angaben gemäß § 5 DDG', text: [`${site.owner}, ${site.business}`, `${address}, Deutschland`] },
         { heading: 'Kontakt', text: [`E-Mail: ${site.email}`] },
         { heading: 'Verantwortlich für den Inhalt nach § 18 Abs. 2 MStV', text: [`${site.owner}, ${address}, Deutschland`] },
         {
@@ -54,7 +54,7 @@ export function imprint(language: Language): LegalText {
     description: 'Provider details for candleon.top.',
     note: 'This is a translation. The German text is the binding one.',
     blocks: [
-      { heading: 'Details under § 5 DDG (German Digital Services Act)', text: [site.owner, `${address}, Germany`] },
+      { heading: 'Details under § 5 DDG (German Digital Services Act)', text: [`${site.owner}, ${site.business}`, `${address}, Germany`] },
       { heading: 'Contact', text: [`Email: ${site.email}`] },
       { heading: 'Responsible for the content under § 18 (2) MStV', text: [`${site.owner}, ${address}, Germany`] },
       { heading: 'Copyright', text: [`© ${site.owner}. Cake and this website are open source under the MIT license.`] },

@@ -16,5 +16,6 @@ export const site = {
   security: 'mailto:security@tctcl.de',
   /** For the imprint. The postal address is not in here: see src/lib/legal.ts. */
   owner: 'Luke Hohlin',
+  business: 'Tctcl Labs',
   email: 'contact@tctcl.de',
 } as const;
