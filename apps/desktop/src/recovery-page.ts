@@ -29,13 +29,13 @@ export function buildRecoveryPageDataUrl(options: RecoveryPageOptions): string {
       ? 'Cannot reach Cake Hub'
       : 'Switch Cake Hub';
   const subtitle = isWelcome
-    ? 'Enter your Cake Hub URL to get started (for example https://cake.tctcl.de), or connect to a local Hub running on this machine.'
+    ? 'Enter your Cake Hub URL to get started (for example https://cake.example.com), or connect to a local Hub running on this machine.'
     : hasFailure
       ? `Could not load ${escapeHtml(options.unreachableUrl ?? options.currentHubUrl)}${
           options.errorDescription ? ` (${escapeHtml(options.errorDescription)})` : ''
         }. Start your Hub or enter a different Hub URL below.`
       : 'Enter the URL of the Cake Hub you want this desktop app to connect to.';
-  const placeholder = isWelcome ? 'https://cake.tctcl.de' : LOCAL_HUB_URL;
+  const placeholder = isWelcome ? 'https://cake.example.com' : LOCAL_HUB_URL;
 
   const html = `<!doctype html>
 <html lang="en">

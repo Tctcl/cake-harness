@@ -77,7 +77,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
         defaultDashMcpUrl:
           options.defaultDashMcpUrl !== undefined
             ? options.defaultDashMcpUrl
-            : 'https://dash.tctcl.de/mcp',
+            : 'https://dash.example.com/mcp',
         defaultDashMcpName:
           options.defaultDashMcpName !== undefined ? options.defaultDashMcpName : 'Dash',
         ...(options.nodeEnv === 'production' ? { bootstrapToken: 'test-bootstrap-secret' } : {}),
@@ -212,7 +212,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
     });
 
     const { hub, walterCookie, walterUser } = await bootHub({
-      defaultDashMcpUrl: 'https://dash.tctcl.de/mcp',
+      defaultDashMcpUrl: 'https://dash.example.com/mcp',
     });
 
     const pkce = makePkcePair();
@@ -220,8 +220,8 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
     // 1. Untrusted redirect_uri rejected with 400 (including subdomain-prefix spoof).
     for (const badRedirect of [
       'https://evil.example/callback',
-      'https://dash.tctcl.de.evil.example/callback',
-      'http://dash.tctcl.de/callback',
+      'https://dash.example.com.evil.example/callback',
+      'http://dash.example.com/callback',
       'javascript:alert(1)',
     ]) {
       const badRes = await hub.app.inject({
@@ -243,7 +243,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
     // 2. Unauthenticated request with valid redirect_uri redirects to /?next=...
     const authorizeQuery = new URLSearchParams({
       client_id: 'cake-dash',
-      redirect_uri: 'https://dash.tctcl.de/auth/callback',
+      redirect_uri: 'https://dash.example.com/auth/callback',
       state: 'xyz-state',
       code_challenge: pkce.challenge,
       code_challenge_method: 'S256',
@@ -269,7 +269,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
     });
     expect(authRes.statusCode).toBe(302);
     const callbackUrl = new URL(authRes.headers.location as string);
-    expect(callbackUrl.origin).toBe('https://dash.tctcl.de');
+    expect(callbackUrl.origin).toBe('https://dash.example.com');
     expect(callbackUrl.pathname).toBe('/auth/callback');
     expect(callbackUrl.searchParams.get('state')).toBe('xyz-state');
     const code = callbackUrl.searchParams.get('code');
@@ -282,7 +282,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
       payload: {
         grant_type: 'authorization_code',
         code,
-        redirect_uri: 'https://dash.tctcl.de/auth/callback',
+        redirect_uri: 'https://dash.example.com/auth/callback',
         code_verifier: 'wrong-verifier-value',
         client_id: 'cake-dash',
       },
@@ -296,7 +296,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
       payload: {
         grant_type: 'authorization_code',
         code,
-        redirect_uri: 'https://dash.tctcl.de/auth/callback',
+        redirect_uri: 'https://dash.example.com/auth/callback',
         code_verifier: pkce.verifier,
         client_id: 'cake-dash',
       },
@@ -323,7 +323,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
       payload: {
         grant_type: 'authorization_code',
         code,
-        redirect_uri: 'https://dash.tctcl.de/auth/callback',
+        redirect_uri: 'https://dash.example.com/auth/callback',
         code_verifier: pkce.verifier,
         client_id: 'cake-dash',
       },
@@ -357,7 +357,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
         profile: 'personal',
         requireZdrAdvisory: false,
         defaultDashMcpName: 'Dash',
-        defaultDashMcpUrl: 'https://dash.tctcl.de/mcp',
+        defaultDashMcpUrl: 'https://dash.example.com/mcp',
       },
     });
 
@@ -384,7 +384,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
     const pkce = makePkcePair();
 
     const prodBoot = await bootHub({
-      defaultDashMcpUrl: 'https://dash.tctcl.de/mcp',
+      defaultDashMcpUrl: 'https://dash.example.com/mcp',
       nodeEnv: 'production',
     });
     const prodRes = await prodBoot.hub.app.inject({
@@ -402,7 +402,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
     expect(prodRes.statusCode).toBe(400);
 
     const devBoot = await bootHub({
-      defaultDashMcpUrl: 'https://dash.tctcl.de/mcp',
+      defaultDashMcpUrl: 'https://dash.example.com/mcp',
       nodeEnv: 'development',
     });
     const devRes = await devBoot.hub.app.inject({
@@ -461,7 +461,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
     };
 
     const { hub, lukeCookie, lukeUser, walterCookie, walterUser } = await bootHub({
-      defaultDashMcpUrl: 'https://dash.tctcl.de/mcp',
+      defaultDashMcpUrl: 'https://dash.example.com/mcp',
       defaultDashMcpName: 'tctcl Dash',
       mcpFetchFn: mockMcpFetch,
     });
@@ -506,7 +506,7 @@ describe('Wave C2: Cake OAuth 2.0 + PKCE SSO & 1-Click Dash MCP Connect', () => 
     const lukeServer = (lukeConnect.json() as { server: { id: string; name: string; url: string } })
       .server;
     expect(lukeServer.name).toBe('tctcl Dash');
-    expect(lukeServer.url).toBe('https://dash.tctcl.de/mcp');
+    expect(lukeServer.url).toBe('https://dash.example.com/mcp');
 
     const walterConnect = await hub.app.inject({
       method: 'POST',

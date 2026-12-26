@@ -335,7 +335,7 @@ describe('@cake/desktop', () => {
     expect(dataUrl.startsWith('data:text/html;charset=utf-8,')).toBe(true);
     const decoded = decodeURIComponent(dataUrl.slice('data:text/html;charset=utf-8,'.length));
     expect(decoded).toContain('Welcome to Cake');
-    expect(decoded).toContain('https://cake.tctcl.de');
+    expect(decoded).toContain('https://cake.example.com');
     expect(decoded).toContain('Use Local Hub');
     expect(decoded).toContain('http://127.0.0.1:3100');
   });
