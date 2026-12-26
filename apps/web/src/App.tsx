@@ -1158,6 +1158,43 @@ function AuthenticatedApp() {
     customEndpoints.length > 0 ||
     workers.some((w) => w.status === 'online');
 
+  useEffect(() => {
+    if (!user) {
+      return;
+    }
+    const handleGlobalShortcuts = (event: KeyboardEvent): void => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.altKey) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === 'k') {
+        event.preventDefault();
+        setSettingsOpen(false);
+        setKickstartOpen(false);
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (key === 'n' && !event.shiftKey) {
+        event.preventDefault();
+        setCommandPaletteOpen(false);
+        setSettingsOpen(false);
+        setKickstartOpen(false);
+        setActiveScreen('start');
+        return;
+      }
+      if (event.key === ',') {
+        event.preventDefault();
+        setCommandPaletteOpen(false);
+        setKickstartOpen(false);
+        setSettingsInitialTab('account');
+        setSettingsOpen(true);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalShortcuts);
+    return () => window.removeEventListener('keydown', handleGlobalShortcuts);
+  }, [user]);
+
   if (!authChecked) {
     return <main className="auth-page" aria-busy="true" />;
   }
@@ -1210,43 +1247,6 @@ function AuthenticatedApp() {
     }
     return localPending ?? null;
   })();
-
-  useEffect(() => {
-    if (!user) {
-      return;
-    }
-    const handleGlobalShortcuts = (event: KeyboardEvent): void => {
-      const mod = event.metaKey || event.ctrlKey;
-      if (!mod || event.altKey) {
-        return;
-      }
-      const key = event.key.toLowerCase();
-      if (key === 'k') {
-        event.preventDefault();
-        setSettingsOpen(false);
-        setKickstartOpen(false);
-        setCommandPaletteOpen((prev) => !prev);
-        return;
-      }
-      if (key === 'n' && !event.shiftKey) {
-        event.preventDefault();
-        setCommandPaletteOpen(false);
-        setSettingsOpen(false);
-        setKickstartOpen(false);
-        setActiveScreen('start');
-        return;
-      }
-      if (event.key === ',') {
-        event.preventDefault();
-        setCommandPaletteOpen(false);
-        setKickstartOpen(false);
-        setSettingsInitialTab('account');
-        setSettingsOpen(true);
-      }
-    };
-    window.addEventListener('keydown', handleGlobalShortcuts);
-    return () => window.removeEventListener('keydown', handleGlobalShortcuts);
-  }, [user]);
 
   return (
     <>
