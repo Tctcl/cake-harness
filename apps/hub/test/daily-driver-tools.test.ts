@@ -947,4 +947,53 @@ describe('Daily-Driver Readiness Pack', () => {
       { agentId: 'grok', cwd: boundDir },
     ]);
   });
+
+  it('finishes writing runs.jsonl for a just-ended ACP run before close() resolves', async () => {
+    const { hub, hubUrl, cookie, userId } = await createTestHub({ listen: true });
+    const rootDir = await makeTempDir('cake-dd-acp-close-');
+    const { workerId } = await pairAndConnectWorker({ hub, hubUrl, cookie, rootDir });
+
+    const realWorker = await hub.store.getWorker(userId, workerId);
+    vi.spyOn(hub.store, 'getWorker').mockResolvedValue({
+      ...realWorker!,
+      localPolicy: { ...realWorker!.localPolicy, allowedAcpBinaries: ['codex'] },
+      acpAgents: [
+        {
+          id: 'codex',
+          label: 'codex',
+          binaryPath: 'codex',
+          available: true,
+          clientBrokerFs: false,
+          clientBrokerTerminal: false,
+          clientBrokerPermission: true,
+          supportsMidTurnSteer: false,
+        },
+      ],
+    });
+    vi.spyOn(hub.workerGateway, 'spawnAcpSession').mockRejectedValue(
+      new Error('acp-intercepted-for-test'),
+    );
+
+    // Hold the log write back, so the run is already announced as ended when the Hub shuts down.
+    const recordRun = hub.runsLogger.recordRun.bind(hub.runsLogger);
+    vi.spyOn(hub.runsLogger, 'recordRun').mockImplementation(async (entry) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await recordRun(entry);
+    });
+
+    const thread = await hub.store.createThread(userId, {
+      title: 'ACP close',
+      environmentId: workerId,
+      environmentLabel: 'Daily PC',
+      agentEngine: 'acp:codex',
+      model: 'auto',
+      mode: 'build',
+    });
+    const { runId } = await hub.acpBridge.startTurn({ userId, threadId: thread.id, text: 'hello' });
+    await waitForTerminalRun(hub, cookie, thread.id, runId);
+    await hub.close();
+
+    const log = await fs.readFile(hub.runsLogger.jsonlPath, 'utf8');
+    expect(log).toContain(runId);
+  });
 });

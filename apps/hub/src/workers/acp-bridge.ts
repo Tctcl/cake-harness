@@ -320,6 +320,8 @@ export class AcpBridge {
   readonly #approvalGate: ApprovalGate;
   readonly #webPush: WebPushService | undefined;
   readonly #activeTurnsByThread = new Map<string, ActiveAcpTurnState>();
+  /** Ended turns that are still storing their last events and `runs.jsonl` line. `close()` waits for them. */
+  readonly #finalizingTurns = new Set<Promise<void>>();
   readonly #warmSessions = new Map<string, WarmAcpSession>();
   readonly #startingThreads = new Set<string>();
 
@@ -340,6 +342,7 @@ export class AcpBridge {
     for (const threadId of [...this.#warmSessions.keys()]) {
       this.#evictWarmSession(threadId, 'hub_closing');
     }
+    await Promise.allSettled([...this.#finalizingTurns]);
   }
 
   async startTurn(input: {
@@ -1339,6 +1342,22 @@ export class AcpBridge {
     this.#activeTurnsByThread.delete(state.threadId);
     this.#rejectAllPendingRpcs(state, new Error('ACP turn finalized'));
 
+    const finalizing = this.#storeFinalizedTurn(state, summary);
+    this.#finalizingTurns.add(finalizing);
+    try {
+      await finalizing;
+    } finally {
+      this.#finalizingTurns.delete(finalizing);
+    }
+  }
+
+  async #storeFinalizedTurn(
+    state: ActiveAcpTurnState,
+    summary: {
+      readonly outcome: RunOutcome;
+      readonly error: string | undefined;
+    },
+  ): Promise<void> {
     const durationMs = Math.max(0, Date.now() - state.startedAtMs);
     const tokensIn =
       state.explicitTokensIn ?? estimateTokens(state.promptChars + state.toolResultChars);
