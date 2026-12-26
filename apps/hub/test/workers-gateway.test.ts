@@ -792,12 +792,25 @@ describe('Slice 2: Worker Gateway, Ed25519 Auth, Policy Clamping, NOCA/MCP, ACP 
     expect(aliceUser).toBeDefined();
 
     // Auto-populate environmentLabel from worker name when omitted!
+    const projectRes = await hub.app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      headers: { cookie: aliceCookie },
+      payload: {
+        name: 'ACP Demo Project',
+        workspacePath: 'C:\\projects\\demo',
+      },
+    });
+    expect(projectRes.statusCode).toBe(201);
+    const acpProject = projectRes.json().project as { id: string };
+
     const acpThreadRes = await hub.app.inject({
       method: 'POST',
       url: '/api/threads',
       headers: { cookie: aliceCookie },
       payload: {
         title: 'OpenCode Fix',
+        projectId: acpProject.id,
         environmentId: worker.id,
         agentEngine: 'acp:opencode',
         model: 'opencode/default',
@@ -930,15 +943,207 @@ describe('Slice 2: Worker Gateway, Ed25519 Auth, Policy Clamping, NOCA/MCP, ACP 
       'run_completed',
     ]);
 
-    const firstKill = await ws.waitForMessage('acp_kill');
-    expect(firstKill.acpSessionId).toBe(spawnMsg.acpSessionId);
+    // Multi-turn warm session persistence: NO acp_kill after turn 1!
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(ws.received.some((m) => m.type === 'acp_kill')).toBe(false);
+
+    // Turn 2 on the same thread reuses the warm ACP session without acp_spawn/initialize/session/new,
+    // forwards session/set_model (ignoring -32601) + session/set_mode, and runs session/prompt!
+    const turn2Res = await hub.app.inject({
+      method: 'POST',
+      url: `/api/threads/${acpThread.id}/messages`,
+      headers: { cookie: aliceCookie },
+      payload: {
+        text: 'Follow up check',
+        mode: 'plan',
+        model: 'anthropic/claude-sonnet-4',
+      },
+    });
+    expect(turn2Res.statusCode).toBe(200);
+
+    const setModelRpc = await ws.waitForMessage('acp_rpc');
+    expect(setModelRpc.acpSessionId).toBe(spawnMsg.acpSessionId);
+    const setModelReq = setModelRpc.jsonRpc as {
+      id: number;
+      method: string;
+      params: { sessionId: string; modelId: string };
+    };
+    expect(setModelReq.method).toBe('session/set_model');
+    expect(setModelReq.params).toEqual({
+      sessionId: 'acp_sess_99',
+      modelId: 'anthropic/claude-sonnet-4',
+    });
+    ws.send({
+      type: 'acp_rpc',
+      acpSessionId: spawnMsg.acpSessionId,
+      jsonRpc: {
+        jsonrpc: '2.0',
+        id: setModelReq.id,
+        error: { code: -32601, message: 'Method not found' },
+      },
+    });
+
+    const setModeRpc = await ws.waitForMessage('acp_rpc');
+    expect(setModeRpc.acpSessionId).toBe(spawnMsg.acpSessionId);
+    const setModeReq = setModeRpc.jsonRpc as {
+      id: number;
+      method: string;
+      params: { sessionId: string; modeId: string };
+    };
+    expect(setModeReq.method).toBe('session/set_mode');
+    expect(setModeReq.params).toEqual({ sessionId: 'acp_sess_99', modeId: 'plan' });
+    ws.send({
+      type: 'acp_rpc',
+      acpSessionId: spawnMsg.acpSessionId,
+      jsonRpc: { jsonrpc: '2.0', id: setModeReq.id, result: {} },
+    });
+
+    const prompt2Rpc = await ws.waitForMessage('acp_rpc');
+    expect(prompt2Rpc.acpSessionId).toBe(spawnMsg.acpSessionId);
+    const prompt2Req = prompt2Rpc.jsonRpc as {
+      id: number;
+      method: string;
+      params: { sessionId: string; prompt: Array<{ type: string; text: string }> };
+    };
+    expect(prompt2Req.method).toBe('session/prompt');
+    expect(prompt2Req.params.sessionId).toBe('acp_sess_99');
+    expect(prompt2Req.params.prompt[0]?.text).toBe('Follow up check');
+    expect(ws.received.some((m) => m.type === 'acp_spawn')).toBe(false);
+
+    ws.send({
+      type: 'acp_rpc',
+      acpSessionId: spawnMsg.acpSessionId,
+      jsonRpc: {
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: 'acp_sess_99',
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'Follow up complete.' },
+          },
+        },
+      },
+    });
+    ws.send({
+      type: 'acp_rpc',
+      acpSessionId: spawnMsg.acpSessionId,
+      jsonRpc: { jsonrpc: '2.0', id: prompt2Req.id, result: { stopReason: 'end_turn' } },
+    });
+
+    await waitFor<boolean>(async () => {
+      const detail = await hub.app.inject({
+        method: 'GET',
+        url: `/api/threads/${acpThread.id}`,
+        headers: { cookie: aliceCookie },
+      });
+      const completed = (detail.json().events as ThreadEvent[]).filter(
+        (e) => e.type === 'run_completed',
+      );
+      return completed.length >= 2 ? true : undefined;
+    });
 
     const jsonlRaw = await fs.readFile(hub.runsLogger.jsonlPath, 'utf8');
     const runs = jsonlRaw
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as RunLogEntry);
-    expect(runs.some((r) => r.threadId === acpThread.id && r.outcome === 'pass')).toBe(true);
+    const threadRuns = runs.filter((r) => r.threadId === acpThread.id && r.outcome === 'pass');
+    expect(threadRuns.length).toBe(2);
+    for (const r of threadRuns) {
+      expect(r.projectId).toBe(acpProject.id);
+      expect(r.tokensIn).toBeGreaterThan(0);
+      expect(r.tokensOut).toBeGreaterThan(0);
+    }
+
+    // Explicit stopThread cleans up the warm ACP session via acp_kill
+    const stopRes = await hub.app.inject({
+      method: 'POST',
+      url: `/api/threads/${acpThread.id}/stop`,
+      headers: { cookie: aliceCookie },
+    });
+    expect(stopRes.statusCode).toBe(200);
+    const warmKill = await ws.waitForMessage('acp_kill');
+    expect(warmKill.acpSessionId).toBe(spawnMsg.acpSessionId);
+
+    // Turn 3 after warm session eviction spawns a new ACP session and injects Prior conversation context
+    const turn3Res = await hub.app.inject({
+      method: 'POST',
+      url: `/api/threads/${acpThread.id}/messages`,
+      headers: { cookie: aliceCookie },
+      payload: { text: 'Summarize earlier findings' },
+    });
+    expect(turn3Res.statusCode).toBe(200);
+    const spawn3Msg = await ws.waitForMessage('acp_spawn');
+    expect(spawn3Msg.acpSessionId).not.toBe(spawnMsg.acpSessionId);
+
+    const init3Rpc = await ws.waitForMessage('acp_rpc');
+    ws.send({
+      type: 'acp_rpc',
+      acpSessionId: spawn3Msg.acpSessionId,
+      jsonRpc: { jsonrpc: '2.0', id: (init3Rpc.jsonRpc as { id: number }).id, result: { protocolVersion: 1 } },
+    });
+    const newSess3Rpc = await ws.waitForMessage('acp_rpc');
+    ws.send({
+      type: 'acp_rpc',
+      acpSessionId: spawn3Msg.acpSessionId,
+      jsonRpc: {
+        jsonrpc: '2.0',
+        id: (newSess3Rpc.jsonRpc as { id: number }).id,
+        result: { sessionId: 'acp_sess_100' },
+      },
+    });
+    const setModel3Rpc = await ws.waitForMessage('acp_rpc');
+    expect((setModel3Rpc.jsonRpc as { method: string }).method).toBe('session/set_model');
+    ws.send({
+      type: 'acp_rpc',
+      acpSessionId: spawn3Msg.acpSessionId,
+      jsonRpc: { jsonrpc: '2.0', id: (setModel3Rpc.jsonRpc as { id: number }).id, result: {} },
+    });
+    const setMode3Rpc = await ws.waitForMessage('acp_rpc');
+    expect((setMode3Rpc.jsonRpc as { method: string }).method).toBe('session/set_mode');
+    ws.send({
+      type: 'acp_rpc',
+      acpSessionId: spawn3Msg.acpSessionId,
+      jsonRpc: { jsonrpc: '2.0', id: (setMode3Rpc.jsonRpc as { id: number }).id, result: {} },
+    });
+    const prompt3Rpc = await ws.waitForMessage('acp_rpc');
+    const prompt3Req = prompt3Rpc.jsonRpc as {
+      id: number;
+      method: string;
+      params: { prompt: Array<{ type: string; text: string }> };
+    };
+    expect(prompt3Req.method).toBe('session/prompt');
+    const injectedPrompt = prompt3Req.params.prompt[0]?.text ?? '';
+    expect(injectedPrompt).toContain('Prior conversation context:');
+    expect(injectedPrompt).toContain('User: Check status');
+    expect(injectedPrompt).toContain('Assistant: All clean!');
+    expect(injectedPrompt).toContain('User: Follow up check');
+    expect(injectedPrompt).toContain('Current request:\nSummarize earlier findings');
+
+    ws.send({
+      type: 'acp_rpc',
+      acpSessionId: spawn3Msg.acpSessionId,
+      jsonRpc: { jsonrpc: '2.0', id: prompt3Req.id, result: { stopReason: 'end_turn' } },
+    });
+    await waitFor<boolean>(async () => {
+      const detail = await hub.app.inject({
+        method: 'GET',
+        url: `/api/threads/${acpThread.id}`,
+        headers: { cookie: aliceCookie },
+      });
+      const completed = (detail.json().events as ThreadEvent[]).filter(
+        (e) => e.type === 'run_completed',
+      );
+      return completed.length >= 3 ? true : undefined;
+    });
+    await hub.app.inject({
+      method: 'POST',
+      url: `/api/threads/${acpThread.id}/stop`,
+      headers: { cookie: aliceCookie },
+    });
+    const kill3 = await ws.waitForMessage('acp_kill');
+    expect(kill3.acpSessionId).toBe(spawn3Msg.acpSessionId);
 
     // Verify ACP Pause All sends session/cancel + acp_kill + emits run_paused!
     const acpPauseThreadRes = await hub.app.inject({

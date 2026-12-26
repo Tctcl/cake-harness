@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AnonymizedBenchmarkExport,
   CustomEndpointRecord,
@@ -15,8 +15,11 @@ import type {
 } from '@cake/shared';
 import {
   applyMeasuredDefaults,
+  deleteKnowledgeFile,
+  deleteSkill,
+  deleteSubscriptionPlan,
   exportAnonymizedBenchmarks,
-  getLearningRouting,
+  getLearningAnalytics,
   listKnowledgeFiles,
   listLessons,
   mutateLesson,
@@ -26,6 +29,7 @@ import {
   saveSubscriptionPlan,
   updateTaskRoute,
   verifyRunHuman,
+  type LearningCostWindow,
 } from '../api/client.ts';
 import {
   ALL_ACP_AGENT_IDS,
@@ -41,7 +45,7 @@ import {
 } from './Composer.tsx';
 import { LearningMarketSection } from './LearningMarketSection.tsx';
 import { MarkdownView } from './MarkdownView.tsx';
-import { CheckIcon, CloseIcon, PlusIcon, RevertIcon } from './NavIcons.tsx';
+import { CheckIcon, ChevronIcon, CloseIcon, PlusIcon, RevertIcon } from './NavIcons.tsx';
 import { StatusSign } from './StatusSign.tsx';
 
 export interface LearningScreenProps {
@@ -189,13 +193,19 @@ const STANDARD_ACP_ROUTE_OPTIONS: AgentModelOption[] = ALL_ACP_AGENT_IDS.map((id
 
 const SUBSCRIPTION_ENGINE_PRESETS = [
   { engineKey: 'acp:claude', label: 'Claude Max' },
-  { engineKey: 'acp:gemini', label: 'Google AI Pro' },
+  { engineKey: 'acp:agy', label: 'Google AI Pro' },
   { engineKey: 'acp:opencode', label: 'OpenCode Go' },
   { engineKey: 'acp:codex', label: 'ChatGPT Pro (Codex)' },
   { engineKey: 'acp:copilot', label: 'GitHub Copilot' },
-  { engineKey: 'acp:agy', label: 'Antigravity' },
+  { engineKey: 'acp:gemini', label: 'Gemini CLI' },
   { engineKey: 'acp:grok', label: 'SuperGrok (Grok Build)' },
   { engineKey: 'local', label: 'Local GPU' },
+];
+
+const COST_WINDOW_OPTIONS: Array<{ id: LearningCostWindow; label: string }> = [
+  { id: 'month', label: 'This month' },
+  { id: '30d', label: 'Last 30 days' },
+  { id: 'all', label: 'All time' },
 ];
 
 export function LearningScreen({
@@ -232,6 +242,9 @@ export function LearningScreen({
   const [routes, setRoutes] = useState<TaskRouteRule[]>([]);
   const [subscriptions, setSubscriptions] = useState<SubscriptionPlanRecord[]>([]);
   const [projectCosts, setProjectCosts] = useState<ProjectCostRollup[]>([]);
+  const [costWindow, setCostWindow] = useState<LearningCostWindow>('month');
+  const [proAnalyticsOpen, setProAnalyticsOpen] = useState<boolean>(() => runs.length > 0);
+  const proToggledByUserRef = useRef(false);
   const [loadingRouting, setLoadingRouting] = useState(false);
   const [updatingTaskType, setUpdatingTaskType] = useState<string | null>(null);
   const [applyingDefaults, setApplyingDefaults] = useState(false);
@@ -240,6 +253,7 @@ export function LearningScreen({
   const [planLabel, setPlanLabel] = useState('Claude Max');
   const [planMonthlyCost, setPlanMonthlyCost] = useState('100');
   const [savingPlan, setSavingPlan] = useState(false);
+  const [removingPlanId, setRemovingPlanId] = useState<string | null>(null);
   const [verifyingRunId, setVerifyingRunId] = useState<string | null>(null);
   const [selectedRun, setSelectedRun] = useState<RunLogEntry | null>(null);
   const [exportPreview, setExportPreview] = useState<AnonymizedBenchmarkExport | null>(null);
@@ -253,6 +267,8 @@ export function LearningScreen({
   const [editingFile, setEditingFile] = useState(false);
   const [fileDraft, setFileDraft] = useState('');
   const [savingFile, setSavingFile] = useState(false);
+  const [confirmDeleteFilePath, setConfirmDeleteFilePath] = useState<string | null>(null);
+  const [deletingFile, setDeletingFile] = useState(false);
   const [newFileOpen, setNewFileOpen] = useState(false);
   const [newFilePath, setNewFilePath] = useState('');
   const [creatingFile, setCreatingFile] = useState(false);
@@ -277,20 +293,26 @@ export function LearningScreen({
     }
   }, []);
 
-  const loadRoutingData = useCallback(async (): Promise<void> => {
-    setLoadingRouting(true);
-    setError(null);
-    try {
-      const res = await getLearningRouting();
-      setRoutes(res.routes);
-      setSubscriptions(res.subscriptions);
-      setProjectCosts(res.projectCosts);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load routing and cost data.');
-    } finally {
-      setLoadingRouting(false);
-    }
-  }, []);
+  const loadRoutingData = useCallback(
+    async (windowOverride?: LearningCostWindow): Promise<void> => {
+      setLoadingRouting(true);
+      setError(null);
+      try {
+        const res = await getLearningAnalytics(windowOverride ?? costWindow);
+        setRoutes(res.routes);
+        setSubscriptions(res.subscriptions);
+        setProjectCosts(res.projectCosts);
+        if (!proToggledByUserRef.current && (res.subscriptions.length > 0 || runs.length > 0)) {
+          setProAnalyticsOpen(true);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not load routing and cost data.');
+      } finally {
+        setLoadingRouting(false);
+      }
+    },
+    [costWindow, runs.length],
+  );
 
   const loadFilesData = useCallback(async (): Promise<void> => {
     setLoadingFiles(true);
@@ -594,11 +616,55 @@ export function LearningScreen({
     try {
       await saveSubscriptionPlan({ engineKey, label, monthlyCostUsd });
       setPlanFormOpen(false);
-      await loadRoutingData();
+      await loadRoutingData(costWindow);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save subscription plan.');
     } finally {
       setSavingPlan(false);
+    }
+  };
+
+  const handleRemoveSubscriptionPlan = async (planId: string): Promise<void> => {
+    if (removingPlanId) {
+      return;
+    }
+    setRemovingPlanId(planId);
+    setError(null);
+    try {
+      await deleteSubscriptionPlan(planId);
+      await loadRoutingData(costWindow);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove subscription plan.');
+    } finally {
+      setRemovingPlanId(null);
+    }
+  };
+
+  const handleDeleteSelectedFileOrSkill = async (file: KnowledgeFileRecord): Promise<void> => {
+    if (deletingFile) {
+      return;
+    }
+    setDeletingFile(true);
+    setError(null);
+    try {
+      const matchingSkill = skills.find((s) => s.relativePath === file.relativePath);
+      const skillMatch = /^skills\/([^/]+)\/SKILL\.md$/i.exec(file.relativePath);
+      const skillSlug = matchingSkill?.name ?? skillMatch?.[1];
+      if (skillSlug) {
+        await deleteSkill(skillSlug);
+      } else {
+        await deleteKnowledgeFile(file.relativePath);
+      }
+      setConfirmDeleteFilePath(null);
+      setEditingFile(false);
+      await Promise.all([
+        loadFilesData(),
+        skillSlug && onRefreshSkills ? onRefreshSkills() : Promise.resolve(),
+      ]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete file.');
+    } finally {
+      setDeletingFile(false);
     }
   };
 
@@ -1202,307 +1268,395 @@ export function LearningScreen({
                 )}
               </div>
 
-              <div>
-                <div className="learning-section-header">
-                  <h2 className="learning-section-title">Subscriptions &amp; project cost</h2>
-                  <div className="learning-section-actions">
-                    <button
-                      type="button"
-                      className="cake-btn cake-btn--sm"
-                      onClick={() => setPlanFormOpen((prev) => !prev)}
-                    >
-                      <PlusIcon size={15} />
-                      <span>{planFormOpen ? 'Close' : 'Add / update plan'}</span>
-                    </button>
-                  </div>
-                </div>
+              <div className="learning-pro-drawer">
+                <button
+                  type="button"
+                  className="cake-btn learning-pro-drawer__toggle"
+                  aria-expanded={proAnalyticsOpen}
+                  onClick={() => {
+                    proToggledByUserRef.current = true;
+                    setProAnalyticsOpen((prev) => !prev);
+                  }}
+                >
+                  <span className="learning-pro-drawer__title">
+                    Pro Analytics &amp; Model Market
+                  </span>
+                  <span className="learning-pro-drawer__summary cake-tabular">
+                    {subscriptions.length} {subscriptions.length === 1 ? 'plan' : 'plans'} ·{' '}
+                    {runs.length} {runs.length === 1 ? 'run' : 'runs'}
+                  </span>
+                  <span
+                    className={
+                      proAnalyticsOpen
+                        ? 'market-collapse-icon market-collapse-icon--open'
+                        : 'market-collapse-icon'
+                    }
+                  >
+                    <ChevronIcon size={15} />
+                  </span>
+                </button>
 
-                {planFormOpen && (
-                  <div className="learning-inline-card" style={{ marginBottom: '16px' }}>
-                    <div className="learning-endpoint-presets">
-                      {SUBSCRIPTION_ENGINE_PRESETS.map((preset) => (
-                        <button
-                          key={preset.engineKey}
-                          type="button"
-                          className="cake-btn cake-btn--sm"
-                          onClick={() => {
-                            setPlanEngineKey(preset.engineKey);
-                            setPlanLabel(preset.label);
-                          }}
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="learning-plan-grid">
-                      <div className="auth-field">
-                        <label htmlFor="plan-engine-input" className="auth-field__label">
-                          Engine key
-                        </label>
-                        <input
-                          id="plan-engine-input"
-                          type="text"
-                          className="cake-input cake-mono"
-                          placeholder="acp:claude"
-                          value={planEngineKey}
-                          onChange={(e) => setPlanEngineKey(e.target.value)}
-                        />
+                {proAnalyticsOpen && (
+                  <div className="learning-pro-drawer__body">
+                    <div>
+                      <div className="learning-section-header">
+                        <h2 className="learning-section-title">
+                          Subscriptions &amp; project cost
+                        </h2>
+                        <div className="learning-section-actions">
+                          <div
+                            className="seg-control"
+                            role="group"
+                            aria-label="Project cost timeframe"
+                          >
+                            {COST_WINDOW_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                aria-pressed={costWindow === opt.id}
+                                className={
+                                  costWindow === opt.id
+                                    ? 'seg-control__btn seg-control__btn--active'
+                                    : 'seg-control__btn'
+                                }
+                                onClick={() => {
+                                  if (costWindow !== opt.id) {
+                                    setCostWindow(opt.id);
+                                  }
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            className="cake-btn cake-btn--sm"
+                            onClick={() => setPlanFormOpen((prev) => !prev)}
+                          >
+                            <PlusIcon size={15} />
+                            <span>{planFormOpen ? 'Close' : 'Add / update plan'}</span>
+                          </button>
+                        </div>
                       </div>
-                      <div className="auth-field">
-                        <label htmlFor="plan-label-input" className="auth-field__label">
-                          Plan name
-                        </label>
-                        <input
-                          id="plan-label-input"
-                          type="text"
-                          className="cake-input"
-                          placeholder="Claude Max"
-                          value={planLabel}
-                          onChange={(e) => setPlanLabel(e.target.value)}
-                        />
-                      </div>
-                      <div className="auth-field">
-                        <label htmlFor="plan-cost-input" className="auth-field__label">
-                          Monthly cost (USD)
-                        </label>
-                        <input
-                          id="plan-cost-input"
-                          type="number"
-                          min="0"
-                          step="1"
-                          className="cake-input cake-tabular"
-                          value={planMonthlyCost}
-                          onChange={(e) => setPlanMonthlyCost(e.target.value)}
-                        />
-                      </div>
-                    </div>
-                    <div className="learning-inline-actions">
-                      <button
-                        type="button"
-                        className="cake-btn cake-btn--sm"
-                        disabled={savingPlan}
-                        onClick={() => setPlanFormOpen(false)}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="cake-btn cake-btn--primary cake-btn--sm"
-                        disabled={savingPlan || !planEngineKey.trim() || !planLabel.trim()}
-                        onClick={() => {
-                          void handleSaveSubscriptionPlan();
-                        }}
-                      >
-                        {savingPlan ? 'Saving…' : 'Save plan'}
-                      </button>
-                    </div>
-                  </div>
-                )}
 
-                <div className="learning-cost-stack">
-                  {subscriptions.length > 0 && (
-                    <div className="learning-table-wrap">
-                      <table className="cake-table">
-                        <thead>
-                          <tr>
-                            <th scope="col">Plan</th>
-                            <th scope="col">Monthly</th>
-                            <th scope="col">Runs this month</th>
-                            <th scope="col">API value</th>
-                            <th scope="col">Effective / run</th>
-                            <th scope="col">Value multiplier</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {subscriptions.map((plan) => (
-                            <tr
-                              key={plan.id}
-                              style={{ cursor: 'pointer' }}
+                      {planFormOpen && (
+                        <div className="learning-inline-card" style={{ marginBottom: '16px' }}>
+                          <div className="learning-endpoint-presets">
+                            {SUBSCRIPTION_ENGINE_PRESETS.map((preset) => (
+                              <button
+                                key={preset.engineKey}
+                                type="button"
+                                className="cake-btn cake-btn--sm"
+                                onClick={() => {
+                                  setPlanEngineKey(preset.engineKey);
+                                  setPlanLabel(preset.label);
+                                }}
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="learning-plan-grid">
+                            <div className="auth-field">
+                              <label htmlFor="plan-engine-input" className="auth-field__label">
+                                Engine key
+                              </label>
+                              <input
+                                id="plan-engine-input"
+                                type="text"
+                                className="cake-input cake-mono"
+                                placeholder="acp:claude"
+                                value={planEngineKey}
+                                onChange={(e) => setPlanEngineKey(e.target.value)}
+                              />
+                            </div>
+                            <div className="auth-field">
+                              <label htmlFor="plan-label-input" className="auth-field__label">
+                                Plan name
+                              </label>
+                              <input
+                                id="plan-label-input"
+                                type="text"
+                                className="cake-input"
+                                placeholder="Claude Max"
+                                value={planLabel}
+                                onChange={(e) => setPlanLabel(e.target.value)}
+                              />
+                            </div>
+                            <div className="auth-field">
+                              <label htmlFor="plan-cost-input" className="auth-field__label">
+                                Monthly cost (USD)
+                              </label>
+                              <input
+                                id="plan-cost-input"
+                                type="number"
+                                min="0"
+                                step="1"
+                                className="cake-input cake-tabular"
+                                value={planMonthlyCost}
+                                onChange={(e) => setPlanMonthlyCost(e.target.value)}
+                              />
+                            </div>
+                          </div>
+                          <div className="learning-inline-actions">
+                            <button
+                              type="button"
+                              className="cake-btn cake-btn--sm"
+                              disabled={savingPlan}
+                              onClick={() => setPlanFormOpen(false)}
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              className="cake-btn cake-btn--primary cake-btn--sm"
+                              disabled={
+                                savingPlan || !planEngineKey.trim() || !planLabel.trim()
+                              }
                               onClick={() => {
-                                setPlanEngineKey(plan.engineKey);
-                                setPlanLabel(plan.label);
-                                setPlanMonthlyCost(String(plan.monthlyCostUsd));
-                                setPlanFormOpen(true);
+                                void handleSaveSubscriptionPlan();
                               }}
                             >
-                              <th scope="row">
-                                <span>{plan.label}</span>{' '}
-                                <span className="cake-mono learning-sub-engine">
-                                  ({plan.engineKey})
-                                </span>
-                              </th>
-                              <td className="cake-tabular">
-                                {plan.monthlyCostUsd === 0 ? '$0' : formatUsd(plan.monthlyCostUsd)}
-                              </td>
-                              <td className="cake-tabular">{plan.runsThisMonth}</td>
-                              <td className="cake-tabular">{formatUsd(plan.apiEquivalentUsd)}</td>
-                              <td className="cake-tabular">
-                                {plan.effectiveCostPerRunUsd === null
-                                  ? 'Not used yet'
-                                  : formatUsd(plan.effectiveCostPerRunUsd)}
-                              </td>
-                              <td className="cake-tabular">
-                                {plan.valueMultiplier === null
-                                  ? 'Not used yet'
-                                  : `${plan.valueMultiplier.toFixed(1)}×`}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                              {savingPlan ? 'Saving…' : 'Save plan'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
-                  {projectCosts.length > 0 && (
-                    <div className="learning-table-wrap">
-                      <table className="cake-table">
-                        <thead>
-                          <tr>
-                            <th scope="col">Project</th>
-                            <th scope="col">Runs</th>
-                            <th scope="col">Checks passed</th>
-                            <th scope="col">Direct API</th>
-                            <th scope="col">Plan share</th>
-                            <th scope="col">Total cost</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {projectCosts.map((proj) => (
-                            <tr key={proj.projectId ?? '__none__'}>
-                              <th scope="row">{proj.projectName}</th>
-                              <td className="cake-tabular">{proj.runs}</td>
-                              <td>
-                                {proj.verifiedPassRate === null
-                                  ? 'No verified runs yet'
-                                  : `${Math.round(proj.verifiedPassRate * 100)}%`}
-                              </td>
-                              <td className="cake-tabular">{formatUsd(proj.directApiCostUsd)}</td>
-                              <td className="cake-tabular">
-                                {formatUsd(proj.amortizedSubCostUsd)}
-                              </td>
-                              <td className="cake-tabular">
-                                {formatUsd(proj.totalEffectiveCostUsd)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
-                  {subscriptions.length === 0 && projectCosts.length === 0 && !loadingRouting && (
-                    <p className="settings-row__desc" style={{ margin: 0 }}>
-                      Add a subscription plan or complete runs to see amortized cost per run and
-                      project spend.
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <LearningMarketSection
-                instanceInfo={instanceInfo}
-                subscriptions={subscriptions}
-                customEndpoints={customEndpoints}
-                onSubscriptionsUpdated={loadRoutingData}
-                onCustomEndpointsChange={onCustomEndpointsChange}
-              />
-
-              <div>
-                <div className="learning-section-header">
-                  <h2 className="learning-section-title">Latest runs</h2>
-                  <button
-                    type="button"
-                    className="cake-btn cake-btn--sm"
-                    disabled={loading}
-                    onClick={() => {
-                      void onRefresh();
-                    }}
-                  >
-                    {loading ? 'Refreshing…' : 'Refresh'}
-                  </button>
-                </div>
-
-                {runs.length === 0 ? (
-                  <p className="settings-row__desc" style={{ margin: 0 }}>
-                    No runs recorded in run history yet. Start a chat to record your first run.
-                  </p>
-                ) : (
-                  <div className="learning-table-wrap">
-                    <table className="cake-table">
-                      <thead>
-                        <tr>
-                          <th scope="col" style={{ width: '10%' }}>Time</th>
-                          <th scope="col" style={{ width: '15%' }}>Task</th>
-                          <th scope="col" style={{ width: '25%' }}>Used</th>
-                          <th scope="col" style={{ width: '11%' }}>Took</th>
-                          <th scope="col" style={{ width: '12%' }}>Cost</th>
-                          <th scope="col" style={{ width: '27%' }}>Result</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {runs.map((run) => {
-                          const isVerifying = verifyingRunId === run.runId;
-                          return (
-                            <tr
-                              key={run.runId}
-                              onClick={() => setSelectedRun(run)}
-                              style={{ cursor: 'pointer' }}
-                            >
-                              <th
-                                scope="row"
-                                className="cake-tabular"
-                                style={{ color: 'var(--cake-ink-muted)' }}
-                              >
-                                {formatClockTime(run.timestamp)}
-                              </th>
-                              <td>{run.taskType}</td>
-                              <td>
-                                {[run.agent, run.model]
-                                  .map((part) => part?.trim())
-                                  .filter(Boolean)
-                                  .join(' · ') || '—'}
-                              </td>
-                              <td className="cake-tabular">{formatDurationMs(run.durationMs)}</td>
-                              <td className="cake-tabular">
-                                {run.costUsd === 0 ? '$0' : formatUsd(run.costUsd)}
-                              </td>
-                              <td>
-                                <div className="learning-run-result">
-                                  <span>{formatRunVerification(run)}</span>
-                                  {run.verificationTier === 'unverified' && (
-                                    <span
-                                      className="learning-verify-actions"
-                                      onClick={(e) => e.stopPropagation()}
-                                    >
-                                      <button
-                                        type="button"
-                                        className="cake-btn cake-btn--sm"
-                                        disabled={isVerifying}
-                                        onClick={() => {
-                                          void handleVerifyRun(run.runId, 'pass');
-                                        }}
-                                      >
-                                        Accept
-                                      </button>
+                      <div className="learning-cost-stack">
+                        {subscriptions.length > 0 && (
+                          <div className="learning-table-wrap">
+                            <table className="cake-table">
+                              <thead>
+                                <tr>
+                                  <th scope="col">Plan</th>
+                                  <th scope="col">Monthly</th>
+                                  <th scope="col">Runs this month</th>
+                                  <th scope="col">API value</th>
+                                  <th scope="col">Effective / run</th>
+                                  <th scope="col">Value multiplier</th>
+                                  <th scope="col">
+                                    <span className="sr-only">Actions</span>
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {subscriptions.map((plan) => (
+                                  <tr
+                                    key={plan.id}
+                                    style={{ cursor: 'pointer' }}
+                                    onClick={() => {
+                                      setPlanEngineKey(plan.engineKey);
+                                      setPlanLabel(plan.label);
+                                      setPlanMonthlyCost(String(plan.monthlyCostUsd));
+                                      setPlanFormOpen(true);
+                                    }}
+                                  >
+                                    <th scope="row">
+                                      <span>{plan.label}</span>{' '}
+                                      <span className="cake-mono learning-sub-engine">
+                                        ({plan.engineKey})
+                                      </span>
+                                    </th>
+                                    <td className="cake-tabular">
+                                      {plan.monthlyCostUsd === 0
+                                        ? '$0'
+                                        : formatUsd(plan.monthlyCostUsd)}
+                                    </td>
+                                    <td className="cake-tabular">{plan.runsThisMonth}</td>
+                                    <td className="cake-tabular">
+                                      {formatUsd(plan.apiEquivalentUsd)}
+                                    </td>
+                                    <td className="cake-tabular">
+                                      {plan.effectiveCostPerRunUsd === null
+                                        ? 'Not used yet'
+                                        : formatUsd(plan.effectiveCostPerRunUsd)}
+                                    </td>
+                                    <td className="cake-tabular">
+                                      {plan.valueMultiplier === null
+                                        ? 'Not used yet'
+                                        : `${plan.valueMultiplier.toFixed(1)}×`}
+                                    </td>
+                                    <td onClick={(e) => e.stopPropagation()}>
                                       <button
                                         type="button"
                                         className="cake-btn cake-btn--sm cake-btn--danger"
-                                        disabled={isVerifying}
+                                        disabled={removingPlanId === plan.id}
                                         onClick={() => {
-                                          void handleVerifyRun(run.runId, 'fail');
+                                          void handleRemoveSubscriptionPlan(plan.id);
                                         }}
                                       >
-                                        Flag
+                                        {removingPlanId === plan.id ? 'Removing…' : 'Remove'}
                                       </button>
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        {projectCosts.length > 0 && (
+                          <div className="learning-table-wrap">
+                            <table className="cake-table">
+                              <thead>
+                                <tr>
+                                  <th scope="col">Project</th>
+                                  <th scope="col">Runs</th>
+                                  <th scope="col">Checks passed</th>
+                                  <th scope="col">Direct API</th>
+                                  <th scope="col">Plan share</th>
+                                  <th scope="col">Total cost</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {projectCosts.map((proj) => (
+                                  <tr key={proj.projectId ?? '__none__'}>
+                                    <th scope="row">{proj.projectName}</th>
+                                    <td className="cake-tabular">{proj.runs}</td>
+                                    <td>
+                                      {proj.verifiedPassRate === null
+                                        ? 'No verified runs yet'
+                                        : `${Math.round(proj.verifiedPassRate * 100)}%`}
+                                    </td>
+                                    <td className="cake-tabular">
+                                      {formatUsd(proj.directApiCostUsd)}
+                                    </td>
+                                    <td className="cake-tabular">
+                                      {formatUsd(proj.amortizedSubCostUsd)}
+                                    </td>
+                                    <td className="cake-tabular">
+                                      {formatUsd(proj.totalEffectiveCostUsd)}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        {subscriptions.length === 0 &&
+                          projectCosts.length === 0 &&
+                          !loadingRouting && (
+                            <p className="settings-row__desc" style={{ margin: 0 }}>
+                              Add a subscription plan or complete runs to see amortized cost per
+                              run and project spend.
+                            </p>
+                          )}
+                      </div>
+                    </div>
+
+                    <LearningMarketSection
+                      instanceInfo={instanceInfo}
+                      subscriptions={subscriptions}
+                      customEndpoints={customEndpoints}
+                      onSubscriptionsUpdated={() => loadRoutingData(costWindow)}
+                      onCustomEndpointsChange={onCustomEndpointsChange}
+                    />
+
+                    <div>
+                      <div className="learning-section-header">
+                        <h2 className="learning-section-title">Latest runs</h2>
+                        <button
+                          type="button"
+                          className="cake-btn cake-btn--sm"
+                          disabled={loading}
+                          onClick={() => {
+                            void onRefresh();
+                          }}
+                        >
+                          {loading ? 'Refreshing…' : 'Refresh'}
+                        </button>
+                      </div>
+
+                      {runs.length === 0 ? (
+                        <p className="settings-row__desc" style={{ margin: 0 }}>
+                          No runs recorded in run history yet. Start a chat to record your first
+                          run.
+                        </p>
+                      ) : (
+                        <div className="learning-table-wrap">
+                          <table className="cake-table">
+                            <thead>
+                              <tr>
+                                <th scope="col" style={{ width: '10%' }}>Time</th>
+                                <th scope="col" style={{ width: '15%' }}>Task</th>
+                                <th scope="col" style={{ width: '25%' }}>Used</th>
+                                <th scope="col" style={{ width: '11%' }}>Took</th>
+                                <th scope="col" style={{ width: '12%' }}>Cost</th>
+                                <th scope="col" style={{ width: '27%' }}>Result</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {runs.map((run) => {
+                                const isVerifying = verifyingRunId === run.runId;
+                                return (
+                                  <tr
+                                    key={run.runId}
+                                    onClick={() => setSelectedRun(run)}
+                                    style={{ cursor: 'pointer' }}
+                                  >
+                                    <th
+                                      scope="row"
+                                      className="cake-tabular"
+                                      style={{ color: 'var(--cake-ink-muted)' }}
+                                    >
+                                      {formatClockTime(run.timestamp)}
+                                    </th>
+                                    <td>{run.taskType}</td>
+                                    <td>
+                                      {[run.agent, run.model]
+                                        .map((part) => part?.trim())
+                                        .filter(Boolean)
+                                        .join(' · ') || '—'}
+                                    </td>
+                                    <td className="cake-tabular">
+                                      {formatDurationMs(run.durationMs)}
+                                    </td>
+                                    <td className="cake-tabular">
+                                      {run.costUsd === 0 ? '$0' : formatUsd(run.costUsd)}
+                                    </td>
+                                    <td>
+                                      <div className="learning-run-result">
+                                        <span>{formatRunVerification(run)}</span>
+                                        {run.verificationTier === 'unverified' && (
+                                          <span
+                                            className="learning-verify-actions"
+                                            onClick={(e) => e.stopPropagation()}
+                                          >
+                                            <button
+                                              type="button"
+                                              className="cake-btn cake-btn--sm"
+                                              disabled={isVerifying}
+                                              onClick={() => {
+                                                void handleVerifyRun(run.runId, 'pass');
+                                              }}
+                                            >
+                                              Accept
+                                            </button>
+                                            <button
+                                              type="button"
+                                              className="cake-btn cake-btn--sm cake-btn--danger"
+                                              disabled={isVerifying}
+                                              onClick={() => {
+                                                void handleVerifyRun(run.runId, 'fail');
+                                              }}
+                                            >
+                                              Flag
+                                            </button>
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1548,6 +1702,7 @@ export function LearningScreen({
                             setSelectedFilePath(file.relativePath);
                             setNewSkillOpen(false);
                             setEditingFile(false);
+                            setConfirmDeleteFilePath(null);
                           }}
                         >
                           <span className="learning-file-item__name-row">
@@ -1754,14 +1909,44 @@ export function LearningScreen({
                               {savingFile ? 'Saving…' : 'Save'}
                             </button>
                           </>
+                        ) : confirmDeleteFilePath === selectedFile.relativePath ? (
+                          <>
+                            <button
+                              type="button"
+                              className="cake-btn cake-btn--sm cake-btn--danger"
+                              disabled={deletingFile}
+                              onClick={() => {
+                                void handleDeleteSelectedFileOrSkill(selectedFile);
+                              }}
+                            >
+                              {deletingFile ? 'Deleting…' : 'Confirm delete'}
+                            </button>
+                            <button
+                              type="button"
+                              className="cake-btn cake-btn--sm"
+                              disabled={deletingFile}
+                              onClick={() => setConfirmDeleteFilePath(null)}
+                            >
+                              Cancel
+                            </button>
+                          </>
                         ) : (
-                          <button
-                            type="button"
-                            className="cake-btn cake-btn--sm"
-                            onClick={handleStartEditFile}
-                          >
-                            Edit
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="cake-btn cake-btn--sm cake-btn--danger"
+                              onClick={() => setConfirmDeleteFilePath(selectedFile.relativePath)}
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              className="cake-btn cake-btn--sm"
+                              onClick={handleStartEditFile}
+                            >
+                              Edit
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>

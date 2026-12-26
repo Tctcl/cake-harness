@@ -7,6 +7,7 @@ import type {
   AgentMode,
   ApprovalRecord,
   CheckRunResult,
+  CustomEndpointRecord,
   MarketSnapshot,
   PermissionMode,
   RunLogEntry,
@@ -94,6 +95,38 @@ export function parseModelPatchSpec(raw: string): {
   }
 
   return { model: trimmed };
+}
+
+/**
+ * Resolves a paired (non-revoked) worker by exact ID or case-insensitive name prefix,
+ * preferring online workers when multiple share a name or prefix.
+ */
+export function resolveWorkerByNameOrId(
+  workers: readonly WorkerRecord[],
+  query: string,
+): WorkerRecord | null {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const active = workers.filter((w) => w.status !== 'revoked');
+  const exactId = active.find((w) => w.id === trimmed);
+  if (exactId) {
+    return exactId;
+  }
+
+  const lower = trimmed.toLowerCase();
+  const exactNames = active.filter((w) => w.name.toLowerCase() === lower);
+  if (exactNames.length > 0) {
+    return exactNames.find((w) => w.status === 'online') ?? exactNames[0] ?? null;
+  }
+
+  const prefixMatches = active.filter((w) => w.name.toLowerCase().startsWith(lower));
+  if (prefixMatches.length > 0) {
+    return prefixMatches.find((w) => w.status === 'online') ?? prefixMatches[0] ?? null;
+  }
+
+  return null;
 }
 
 export interface TuiSessionData {
@@ -543,6 +576,8 @@ export class CakeHubClient {
   async updateThread(
     threadId: string,
     patch: {
+      environmentId?: string | null | undefined;
+      environmentLabel?: string | null | undefined;
       agentEngine?: string | undefined;
       model?: string | undefined;
       mode?: AgentMode | undefined;
@@ -550,6 +585,8 @@ export class CakeHubClient {
     },
   ): Promise<ThreadRecord> {
     const body: Record<string, unknown> = {};
+    if (patch.environmentId !== undefined) body.environmentId = patch.environmentId;
+    if (patch.environmentLabel !== undefined) body.environmentLabel = patch.environmentLabel;
     if (patch.agentEngine !== undefined) body.agentEngine = patch.agentEngine;
     if (patch.model !== undefined) body.model = patch.model;
     if (patch.mode !== undefined) body.mode = patch.mode;
@@ -581,6 +618,23 @@ export class CakeHubClient {
     await this.#request<void>(`/api/threads/${encodeURIComponent(threadId)}/stop`, {
       method: 'POST',
     });
+  }
+
+  async approvePlan(
+    threadId: string,
+    planId: string,
+    opts?: { autoContinue?: boolean | undefined; clientMutationId?: string | undefined },
+  ): Promise<{ mode: AgentMode; runId?: string | null | undefined }> {
+    return this.#request<{ mode: AgentMode; runId?: string | null | undefined }>(
+      `/api/threads/${encodeURIComponent(threadId)}/plans/${encodeURIComponent(planId)}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(opts?.autoContinue !== undefined ? { autoContinue: opts.autoContinue } : {}),
+          clientMutationId: opts?.clientMutationId ?? crypto.randomUUID(),
+        }),
+      },
+    );
   }
 
   async getActiveRuns(): Promise<ActiveRunsResponse> {
@@ -632,6 +686,11 @@ export class CakeHubClient {
   async listWorkers(): Promise<WorkerRecord[]> {
     const data = await this.#request<unknown>('/api/workers');
     return unwrapArray<WorkerRecord>(data, 'workers');
+  }
+
+  async listCustomEndpoints(): Promise<CustomEndpointRecord[]> {
+    const data = await this.#request<unknown>('/api/endpoints');
+    return unwrapArray<CustomEndpointRecord>(data, 'endpoints');
   }
 
   async getChanges(threadId: string): Promise<ThreadChangesResponse> {

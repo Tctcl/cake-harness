@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import type { BridgedMcpServerSummary, BridgedMcpTool } from '@cake/shared';
 import type { ActivityLog, WorkerLocalActivityEntry } from './activity-log.js';
 import {
@@ -44,6 +44,35 @@ export function validateLocalMcpEndpoint(
   return { ok: true, url: new URL(endpoint) };
 }
 
+const STDIO_RPC_TIMEOUT_MS = 15_000;
+const STDIO_STDERR_TAIL_CHARS = 1024;
+
+interface PendingStdioRpc {
+  readonly method: string;
+  readonly resolve: (result: unknown) => void;
+  readonly reject: (err: Error) => void;
+  readonly timer: NodeJS.Timeout;
+}
+
+interface StdioMcpSession {
+  readonly serverId: string;
+  readonly command: string;
+  readonly argsKey: string;
+  readonly child: ChildProcessWithoutNullStreams;
+  readonly pending: Map<number, PendingStdioRpc>;
+  readyPromise: Promise<void>;
+  closed: boolean;
+  stdoutBuf: string;
+  stderrTail: string;
+}
+
+class StdioSessionClosedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StdioSessionClosedError';
+  }
+}
+
 /**
  * Bridges local MCP servers (e.g., Ghosthands MCP on `127.0.0.1`) over worker-local
  * JSON-RPC 2.0, strictly gated by `policy.allowLocalMcpBridge` (default `false`).
@@ -53,6 +82,7 @@ export class McpBridge {
   private readonly activityLog: ActivityLog;
   private readonly onActivity: ((entry: WorkerLocalActivityEntry) => void) | undefined;
   private readonly inProcessAdapters = new Map<string, InProcessMcpAdapter>();
+  readonly #stdioSessions = new Map<string, StdioMcpSession>();
   private nextRpcId = 1;
 
   constructor(
@@ -63,6 +93,17 @@ export class McpBridge {
     this.getPolicy = getPolicy;
     this.activityLog = activityLog;
     this.onActivity = onActivity;
+  }
+
+  close(): void {
+    for (const session of [...this.#stdioSessions.values()]) {
+      this.terminateStdioSession(session, `Stdio MCP session '${session.serverId}' closed`);
+    }
+    this.#stdioSessions.clear();
+  }
+
+  shutdown(): void {
+    this.close();
   }
 
   registerInProcessAdapter(serverId: string, adapter: InProcessMcpAdapter): void {
@@ -236,7 +277,7 @@ export class McpBridge {
     if (!server.command) {
       throw new Error(`Stdio MCP server '${server.id}' has no command configured`);
     }
-    return this.stdioJsonRpc(server.command, server.args ?? [], method, params);
+    return this.stdioJsonRpc(server, method, params);
   }
 
   private async httpJsonRpc(
@@ -290,86 +331,229 @@ export class McpBridge {
   }
 
   private async stdioJsonRpc(
-    command: string,
-    args: readonly string[],
+    server: WorkerMcpServerConfig,
     method: string,
     params: Record<string, unknown>,
   ): Promise<unknown> {
+    const first = this.getOrStartStdioSession(server);
+    try {
+      await first.session.readyPromise;
+      return await this.sendStdioRequest(first.session, method, params);
+    } catch (err) {
+      if (first.reused && (first.session.closed || err instanceof StdioSessionClosedError)) {
+        this.terminateStdioSession(
+          first.session,
+          `Stdio MCP session '${server.id}' restarted`,
+        );
+        const retry = this.getOrStartStdioSession(server);
+        await retry.session.readyPromise;
+        return await this.sendStdioRequest(retry.session, method, params);
+      }
+      if (first.session.closed) {
+        this.terminateStdioSession(
+          first.session,
+          `Stdio MCP session '${server.id}' failed`,
+        );
+      }
+      throw err;
+    }
+  }
+
+  private getOrStartStdioSession(server: WorkerMcpServerConfig): {
+    session: StdioMcpSession;
+    reused: boolean;
+  } {
+    const command = server.command!;
+    const args = server.args ?? [];
+    const argsKey = JSON.stringify(args);
+
+    const existing = this.#stdioSessions.get(server.id);
+    if (
+      existing &&
+      !existing.closed &&
+      existing.child.exitCode === null &&
+      !existing.child.killed &&
+      existing.command === command &&
+      existing.argsKey === argsKey
+    ) {
+      return { session: existing, reused: true };
+    }
+
+    if (existing) {
+      this.terminateStdioSession(
+        existing,
+        `Stdio MCP session '${server.id}' replaced`,
+      );
+    }
+
+    const child = spawn(command, [...args], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    const session: StdioMcpSession = {
+      serverId: server.id,
+      command,
+      argsKey,
+      child,
+      pending: new Map(),
+      readyPromise: Promise.resolve(),
+      closed: false,
+      stdoutBuf: '',
+      stderrTail: '',
+    };
+    this.#stdioSessions.set(server.id, session);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (session.closed) {
+        return;
+      }
+      session.stdoutBuf += chunk.toString('utf8');
+      const lines = session.stdoutBuf.split(/\r?\n/);
+      session.stdoutBuf = lines.pop() ?? '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const msg = JSON.parse(trimmed) as {
+            id?: unknown;
+            result?: unknown;
+            error?: { message?: string };
+          };
+          if (typeof msg.id === 'number') {
+            const pending = session.pending.get(msg.id);
+            if (!pending) {
+              continue;
+            }
+            clearTimeout(pending.timer);
+            session.pending.delete(msg.id);
+            if (msg.error) {
+              pending.reject(new Error(msg.error.message ?? 'Stdio MCP error'));
+            } else {
+              pending.resolve(msg.result ?? {});
+            }
+          }
+        } catch {
+          // Ignore non-JSON diagnostic lines
+        }
+      }
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (session.closed) {
+        return;
+      }
+      session.stderrTail += chunk.toString('utf8');
+      if (session.stderrTail.length > STDIO_STDERR_TAIL_CHARS) {
+        session.stderrTail = session.stderrTail.slice(-STDIO_STDERR_TAIL_CHARS);
+      }
+    });
+
+    child.once('error', (err) => {
+      const stderr = session.stderrTail.trim();
+      const suffix = stderr ? `: ${stderr}` : '';
+      this.terminateStdioSession(
+        session,
+        `Stdio MCP process error (${err.message})${suffix}`,
+      );
+    });
+
+    child.once('exit', (code, signal) => {
+      const reason = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`;
+      const stderr = session.stderrTail.trim();
+      const suffix = stderr ? `: ${stderr}` : '';
+      this.terminateStdioSession(
+        session,
+        `Stdio MCP process exited (${reason}) before replying${suffix}`,
+      );
+    });
+
+    session.readyPromise = (async () => {
+      await this.sendStdioRequest(session, 'initialize', {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: 'cake-worker', version: '0.1.0' },
+      });
+      if (session.closed || session.child.stdin.destroyed || !session.child.stdin.writable) {
+        throw new StdioSessionClosedError(
+          `Stdio MCP server '${server.id}' closed during initialization`,
+        );
+      }
+      session.child.stdin.write(
+        `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`,
+      );
+    })();
+    session.readyPromise.catch(() => undefined);
+
+    return { session, reused: false };
+  }
+
+  private sendStdioRequest(
+    session: StdioMcpSession,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    if (session.closed || session.child.stdin.destroyed || !session.child.stdin.writable) {
+      return Promise.reject(
+        new StdioSessionClosedError(`Stdio MCP session '${session.serverId}' is closed`),
+      );
+    }
+
     const id = this.nextRpcId++;
     return new Promise((resolvePromise, rejectPromise) => {
-      const child = spawn(command, [...args], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
-
-      let buf = '';
       const timer = setTimeout(() => {
-        try {
-          child.kill();
-        } catch {
-          // Ignore
-        }
+        session.pending.delete(id);
         rejectPromise(new Error(`Stdio MCP call '${method}' timed out`));
-      }, 15_000);
+      }, STDIO_RPC_TIMEOUT_MS);
+      timer.unref();
 
-      const cleanup = () => clearTimeout(timer);
-
-      child.stdout.on('data', (chunk: Buffer) => {
-        buf += chunk.toString('utf8');
-        const lines = buf.split(/\r?\n/);
-        buf = lines.pop() ?? '';
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          try {
-            const msg = JSON.parse(trimmed) as {
-              id?: number;
-              result?: unknown;
-              error?: { message?: string };
-            };
-            if (msg.id === id) {
-              cleanup();
-              try {
-                child.kill();
-              } catch {
-                // Ignore
-              }
-              if (msg.error) {
-                rejectPromise(new Error(msg.error.message ?? 'Stdio MCP error'));
-              } else {
-                resolvePromise(msg.result ?? {});
-              }
-              return;
-            }
-          } catch {
-            // Ignore non-JSON lines
-          }
-        }
+      session.pending.set(id, {
+        method,
+        resolve: resolvePromise,
+        reject: rejectPromise,
+        timer,
       });
 
-      child.once('error', (err) => {
-        cleanup();
-        rejectPromise(err);
-      });
-
-      child.once('exit', (code) => {
-        cleanup();
-        rejectPromise(new Error(`Stdio MCP process exited (${code ?? 'unknown'}) before replying`));
-      });
-
-      const initMsg = JSON.stringify({
-        jsonrpc: '2.0',
-        id: 0,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2024-11-05',
-          capabilities: {},
-          clientInfo: { name: 'cake-worker', version: '0.1.0' },
-        },
-      });
-      const callMsg = JSON.stringify({ jsonrpc: '2.0', id, method, params });
-      child.stdin.write(`${initMsg}\n${callMsg}\n`);
+      const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params });
+      try {
+        session.child.stdin.write(`${payload}\n`);
+      } catch (err) {
+        clearTimeout(timer);
+        session.pending.delete(id);
+        rejectPromise(
+          new StdioSessionClosedError(
+            err instanceof Error ? err.message : 'Failed to write to stdio MCP stdin',
+          ),
+        );
+      }
     });
+  }
+
+  private terminateStdioSession(session: StdioMcpSession, reason: string): void {
+    if (this.#stdioSessions.get(session.serverId) === session) {
+      this.#stdioSessions.delete(session.serverId);
+    }
+    if (session.closed) {
+      return;
+    }
+    session.closed = true;
+
+    for (const [id, pending] of session.pending.entries()) {
+      clearTimeout(pending.timer);
+      session.pending.delete(id);
+      pending.reject(new StdioSessionClosedError(reason));
+    }
+
+    try {
+      session.child.stdin.end();
+    } catch {
+      // Ignore
+    }
+    try {
+      session.child.kill();
+    } catch {
+      // Ignore
+    }
   }
 
   private recordActivity(

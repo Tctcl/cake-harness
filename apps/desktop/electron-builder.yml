@@ -1,19 +1,36 @@
 appId: com.cake.desktop
 productName: Cake
 icon: ../../design/brand/icon/cake-icon-512.png
+directories:
+  output: release
 files:
   - dist/**/*
   - package.json
 extraResources:
   - from: ../../design/brand/icon/cake-icon-512.png
     to: cake-icon-512.png
+  - from: ../../packages/worker/dist/cake-worker-bundle.mjs
+    to: worker/cake-worker.mjs
+  - from: scripts/install-worker-cli.ps1
+    to: worker/install-worker-cli.ps1
 win:
   target:
     - nsis
     - portable
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  include: build/installer.nsh
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
 mac:
   target:
     - dmg
 linux:
   target:
     - AppImage
+publish:
+  - provider: github
+    owner: Tctcl
+    repo: cake-harness
+    releaseType: prerelease

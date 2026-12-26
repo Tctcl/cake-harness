@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { UserPublic } from '@cake/shared';
+import type { AdminAssistState, UserPublic } from '@cake/shared';
 import type { PiEngine } from '../agent/pi-engine.js';
 import type { RunsLogger } from '../agent/runs-log.js';
 import type { HubConfig } from '../config.js';
@@ -37,6 +37,12 @@ export interface HubServices {
 export interface AuthContext {
   readonly user: UserPublic;
   readonly sessionId: string;
+  readonly realAdminUser?: UserPublic | undefined;
+  readonly assist?: AdminAssistState | undefined;
+}
+
+export interface AdminAuthContext extends AuthContext {
+  readonly adminUser: UserPublic;
 }
 
 export function isHttpsRequest(request: FastifyRequest, config: HubConfig): boolean {
@@ -94,6 +100,29 @@ export async function getOptionalAuth(
   if (!found) {
     return undefined;
   }
+  if (found.user.disabled === true) {
+    await services.store.deleteSession(found.session.id).catch(() => undefined);
+    return undefined;
+  }
+  if (found.user.isAdmin === true && found.session.actingAsUserId) {
+    const targetUser = await services.store.getUserById(found.session.actingAsUserId);
+    if (targetUser) {
+      return {
+        user: targetUser,
+        sessionId: found.session.id,
+        realAdminUser: found.user,
+        assist: {
+          active: true,
+          realAdminUserId: found.user.id,
+          realAdminUsername: found.user.username,
+          targetUserId: targetUser.id,
+          targetUsername: targetUser.username,
+          startedAt: found.session.assistStartedAt ?? found.session.createdAt,
+        },
+      };
+    }
+    await services.store.setSessionAssist(found.session.id, null).catch(() => undefined);
+  }
   return { user: found.user, sessionId: found.session.id };
 }
 
@@ -114,14 +143,15 @@ export async function requireAdmin(
   request: FastifyRequest,
   reply: FastifyReply,
   services: HubServices,
-): Promise<AuthContext | undefined> {
+): Promise<AdminAuthContext | undefined> {
   const auth = await requireAuth(request, reply, services);
   if (!auth) {
     return undefined;
   }
-  if (!auth.user.isAdmin) {
+  const adminUser = auth.realAdminUser ?? auth.user;
+  if (!adminUser.isAdmin) {
     await reply.status(403).send({ error: 'Admin privileges required' });
     return undefined;
   }
-  return auth;
+  return { ...auth, adminUser };
 }

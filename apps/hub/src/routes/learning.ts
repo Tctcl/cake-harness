@@ -8,6 +8,7 @@ import {
   computeProjectCostRollup,
   computeSubscriptions,
   computeTaskRoutes,
+  type CostRollupWindow,
 } from '../learning/analytics.js';
 import { decryptSecret } from '../security/crypto.js';
 import { requireAuth, type HubServices } from './context.js';
@@ -87,6 +88,8 @@ const MarketCategorySchema = z.enum([
   'lightspeed',
   'aggregator',
 ]);
+
+const CostWindowSchema = z.enum(['month', '30d', 'all']);
 
 function handleLearningError(reply: FastifyReply, err: unknown) {
   if (err instanceof StoreNotFoundError) {
@@ -210,6 +213,27 @@ export function registerLearningRoutes(app: FastifyInstance, services: HubServic
     }
   });
 
+  app.delete('/api/learning/files', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const q = request.query as { path?: string; relativePath?: string };
+    const targetPath = (q.path ?? q.relativePath ?? '').trim();
+    if (!targetPath) {
+      return reply.status(400).send({ error: 'Query parameter "path" is required.' });
+    }
+    try {
+      const deleted = await services.knowledgeTree.deleteFile(auth.user.id, targetPath);
+      if (!deleted) {
+        return reply.status(404).send({ error: 'Knowledge file not found.' });
+      }
+      return { ok: true, deleted: true };
+    } catch (err) {
+      return handleLearningError(reply, err);
+    }
+  });
+
   app.get('/api/learning/skills', async (request, reply) => {
     const auth = await requireAuth(request, reply, services);
     if (!auth) {
@@ -259,7 +283,27 @@ export function registerLearningRoutes(app: FastifyInstance, services: HubServic
     }
   });
 
-  const buildRoutingSnapshot = async (userId: string) => {
+  app.delete('/api/learning/skills/:slug', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const { slug } = request.params as { slug: string };
+    try {
+      const deleted = await services.knowledgeTree.deleteSkill(auth.user.id, slug);
+      if (!deleted) {
+        return reply.status(404).send({ error: 'Skill not found.' });
+      }
+      return { ok: true, deleted: true };
+    } catch (err) {
+      return handleLearningError(reply, err);
+    }
+  });
+
+  const buildRoutingSnapshot = async (
+    userId: string,
+    window: CostRollupWindow = 'month',
+  ) => {
     const [runs, overrides, storedSubs, projects, threads] = await Promise.all([
       services.store.listRuns(userId, 2000),
       services.store.listTaskRoutes(userId),
@@ -270,8 +314,32 @@ export function registerLearningRoutes(app: FastifyInstance, services: HubServic
     const now = new Date();
     const routes = computeTaskRoutes(runs, overrides, storedSubs);
     const subscriptions = computeSubscriptions(storedSubs, runs, now);
-    const projectCosts = computeProjectCostRollup(projects, threads, runs, storedSubs, now);
+    const projectCosts = computeProjectCostRollup(
+      projects,
+      threads,
+      runs,
+      storedSubs,
+      now,
+      window,
+    );
     return { routes, subscriptions, projectCosts };
+  };
+
+  const resolveWindowQuery = (
+    rawWindow: string | undefined,
+    reply: FastifyReply,
+  ): CostRollupWindow | undefined => {
+    if (!rawWindow || rawWindow.trim() === '') {
+      return 'month';
+    }
+    const parsed = CostWindowSchema.safeParse(rawWindow.trim());
+    if (!parsed.success) {
+      void reply
+        .status(400)
+        .send({ error: 'Invalid window parameter. Expected month, 30d, or all.' });
+      return undefined;
+    }
+    return parsed.data;
   };
 
   app.get('/api/learning/routing', async (request, reply) => {
@@ -279,7 +347,26 @@ export function registerLearningRoutes(app: FastifyInstance, services: HubServic
     if (!auth) {
       return;
     }
-    return buildRoutingSnapshot(auth.user.id);
+    const q = request.query as { window?: string };
+    const window = resolveWindowQuery(q.window, reply);
+    if (!window) {
+      return;
+    }
+    return buildRoutingSnapshot(auth.user.id, window);
+  });
+
+  app.get('/api/learning/analytics', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const q = request.query as { window?: string };
+    const window = resolveWindowQuery(q.window, reply);
+    if (!window) {
+      return;
+    }
+    const snapshot = await buildRoutingSnapshot(auth.user.id, window);
+    return { window, ...snapshot };
   });
 
   app.put('/api/learning/routing/:taskType', async (request, reply) => {
@@ -352,6 +439,32 @@ export function registerLearningRoutes(app: FastifyInstance, services: HubServic
     }
     const snapshot = await buildRoutingSnapshot(auth.user.id);
     return { subscriptions: snapshot.subscriptions, projectCosts: snapshot.projectCosts };
+  });
+
+  app.delete('/api/learning/subscriptions/:id', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const { id } = request.params as { id: string };
+    const cleanId = id.trim();
+    if (!cleanId) {
+      return reply.status(400).send({ error: 'Subscription id is required.' });
+    }
+    const existing = await services.store.listSubscriptions(auth.user.id);
+    const target = existing.find((s) => s.id === cleanId || s.engineKey === cleanId);
+    if (!target) {
+      return reply.status(404).send({ error: 'Subscription not found.' });
+    }
+    const remaining = existing
+      .filter((s) => s.id !== target.id)
+      .map((s) => ({
+        engineKey: s.engineKey,
+        label: s.label,
+        monthlyCostUsd: s.monthlyCostUsd,
+      }));
+    await services.store.replaceSubscriptions(auth.user.id, remaining);
+    return { ok: true };
   });
 
   app.post('/api/runs/:runId/verify', async (request, reply) => {

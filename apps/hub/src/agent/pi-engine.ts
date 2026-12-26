@@ -18,9 +18,11 @@ import {
   createProvider,
   type Api,
   type AssistantMessage,
+  type ImageContent,
   type Model,
   type Models,
   type MutableModels,
+  type TextContent,
 } from '@earendil-works/pi-ai';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import { builtinModels } from '@earendil-works/pi-ai/providers/all';
@@ -41,6 +43,7 @@ import {
   type EntryId,
   type RunEnd,
   type RunEndApi,
+  type Submission,
   type ToolExecutionResult,
   type ToolRegistration,
 } from '@earendil-works/pi-durable';
@@ -56,7 +59,7 @@ import {
   listBuiltinSelfSkillSummaries,
 } from '../knowledge/self-guides.js';
 import { KnowledgePathError, LESSON_CONTEXT_TOKEN_LIMIT, composeSkillMenu, type KnowledgeTree } from '../knowledge/tree.js';
-import { computeTaskRoutes } from '../learning/analytics.js';
+import { classifyTaskType, computeTaskRoutes } from '../learning/analytics.js';
 import { MARKET_FEED_DEFS, type MarketSyncService } from '../learning/market-sync.js';
 import {
   CATALOG_VERIFIED_AT,
@@ -108,6 +111,26 @@ const AUTO_PROVIDER_PRIORITY = [
   'deepseek',
 ] as const;
 
+const VERIFY_EXECUTION_TOOLS = new Set([
+  'cake_run_shell',
+  'cake_noca_action',
+  'cake_mcp_call_tool',
+]);
+
+function isVerifyPrompt(text: string): boolean {
+  const trimmed = text.trim();
+  return /^\/(?:verify|cake-qa-verify)\b/i.test(trimmed) || text.includes('/cake-qa-verify');
+}
+
+function isTransientRateLimitOrOverloadError(errorMessage: string | undefined): boolean {
+  if (!errorMessage) {
+    return false;
+  }
+  return /(?:\b429\b|\b529\b|rate[-_\s]?limit|too many requests|overloaded|resource_exhausted|quota exceeded)/i.test(
+    errorMessage,
+  );
+}
+
 export interface PiEngineOptions {
   readonly store: HubStore;
   readonly runsLogger: RunsLogger;
@@ -125,11 +148,31 @@ export interface PiEngineOptions {
   readonly requireZdrAdvisory?: boolean | undefined;
 }
 
+export interface ImageAttachmentInput {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly dataBase64: string;
+}
+
+interface PendingSteerEntry {
+  readonly text: string;
+  readonly authorName?: string | undefined;
+  readonly userEvent: ThreadEvent;
+  readonly submission: Submission;
+}
+
+interface QueuedFollowUpEntry {
+  readonly text: string;
+  readonly authorName?: string | undefined;
+  readonly userEvent: ThreadEvent;
+}
+
 interface ActivePiTurnState {
   readonly runId: string;
   readonly rootRunId: string;
   readonly userId: string;
   readonly threadId: string;
+  readonly title: string;
   readonly projectId: string | null;
   readonly parentRunId: string | null;
   readonly depth: number;
@@ -144,12 +187,18 @@ interface ActivePiTurnState {
   readonly mode: AgentMode;
   readonly permissionMode: PermissionMode;
   readonly isGuest: boolean;
+  readonly isVerifyTurn: boolean;
+  readonly failoverAttempted: boolean;
+  readonly promptText: string;
   readonly environment: string;
   readonly startedAtMs: number;
   readonly assistantMessageId: string;
   readonly abortController: AbortController;
   readonly doomLoopBreaker: DoomLoopBreaker;
+  readonly pendingSteers: PendingSteerEntry[];
+  readonly queuedFollowUps: QueuedFollowUpEntry[];
   streamedTextLen: number;
+  lastStreamMsgTimestamp: number | undefined;
   emittedEntryIds: Set<number>;
   watch: ConversationWatch | undefined;
   abortReason: 'paused' | 'cancelled' | null;
@@ -178,7 +227,7 @@ function buildCustomOpenAiModel(
     api: 'openai-completions',
     provider: providerOverride ?? endpoint.providerId,
     baseUrl: endpoint.baseUrl,
-    input: ['text'],
+    input: ['text', 'image'],
     reasoning: false,
     contextWindow: 128_000,
     maxTokens: 4096,
@@ -202,6 +251,7 @@ interface EngineToolBundle {
   readonly spawnSubagent: ToolRegistration;
   readonly upsertProject: ToolRegistration;
   readonly writeKnowledge: ToolRegistration;
+  readonly proposeLesson: ToolRegistration;
   readonly webFetch: ToolRegistration;
   readonly nocaObserve: ToolRegistration;
   readonly nocaAction: ToolRegistration;
@@ -829,27 +879,73 @@ export class PiEngine {
             requiredGrant: 'execute',
             workerPermissionKey: 'shell',
             args,
-            run: async (env) => {
+            run: async (env, state) => {
               let output = '';
-              const execRes = await env.exec(
-                args.command,
-                {
-                  cwd: env.cwd,
-                  ...(args.timeout !== undefined ? { timeout: args.timeout } : {}),
-                  onOutput: (chunk) => {
-                    output += chunk;
+              let pendingChunk = '';
+              let lastFlushMs = 0;
+              let flushTimer: ReturnType<typeof setTimeout> | undefined;
+
+              const flushDelta = (): void => {
+                if (flushTimer !== undefined) {
+                  clearTimeout(flushTimer);
+                  flushTimer = undefined;
+                }
+                if (!pendingChunk || !engineRef) {
+                  return;
+                }
+                const chunk = pendingChunk;
+                pendingChunk = '';
+                lastFlushMs = Date.now();
+                engineRef.#eventHub.broadcastThreadEvent(state.userId, {
+                  seq: 0,
+                  threadId: state.threadId,
+                  timestamp: new Date().toISOString(),
+                  type: 'tool_output_delta',
+                  payload: {
+                    runId: state.runId,
+                    toolCallId: api.callId,
+                    chunk,
                   },
-                },
-                ctx,
-              );
-              if (!execRes.ok) {
-                return { text: execRes.error.message, isError: true };
+                });
+              };
+
+              try {
+                const execRes = await env.exec(
+                  args.command,
+                  {
+                    cwd: env.cwd,
+                    ...(args.timeout !== undefined ? { timeout: args.timeout } : {}),
+                    onOutput: (chunk) => {
+                      output += chunk;
+                      pendingChunk += chunk;
+                      const now = Date.now();
+                      if (
+                        Buffer.byteLength(pendingChunk, 'utf8') >= 512 ||
+                        now - lastFlushMs >= 150
+                      ) {
+                        flushDelta();
+                      } else if (flushTimer === undefined) {
+                        flushTimer = setTimeout(
+                          flushDelta,
+                          Math.max(10, 150 - (now - lastFlushMs)),
+                        );
+                        flushTimer.unref?.();
+                      }
+                    },
+                  },
+                  ctx,
+                );
+                if (!execRes.ok) {
+                  return { text: execRes.error.message, isError: true };
+                }
+                const exitCode = execRes.value.exitCode;
+                const combined = output.trim()
+                  ? `${output.trim()}\n[exitCode=${exitCode}]`
+                  : `[exitCode=${exitCode}]`;
+                return { text: combined, isError: exitCode !== 0 };
+              } finally {
+                flushDelta();
               }
-              const exitCode = execRes.value.exitCode;
-              const combined = output.trim()
-                ? `${output.trim()}\n[exitCode=${exitCode}]`
-                : `[exitCode=${exitCode}]`;
-              return { text: combined, isError: exitCode !== 0 };
             },
           },
           ctx,
@@ -1265,6 +1361,37 @@ export class PiEngine {
       },
     });
 
+    const proposeLessonTool = defineTool({
+      name: 'cake_propose_lesson',
+      description:
+        'Propose a candidate scoped Markdown lesson (me, global, domain/<name>, project/<slug>, app/<name>) for A/B testing and evidence-gated promotion.',
+      parameters: {
+        type: 'object',
+        properties: {
+          scope: { type: 'string' },
+          slug: { type: 'string' },
+          title: { type: 'string' },
+          rule: { type: 'string' },
+          rationale: { type: 'string' },
+        },
+        required: ['scope', 'title', 'rule'],
+        additionalProperties: false,
+      },
+      execute: async (rawArgs, api) => {
+        const args = rawArgs as {
+          scope: string;
+          slug?: string;
+          title: string;
+          rule: string;
+          rationale?: string;
+        };
+        if (!engineRef) {
+          return { output: [{ type: 'text', text: 'Engine not initialized.' }], isError: true };
+        }
+        return engineRef.#executeProposeLesson(api.conversationId, api.callId, args);
+      },
+    });
+
     const webFetchTool = defineTool({
       name: 'cake_web_fetch',
       description:
@@ -1402,6 +1529,7 @@ export class PiEngine {
       spawnSubagent: spawnSubagentTool,
       upsertProject: upsertProjectTool,
       writeKnowledge: writeKnowledgeTool,
+      proposeLesson: proposeLessonTool,
       webFetch: webFetchTool,
       nocaObserve: nocaObserveTool,
       nocaAction: nocaActionTool,
@@ -1427,6 +1555,7 @@ export class PiEngine {
           spawnSubagentTool,
           upsertProjectTool,
           writeKnowledgeTool,
+          proposeLessonTool,
           webFetchTool,
           nocaObserveTool,
           nocaActionTool,
@@ -1464,10 +1593,15 @@ export class PiEngine {
             persistWithinMs: 200,
           },
           afterFailedRun: 'withdraw',
-          retry: {
-            enabled: false,
-            maxRetries: 0,
-          },
+          retry: options.enableMockModel
+            ? {
+                enabled: false,
+                maxRetries: 0,
+              }
+            : {
+                enabled: true,
+                maxRetries: 3,
+              },
         },
         onReport: (report) => {
           if (report.kind === 'storage_failed') {
@@ -1511,48 +1645,22 @@ export class PiEngine {
   async resolveModelRef(
     userId: string,
     rawModel: string,
+    taskType?: string,
   ): Promise<ResolvedModelRef> {
-    const trimmed = rawModel.trim();
-    if (trimmed === '' || trimmed === 'auto') {
-      const userKeys = await this.#store.listApiKeys(userId);
-      const keyByProvider = new Map(userKeys.map((k) => [k.provider, k]));
-      const orderedKeys = [
-        ...AUTO_PROVIDER_PRIORITY.map((p) => keyByProvider.get(p)).filter(
-          (k): k is NonNullable<typeof k> => k !== undefined,
-        ),
-        ...userKeys.filter(
-          (k) => !(AUTO_PROVIDER_PRIORITY as readonly string[]).includes(k.provider),
-        ),
-      ];
+    const resolved = await this.#resolveModelRefInternal(userId, rawModel, taskType);
+    return {
+      provider: resolved.provider,
+      modelId: resolved.modelId,
+      ...(resolved.customEndpoint !== undefined ? { customEndpoint: resolved.customEndpoint } : {}),
+      ...(resolved.customModel !== undefined ? { customModel: resolved.customModel } : {}),
+    };
+  }
 
-      for (const key of orderedKeys) {
-        const defaultId = DEFAULT_PROVIDER_MODELS[key.provider];
-        if (defaultId && this.#baseModels.getModel(key.provider, defaultId)) {
-          return { provider: key.provider, modelId: defaultId };
-        }
-        const firstModel = this.#baseModels.getModels(key.provider)[0];
-        if (firstModel) {
-          return { provider: key.provider, modelId: firstModel.id };
-        }
-      }
-      const endpoints = await this.#store.listCustomEndpoints(userId);
-      for (const ep of endpoints) {
-        const firstCustomModel = ep.models[0];
-        if (firstCustomModel && (ep.isLocal || ep.hasApiKey)) {
-          return {
-            provider: ep.providerId,
-            modelId: firstCustomModel,
-            customEndpoint: ep,
-            customModel: buildCustomOpenAiModel(ep, firstCustomModel),
-          };
-        }
-      }
-      if (this.#enableMockModel) {
-        return { provider: MOCK_PROVIDER_ID, modelId: MOCK_MODEL_ID };
-      }
-      return { provider: 'anthropic', modelId: 'claude-sonnet-5-6' };
-    }
-
+  async #resolveExplicitModelRef(
+    userId: string,
+    trimmed: string,
+    preloadedEndpoints?: readonly CustomEndpointRecord[],
+  ): Promise<ResolvedModelRef> {
     const slashIndex = trimmed.indexOf('/');
     if (slashIndex > 0) {
       const provider = trimmed.slice(0, slashIndex);
@@ -1575,7 +1683,7 @@ export class PiEngine {
       return { provider, modelId };
     }
 
-    const endpoints = await this.#store.listCustomEndpoints(userId);
+    const endpoints = preloadedEndpoints ?? (await this.#store.listCustomEndpoints(userId));
     for (const ep of endpoints) {
       if (ep.models.includes(trimmed)) {
         return {
@@ -1591,6 +1699,121 @@ export class PiEngine {
     return { provider: inferredProvider, modelId: trimmed };
   }
 
+  async #resolveModelRefInternal(
+    userId: string,
+    rawModel: string,
+    taskType?: string,
+  ): Promise<ResolvedModelRef & { readonly routedTaskType?: string | undefined }> {
+    const trimmed = rawModel.trim();
+    if (trimmed === '' || trimmed === 'auto') {
+      const userKeys = await this.#store.listApiKeys(userId);
+      const keyByProvider = new Map(userKeys.map((k) => [k.provider, k]));
+      const endpoints = await this.#store.listCustomEndpoints(userId);
+      const endpointByProvider = new Map(endpoints.map((ep) => [ep.providerId, ep]));
+
+      if (taskType) {
+        const routes = await this.#store.listTaskRoutes(userId);
+        const rule = routes.find((r) => r.taskType === taskType);
+        if (rule && rule.model.trim() !== '' && rule.model.trim() !== 'auto') {
+          const ruleEngine = rule.agentEngine.trim();
+          const normalizedCustomId = ruleEngine.startsWith('custom:')
+            ? ruleEngine.slice('custom:'.length)
+            : ruleEngine;
+          const matchedEndpoint =
+            endpointByProvider.get(ruleEngine) ?? endpointByProvider.get(normalizedCustomId);
+          const isPiOrCustom = ruleEngine === 'pi' || matchedEndpoint !== undefined;
+
+          if (isPiOrCustom) {
+            const ruleModelStr = rule.model.trim();
+            const candidateSpec =
+              matchedEndpoint && !ruleModelStr.includes('/')
+                ? `${matchedEndpoint.providerId}/${ruleModelStr}`
+                : ruleModelStr;
+            const candidate = await this.#resolveExplicitModelRef(userId, candidateSpec, endpoints);
+
+            if (candidate.customEndpoint) {
+              const ep = candidate.customEndpoint;
+              const modelAllowed = ep.models.length === 0 || ep.models.includes(candidate.modelId);
+              if (modelAllowed && (ep.isLocal || ep.hasApiKey)) {
+                return { ...candidate, routedTaskType: taskType };
+              }
+            } else if (
+              candidate.provider === MOCK_PROVIDER_ID &&
+              this.#enableMockModel &&
+              this.#baseModels.getModel(candidate.provider, candidate.modelId)
+            ) {
+              return { ...candidate, routedTaskType: taskType };
+            } else if (
+              keyByProvider.has(candidate.provider) &&
+              this.#baseModels.getModel(candidate.provider, candidate.modelId)
+            ) {
+              return { ...candidate, routedTaskType: taskType };
+            }
+          }
+        }
+      }
+
+      const orderedKeys = [
+        ...AUTO_PROVIDER_PRIORITY.map((p) => keyByProvider.get(p)).filter(
+          (k): k is NonNullable<typeof k> => k !== undefined,
+        ),
+        ...userKeys.filter(
+          (k) => !(AUTO_PROVIDER_PRIORITY as readonly string[]).includes(k.provider),
+        ),
+      ];
+
+      for (const key of orderedKeys) {
+        const defaultId = DEFAULT_PROVIDER_MODELS[key.provider];
+        if (defaultId && this.#baseModels.getModel(key.provider, defaultId)) {
+          return { provider: key.provider, modelId: defaultId };
+        }
+        const firstModel = this.#baseModels.getModels(key.provider)[0];
+        if (firstModel) {
+          return { provider: key.provider, modelId: firstModel.id };
+        }
+      }
+      for (const ep of endpoints) {
+        const firstCustomModel = ep.models[0];
+        if (firstCustomModel && (ep.isLocal || ep.hasApiKey)) {
+          return {
+            provider: ep.providerId,
+            modelId: firstCustomModel,
+            customEndpoint: ep,
+            customModel: buildCustomOpenAiModel(ep, firstCustomModel),
+          };
+        }
+      }
+      const enabledSharedKeys = (await this.#store.listHubSharedKeys()).filter((k) => k.enabled);
+      if (enabledSharedKeys.length > 0) {
+        const sharedByProvider = new Map(enabledSharedKeys.map((k) => [k.provider, k]));
+        const orderedShared = [
+          ...AUTO_PROVIDER_PRIORITY.map((p) => sharedByProvider.get(p)).filter(
+            (k): k is NonNullable<typeof k> => k !== undefined,
+          ),
+          ...enabledSharedKeys.filter(
+            (k) => !(AUTO_PROVIDER_PRIORITY as readonly string[]).includes(k.provider),
+          ),
+        ];
+        for (const key of orderedShared) {
+          const defaultId = DEFAULT_PROVIDER_MODELS[key.provider];
+          if (defaultId && this.#baseModels.getModel(key.provider, defaultId)) {
+            return { provider: key.provider, modelId: defaultId };
+          }
+          const firstModel = this.#baseModels.getModels(key.provider)[0];
+          if (firstModel) {
+            return { provider: key.provider, modelId: firstModel.id };
+          }
+        }
+      }
+      if (this.#enableMockModel) {
+        return { provider: MOCK_PROVIDER_ID, modelId: MOCK_MODEL_ID };
+      }
+      return { provider: 'anthropic', modelId: 'claude-sonnet-5-6' };
+    }
+
+    return this.#resolveExplicitModelRef(userId, trimmed);
+  }
+
   /**
    * Starts a durable Pi turn on a thread, streaming deltas via SSE and logging `runs.jsonl`.
    */
@@ -1601,11 +1824,33 @@ export class PiEngine {
     readonly authorName?: string | undefined;
     readonly mode?: AgentMode | undefined;
     readonly model?: string | undefined;
+    readonly attachments?: readonly ImageAttachmentInput[] | undefined;
     readonly taskType?: string | undefined;
     readonly parentRunId?: string | undefined;
     readonly rootRunId?: string | undefined;
     readonly depth?: number | undefined;
     readonly isGuest?: boolean | undefined;
+  }): Promise<StartTurnResult> {
+    return this.#startTurnInternal(input);
+  }
+
+  async #startTurnInternal(input: {
+    readonly userId: string;
+    readonly threadId: string;
+    readonly text: string;
+    readonly authorName?: string | undefined;
+    readonly mode?: AgentMode | undefined;
+    readonly model?: string | undefined;
+    readonly attachments?: readonly ImageAttachmentInput[] | undefined;
+    readonly taskType?: string | undefined;
+    readonly parentRunId?: string | undefined;
+    readonly rootRunId?: string | undefined;
+    readonly depth?: number | undefined;
+    readonly isGuest?: boolean | undefined;
+    readonly existingUserEvent?: ThreadEvent | undefined;
+    readonly failoverAttempted?: boolean | undefined;
+    readonly isVerifyTurnOverride?: boolean | undefined;
+    readonly fromFailover?: boolean | undefined;
   }): Promise<StartTurnResult> {
     if (this.#eventHub.isPausedAll(input.userId)) {
       throw new StoreConflictError(
@@ -1620,7 +1865,7 @@ export class PiEngine {
     }
 
     if (
-      this.#startingThreads.has(input.threadId) ||
+      (!input.fromFailover && this.#startingThreads.has(input.threadId)) ||
       this.#eventHub.getActiveRunByThread(input.userId, input.threadId)
     ) {
       throw new StoreConflictError('Thread already has an active run.', 409);
@@ -1634,21 +1879,42 @@ export class PiEngine {
       // without ever mutating the owner's thread mode or permissionMode.
       const effectiveMode: AgentMode = isGuest ? 'ask' : (input.mode ?? thread.mode);
       const effectiveModelStr = isGuest ? thread.model : (input.model ?? thread.model);
-      const taskType = input.taskType ?? effectiveMode;
+      const taskType = input.taskType ?? classifyTaskType(input.text, effectiveMode);
       const modeUpdate = isGuest ? {} : { mode: effectiveMode };
+      const isVerifyTurn =
+        input.isVerifyTurnOverride ??
+        (!isGuest && effectiveMode === 'plan' && isVerifyPrompt(input.text));
 
-      const userEvent = await this.#eventHub.emitThreadEvent(
-        input.userId,
-        input.threadId,
-        'user_message',
-        {
-          messageId: `msg_${crypto.randomUUID()}`,
-          text: input.text,
-          ...(input.authorName ? { authorName: input.authorName } : {}),
-        },
-      );
+      const validAttachments = (input.attachments ?? [])
+        .filter(
+          (img) =>
+            img.name.trim().length > 0 &&
+            /^image\/(png|jpeg|webp|gif)$/.test(img.mimeType) &&
+            img.dataBase64.length > 0 &&
+            img.dataBase64.length <= 4 * 1024 * 1024,
+        )
+        .slice(0, 4);
+      const attachmentSummaries = validAttachments.map((img) => ({
+        name: img.name,
+        mimeType: img.mimeType,
+      }));
+      const userEventPayload = {
+        messageId: `msg_${crypto.randomUUID()}`,
+        text: input.text,
+        ...(input.authorName ? { authorName: input.authorName } : {}),
+        ...(attachmentSummaries.length > 0 ? { attachments: attachmentSummaries } : {}),
+      };
 
-      if (!isGuest && effectiveMode !== thread.mode) {
+      const userEvent =
+        input.existingUserEvent ??
+        (await this.#eventHub.emitThreadEvent(
+          input.userId,
+          input.threadId,
+          'user_message',
+          userEventPayload as Extract<ThreadEvent, { type: 'user_message' }>['payload'],
+        ));
+
+      if (!input.existingUserEvent && !isGuest && effectiveMode !== thread.mode) {
         await this.#eventHub.emitThreadEvent(input.userId, input.threadId, 'mode_changed', {
           previousMode: thread.mode,
           mode: effectiveMode,
@@ -1656,7 +1922,11 @@ export class PiEngine {
         });
       }
 
-      const modelRef = await this.resolveModelRef(input.userId, effectiveModelStr);
+      const modelRef = await this.#resolveModelRefInternal(
+        input.userId,
+        effectiveModelStr,
+        taskType,
+      );
       const runId = `run_${crypto.randomUUID()}`;
       let internalProvider = modelRef.provider;
       let customEndpointEncryptedKey: string | undefined;
@@ -1792,12 +2062,29 @@ export class PiEngine {
         const isMock = modelRef.provider === MOCK_PROVIDER_ID && this.#enableMockModel;
         if (!isMock) {
           const encrypted = await this.#store.getEncryptedApiKey(input.userId, modelRef.provider);
+          let keyUnavailableError: string | undefined;
           if (!encrypted) {
-            const isAuto =
-              effectiveModelStr.trim() === '' || effectiveModelStr.trim() === 'auto';
-            const errorMsg = isAuto
-              ? 'No AI provider configured yet. Add an API key or custom endpoint (e.g. OpenCode Go or Ollama) in Settings -> API keys.'
-              : `No API key configured for ${modelRef.provider}. Add one in Settings -> API Keys.`;
+            const sharedKey = await this.#store.getHubSharedKeyByProvider(modelRef.provider);
+            if (sharedKey && sharedKey.enabled) {
+              const userRecord = await this.#store.getUserById(input.userId);
+              const effectiveCap =
+                userRecord?.monthlyBudgetUsd ?? sharedKey.defaultMonthlyCapUsd;
+              if (effectiveCap !== null) {
+                const monthSpend = await this.#store.getUserMonthSpendUsd(input.userId);
+                if (monthSpend >= effectiveCap) {
+                  keyUnavailableError = `Monthly shared AI allowance ($${effectiveCap.toFixed(2)}) reached — add your own API key or ask your Hub admin.`;
+                }
+              }
+            } else {
+              const isAuto =
+                effectiveModelStr.trim() === '' || effectiveModelStr.trim() === 'auto';
+              keyUnavailableError = isAuto
+                ? 'No AI provider configured yet. Add an API key or custom endpoint (e.g. OpenCode Go or Ollama) in Settings -> API keys.'
+                : `No API key configured for ${modelRef.provider}. Add one in Settings -> API Keys.`;
+            }
+          }
+          if (keyUnavailableError !== undefined) {
+            const errorMsg = keyUnavailableError;
             await this.#eventHub.emitThreadEvent(input.userId, input.threadId, 'run_failed', {
               runId,
               error: errorMsg,
@@ -1920,7 +2207,7 @@ export class PiEngine {
       const instructions = instructionParts.join('\n\n');
 
       const harnessModelRef = { provider: internalProvider, modelId: modelRef.modelId };
-      const toolsForMode = this.#toolsForMode(effectiveMode, isGuest);
+      const toolsForMode = this.#toolsForMode(effectiveMode, isGuest, isVerifyTurn);
       let conv: Conversation | undefined;
       if (found.piConvId) {
         const parsedId = Number(found.piConvId) as ConversationId;
@@ -1970,6 +2257,7 @@ export class PiEngine {
         rootRunId,
         userId: input.userId,
         threadId: input.threadId,
+        title: thread.title,
         projectId: thread.projectId ?? null,
         parentRunId: input.parentRunId ?? null,
         depth: input.depth ?? 0,
@@ -1984,12 +2272,18 @@ export class PiEngine {
         mode: effectiveMode,
         permissionMode: isGuest ? 'ask' : thread.permissionMode,
         isGuest,
+        isVerifyTurn,
+        failoverAttempted: input.failoverAttempted === true,
+        promptText: input.text,
         environment: thread.environmentLabel ?? 'none',
         startedAtMs: Date.now(),
         assistantMessageId: `msg_${crypto.randomUUID()}`,
         abortController,
         doomLoopBreaker: new DoomLoopBreaker(),
+        pendingSteers: [],
+        queuedFollowUps: [],
         streamedTextLen: 0,
+        lastStreamMsgTimestamp: undefined,
         emittedEntryIds: new Set<number>(),
         watch: undefined,
         abortReason: null,
@@ -2007,36 +2301,7 @@ export class PiEngine {
       }
 
       this.#activeTurnsByConv.set(conv.id, state);
-
-      const watch = await conv.watch(BACKGROUND_CONTEXT);
-      state.watch = watch;
-      watch.start(async (call) => {
-        if (call.kind !== 'value') {
-          return;
-        }
-        const live = call.value.docs['pi.live'] as
-          | { generation?: { message?: AssistantMessage } }
-          | undefined;
-        const partial = live?.generation?.message;
-        if (partial) {
-          const fullText = extractTextFromAssistant(partial);
-          if (fullText.length > state.streamedTextLen) {
-            const delta = fullText.slice(state.streamedTextLen);
-            state.streamedTextLen = fullText.length;
-            this.#eventHub.broadcastThreadEvent(state.userId, {
-              seq: 0,
-              threadId: state.threadId,
-              timestamp: new Date().toISOString(),
-              type: 'assistant_delta',
-              payload: {
-                runId: state.runId,
-                messageId: state.assistantMessageId,
-                delta,
-              },
-            });
-          }
-        }
-      });
+      await this.#attachTurnWatch(conv, state);
 
       await this.#eventHub.emitThreadEvent(input.userId, input.threadId, 'run_started', {
         runId,
@@ -2044,6 +2309,14 @@ export class PiEngine {
         model: `${modelRef.provider}/${modelRef.modelId}`,
         mode: effectiveMode,
       });
+
+      if (modelRef.routedTaskType) {
+        await this.#eventHub.emitThreadEvent(input.userId, input.threadId, 'thought', {
+          runId,
+          text: `Smart routing (${modelRef.routedTaskType}) -> ${modelRef.provider}/${modelRef.modelId}`,
+          model: `${modelRef.provider}/${modelRef.modelId}`,
+        });
+      }
 
       this.#eventHub.registerActiveRun({
         runId,
@@ -2057,15 +2330,60 @@ export class PiEngine {
         abortController,
       });
 
-      // Submit to durable Pi conversation; `onRunEnd` handles completion/logging.
-      const submission = await conv.submit(
-        {
-          type: 'input',
-          content: input.text,
-          requestId: runId,
-        },
-        BACKGROUND_CONTEXT,
-      );
+      // Build submission content: multimodal array when images are present and model supports image input,
+      // falling back safely to text annotations if model is mock/unsupported or multimodal submit throws.
+      const resolvedSubmissionModel = this.#baseModels.getModel(internalProvider, modelRef.modelId);
+      const modelSupportsImages =
+        Boolean(modelRef.customEndpoint) ||
+        Boolean(resolvedSubmissionModel?.input?.includes('image'));
+      const fallbackAnnotation =
+        validAttachments.length > 0
+          ? `${input.text}\n\n${validAttachments
+              .map((img) => `[Attached image: ${img.name} (${img.mimeType})]`)
+              .join('\n')}`
+          : input.text;
+
+      let submission;
+      if (validAttachments.length > 0 && modelSupportsImages) {
+        const multimodalContent: Array<TextContent | ImageContent> = [
+          { type: 'text', text: input.text },
+          ...validAttachments.map(
+            (img): ImageContent => ({
+              type: 'image',
+              data: img.dataBase64,
+              mimeType: img.mimeType,
+            }),
+          ),
+        ];
+        try {
+          submission = await conv.submit(
+            {
+              type: 'input',
+              content: multimodalContent,
+              requestId: runId,
+            },
+            BACKGROUND_CONTEXT,
+          );
+        } catch {
+          submission = await conv.submit(
+            {
+              type: 'input',
+              content: fallbackAnnotation,
+              requestId: `${runId}-text-fallback`,
+            },
+            BACKGROUND_CONTEXT,
+          );
+        }
+      } else {
+        submission = await conv.submit(
+          {
+            type: 'input',
+            content: fallbackAnnotation,
+            requestId: runId,
+          },
+          BACKGROUND_CONTEXT,
+        );
+      }
 
       // Watch submission settlement in case the conversation settles without invoking onRunEnd.
       void submission.wait(BACKGROUND_CONTEXT).catch(() => undefined);
@@ -2074,6 +2392,121 @@ export class PiEngine {
     } finally {
       this.#startingThreads.delete(input.threadId);
     }
+  }
+
+  async #attachTurnWatch(conv: Conversation, state: ActivePiTurnState): Promise<void> {
+    const watch = await conv.watch(BACKGROUND_CONTEXT);
+    state.watch = watch;
+    watch.start(async (call) => {
+      if (call.kind !== 'value') {
+        return;
+      }
+      const live = call.value.docs['pi.live'] as
+        | { generation?: { message?: AssistantMessage } }
+        | undefined;
+      const partial = live?.generation?.message;
+      if (partial) {
+        if (partial.timestamp !== state.lastStreamMsgTimestamp) {
+          state.lastStreamMsgTimestamp = partial.timestamp;
+          state.streamedTextLen = 0;
+        }
+        const fullText = extractTextFromAssistant(partial);
+        if (fullText.length > state.streamedTextLen) {
+          const delta = fullText.slice(state.streamedTextLen);
+          state.streamedTextLen = fullText.length;
+          this.#eventHub.broadcastThreadEvent(state.userId, {
+            seq: 0,
+            threadId: state.threadId,
+            timestamp: new Date().toISOString(),
+            type: 'assistant_delta',
+            payload: {
+              runId: state.runId,
+              messageId: state.assistantMessageId,
+              delta,
+            },
+          });
+        }
+      }
+    });
+  }
+
+  /**
+   * Steers an active Pi turn mid-flight (or queues as a follow-up turn if steering is unsupported or the run is finishing).
+   * Returns `{ steered: false }` when no active Pi turn is running on the thread.
+   */
+  async steerTurn(
+    userId: string,
+    threadId: string,
+    text: string,
+    authorName?: string,
+  ): Promise<{ readonly steered: boolean; readonly userEvent?: ThreadEvent | undefined }> {
+    if (this.#eventHub.isPausedAll(userId)) {
+      throw new StoreConflictError(
+        'All runs are currently paused. Resume before sending a message.',
+        409,
+      );
+    }
+
+    // If startTurn is mid-initialization on this thread, wait briefly for ActivePiTurnState registration.
+    if (this.#startingThreads.has(threadId) && !this.#findStateByThread(userId, threadId)) {
+      for (let i = 0; i < 20; i += 1) {
+        if (!this.#startingThreads.has(threadId) || this.#findStateByThread(userId, threadId)) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+    }
+
+    const state = this.#findStateByThread(userId, threadId);
+    if (!state || state.settled) {
+      return { steered: false };
+    }
+
+    const userEvent = await this.#eventHub.emitThreadEvent(userId, threadId, 'user_message', {
+      messageId: `msg_${crypto.randomUUID()}`,
+      text,
+      ...(authorName ? { authorName } : {}),
+    });
+
+    try {
+      const conv = await this.#harness.conversation(state.piConvId, BACKGROUND_CONTEXT);
+      if (conv && !state.settled) {
+        const submission = await conv.submit(
+          {
+            type: 'input',
+            content: text,
+            whenBusy: 'steer',
+            whenIdle: 'reject',
+          },
+          BACKGROUND_CONTEXT,
+        );
+        void submission.wait(BACKGROUND_CONTEXT).catch(() => undefined);
+        if (!state.settled) {
+          state.pendingSteers.push({ text, authorName, userEvent, submission });
+          return { steered: true, userEvent };
+        }
+      }
+    } catch {
+      // Fall back safely to queuing a follow-up turn when the active turn completes.
+    }
+
+    if (!state.settled) {
+      state.queuedFollowUps.push({ text, authorName, userEvent });
+      return { steered: true, userEvent };
+    }
+
+    // If the active run settled while steering was in flight, immediately start the follow-up turn.
+    setImmediate(() => {
+      void this.#startTurnInternal({
+        userId,
+        threadId,
+        text,
+        authorName,
+        existingUserEvent: userEvent,
+        fromFailover: true,
+      }).catch(() => undefined);
+    });
+    return { steered: true, userEvent };
   }
 
   /**
@@ -2129,7 +2562,7 @@ export class PiEngine {
     return runIds;
   }
 
-  #toolsForMode(mode: AgentMode, isGuest: boolean): ToolRegistration[] {
+  #toolsForMode(mode: AgentMode, isGuest: boolean, isVerifyTurn = false): ToolRegistration[] {
     if (isGuest) {
       return [this.#tools.emitArtifact];
     }
@@ -2142,6 +2575,29 @@ export class PiEngine {
           this.#tools.webFetch,
         ];
       case 'plan':
+        if (isVerifyTurn) {
+          // /verify runs in Plan mode (no cake_write_file or cake_edit_file) while granting
+          // read + verification execution tools still gated by ApprovalGate & worker policy.
+          return [
+            this.#tools.proposePlan,
+            this.#tools.readFile,
+            this.#tools.listFiles,
+            this.#tools.searchFiles,
+            this.#tools.runShell,
+            this.#tools.emitArtifact,
+            this.#tools.readSkill,
+            this.#tools.inspectSelf,
+            this.#tools.spawnSubagent,
+            this.#tools.upsertProject,
+            this.#tools.writeKnowledge,
+            this.#tools.proposeLesson,
+            this.#tools.webFetch,
+            this.#tools.nocaObserve,
+            this.#tools.nocaAction,
+            this.#tools.mcpListTools,
+            this.#tools.mcpCallTool,
+          ];
+        }
         return [
           this.#tools.proposePlan,
           this.#tools.readFile,
@@ -2153,6 +2609,7 @@ export class PiEngine {
           this.#tools.spawnSubagent,
           this.#tools.upsertProject,
           this.#tools.writeKnowledge,
+          this.#tools.proposeLesson,
           this.#tools.webFetch,
           this.#tools.nocaObserve,
           this.#tools.mcpListTools,
@@ -2171,6 +2628,7 @@ export class PiEngine {
           this.#tools.spawnSubagent,
           this.#tools.upsertProject,
           this.#tools.writeKnowledge,
+          this.#tools.proposeLesson,
           this.#tools.webFetch,
           this.#tools.nocaObserve,
           this.#tools.nocaAction,
@@ -2697,7 +3155,10 @@ export class PiEngine {
       readonly requiredGrant: GrantAxis;
       readonly workerPermissionKey: 'read' | 'write' | 'shell';
       readonly args: Record<string, unknown>;
-      readonly run: (env: RemoteExecutionEnv) => Promise<{ text: string; isError?: boolean }>;
+      readonly run: (
+        env: RemoteExecutionEnv,
+        state: ActivePiTurnState,
+      ) => Promise<{ text: string; isError?: boolean }>;
     },
     context: Context,
   ): Promise<ToolExecutionResult> {
@@ -2734,9 +3195,15 @@ export class PiEngine {
     const currentMode = thread?.mode ?? state.mode;
     const currentPermissionMode = thread?.permissionMode ?? state.permissionMode;
     const workerId = thread?.environmentId ?? null;
+    const gateMode: AgentMode =
+      state.isVerifyTurn &&
+      currentMode === 'plan' &&
+      VERIFY_EXECUTION_TOOLS.has(input.toolName)
+        ? 'build'
+        : currentMode;
 
     // Enforce mode ceilings strictly outside the prompt before worker or YOLO checks.
-    if (!effectiveGrants(['read', 'write', 'execute'], currentMode).includes(input.requiredGrant)) {
+    if (!effectiveGrants(['read', 'write', 'execute'], gateMode).includes(input.requiredGrant)) {
       return failTool(
         `Mode '${currentMode}' does not grant '${input.requiredGrant}' for tool '${input.toolName}'.`,
       );
@@ -2774,7 +3241,7 @@ export class PiEngine {
       requiredGrant: input.requiredGrant,
       args: input.args,
       agentGrants: ['read', 'write', 'execute'],
-      mode: currentMode,
+      mode: gateMode,
       permissionMode: currentPermissionMode,
       isGuest: false,
       ...(customPolicy ? { customPolicy } : {}),
@@ -2792,7 +3259,7 @@ export class PiEngine {
       workspacePath,
     );
     try {
-      const outcome = await input.run(env);
+      const outcome = await input.run(env, state);
       let isError = outcome.isError === true;
       let outputText = outcome.text;
 
@@ -3007,8 +3474,14 @@ export class PiEngine {
     const currentMode = thread?.mode ?? state.mode;
     const currentPermissionMode = thread?.permissionMode ?? state.permissionMode;
     const workerId = thread?.environmentId ?? null;
+    const gateMode: AgentMode =
+      state.isVerifyTurn &&
+      currentMode === 'plan' &&
+      VERIFY_EXECUTION_TOOLS.has(input.toolName)
+        ? 'build'
+        : currentMode;
 
-    if (!effectiveGrants(['read', 'write', 'execute'], currentMode).includes(input.requiredGrant)) {
+    if (!effectiveGrants(['read', 'write', 'execute'], gateMode).includes(input.requiredGrant)) {
       return fail(
         `Mode '${currentMode}' does not grant '${input.requiredGrant}' for tool '${input.toolName}'.`,
       );
@@ -3046,7 +3519,7 @@ export class PiEngine {
       requiredGrant: input.requiredGrant,
       args: input.args,
       agentGrants: ['read', 'write', 'execute'],
-      mode: currentMode,
+      mode: gateMode,
       permissionMode: currentPermissionMode,
       isGuest: false,
       ...(customPolicy ? { customPolicy } : {}),
@@ -3058,7 +3531,7 @@ export class PiEngine {
     }
 
     try {
-      const outcome = await input.execute({ state, workerId, currentMode });
+      const outcome = await input.execute({ state, workerId, currentMode: gateMode });
       const isError = outcome.isError === true;
       await this.#eventHub.emitThreadEvent(state.userId, state.threadId, 'tool_result', {
         runId: state.runId,
@@ -3314,6 +3787,44 @@ export class PiEngine {
             tokenCount: record.tokenCount,
             tokenLimit: record.tokenLimit,
             ...(warning ? { warning } : {}),
+          }),
+        };
+      },
+    );
+  }
+
+  async #executeProposeLesson(
+    conversationId: ConversationId,
+    callId: string,
+    args: {
+      scope: string;
+      slug?: string;
+      title: string;
+      rule: string;
+      rationale?: string;
+    },
+  ): Promise<ToolExecutionResult> {
+    return this.#runOwnerTool(
+      conversationId,
+      callId,
+      'cake_propose_lesson',
+      args,
+      ['plan', 'build'],
+      async (state) => {
+        if (!this.#knowledgeTree) {
+          return { text: 'KnowledgeTree is not configured on this Hub.', isError: true };
+        }
+        const lesson = await this.#knowledgeTree.proposeLesson(state.userId, {
+          scope: args.scope,
+          ...(args.slug !== undefined ? { slug: args.slug } : {}),
+          title: args.title,
+          rule: args.rule,
+          createdFromRun: state.runId,
+        });
+        return {
+          text: JSON.stringify({
+            lesson,
+            ...(args.rationale ? { rationale: args.rationale } : {}),
           }),
         };
       },
@@ -3762,8 +4273,10 @@ export class PiEngine {
     const thread = await this.#store.getThread(state.userId, state.threadId);
     const currentMode = thread?.mode ?? state.mode;
     const currentPermissionMode = thread?.permissionMode ?? state.permissionMode;
+    const gateMode: AgentMode =
+      state.isVerifyTurn && currentMode === 'plan' ? 'build' : currentMode;
 
-    if (!effectiveGrants(['read', 'write', 'execute'], currentMode).includes('execute')) {
+    if (!effectiveGrants(['read', 'write', 'execute'], gateMode).includes('execute')) {
       return finish(
         `Mode '${currentMode}' does not grant 'execute' for tool 'cake_mcp_call_tool'.`,
         true,
@@ -3779,7 +4292,7 @@ export class PiEngine {
       requiredGrant: 'execute',
       args,
       agentGrants: ['read', 'write', 'execute'],
-      mode: currentMode,
+      mode: gateMode,
       permissionMode: currentPermissionMode,
       isGuest: false,
       customPolicy: { askTools: [policyToolName] },
@@ -3869,11 +4382,16 @@ export class PiEngine {
       return;
     }
     const encrypted = await this.#store.getEncryptedApiKey(state.userId, state.provider, ctx);
-    if (!encrypted) {
+    if (encrypted) {
+      const plaintext = decryptSecret(this.#masterKey, state.userId, encrypted.encryptedKey);
+      this.#sessionKeyCache.set(`${providerDoc.sessionId}:${state.internalProvider}`, plaintext);
       return;
     }
-    const plaintext = decryptSecret(this.#masterKey, state.userId, encrypted.encryptedKey);
-    this.#sessionKeyCache.set(`${providerDoc.sessionId}:${state.internalProvider}`, plaintext);
+    const sharedKey = await this.#store.getHubSharedKeyByProvider(state.provider, ctx);
+    if (sharedKey && sharedKey.enabled) {
+      const plaintext = decryptSecret(this.#masterKey, 'hub-shared', sharedKey.encryptedValue);
+      this.#sessionKeyCache.set(`${providerDoc.sessionId}:${state.internalProvider}`, plaintext);
+    }
   }
 
   async #handleRunEnd(end: RunEnd, api: RunEndApi, ctx: Context): Promise<void> {
@@ -3925,7 +4443,78 @@ export class PiEngine {
       costUsd,
       assistantMessage,
       errorMessage,
+      answerEntryId: end.kind === 'answered' ? end.answer : undefined,
+      runEndApi: api,
+      ctx,
     });
+  }
+
+  async #findFallbackModelRef(
+    userId: string,
+    failedProvider: string,
+  ): Promise<ResolvedModelRef | undefined> {
+    const userKeys = await this.#store.listApiKeys(userId);
+    const keyByProvider = new Map(userKeys.map((k) => [k.provider, k]));
+    const orderedKeys = [
+      ...AUTO_PROVIDER_PRIORITY.map((p) => keyByProvider.get(p)).filter(
+        (k): k is NonNullable<typeof k> => k !== undefined,
+      ),
+      ...userKeys.filter(
+        (k) => !(AUTO_PROVIDER_PRIORITY as readonly string[]).includes(k.provider),
+      ),
+    ];
+
+    for (const key of orderedKeys) {
+      if (key.provider === failedProvider || key.provider === MOCK_PROVIDER_ID) {
+        continue;
+      }
+      const defaultId = DEFAULT_PROVIDER_MODELS[key.provider];
+      if (defaultId && this.#baseModels.getModel(key.provider, defaultId)) {
+        return { provider: key.provider, modelId: defaultId };
+      }
+      const firstModel = this.#baseModels.getModels(key.provider)[0];
+      if (firstModel) {
+        return { provider: key.provider, modelId: firstModel.id };
+      }
+    }
+    return undefined;
+  }
+
+  async #executeFailoverTurn(
+    prevState: ActivePiTurnState,
+    fallbackModel: string,
+  ): Promise<void> {
+    const retryRes = await this.#startTurnInternal({
+      userId: prevState.userId,
+      threadId: prevState.threadId,
+      text: prevState.promptText,
+      mode: prevState.mode,
+      model: fallbackModel,
+      taskType: prevState.taskType,
+      parentRunId: prevState.parentRunId ?? undefined,
+      rootRunId: prevState.rootRunId,
+      depth: prevState.depth,
+      isGuest: prevState.isGuest,
+      failoverAttempted: true,
+      isVerifyTurnOverride: prevState.isVerifyTurn,
+      fromFailover: true,
+      existingUserEvent: {
+        seq: 0,
+        threadId: prevState.threadId,
+        timestamp: new Date().toISOString(),
+        type: 'user_message',
+        payload: {
+          messageId: `msg_${crypto.randomUUID()}`,
+          text: prevState.promptText,
+        },
+      },
+    });
+    if (!retryRes.failedImmediately) {
+      const retryState = this.#findStateByRunId(retryRes.runId);
+      if (retryState && !retryState.settled) {
+        await retryState.settledPromise;
+      }
+    }
   }
 
   async #finalizeRun(
@@ -3939,6 +4528,9 @@ export class PiEngine {
       readonly costUsd: number;
       readonly assistantMessage: AssistantMessage | undefined;
       readonly errorMessage: string | undefined;
+      readonly answerEntryId?: EntryId | undefined;
+      readonly runEndApi?: RunEndApi | undefined;
+      readonly ctx?: Context | undefined;
     },
   ): Promise<void> {
     if (state.settled) {
@@ -3951,6 +4543,9 @@ export class PiEngine {
     }
     await state.watch?.stop().catch(() => undefined);
     this.#activeTurnsByConv.delete(state.piConvId);
+
+    let willFailover = false;
+    let handedOffToSteerRun = false;
 
     try {
       if (summary.assistantMessage) {
@@ -4035,6 +4630,83 @@ export class PiEngine {
       // Commit durable run log BEFORE emitting terminal event so subscribers always observe persisted metrics.
       await this.#runsLogger.recordRun(logEntry);
 
+      if (
+        finalOutcome === 'fail' &&
+        !state.failoverAttempted &&
+        state.abortReason === null &&
+        !this.#eventHub.isPausedAll(state.userId) &&
+        isTransientRateLimitOrOverloadError(finalErrorMessage)
+      ) {
+        const fallback = await this.#findFallbackModelRef(state.userId, state.provider);
+        if (fallback) {
+          const fallbackModel = `${fallback.provider}/${fallback.modelId}`;
+          await this.#eventHub.emitThreadEvent(state.userId, state.threadId, 'thought', {
+            runId: state.runId,
+            text: `Rate limited on ${state.provider} — falling back to ${fallbackModel}...`,
+            model: `${state.provider}/${state.modelId}`,
+            durationMs: summary.durationMs,
+            costUsd: summary.costUsd,
+          });
+
+          willFailover = true;
+          this.#startingThreads.add(state.threadId);
+          this.#eventHub.removeActiveRun(state.runId);
+
+          setImmediate(() => {
+            void this.#executeFailoverTurn(state, fallbackModel)
+              .catch(async (err) => {
+                const errMsg = err instanceof Error ? err.message : String(err);
+                await this.#store
+                  .updateThread(state.userId, state.threadId, { status: 'failed' })
+                  .catch(() => undefined);
+                await this.#eventHub
+                  .emitThreadEvent(state.userId, state.threadId, 'run_failed', {
+                    runId: state.runId,
+                    error: errMsg,
+                  })
+                  .catch(() => undefined);
+              })
+              .finally(() => {
+                this.#startingThreads.delete(state.threadId);
+                if (state.depth === 0) {
+                  this.#subagentTreeSpawns.delete(state.rootRunId);
+                }
+                state.resolveSettled();
+              });
+          });
+          return;
+        }
+      }
+
+      if (
+        !state.isGuest &&
+        this.#knowledgeTree &&
+        (finalOutcome === 'pass' || finalOutcome === 'fail') &&
+        state.lessonsApplied.length > 0
+      ) {
+        for (const lessonId of state.lessonsApplied) {
+          if (lessonId.startsWith('skill:')) {
+            continue;
+          }
+          try {
+            const lesson = await this.#knowledgeTree.getLesson(state.userId, lessonId);
+            if (lesson && lesson.status === 'testing') {
+              await this.#knowledgeTree.mutateLesson(state.userId, lesson.id, {
+                action: 'test',
+                trial: {
+                  arm: 'with_lesson',
+                  passed: finalOutcome === 'pass',
+                  durationMs: summary.durationMs,
+                  costUsd: summary.costUsd,
+                },
+              });
+            }
+          } catch {
+            // Non-fatal: never fail a run if lesson trial recording fails.
+          }
+        }
+      }
+
       if (finalOutcome === 'paused') {
         await this.#store.updateThread(state.userId, state.threadId, { status: 'paused' });
         await this.#eventHub.emitThreadEvent(state.userId, state.threadId, 'run_paused', {
@@ -4098,12 +4770,231 @@ export class PiEngine {
             .catch(() => undefined);
         }
       }
-    } finally {
-      if (state.depth === 0) {
-        this.#subagentTreeSpawns.delete(state.rootRunId);
+
+      // Reconcile any mid-turn steer submissions or fallback follow-ups once run 1's events are persisted.
+      if (state.abortReason === null && !this.#eventHub.isPausedAll(state.userId)) {
+        const steerCtx = summary.ctx ?? BACKGROUND_CONTEXT;
+        let activeContinuationRegistered = false;
+
+        for (const steer of state.pendingSteers) {
+          try {
+            const subStatus = await steer.submission.status(steerCtx);
+            if (
+              subStatus.status === 'done' &&
+              summary.answerEntryId !== undefined &&
+              subStatus.answer === summary.answerEntryId
+            ) {
+              // Already answered inside run 1 (e.g. placed at postTools boundary).
+              continue;
+            }
+            if (subStatus.status === 'unanswered') {
+              state.queuedFollowUps.push({
+                text: steer.text,
+                authorName: steer.authorName,
+                userEvent: steer.userEvent,
+              });
+              continue;
+            }
+            if (subStatus.status === 'done' && subStatus.answer !== summary.answerEntryId) {
+              // pi-durable already completed the steered continuation run; emit its persisted events in order.
+              const steerRunId = `run_${crypto.randomUUID()}`;
+              const steerMsgId = `msg_${crypto.randomUUID()}`;
+              await this.#eventHub.emitThreadEvent(state.userId, state.threadId, 'run_started', {
+                runId: steerRunId,
+                agentEngine: 'pi',
+                model: `${state.provider}/${state.modelId}`,
+                mode: state.mode,
+              });
+              const entry =
+                summary.runEndApi && subStatus.answer !== undefined
+                  ? await summary.runEndApi.entry(AssistantEntry, subStatus.answer, steerCtx)
+                  : undefined;
+              const msg = entry?.model?.[0];
+              if (msg?.role === 'assistant') {
+                const thinking = extractThinkingFromAssistant(msg);
+                if (thinking) {
+                  await this.#eventHub.emitThreadEvent(state.userId, state.threadId, 'thought', {
+                    runId: steerRunId,
+                    text: thinking,
+                    model: `${state.provider}/${state.modelId}`,
+                  });
+                }
+                const txt = extractTextFromAssistant(msg);
+                if (txt) {
+                  await this.#eventHub.emitThreadEvent(
+                    state.userId,
+                    state.threadId,
+                    'assistant_message',
+                    {
+                      runId: steerRunId,
+                      messageId: steerMsgId,
+                      text: txt,
+                      model: `${state.provider}/${state.modelId}`,
+                    },
+                  );
+                }
+              }
+              await this.#runsLogger.recordRun({
+                runId: steerRunId,
+                timestamp: new Date().toISOString(),
+                threadId: state.threadId,
+                userId: state.userId,
+                projectId: state.projectId,
+                parentRunId: state.parentRunId,
+                depth: state.depth,
+                taskType: state.taskType,
+                agent: 'pi',
+                model: `${state.provider}/${state.modelId}`,
+                environment: state.environment,
+                mode: state.mode,
+                durationMs: 0,
+                tokensIn: msg?.role === 'assistant' ? msg.usage.input : 0,
+                tokensCacheRead: msg?.role === 'assistant' ? msg.usage.cacheRead : 0,
+                tokensOut: msg?.role === 'assistant' ? msg.usage.output : 0,
+                costUsd: msg?.role === 'assistant' ? msg.usage.cost.total : 0,
+                outcome: 'pass',
+                verificationTier: 'unverified',
+                verifiedBy: null,
+                lessonsApplied: state.lessonsApplied,
+              });
+              await this.#store.updateThread(state.userId, state.threadId, { status: 'finished' });
+              await this.#eventHub.emitThreadEvent(state.userId, state.threadId, 'run_completed', {
+                runId: steerRunId,
+                outcome: 'pass',
+                durationMs: 0,
+                costUsd: msg?.role === 'assistant' ? msg.usage.cost.total : 0,
+              });
+              continue;
+            }
+
+            if (
+              !activeContinuationRegistered &&
+              (subStatus.status === 'placed' || subStatus.status === 'queued')
+            ) {
+              const conv = await this.#harness.conversation(state.piConvId, steerCtx);
+              if (conv) {
+                activeContinuationRegistered = true;
+                handedOffToSteerRun = true;
+                const steerRunId = `run_${crypto.randomUUID()}`;
+                let resolveNext = (): void => {};
+                const nextSettledPromise = new Promise<void>((resolve) => {
+                  resolveNext = resolve;
+                });
+                const nextState: ActivePiTurnState = {
+                  runId: steerRunId,
+                  rootRunId: state.rootRunId,
+                  userId: state.userId,
+                  threadId: state.threadId,
+                  title: state.title,
+                  projectId: state.projectId,
+                  parentRunId: state.parentRunId,
+                  depth: state.depth,
+                  taskType: state.taskType,
+                  lessonsApplied: state.lessonsApplied,
+                  piConvId: state.piConvId,
+                  provider: state.provider,
+                  internalProvider: state.internalProvider,
+                  modelId: state.modelId,
+                  customEndpointEncryptedKey: state.customEndpointEncryptedKey,
+                  customEndpointIsLocal: state.customEndpointIsLocal,
+                  mode: state.mode,
+                  permissionMode: state.permissionMode,
+                  isGuest: state.isGuest,
+                  isVerifyTurn: state.isVerifyTurn,
+                  failoverAttempted: false,
+                  promptText: steer.text,
+                  environment: state.environment,
+                  startedAtMs: Date.now(),
+                  assistantMessageId: `msg_${crypto.randomUUID()}`,
+                  abortController: new AbortController(),
+                  doomLoopBreaker: new DoomLoopBreaker(),
+                  pendingSteers: [],
+                  queuedFollowUps: [],
+                  streamedTextLen: 0,
+                  lastStreamMsgTimestamp: undefined,
+                  emittedEntryIds: state.emittedEntryIds,
+                  watch: undefined,
+                  abortReason: null,
+                  planProposed: false,
+                  settled: false,
+                  providerSessionId: undefined,
+                  resolveSettled: resolveNext,
+                  settledPromise: nextSettledPromise,
+                };
+                this.#activeTurnsByConv.set(state.piConvId, nextState);
+                await this.#attachTurnWatch(conv, nextState);
+                await this.#store.updateThread(state.userId, state.threadId, { status: 'running' });
+                await this.#eventHub.emitThreadEvent(state.userId, state.threadId, 'run_started', {
+                  runId: steerRunId,
+                  agentEngine: 'pi',
+                  model: `${state.provider}/${state.modelId}`,
+                  mode: state.mode,
+                });
+                this.#eventHub.removeActiveRun(state.runId);
+                this.#eventHub.registerActiveRun({
+                  runId: steerRunId,
+                  userId: state.userId,
+                  threadId: state.threadId,
+                  title: state.title,
+                  status: 'running',
+                  step: `Streaming ${state.modelId}`,
+                  startedAt: new Date(nextState.startedAtMs).toISOString(),
+                  pausedAt: null,
+                  abortController: nextState.abortController,
+                });
+                if (state.depth === 0) {
+                  this.#subagentTreeSpawns.delete(state.rootRunId);
+                }
+                state.resolveSettled();
+              }
+            }
+          } catch {
+            // Non-fatal; fallback queue handles missed steers.
+          }
+        }
+
+        if (!handedOffToSteerRun && state.queuedFollowUps.length > 0) {
+          const followUps = state.queuedFollowUps.splice(0);
+          const firstFollowUp = followUps[0]!;
+          const combinedText = followUps.map((f) => f.text).join('\n\n');
+          handedOffToSteerRun = true;
+          this.#startingThreads.add(state.threadId);
+          this.#eventHub.removeActiveRun(state.runId);
+          setImmediate(() => {
+            void this.#startTurnInternal({
+              userId: state.userId,
+              threadId: state.threadId,
+              text: combinedText,
+              authorName: firstFollowUp.authorName,
+              mode: state.mode,
+              model: `${state.provider}/${state.modelId}`,
+              taskType: state.taskType,
+              parentRunId: state.parentRunId ?? undefined,
+              rootRunId: state.rootRunId,
+              depth: state.depth,
+              isGuest: state.isGuest,
+              fromFailover: true,
+              existingUserEvent: firstFollowUp.userEvent,
+            })
+              .catch(() => undefined)
+              .finally(() => {
+                this.#startingThreads.delete(state.threadId);
+                if (state.depth === 0) {
+                  this.#subagentTreeSpawns.delete(state.rootRunId);
+                }
+                state.resolveSettled();
+              });
+          });
+        }
       }
-      this.#eventHub.removeActiveRun(state.runId);
-      state.resolveSettled();
+    } finally {
+      if (!willFailover && !handedOffToSteerRun) {
+        if (state.depth === 0) {
+          this.#subagentTreeSpawns.delete(state.rootRunId);
+        }
+        this.#eventHub.removeActiveRun(state.runId);
+        state.resolveSettled();
+      }
     }
   }
 }

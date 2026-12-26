@@ -1,5 +1,9 @@
 import type {
+  AcpAgentId,
   ActiveRunSummary,
+  AdminAssistState,
+  AdminAuditEntry,
+  AdminUserOverview,
   AgentMode,
   AnonymizedBenchmarkExport,
   ApiKeySummary,
@@ -9,7 +13,9 @@ import type {
   BridgedMcpTool,
   CheckRunResult,
   CustomEndpointRecord,
+  DetectedAcpAgent,
   HubDockerStatus,
+  HubSharedKeySummary,
   InstanceInfo,
   InvitePublic,
   KickstartRequest,
@@ -69,6 +75,39 @@ export interface AuthStatusResponse {
   authenticated: boolean;
   user: UserPublic | null;
   instance?: InstanceInfo | undefined;
+  assist?: AdminAssistState | null | undefined;
+  hasHubSharedKey?: boolean | undefined;
+}
+
+export interface AdminWorkerOverview extends WorkerRecord {
+  username?: string | undefined;
+}
+
+export interface ApiKeyTestResult {
+  ok: boolean;
+  message?: string | undefined;
+  error?: string | undefined;
+}
+
+export interface ConnectDashSsoResult {
+  ok?: boolean | undefined;
+  server?: RemoteMcpServerRecord | undefined;
+  authorizeUrl?: string | undefined;
+  message?: string | undefined;
+}
+
+export interface ImageAttachmentInput {
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+}
+
+export interface ThreadFileReadResult {
+  path: string;
+  content: string;
+  truncated?: boolean | undefined;
+  binary?: boolean | undefined;
+  sizeBytes?: number | undefined;
 }
 
 export interface ThreadDetailResponse {
@@ -157,6 +196,21 @@ function unwrapArray<T>(data: unknown, key: string): T[] {
   return [];
 }
 
+function unwrapArrayAny<T>(data: unknown, keys: string[]): T[] {
+  if (Array.isArray(data)) {
+    return data as T[];
+  }
+  if (typeof data === 'object' && data !== null) {
+    const record = data as Record<string, unknown>;
+    for (const key of keys) {
+      if (Array.isArray(record[key])) {
+        return record[key] as T[];
+      }
+    }
+  }
+  return [];
+}
+
 function unwrapObject<T>(data: unknown, key: string): T {
   if (typeof data === 'object' && data !== null && key in data) {
     return (data as Record<string, unknown>)[key] as T;
@@ -208,12 +262,54 @@ export async function joinWithInvite(input: {
   return { user: unwrapObject<UserPublic>(data, 'user') };
 }
 
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
+export async function resetPasswordWithToken(
+  token: string,
+  password: string,
+): Promise<{ ok: boolean; user?: UserPublic | undefined }> {
+  const data = await requestJson<Record<string, unknown>>('/api/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ token, password }),
+  });
+  const maybeUser =
+    typeof data === 'object' && data !== null && 'user' in data
+      ? (data.user as UserPublic | undefined)
+      : undefined;
+  return { ok: true, ...(maybeUser ? { user: maybeUser } : {}) };
+}
+
+export async function revokeAllSessions(): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>('/api/auth/revoke-all', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function getMyAdminAudit(): Promise<AdminAuditEntry[]> {
+  const data = await requestJson<unknown>('/api/auth/admin-audit');
+  return unwrapArrayAny<AdminAuditEntry>(data, ['entries', 'audit']);
+}
+
 export async function listInvites(): Promise<InvitePublic[]> {
   const data = await requestJson<unknown>('/api/invites');
   return unwrapArray<InvitePublic>(data, 'invites');
 }
 
-export async function createInvite(input?: { expiresInDays?: number }): Promise<InvitePublic> {
+export async function createInvite(input?: {
+  canUseHubDocker?: boolean;
+  monthlyBudgetUsd?: number | null;
+  note?: string;
+  expiresInDays?: number;
+}): Promise<InvitePublic> {
   const data = await requestJson<unknown>('/api/invites', {
     method: 'POST',
     body: JSON.stringify(input ?? {}),
@@ -243,6 +339,16 @@ export async function addKey(input: {
     body: JSON.stringify(input),
   });
   return unwrapObject<ApiKeySummary>(data, 'key');
+}
+
+export async function testApiKey(
+  provider: string,
+  apiKey: string,
+): Promise<ApiKeyTestResult> {
+  return requestJson<ApiKeyTestResult>('/api/keys/test', {
+    method: 'POST',
+    body: JSON.stringify({ provider, apiKey }),
+  });
 }
 
 export async function deleteKey(id: string): Promise<void> {
@@ -297,6 +403,15 @@ export async function updateProject(
   return unwrapObject<ProjectRecord>(data, 'project');
 }
 
+export async function deleteProject(projectId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/projects/${encodeURIComponent(projectId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
 // Threads
 export async function listThreads(): Promise<ThreadRecord[]> {
   const data = await requestJson<unknown>('/api/threads');
@@ -314,6 +429,7 @@ export async function createThread(input: {
   mode?: AgentMode;
   permissionMode?: PermissionMode;
   initialMessage?: string;
+  attachments?: ImageAttachmentInput[] | undefined;
   clientMutationId?: string;
 }): Promise<ThreadDetailResponse> {
   const data = await requestJson<unknown>('/api/threads', {
@@ -376,6 +492,7 @@ export async function sendMessage(
     mode?: AgentMode;
     permissionMode?: PermissionMode;
     model?: string;
+    attachments?: ImageAttachmentInput[] | undefined;
     clientMutationId?: string;
   },
 ): Promise<{ runId?: string; event?: ThreadEvent }> {
@@ -386,6 +503,72 @@ export async function sendMessage(
       body: JSON.stringify(input),
     },
   );
+}
+
+export const sendThreadMessage = sendMessage;
+
+export async function steerThread(
+  threadId: string,
+  text: string,
+): Promise<{
+  ok: boolean;
+  steered?: boolean | undefined;
+  queued?: boolean | undefined;
+  event?: ThreadEvent | undefined;
+}> {
+  return requestJson<{
+    ok: boolean;
+    steered?: boolean | undefined;
+    queued?: boolean | undefined;
+    event?: ThreadEvent | undefined;
+  }>(`/api/threads/${encodeURIComponent(threadId)}/steer`, {
+    method: 'POST',
+    body: JSON.stringify({ text }),
+  });
+}
+
+export async function forkThread(
+  threadId: string,
+  upToSeq?: number,
+  title?: string,
+): Promise<ThreadDetailResponse> {
+  const body: Record<string, unknown> = {};
+  if (upToSeq !== undefined) {
+    body.upToSeq = upToSeq;
+  }
+  if (title !== undefined) {
+    body.title = title;
+  }
+  const data = await requestJson<unknown>(
+    `/api/threads/${encodeURIComponent(threadId)}/fork`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  );
+  if (typeof data === 'object' && data !== null && 'thread' in data) {
+    const typed = data as {
+      thread: ThreadRecord;
+      events?: ThreadEvent[];
+      approvals?: ApprovalRecord[];
+    };
+    return {
+      thread: typed.thread,
+      events: typed.events ?? [],
+      ...(typed.approvals ? { approvals: typed.approvals } : {}),
+    };
+  }
+  return { thread: data as ThreadRecord, events: [] };
+}
+
+export async function readThreadFile(
+  threadId: string,
+  filePath: string,
+): Promise<ThreadFileReadResult> {
+  const data = await requestJson<unknown>(
+    `/api/threads/${encodeURIComponent(threadId)}/file?path=${encodeURIComponent(filePath)}`,
+  );
+  return unwrapObject<ThreadFileReadResult>(data, 'file');
 }
 
 export async function stopThread(threadId: string): Promise<void> {
@@ -570,10 +753,106 @@ export async function observeWorkerNoca(
   return unwrapObject<NocaObservation>(data, 'observation');
 }
 
+export interface AcpLoginChallengeResult {
+  ok: boolean;
+  agentId: AcpAgentId;
+  profile: string;
+  status: 'authenticated' | 'awaiting_browser' | 'failed';
+  authUrl?: string | undefined;
+  deviceCode?: string | undefined;
+  output?: string | undefined;
+  error?: string | undefined;
+}
+
+export interface AcpInstallResult {
+  ok: boolean;
+  agentId: AcpAgentId;
+  installedPath?: string | undefined;
+  output?: string | undefined;
+  error?: string | undefined;
+}
+
+export async function renameWorker(workerId: string, name: string): Promise<WorkerRecord> {
+  const data = await requestJson<unknown>(`/api/workers/${encodeURIComponent(workerId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name }),
+  });
+  return unwrapObject<WorkerRecord>(data, 'worker');
+}
+
+export async function installWorkerAcp(
+  workerId: string,
+  agentId: AcpAgentId,
+): Promise<AcpInstallResult> {
+  const data = await requestJson<unknown>(
+    `/api/workers/${encodeURIComponent(workerId)}/acp/install`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ agentId }),
+    },
+  );
+  if (typeof data === 'object' && data !== null && 'ok' in data && !('result' in data)) {
+    return data as AcpInstallResult;
+  }
+  return unwrapObject<AcpInstallResult>(data, 'result');
+}
+
+export async function loginWorkerAcp(
+  workerId: string,
+  agentId: AcpAgentId,
+  profile?: string,
+): Promise<AcpLoginChallengeResult> {
+  const data = await requestJson<unknown>(
+    `/api/workers/${encodeURIComponent(workerId)}/acp/login`,
+    {
+      method: 'POST',
+      body: JSON.stringify(profile !== undefined ? { agentId, profile } : { agentId }),
+    },
+  );
+  if (typeof data === 'object' && data !== null && 'ok' in data && !('result' in data)) {
+    return data as AcpLoginChallengeResult;
+  }
+  return unwrapObject<AcpLoginChallengeResult>(data, 'result');
+}
+
+export async function setWorkerAcpProfile(
+  workerId: string,
+  agentId: AcpAgentId,
+  profile: string,
+  create?: boolean,
+): Promise<{ worker?: WorkerRecord | undefined; acpAgents?: DetectedAcpAgent[] | undefined }> {
+  const data = await requestJson<unknown>(
+    `/api/workers/${encodeURIComponent(workerId)}/acp/profile`,
+    {
+      method: 'POST',
+      body: JSON.stringify(
+        create !== undefined ? { agentId, profile, create } : { agentId, profile },
+      ),
+    },
+  );
+  if (typeof data === 'object' && data !== null) {
+    const rec = data as Record<string, unknown>;
+    if ('worker' in rec && rec.worker) {
+      return { worker: rec.worker as WorkerRecord };
+    }
+    if ('id' in rec && 'acpAgents' in rec) {
+      return { worker: data as WorkerRecord };
+    }
+    if ('acpAgents' in rec && Array.isArray(rec.acpAgents)) {
+      return { acpAgents: rec.acpAgents as DetectedAcpAgent[] };
+    }
+  }
+  return {};
+}
+
 // Changes, Snapshots, Checks & Commit (Slice 3)
-export async function getThreadChanges(threadId: string): Promise<ThreadChangesResponse> {
+export async function getThreadChanges(
+  threadId: string,
+  baseSha?: string,
+): Promise<ThreadChangesResponse> {
+  const qs = baseSha ? `?baseSha=${encodeURIComponent(baseSha)}` : '';
   return requestJson<ThreadChangesResponse>(
-    `/api/threads/${encodeURIComponent(threadId)}/changes`,
+    `/api/threads/${encodeURIComponent(threadId)}/changes${qs}`,
   );
 }
 
@@ -666,6 +945,28 @@ export async function commitThreadChanges(
   );
 }
 
+export async function generateCommitMessage(
+  threadId: string,
+): Promise<{ message: string }> {
+  const data = await requestJson<unknown>(
+    `/api/threads/${encodeURIComponent(threadId)}/changes/commit-message`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  );
+  if (typeof data === 'object' && data !== null) {
+    const rec = data as Record<string, unknown>;
+    if (typeof rec.message === 'string') {
+      return { message: rec.message };
+    }
+    if (typeof rec.commitMessage === 'string') {
+      return { message: rec.commitMessage };
+    }
+  }
+  return { message: '' };
+}
+
 // Move Chat, Draft Sync, VAPID Web Push, Optional Hub Docker (Slice 4)
 export async function moveThread(
   threadId: string,
@@ -733,14 +1034,95 @@ export async function getHubDockerStatus(): Promise<HubDockerStatus> {
   return requestJson<HubDockerStatus>('/api/workers/docker/status');
 }
 
+export interface CloudEnvCreateResult {
+  worker?: WorkerRecord | undefined;
+  containerId?: string | undefined;
+  name?: string | undefined;
+  pairingId?: string | undefined;
+  state?: string | undefined;
+}
+
+export interface DockerContainerActionResult {
+  worker?: WorkerRecord | undefined;
+  ok?: boolean | undefined;
+  containerId?: string | undefined;
+  state?: 'running' | 'stopped' | 'creating' | 'error' | undefined;
+}
+
 export async function createHubDockerSandbox(input?: {
   name?: string;
-}): Promise<WorkerRecord> {
+  preinstallAcp?: AcpAgentId[];
+}): Promise<CloudEnvCreateResult> {
   const data = await requestJson<unknown>('/api/workers/docker', {
     method: 'POST',
     body: JSON.stringify(input ?? {}),
   });
-  return unwrapObject<WorkerRecord>(data, 'worker');
+  if (typeof data === 'object' && data !== null) {
+    const rec = data as Record<string, unknown>;
+    if ('worker' in rec && rec.worker) {
+      return { worker: rec.worker as WorkerRecord };
+    }
+    if ('id' in rec && 'fingerprint' in rec) {
+      return { worker: data as WorkerRecord };
+    }
+    return data as CloudEnvCreateResult;
+  }
+  return {};
+}
+
+export async function startDockerEnv(workerId: string): Promise<DockerContainerActionResult> {
+  const data = await requestJson<unknown>(
+    `/api/workers/${encodeURIComponent(workerId)}/docker/start`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  );
+  if (typeof data === 'object' && data !== null) {
+    const rec = data as Record<string, unknown>;
+    if ('worker' in rec && rec.worker) {
+      return { worker: rec.worker as WorkerRecord };
+    }
+    if ('id' in rec && 'fingerprint' in rec) {
+      return { worker: data as WorkerRecord };
+    }
+    return data as DockerContainerActionResult;
+  }
+  return {};
+}
+
+export async function stopDockerEnv(workerId: string): Promise<DockerContainerActionResult> {
+  const data = await requestJson<unknown>(
+    `/api/workers/${encodeURIComponent(workerId)}/docker/stop`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  );
+  if (typeof data === 'object' && data !== null) {
+    const rec = data as Record<string, unknown>;
+    if ('worker' in rec && rec.worker) {
+      return { worker: rec.worker as WorkerRecord };
+    }
+    if ('id' in rec && 'fingerprint' in rec) {
+      return { worker: data as WorkerRecord };
+    }
+    return data as DockerContainerActionResult;
+  }
+  return {};
+}
+
+export async function deleteDockerEnv(
+  workerId: string,
+  deleteVolume?: boolean,
+): Promise<{ ok: boolean }> {
+  const qs = deleteVolume ? '?deleteVolume=true' : '';
+  return requestJson<{ ok: boolean }>(
+    `/api/workers/${encodeURIComponent(workerId)}/docker${qs}`,
+    {
+      method: 'DELETE',
+    },
+  );
 }
 
 // Learning, Routing, Endpoints & Second Opinion (Slice 5)
@@ -811,6 +1193,15 @@ export async function saveKnowledgeFile(
   return unwrapObject<KnowledgeFileRecord>(data, 'file');
 }
 
+export async function deleteKnowledgeFile(relativePath: string): Promise<void> {
+  await requestJson<void>(
+    `/api/learning/files?path=${encodeURIComponent(relativePath)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
 export async function listSkills(): Promise<SkillSummary[]> {
   const data = await requestJson<unknown>('/api/learning/skills');
   return unwrapArray<SkillSummary>(data, 'skills');
@@ -835,12 +1226,24 @@ export async function saveSkill(input: {
   return unwrapObject<SkillRecord>(data, 'skill');
 }
 
-export async function getLearningRouting(): Promise<{
+export async function deleteSkill(slug: string): Promise<void> {
+  await requestJson<void>(
+    `/api/learning/skills/${encodeURIComponent(slug)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export type LearningCostWindow = 'month' | '30d' | 'all';
+
+export async function getLearningRouting(window?: LearningCostWindow): Promise<{
   routes: TaskRouteRule[];
   subscriptions: SubscriptionPlanRecord[];
   projectCosts: ProjectCostRollup[];
 }> {
-  const data = await requestJson<unknown>('/api/learning/routing');
+  const qs = window ? `?window=${encodeURIComponent(window)}` : '';
+  const data = await requestJson<unknown>(`/api/learning/routing${qs}`);
   if (typeof data === 'object' && data !== null) {
     const record = data as Record<string, unknown>;
     return {
@@ -912,6 +1315,17 @@ export async function saveSubscriptionPlan(input: {
   }
   return data as SubscriptionPlanRecord;
 }
+
+export async function deleteSubscriptionPlan(id: string): Promise<void> {
+  await requestJson<void>(
+    `/api/learning/subscriptions/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export const getLearningAnalytics = getLearningRouting;
 
 export async function verifyRunHuman(
   runId: string,
@@ -1047,6 +1461,138 @@ export async function testRemoteMcpServer(id: string): Promise<{
     toolCount?: number;
     error?: string;
   }>(`/api/mcp/servers/${encodeURIComponent(id)}/test`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function connectDashSso(url?: string): Promise<ConnectDashSsoResult> {
+  return requestJson<ConnectDashSsoResult>('/api/mcp/remote/connect-dash', {
+    method: 'POST',
+    body: JSON.stringify(url ? { url } : {}),
+  });
+}
+
+// Admin Control Plane
+export async function listAdminUsers(): Promise<AdminUserOverview[]> {
+  const data = await requestJson<unknown>('/api/admin/users');
+  return unwrapArray<AdminUserOverview>(data, 'users');
+}
+
+export async function updateAdminUser(
+  id: string,
+  patch: {
+    isAdmin?: boolean;
+    canUseHubDocker?: boolean;
+    disabled?: boolean;
+    monthlyBudgetUsd?: number | null;
+  },
+): Promise<AdminUserOverview> {
+  const data = await requestJson<unknown>(`/api/admin/users/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+  return unwrapObject<AdminUserOverview>(data, 'user');
+}
+
+export async function deleteAdminUser(id: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function createAdminPasswordResetLink(id: string): Promise<{
+  token: string;
+  resetUrl?: string | undefined;
+  expiresAt?: string | undefined;
+}> {
+  return requestJson<{
+    token: string;
+    resetUrl?: string | undefined;
+    expiresAt?: string | undefined;
+  }>(`/api/admin/users/${encodeURIComponent(id)}/reset-password`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function revokeAdminUserSessions(id: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/admin/users/${encodeURIComponent(id)}/revoke-sessions`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export async function startAdminAssist(userId: string): Promise<AdminAssistState> {
+  const data = await requestJson<unknown>('/api/admin/assist', {
+    method: 'POST',
+    body: JSON.stringify({ userId }),
+  });
+  return unwrapObject<AdminAssistState>(data, 'assist');
+}
+
+export async function stopAdminAssist(): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>('/api/admin/assist/stop', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function listAdminAudit(): Promise<AdminAuditEntry[]> {
+  const data = await requestJson<unknown>('/api/admin/audit');
+  return unwrapArrayAny<AdminAuditEntry>(data, ['entries', 'audit']);
+}
+
+export async function listAdminSharedKeys(): Promise<HubSharedKeySummary[]> {
+  const data = await requestJson<unknown>('/api/admin/shared-keys');
+  return unwrapArray<HubSharedKeySummary>(data, 'keys');
+}
+
+export async function addAdminSharedKey(input: {
+  provider: string;
+  label?: string;
+  apiKey: string;
+  defaultMonthlyCapUsd?: number | null;
+  enabled?: boolean;
+}): Promise<HubSharedKeySummary> {
+  const data = await requestJson<unknown>('/api/admin/shared-keys', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return unwrapObject<HubSharedKeySummary>(data, 'key');
+}
+
+export async function deleteAdminSharedKey(id: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/admin/shared-keys/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export async function listAdminWorkers(): Promise<AdminWorkerOverview[]> {
+  const data = await requestJson<unknown>('/api/admin/workers');
+  return unwrapArray<AdminWorkerOverview>(data, 'workers');
+}
+
+export async function revokeAdminWorker(
+  id: string,
+): Promise<{ ok: boolean; worker?: WorkerRecord | undefined }> {
+  return requestJson<{ ok: boolean; worker?: WorkerRecord | undefined }>(
+    `/api/admin/workers/${encodeURIComponent(id)}/revoke`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export async function pauseAllHub(): Promise<{ pausedAll: boolean }> {
+  return requestJson<{ pausedAll: boolean }>('/api/admin/pause-all', {
     method: 'POST',
     body: JSON.stringify({}),
   });

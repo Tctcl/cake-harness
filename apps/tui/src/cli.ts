@@ -17,6 +17,8 @@ export { ACP_ENGINE_IDS, normalizeAgentEngine };
 export interface ParsedCliArgs {
   hub?: string | undefined;
   thread?: string | undefined;
+  env?: string | undefined;
+  worktree: boolean;
   session?: string | undefined;
   mini: boolean;
   autoExit: boolean;
@@ -41,6 +43,8 @@ Usage:
 Options:
   --hub <url>           Cake Hub URL (default: $CAKE_HUB_URL or http://127.0.0.1:3100)
   --thread <id>         Attach to an existing thread ID
+  --env <worker>        Attach new thread to a paired worker (ID or name prefix)
+  --worktree            Request an isolated git worktree when creating with --env
   --session <path>      Override session file path (default: ~/.cake/tui-session.json)
   --mini                Compact single-pane live mode (used for tmux subagent splits)
   --auto-exit           Exit automatically when the active run completes (--mini)
@@ -70,6 +74,7 @@ function requireValue(argv: readonly string[], index: number, flag: string): str
  */
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const parsed: ParsedCliArgs = {
+    worktree: false,
     mini: false,
     autoExit: false,
     altScreen: false,
@@ -114,6 +119,13 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       case '--thread':
         parsed.thread = requireValue(argv, i, arg);
         i += 1;
+        break;
+      case '--env':
+        parsed.env = requireValue(argv, i, arg);
+        i += 1;
+        break;
+      case '--worktree':
+        parsed.worktree = true;
         break;
       case '--session':
         parsed.session = requireValue(argv, i, arg);
@@ -321,6 +333,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
     return 0;
   }
 
+  if (args.worktree && !args.env) {
+    process.stderr.write('cake: --worktree requires --env <worker>.\n');
+    return 1;
+  }
+
   const client = new CakeHubClient({
     ...(args.hub !== undefined ? { hubUrl: args.hub } : {}),
     ...(args.session !== undefined ? { sessionPath: args.session } : {}),
@@ -345,6 +362,8 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       client,
       prompt: args.printPrompt ?? '',
       ...(args.thread !== undefined ? { threadId: args.thread } : {}),
+      ...(args.env !== undefined ? { env: args.env } : {}),
+      ...(args.worktree ? { worktree: true } : {}),
       ...(args.mode !== undefined ? { mode: args.mode } : {}),
       ...(args.agentEngine !== undefined ? { agentEngine: args.agentEngine } : {}),
       ...(args.model !== undefined ? { model: args.model } : {}),
@@ -354,6 +373,8 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
   const app = new CakeTuiApp({
     client,
     ...(args.thread !== undefined ? { initialThreadId: args.thread } : {}),
+    ...(args.env !== undefined ? { initialEnv: args.env } : {}),
+    ...(args.worktree ? { initialWorktree: true } : {}),
     ...(args.mode !== undefined ? { initialMode: args.mode } : {}),
     ...(args.agentEngine !== undefined ? { initialAgentEngine: args.agentEngine } : {}),
     ...(args.model !== undefined ? { initialModel: args.model } : {}),

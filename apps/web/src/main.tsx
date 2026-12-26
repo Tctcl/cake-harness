@@ -9,6 +9,12 @@ import './styles/app.css';
 
 applyTheme(getStoredTheme());
 
+if ('serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+    // Ignore service worker registration errors in unsupported contexts.
+  });
+}
+
 const rootEl = document.getElementById('root');
 if (!rootEl) {
   throw new Error('Root element #root not found');

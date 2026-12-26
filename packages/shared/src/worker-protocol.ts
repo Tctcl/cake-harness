@@ -1,5 +1,7 @@
 import type {
   AcpAgentId,
+  AcpInstallResult,
+  AcpLoginChallengeResult,
   BridgedMcpServerSummary,
   BridgedMcpTool,
   CheckRunResult,
@@ -118,6 +120,25 @@ export type WorkerToHubMessage =
       type: 'acp_closed';
       acpSessionId: string;
       reason: string;
+    }
+  | {
+      type: 'acp_install_result';
+      requestId: string;
+      result: AcpInstallResult;
+      acpAgents?: DetectedAcpAgent[];
+    }
+  | {
+      type: 'acp_login_result';
+      requestId: string;
+      result: AcpLoginChallengeResult;
+      acpAgents?: DetectedAcpAgent[];
+    }
+  | {
+      type: 'acp_profile_result';
+      requestId: string;
+      ok: boolean;
+      acpAgents?: DetectedAcpAgent[];
+      error?: string;
     }
   | {
       type: 'mcp_tools_result';
@@ -309,6 +330,7 @@ export type HubToWorkerMessage =
       acpSessionId: string;
       agentId: AcpAgentId;
       cwd: string;
+      profile?: string;
     }
   | {
       type: 'acp_rpc';
@@ -435,4 +457,22 @@ export type HubToWorkerMessage =
       workspacePath?: string;
       hook: 'postEdit' | 'stopCheck';
       changedPath?: string;
+    }
+  | {
+      type: 'acp_install';
+      requestId: string;
+      agentId: AcpAgentId;
+    }
+  | {
+      type: 'acp_login';
+      requestId: string;
+      agentId: AcpAgentId;
+      profile?: string;
+    }
+  | {
+      type: 'acp_profile_set';
+      requestId: string;
+      agentId: AcpAgentId;
+      profile: string;
+      create?: boolean;
     };

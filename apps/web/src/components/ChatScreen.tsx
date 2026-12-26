@@ -20,10 +20,12 @@ import {
   listThreadArtifacts,
   requestSecondOpinionReview,
   runThreadChecks,
+  type ImageAttachmentInput,
 } from '../api/client.ts';
 import { formatDurationMs, getAcpAgentLabel } from '../lib/format.ts';
 import { ArtifactCard } from './ArtifactCard.tsx';
 import {
+  extractApprovalFilePreview,
   formatAuthorLabel,
   formatToolVerb,
   ProseBlock,
@@ -47,6 +49,7 @@ import { MoveChatModal } from './MoveChatModal.tsx';
 import {
   BackIcon,
   ChangesIcon,
+  CheckIcon,
   ChevronIcon,
   CloseIcon,
   EnvironmentsIcon,
@@ -97,7 +100,13 @@ export interface ChatScreenProps {
   onModeChange: (mode: AgentMode) => Promise<void>;
   onPermissionModeChange: (mode: PermissionMode) => Promise<void>;
   onModelChange?: ((agentEngine: string, model: string) => Promise<void>) | undefined;
-  onSendMessage: (text: string, modeOverride?: AgentMode) => Promise<void>;
+  onSendMessage: (
+    text: string,
+    modeOverride?: AgentMode,
+    attachments?: ImageAttachmentInput[],
+  ) => Promise<void>;
+  onSteerThread?: ((text: string) => Promise<void>) | undefined;
+  onForkFromSeq?: ((seq: number) => Promise<void>) | undefined;
   onStopThread: () => Promise<void>;
   onResolveApproval: (
     approvalId: string,
@@ -133,11 +142,13 @@ type TimelineItem =
       toolName: string;
       argsJson: string;
       output?: string | undefined;
+      liveOutput?: string | undefined;
       isError?: boolean | undefined;
       durationMs?: number | undefined;
     }
-  | { kind: 'assistant'; key: string; text: string }
+  | { kind: 'assistant'; key: string; text: string; seq?: number | undefined; isComplete?: boolean | undefined }
   | { kind: 'artifact'; key: string; artifactId: string }
+  | { kind: 'notice'; key: string; message: string; level: 'info' | 'error' }
   | {
       kind: 'approval';
       key: string;
@@ -158,7 +169,117 @@ type TimelineItem =
       checks: string[];
       openQuestions: string[];
       approved: boolean;
+      approvedAtSeq?: number | undefined;
     };
+
+type ToolTimelineItem = Extract<TimelineItem, { kind: 'tool' }>;
+type DisplayTimelineItem =
+  | TimelineItem
+  | { kind: 'tool_group'; key: string; tools: ToolTimelineItem[] };
+
+function isCollapsibleReadOrSearchTool(item: TimelineItem): item is ToolTimelineItem {
+  if (item.kind !== 'tool' || item.output === undefined) {
+    return false;
+  }
+  const verb = formatToolVerb(item.toolName);
+  return verb === 'Read' || verb === 'Search';
+}
+
+function groupTimelineItems(items: TimelineItem[]): DisplayTimelineItem[] {
+  const out: DisplayTimelineItem[] = [];
+  let buffer: ToolTimelineItem[] = [];
+
+  const flushBuffer = (): void => {
+    if (buffer.length >= 3) {
+      out.push({
+        kind: 'tool_group',
+        key: `tg-${buffer[0]!.key}`,
+        tools: buffer,
+      });
+    } else {
+      for (const tool of buffer) {
+        out.push(tool);
+      }
+    }
+    buffer = [];
+  };
+
+  for (const item of items) {
+    if (isCollapsibleReadOrSearchTool(item)) {
+      buffer.push(item);
+    } else {
+      flushBuffer();
+      out.push(item);
+    }
+  }
+  flushBuffer();
+  return out;
+}
+
+function computePlanBuildProgress(
+  events: ThreadEvent[],
+  approvedAtSeq: number | undefined,
+  stepsCount: number,
+  isRunning: boolean,
+  isFailed: boolean,
+): {
+  status: 'running' | 'completed' | 'paused';
+  activeStepIdx: number;
+  completedStepCount: number;
+} {
+  if (stepsCount <= 0) {
+    return { status: isRunning ? 'running' : 'completed', activeStepIdx: -1, completedStepCount: 0 };
+  }
+  const startSeq = approvedAtSeq ?? 0;
+  let completedTools = 0;
+  let assistantTurns = 0;
+  let completedPass = false;
+  let sawFailure = false;
+
+  for (const ev of events) {
+    if (ev.seq <= startSeq) continue;
+    if (ev.type === 'tool_result' && !ev.payload.isError) {
+      completedTools += 1;
+    } else if (ev.type === 'assistant_message') {
+      assistantTurns += 1;
+    } else if (ev.type === 'run_completed') {
+      if (ev.payload.outcome === 'pass') {
+        completedPass = true;
+      } else if (ev.payload.outcome === 'fail') {
+        sawFailure = true;
+      }
+    } else if (ev.type === 'run_failed') {
+      sawFailure = true;
+    }
+  }
+
+  if (!isRunning && completedPass && !isFailed && !sawFailure) {
+    return {
+      status: 'completed',
+      activeStepIdx: -1,
+      completedStepCount: stepsCount,
+    };
+  }
+
+  const progressed = Math.min(
+    stepsCount - 1,
+    assistantTurns + Math.floor(completedTools / 2),
+  );
+
+  if (isRunning) {
+    return {
+      status: 'running',
+      activeStepIdx: progressed,
+      completedStepCount: progressed,
+    };
+  }
+
+  return {
+    status: 'paused',
+    activeStepIdx: -1,
+    completedStepCount: progressed,
+  };
+}
 
 export function ChatScreen({
   thread,
@@ -187,6 +308,8 @@ export function ChatScreen({
   onPermissionModeChange,
   onModelChange,
   onSendMessage,
+  onSteerThread,
+  onForkFromSeq,
   onStopThread,
   onResolveApproval,
   onApprovePlan,
@@ -199,6 +322,9 @@ export function ChatScreen({
   const [titleDraft, setTitleDraft] = useState(thread?.title ?? '');
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+  const [expandedToolGroups, setExpandedToolGroups] = useState<Record<string, boolean>>({});
+  const [copiedMsgKey, setCopiedMsgKey] = useState<string | null>(null);
+  const [forkingSeq, setForkingSeq] = useState<number | null>(null);
   const [denyOpenFor, setDenyOpenFor] = useState<string | null>(null);
   const [denyReasonDraft, setDenyReasonDraft] = useState('');
   const [resolvingId, setResolvingId] = useState<string | null>(null);
@@ -324,22 +450,33 @@ export function ChatScreen({
     };
   }, [thread?.id]);
 
-  const { items, latestFailure, lastUserPrompt } = useMemo(() => {
+  const {
+    items,
+    latestFailure,
+    lastUserPrompt,
+    hasActiveDelta,
+    hasPendingTool,
+    hasFinalAssistantForCurrentStep,
+  } = useMemo(() => {
     const built: TimelineItem[] = [];
     const assistantByMessageId = new Map<string, number>();
     const toolByCallId = new Map<string, number>();
     const approvalById = new Map<string, number>();
     const planById = new Map<string, number>();
+    const pendingToolIds = new Set<string>();
 
     let failure: { title: string; detail: string; fullOutput: string } | null = null;
     let lastUser = '';
     let lastToolErrorOutput = '';
+    let activeDelta = false;
+    let finalAssistantForCurrentStep = false;
 
     for (const ev of events) {
       switch (ev.type) {
         case 'user_message': {
           lastUser = ev.payload.text;
           failure = null;
+          finalAssistantForCurrentStep = false;
           built.push({
             kind: 'user',
             key: `u-${ev.seq}`,
@@ -360,6 +497,8 @@ export function ChatScreen({
         case 'tool_call': {
           const idx = built.length;
           toolByCallId.set(ev.payload.callId, idx);
+          pendingToolIds.add(ev.payload.callId);
+          finalAssistantForCurrentStep = false;
           built.push({
             kind: 'tool',
             key: `tc-${ev.payload.callId}-${ev.seq}`,
@@ -369,7 +508,22 @@ export function ChatScreen({
           });
           break;
         }
+        case 'tool_output_delta': {
+          const existingIdx = toolByCallId.get(ev.payload.toolCallId);
+          if (existingIdx !== undefined) {
+            const item = built[existingIdx];
+            if (item && item.kind === 'tool' && item.output === undefined) {
+              built[existingIdx] = {
+                ...item,
+                liveOutput: (item.liveOutput ?? '') + ev.payload.chunk,
+              };
+            }
+          }
+          break;
+        }
         case 'tool_result': {
+          pendingToolIds.delete(ev.payload.callId);
+          finalAssistantForCurrentStep = false;
           if (ev.payload.isError) {
             lastToolErrorOutput = ev.payload.output;
           }
@@ -399,6 +553,8 @@ export function ChatScreen({
           break;
         }
         case 'assistant_delta': {
+          activeDelta = true;
+          finalAssistantForCurrentStep = false;
           const existingIdx = assistantByMessageId.get(ev.payload.messageId);
           if (existingIdx !== undefined) {
             const item = built[existingIdx];
@@ -419,6 +575,7 @@ export function ChatScreen({
           break;
         }
         case 'assistant_message': {
+          finalAssistantForCurrentStep = true;
           const existingIdx = assistantByMessageId.get(ev.payload.messageId);
           if (existingIdx !== undefined) {
             const item = built[existingIdx];
@@ -426,6 +583,8 @@ export function ChatScreen({
               built[existingIdx] = {
                 ...item,
                 text: ev.payload.text,
+                seq: ev.seq,
+                isComplete: true,
               };
             }
           } else {
@@ -434,6 +593,8 @@ export function ChatScreen({
               kind: 'assistant',
               key: `am-${ev.payload.messageId}`,
               text: ev.payload.text,
+              seq: ev.seq,
+              isComplete: true,
             });
           }
           break;
@@ -458,6 +619,7 @@ export function ChatScreen({
           break;
         }
         case 'approval_resolved': {
+          finalAssistantForCurrentStep = false;
           const existingIdx = approvalById.get(ev.payload.approvalId);
           if (existingIdx !== undefined) {
             const item = built[existingIdx];
@@ -487,20 +649,27 @@ export function ChatScreen({
           break;
         }
         case 'plan_approved': {
+          finalAssistantForCurrentStep = false;
           const existingIdx = planById.get(ev.payload.planId);
           if (existingIdx !== undefined) {
             const item = built[existingIdx];
             if (item && item.kind === 'plan') {
-              built[existingIdx] = { ...item, approved: true };
+              built[existingIdx] = { ...item, approved: true, approvedAtSeq: ev.seq };
             }
           }
           break;
         }
         case 'run_started': {
           failure = null;
+          finalAssistantForCurrentStep = false;
+          break;
+        }
+        case 'run_paused': {
+          pendingToolIds.clear();
           break;
         }
         case 'run_failed': {
+          pendingToolIds.clear();
           const firstLine = ev.payload.error.split('\n')[0] ?? ev.payload.error;
           failure = {
             title: 'Run failed',
@@ -510,6 +679,7 @@ export function ChatScreen({
           break;
         }
         case 'run_completed': {
+          pendingToolIds.clear();
           if (ev.payload.outcome === 'fail') {
             failure = {
               title: 'Run did not pass',
@@ -535,13 +705,31 @@ export function ChatScreen({
           });
           break;
         }
+        case 'guest_notice': {
+          built.push({
+            kind: 'notice',
+            key: `gn-${ev.seq}-${built.length}`,
+            message: ev.payload.message,
+            level: ev.payload.level === 'error' ? 'error' : 'info',
+          });
+          break;
+        }
         default:
           break;
       }
     }
 
-    return { items: built, latestFailure: failure, lastUserPrompt: lastUser };
+    return {
+      items: built,
+      latestFailure: failure,
+      lastUserPrompt: lastUser,
+      hasActiveDelta: activeDelta,
+      hasPendingTool: pendingToolIds.size > 0,
+      hasFinalAssistantForCurrentStep: finalAssistantForCurrentStep,
+    };
   }, [events, approvals]);
+
+  const displayItems = useMemo(() => groupTimelineItems(items), [items]);
 
   const artifactsById = useMemo(() => {
     const map = new Map<string, ArtifactRecord>();
@@ -597,14 +785,21 @@ export function ChatScreen({
     return [...artifactsById.values()].filter((art) => !inTimeline.has(art.id));
   }, [items, artifactsById]);
 
+  const threadRunning = Boolean(thread && thread.status === 'running' && !pausedAll);
+
   const streamingSignal = useMemo(() => {
     const last = items[items.length - 1];
-    if (!last) return '0';
+    const liveToolChars = items.reduce(
+      (sum, it) => (it.kind === 'tool' && it.liveOutput ? sum + it.liveOutput.length : sum),
+      0,
+    );
+    const runFlag = threadRunning ? '1' : '0';
+    if (!last) return `0:${liveToolChars}:${runFlag}`;
     if (last.kind === 'assistant' || last.kind === 'thought') {
-      return `${items.length}:${last.text.length}`;
+      return `${items.length}:${last.text.length}:${liveToolChars}:${runFlag}`;
     }
-    return `${items.length}:${events.length}`;
-  }, [items, events.length]);
+    return `${items.length}:${events.length}:${liveToolChars}:${runFlag}`;
+  }, [items, events.length, threadRunning]);
 
   const handleTimelineScroll = useCallback((): void => {
     const el = timelineRef.current;
@@ -648,7 +843,7 @@ export function ChatScreen({
       return;
     }
     if (isNearBottomRef.current) {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      el.scrollTo({ top: el.scrollHeight, behavior: 'auto' });
     }
   }, [thread?.id, streamingSignal]);
 
@@ -761,9 +956,15 @@ export function ChatScreen({
       return;
     }
     const baseText = (options?.textOverride ?? draft).trim();
+    const imageAttachments = attachments
+      .filter((file): file is ComposerAttachment & { image: ImageAttachmentInput } =>
+        Boolean(file.image),
+      )
+      .map((file) => file.image);
+    const nonImageAttachments = attachments.filter((file) => !file.image);
     const attachmentContext =
-      attachments.length > 0
-        ? `\n\nAttached files:\n${attachments
+      nonImageAttachments.length > 0
+        ? `\n\nAttached files:\n${nonImageAttachments
             .map((file) =>
               file.textPreview
                 ? `--- ${file.name} ---\n${file.textPreview}`
@@ -771,7 +972,10 @@ export function ChatScreen({
             )
             .join('\n')}`
         : '';
-    const fullText = `${baseText}${attachmentContext}`.trim();
+    const combinedText = `${baseText}${attachmentContext}`.trim();
+    const fullText =
+      combinedText ||
+      (imageAttachments.length > 0 ? 'Analyze the attached image(s).' : '');
     if (!fullText) {
       return;
     }
@@ -779,13 +983,61 @@ export function ChatScreen({
     setSubmitting(true);
     setActionError(null);
     try {
-      await onSendMessage(fullText, options?.modeOverride);
+      await onSendMessage(
+        fullText,
+        options?.modeOverride,
+        imageAttachments.length > 0 ? imageAttachments : undefined,
+      );
       onDraftChange('');
       setComposerCue(undefined);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not send message.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSteerSubmit = async (steerText: string): Promise<void> => {
+    if (!onSteerThread || submitting || !steerText.trim()) {
+      return;
+    }
+    setSubmitting(true);
+    setActionError(null);
+    try {
+      await onSteerThread(steerText);
+      onDraftChange('');
+      setComposerCue(undefined);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not steer active run.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCopyAssistantMessage = async (key: string, text: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsgKey(key);
+      window.setTimeout(() => {
+        setCopiedMsgKey((curr) => (curr === key ? null : curr));
+      }, 2000);
+    } catch {
+      setActionError('Could not copy message to clipboard.');
+    }
+  };
+
+  const handleForkMessage = async (seq: number): Promise<void> => {
+    if (!onForkFromSeq || forkingSeq !== null) {
+      return;
+    }
+    setForkingSeq(seq);
+    setActionError(null);
+    try {
+      await onForkFromSeq(seq);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not fork chat.');
+    } finally {
+      setForkingSeq(null);
     }
   };
 
@@ -1328,7 +1580,7 @@ export function ChatScreen({
                 </p>
               )}
 
-              {items.map((item) => {
+              {displayItems.map((item) => {
                 if (item.kind === 'user') {
                   const author = formatAuthorLabel(item.authorName);
                   return (
@@ -1367,12 +1619,90 @@ export function ChatScreen({
               );
             }
 
+            if (item.kind === 'tool_group') {
+              const isGroupOpen = Boolean(expandedToolGroups[item.key]);
+              const totalMs = item.tools.reduce(
+                (sum, t) => sum + (t.durationMs ?? 0),
+                0,
+              );
+              return (
+                <div key={item.key} className="tool-group">
+                  <button
+                    type="button"
+                    className="tool-group__toggle"
+                    aria-expanded={isGroupOpen}
+                    onClick={() =>
+                      setExpandedToolGroups((prev) => ({
+                        ...prev,
+                        [item.key]: !prev[item.key],
+                      }))
+                    }
+                  >
+                    <span className="tool-group__label">
+                      Explored {item.tools.length} files
+                    </span>
+                    <span className="tool-group__meta">
+                      {totalMs > 0 ? formatDurationMs(totalMs) : ''}
+                      <span>{isGroupOpen ? '▴' : '▾'}</span>
+                    </span>
+                  </button>
+                  {isGroupOpen && (
+                    <div className="tool-group__list">
+                      {item.tools.map((tool) => {
+                        const verb = formatToolVerb(tool.toolName);
+                        const target = summarizeToolTarget(tool.argsJson);
+                        const isExpanded = Boolean(expandedTools[tool.key]);
+                        return (
+                          <div key={tool.key}>
+                            <div className="tool-row">
+                              <span className="tool-row__verb">{verb}</span>
+                              <code className="tool-row__target">{target}</code>
+                              <span className="tool-row__right">
+                                {tool.isError ? (
+                                  <span style={{ color: 'var(--cake-removed)' }}>Failed</span>
+                                ) : tool.durationMs !== undefined ? (
+                                  <span>{formatDurationMs(tool.durationMs)}</span>
+                                ) : (
+                                  <span>Done</span>
+                                )}
+                                {tool.output !== undefined && tool.output.trim() !== '' && (
+                                  <button
+                                    type="button"
+                                    className="cake-btn cake-btn--sm"
+                                    style={{ height: '26px', padding: '0 8px' }}
+                                    aria-expanded={isExpanded}
+                                    onClick={() =>
+                                      setExpandedTools((prev) => ({
+                                        ...prev,
+                                        [tool.key]: !prev[tool.key],
+                                      }))
+                                    }
+                                  >
+                                    {isExpanded ? 'Hide' : 'Output'}
+                                  </button>
+                                )}
+                              </span>
+                            </div>
+                            {isExpanded && tool.output !== undefined && (
+                              <pre className="tool-output-box">{tool.output}</pre>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
             if (item.kind === 'tool') {
               const verb = formatToolVerb(item.toolName);
               const target = summarizeToolTarget(item.argsJson);
               const isPending = item.output === undefined;
               const isToolPaused = pausedAll && isPending;
               const isExpanded = Boolean(expandedTools[item.key]);
+              const hasLiveOutput = isPending && Boolean(item.liveOutput);
+              const displayOutput = item.output ?? item.liveOutput;
 
               return (
                 <div key={item.key}>
@@ -1413,15 +1743,71 @@ export function ChatScreen({
                       )}
                     </span>
                   </div>
-                  {isExpanded && item.output !== undefined && (
-                    <pre className="tool-output-box">{item.output}</pre>
-                  )}
+                  {(hasLiveOutput || (isExpanded && item.output !== undefined)) &&
+                    displayOutput !== undefined && (
+                      <pre
+                        className={
+                          hasLiveOutput
+                            ? 'tool-output-box tool-output-box--live'
+                            : 'tool-output-box'
+                        }
+                      >
+                        {displayOutput}
+                      </pre>
+                    )}
                 </div>
               );
             }
 
             if (item.kind === 'assistant') {
-              return <ProseBlock key={item.key} text={item.text} />;
+              const showActions = Boolean(item.isComplete);
+              const seqNum = item.seq;
+              return (
+                <div key={item.key} className="chat-assistant-block">
+                  <ProseBlock text={item.text} />
+                  {showActions && (
+                    <div className="chat-msg-actions">
+                      <button
+                        type="button"
+                        className="chat-msg-action-btn"
+                        onClick={() => {
+                          void handleCopyAssistantMessage(item.key, item.text);
+                        }}
+                      >
+                        {copiedMsgKey === item.key ? 'Copied' : 'Copy'}
+                      </button>
+                      {onForkFromSeq && seqNum !== undefined && seqNum > 0 && (
+                        <button
+                          type="button"
+                          className="chat-msg-action-btn"
+                          disabled={forkingSeq !== null}
+                          onClick={() => {
+                            void handleForkMessage(seqNum);
+                          }}
+                        >
+                          {forkingSeq === seqNum ? 'Forking…' : 'Fork from here'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            if (item.kind === 'notice') {
+              return (
+                <div
+                  key={item.key}
+                  role={item.level === 'error' ? 'alert' : 'status'}
+                  className={
+                    item.level === 'error'
+                      ? 'public-guest-notice public-guest-notice--error'
+                      : 'public-guest-notice'
+                  }
+                >
+                  {item.message}
+                </div>
+              );
             }
 
             if (item.kind === 'artifact') {
@@ -1462,6 +1848,7 @@ export function ChatScreen({
               const isBusy = resolvingId === item.approvalId;
               const isDenyOpen = denyOpenFor === item.approvalId;
               const targetSummary = summarizeToolTarget(item.argsJson);
+              const filePreview = extractApprovalFilePreview(item.toolName, item.argsJson);
 
               return (
                 <section key={item.key} className="question-card" aria-label="Approval requested">
@@ -1472,6 +1859,39 @@ export function ChatScreen({
                     </h2>
                   </div>
                   <code className="question-card__cmd">{targetSummary}</code>
+                  {filePreview && (
+                    <div className="question-card__diff">
+                      {filePreview.kind === 'edit' ? (
+                        <>
+                          {filePreview.oldText !== undefined && (
+                            <pre className="question-card__diff-del">
+                              {filePreview.oldText
+                                .split('\n')
+                                .map((l) => `- ${l}`)
+                                .join('\n')}
+                            </pre>
+                          )}
+                          {filePreview.newText !== undefined && (
+                            <pre className="question-card__diff-add">
+                              {filePreview.newText
+                                .split('\n')
+                                .map((l) => `+ ${l}`)
+                                .join('\n')}
+                            </pre>
+                          )}
+                        </>
+                      ) : (
+                        filePreview.content !== undefined && (
+                          <pre className="question-card__diff-add">
+                            {filePreview.content}
+                          </pre>
+                        )
+                      )}
+                      {filePreview.truncated && (
+                        <div className="question-card__diff-note">Preview truncated…</div>
+                      )}
+                    </div>
+                  )}
                   {item.reason && <p className="question-card__reason">{item.reason}</p>}
 
                   {isDenyOpen ? (
@@ -1550,23 +1970,46 @@ export function ChatScreen({
 
             if (item.kind === 'plan') {
               if (item.approved) {
+                const progress = computePlanBuildProgress(
+                  events,
+                  item.approvedAtSeq,
+                  item.steps.length,
+                  isRunning,
+                  isFailed,
+                );
+                const headingText =
+                  progress.status === 'completed'
+                    ? 'Plan completed'
+                    : progress.status === 'paused'
+                      ? 'Build stopped'
+                      : 'Building the plan';
                 return (
                   <section key={item.key} className="plan-card plan-card--approved">
-                    <h2 className="plan-card__approved-title">Building the plan</h2>
+                    <h2 className="plan-card__approved-title">{headingText}</h2>
                     <ol className="plan-card__steps plan-card__steps--approved">
                       {item.steps.map((step, idx) => {
-                        const isActiveStep = idx === 0 && isRunning;
+                        const isDone = idx < progress.completedStepCount;
+                        const isActiveStep =
+                          progress.status === 'running' && idx === progress.activeStepIdx;
                         return (
                           <li
                             key={idx}
                             className={
                               isActiveStep
                                 ? 'plan-card__step plan-card__step--active'
-                                : 'plan-card__step plan-card__step--muted'
+                                : isDone
+                                  ? 'plan-card__step plan-card__step--done'
+                                  : 'plan-card__step plan-card__step--muted'
                             }
                           >
                             <span className="plan-card__step-num">
-                              {isActiveStep ? <StatusSign status="running" size={20} /> : idx + 1}
+                              {isActiveStep ? (
+                                <StatusSign status="running" size={20} />
+                              ) : isDone ? (
+                                <CheckIcon size={15} />
+                              ) : (
+                                idx + 1
+                              )}
                             </span>
                             <span style={{ flex: 1, minWidth: 0 }}>{step.title}</span>
                           </li>
@@ -1686,6 +2129,21 @@ export function ChatScreen({
               onShare={(id) => handleOpenShare(id)}
             />
           ))}
+
+          {isRunning && !hasActiveDelta && !hasFinalAssistantForCurrentStep && (
+            <div className="chat-streaming-row" role="status" aria-live="polite">
+              <span className="chat-streaming-cursor" aria-hidden="true" />
+              <span className="chat-streaming-label">
+                {hasPendingTool ? 'Working…' : 'Thinking…'}
+              </span>
+            </div>
+          )}
+
+          {isRunning && hasActiveDelta && (
+            <div className="chat-streaming-row chat-streaming-row--cursor-only" aria-hidden="true">
+              <span className="chat-streaming-cursor" />
+            </div>
+          )}
         </div>
       </div>
       {showJumpToLatest && (
@@ -1701,7 +2159,9 @@ export function ChatScreen({
 
       <div className="chat-composer-dock">
         <div className="chat-composer-inner">
-          {kickstartPending && thread.status === 'finished' && onStartKickstartStep2 && (
+          {(kickstartPending || (thread.kickstartStep === 1 && thread.projectId)) &&
+            thread.status === 'finished' &&
+            onStartKickstartStep2 && (
             <section className="kickstart-step2-banner" role="status">
               <div className="kickstart-step2-banner__text">
                 <div className="kickstart-step2-banner__title">
@@ -1802,6 +2262,13 @@ export function ChatScreen({
             onSubmit={(attachments, options) => {
               void handleComposerSubmit(attachments, options);
             }}
+            onSteer={
+              onSteerThread
+                ? (steerText) => {
+                    void handleSteerSubmit(steerText);
+                  }
+                : undefined
+            }
             onStop={() => {
               void handleSafeStopThread();
             }}

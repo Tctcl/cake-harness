@@ -168,6 +168,137 @@ const EMPTY_DIFF: WorkspaceDiffResult = {
   branch: null,
 };
 
+function extractFileBasename(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, '/');
+  const parts = normalized.split('/').filter(Boolean);
+  return parts.at(-1) ?? normalized;
+}
+
+function deriveCommitScope(filePaths: readonly string[]): string {
+  if (filePaths.length === 0) {
+    return 'workspace';
+  }
+  const normalized = filePaths.map((p) => p.replace(/\\/g, '/'));
+  const pkgMatches = normalized
+    .map((p) => /^(?:apps|packages)\/([^/]+)\//.exec(p)?.[1])
+    .filter((m): m is string => Boolean(m));
+  if (pkgMatches.length > 0 && pkgMatches.every((m) => m === pkgMatches[0])) {
+    const clean = pkgMatches[0]!.toLowerCase().replace(/[^a-z0-9._-]/g, '-').slice(0, 24);
+    if (clean) {
+      return clean;
+    }
+  }
+
+  const firstSegments = normalized
+    .map((p) => {
+      const parts = p.split('/').filter(Boolean);
+      return parts.length > 1 ? parts[0]! : undefined;
+    })
+    .filter((s): s is string => Boolean(s));
+  if (firstSegments.length === normalized.length && firstSegments.every((s) => s === firstSegments[0])) {
+    const clean = firstSegments[0]!.toLowerCase().replace(/[^a-z0-9._-]/g, '-').slice(0, 24);
+    if (clean) {
+      return clean;
+    }
+  }
+
+  if (normalized.length === 1) {
+    const base = extractFileBasename(normalized[0]!).replace(/\.[^.]+$/, '');
+    const clean = base.toLowerCase().replace(/[^a-z0-9._-]/g, '-').slice(0, 24);
+    if (clean) {
+      return clean;
+    }
+  }
+
+  return 'workspace';
+}
+
+function isChoreOnlyPath(filePath: string): boolean {
+  const lower = filePath.replace(/\\/g, '/').toLowerCase();
+  return (
+    /(?:^|\/)(?:package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|tsconfig(?:\.[^/]+)?\.json|\.gitignore|\.env(?:\.[^/]+)?)$/.test(
+      lower,
+    ) || /\.(?:md|txt|json|ya?ml|toml|lock)$/i.test(lower)
+  );
+}
+
+function generateCommitMessageFromDiff(diff: WorkspaceDiffResult): string {
+  if (diff.files.length === 0) {
+    return 'chore(workspace): update workspace';
+  }
+
+  const paths = diff.files.map((f) => f.path);
+  const scope = deriveCommitScope(paths);
+  const patchCorpus = diff.files
+    .flatMap((f) => f.hunks.map((h) => h.patch))
+    .join('\n');
+
+  const hasFixSignal =
+    diff.files.some((f) => f.status === 'M') &&
+    diff.totalRemoved > 0 &&
+    /(\bfix(?:es|ed)?\b|\bbug\b|\bcrash\b|\bnull\b|\bundefined\b|\brace\b|\bretry\b|\bguard\b|\berror\b|\bfallback\b|\bhotfix\b|\bpatch\b)/i.test(
+      `${paths.join(' ')}\n${patchCorpus}`,
+    );
+
+  const allChoreFiles = paths.every(isChoreOnlyPath);
+  const allDeleted = diff.files.every((f) => f.status === 'D');
+  const hasAdded = diff.files.some((f) => f.status === 'A');
+
+  let commitType: 'feat' | 'fix' | 'chore';
+  if (allChoreFiles || allDeleted) {
+    commitType = 'chore';
+  } else if (hasFixSignal) {
+    commitType = 'fix';
+  } else if (hasAdded || diff.totalAdded > diff.totalRemoved) {
+    commitType = 'feat';
+  } else {
+    commitType = 'chore';
+  }
+
+  let description: string;
+  if (diff.files.length === 1) {
+    const file = diff.files[0]!;
+    const name = extractFileBasename(file.path);
+    switch (file.status) {
+      case 'A':
+        description = `add ${name}`;
+        break;
+      case 'D':
+        description = `remove ${name}`;
+        break;
+      case 'R':
+        description = `rename ${name}`;
+        break;
+      default:
+        description = `${commitType === 'fix' ? 'fix' : 'update'} ${name}`;
+        break;
+    }
+  } else if (diff.files.length <= 3) {
+    const names = diff.files.map((f) => extractFileBasename(f.path)).join(', ');
+    if (diff.files.every((f) => f.status === 'A')) {
+      description = `add ${names}`;
+    } else if (allDeleted) {
+      description = `remove ${names}`;
+    } else {
+      description = `${commitType === 'fix' ? 'fix' : 'update'} ${names}`;
+    }
+  } else {
+    const firstTwo = diff.files
+      .slice(0, 2)
+      .map((f) => extractFileBasename(f.path))
+      .join(', ');
+    description = `${commitType === 'fix' ? 'fix' : 'update'} ${diff.files.length} files (${firstTwo}, ...)`;
+  }
+
+  const prefix = `${commitType}(${scope}): `;
+  const maxDescLen = Math.max(16, 72 - prefix.length);
+  const clippedDesc =
+    description.length > maxDescLen
+      ? `${description.slice(0, maxDescLen - 3)}...`
+      : description;
+  return `${prefix}${clippedDesc}`;
+}
+
 function handleChangesError(reply: FastifyReply, err: unknown) {
   if (err instanceof StoreNotFoundError) {
     return reply.status(404).send({ error: err.message });
@@ -492,6 +623,29 @@ export function registerChangesRoutes(app: FastifyInstance, services: HubService
         sha: result.sha,
         summary: result.summary,
         snapshot: result.snapshot ?? null,
+      };
+    } catch (err) {
+      return handleChangesError(reply, err);
+    }
+  });
+
+  app.post('/api/threads/:id/changes/commit-message', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const { id } = request.params as { id: string };
+
+    try {
+      const { thread, workerId } = await requireThreadWithOnlineWorker(services, auth.user.id, id);
+      const workspacePath = thread.worktreePath ?? undefined;
+      const diff = await services.workerGateway.getWorkspaceDiff(auth.user.id, workerId, {
+        ...(workspacePath !== undefined ? { workspacePath } : {}),
+      });
+      const message = generateCommitMessageFromDiff(diff);
+      return {
+        message,
+        filesCount: diff.files.length,
       };
     } catch (err) {
       return handleChangesError(reply, err);

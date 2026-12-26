@@ -1,7 +1,10 @@
 export {
+  buildModelPickerOptions,
   CakeTuiApp,
+  DEFAULT_TUI_MODEL_OPTIONS,
   runPrintMode,
   type CakeTuiAppOptions,
+  type ModelPickerOption,
   type PrintModeOptions,
 } from './app.js';
 export {
@@ -23,6 +26,7 @@ export {
   normalizeAgentEngine,
   normalizeHubUrl,
   parseModelPatchSpec,
+  resolveWorkerByNameOrId,
   saveSession,
   type ActiveRunsResponse,
   type AuthStatusResponse,

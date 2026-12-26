@@ -8,6 +8,8 @@ import {
 import { formatCountdown } from '../lib/format.ts';
 import { CloseIcon } from './NavIcons.tsx';
 
+type PairingOsTab = 'windows' | 'unix' | 'manual';
+
 export interface PairWorkerModalProps {
   open: boolean;
   onClose: () => void;
@@ -30,6 +32,12 @@ export function PairWorkerModal({
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [osTab, setOsTab] = useState<PairingOsTab>(() =>
+    typeof navigator !== 'undefined' &&
+    /win/i.test(navigator.platform || navigator.userAgent || '')
+      ? 'windows'
+      : 'unix',
+  );
 
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -126,8 +134,13 @@ export function PairWorkerModal({
     typeof navigator !== 'undefined' &&
     /win/i.test(navigator.platform || navigator.userAgent || '');
   const folderPlaceholder = isWindowsHost ? 'C:\\Projects' : '~/Projects';
+  const origin = window.location.origin;
   const commandText = pairing
-    ? `cake-worker pair --hub ${window.location.origin} --code ${pairing.code} --root ${folderPlaceholder}`
+    ? osTab === 'windows'
+      ? `irm "${origin}/install-worker.ps1?code=${pairing.code}" | iex`
+      : osTab === 'unix'
+        ? `curl -fsSL "${origin}/install-worker.sh?code=${pairing.code}" | bash`
+        : `cake-worker pair --hub ${origin} --code ${pairing.code} --root ${folderPlaceholder}`
     : '';
 
   const handleCopyCommand = async (): Promise<void> => {
@@ -253,6 +266,57 @@ export function PairWorkerModal({
                 Works once, for another {countdown?.label ?? '0s'}
               </div>
 
+              <div className="seg-control pair-os-tabs" role="tablist" aria-label="Installer platform">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={osTab === 'windows'}
+                  className={
+                    osTab === 'windows'
+                      ? 'seg-control__btn seg-control__btn--active'
+                      : 'seg-control__btn'
+                  }
+                  onClick={() => {
+                    setOsTab('windows');
+                    setCopied(false);
+                  }}
+                >
+                  Windows (PowerShell)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={osTab === 'unix'}
+                  className={
+                    osTab === 'unix'
+                      ? 'seg-control__btn seg-control__btn--active'
+                      : 'seg-control__btn'
+                  }
+                  onClick={() => {
+                    setOsTab('unix');
+                    setCopied(false);
+                  }}
+                >
+                  macOS &amp; Linux
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={osTab === 'manual'}
+                  className={
+                    osTab === 'manual'
+                      ? 'seg-control__btn seg-control__btn--active'
+                      : 'seg-control__btn'
+                  }
+                  onClick={() => {
+                    setOsTab('manual');
+                    setCopied(false);
+                  }}
+                >
+                  Manual CLI
+                </button>
+              </div>
+
               <div className="pair-cmd-box">
                 <code className="pair-cmd-code">{commandText}</code>
                 <button
@@ -266,12 +330,19 @@ export function PairWorkerModal({
                 </button>
               </div>
 
-              <p className="pair-hint">
-                Agents only get the folder after <code className="cake-mono">--root</code> (for
-                example <code className="cake-mono">~/Projects</code> or{' '}
-                <code className="cake-mono">C:\Projects</code>). Adding this PC? The desktop app
-                can do it for you.
-              </p>
+              {osTab === 'manual' ? (
+                <p className="pair-hint">
+                  Agents only get the folder after <code className="cake-mono">--root</code> (for
+                  example <code className="cake-mono">~/Projects</code> or{' '}
+                  <code className="cake-mono">C:\Projects</code>). Adding this PC? The desktop app
+                  can do it for you.
+                </p>
+              ) : (
+                <p className="pair-hint">
+                  The installer downloads a standalone worker, pairs automatically, and stays
+                  connected.
+                </p>
+              )}
 
               <div className="pair-footer">
                 <span className="pair-footer__status">Waiting for the machine</span>

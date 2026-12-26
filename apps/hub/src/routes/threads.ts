@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
-import type { MoveThreadResult } from '@cake/shared';
+import type { MoveThreadResult, ThreadEvent } from '@cake/shared';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import type { FileError } from '@earendil-works/pi-durable/env';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { StoreConflictError, StoreNotFoundError } from '../db/store.js';
@@ -9,6 +11,26 @@ import {
   WorkerRpcError,
 } from '../workers/gateway.js';
 import { requireAuth, type HubServices } from './context.js';
+
+const MAX_ATTACHMENT_BASE64_BYTES = 4 * 1024 * 1024;
+const MAX_WORKSPACE_FILE_BYTES = 256 * 1024;
+
+const ImageAttachmentSchema = z.object({
+  name: z.string().trim().min(1).max(255),
+  mimeType: z.string().regex(/^image\/(png|jpeg|webp|gif)$/, 'Unsupported image mimeType'),
+  dataBase64: z.string().trim().min(1).max(MAX_ATTACHMENT_BASE64_BYTES),
+});
+
+const FORKABLE_EVENT_TYPES = new Set<ThreadEvent['type']>([
+  'user_message',
+  'assistant_message',
+  'thought',
+  'tool_call',
+  'tool_result',
+  'artifact_emitted',
+  'plan_proposed',
+  'plan_approved',
+]);
 
 const CreateThreadSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
@@ -21,6 +43,7 @@ const CreateThreadSchema = z.object({
   mode: z.enum(['ask', 'plan', 'build']).optional(),
   permissionMode: z.enum(['ask', 'yolo']).optional(),
   initialMessage: z.string().trim().min(1).max(100_000).optional(),
+  attachments: z.array(ImageAttachmentSchema).max(4).optional(),
   clientMutationId: z.string().trim().min(1).max(128).optional(),
 });
 
@@ -53,8 +76,32 @@ const SendMessageSchema = z.object({
   mode: z.enum(['ask', 'plan', 'build']).optional(),
   permissionMode: z.enum(['ask', 'yolo']).optional(),
   model: z.string().trim().min(1).max(128).optional(),
+  attachments: z.array(ImageAttachmentSchema).max(4).optional(),
   clientMutationId: z.string().trim().min(1).max(128).optional(),
 });
+
+const SteerThreadSchema = z.object({
+  text: z.string().trim().min(1).max(100_000),
+});
+
+const ForkThreadSchema = z.object({
+  upToSeq: z.number().int().nonnegative().optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+});
+
+const ReadThreadFileQuerySchema = z.object({
+  path: z.string().trim().min(1).max(2000),
+});
+
+function fileErrorStatus(error: FileError): 400 | 403 | 404 {
+  if (error.code === 'not_found') {
+    return 404;
+  }
+  if (error.code === 'permission_denied') {
+    return 403;
+  }
+  return 400;
+}
 
 const ResolveApprovalSchema = z.object({
   decision: z.enum(['allow_once', 'allow_session', 'denied']),
@@ -80,7 +127,7 @@ export function registerThreadsRoutes(app: FastifyInstance, services: HubService
     return { threads };
   });
 
-  app.post('/api/threads', async (request, reply) => {
+  app.post('/api/threads', { bodyLimit: 20 * 1024 * 1024 }, async (request, reply) => {
     const auth = await requireAuth(request, reply, services);
     if (!auth) {
       return;
@@ -169,17 +216,26 @@ export function registerThreadsRoutes(app: FastifyInstance, services: HubService
     const events = [];
     if (parsed.data.initialMessage) {
       try {
-        const turnEngine = thread.agentEngine.startsWith('acp:')
-          ? services.acpBridge
-          : services.piEngine;
-        const result = await turnEngine.startTurn({
-          userId: auth.user.id,
-          threadId: thread.id,
-          text: parsed.data.initialMessage,
-          authorName: auth.user.username,
-          mode: thread.mode,
-          model: thread.model,
-        });
+        const result = thread.agentEngine.startsWith('acp:')
+          ? await services.acpBridge.startTurn({
+              userId: auth.user.id,
+              threadId: thread.id,
+              text: parsed.data.initialMessage,
+              authorName: auth.user.username,
+              mode: thread.mode,
+              model: thread.model,
+            })
+          : await services.piEngine.startTurn({
+              userId: auth.user.id,
+              threadId: thread.id,
+              text: parsed.data.initialMessage,
+              authorName: auth.user.username,
+              mode: thread.mode,
+              model: thread.model,
+              ...(parsed.data.attachments !== undefined
+                ? { attachments: parsed.data.attachments }
+                : {}),
+            });
         events.push(result.userEvent);
         thread = (await services.store.getThread(auth.user.id, thread.id)) ?? thread;
       } catch (err) {
@@ -470,7 +526,7 @@ export function registerThreadsRoutes(app: FastifyInstance, services: HubService
     }
   });
 
-  app.post('/api/threads/:id/messages', async (request, reply) => {
+  app.post('/api/threads/:id/messages', { bodyLimit: 20 * 1024 * 1024 }, async (request, reply) => {
     const auth = await requireAuth(request, reply, services);
     if (!auth) {
       return;
@@ -504,17 +560,26 @@ export function registerThreadsRoutes(app: FastifyInstance, services: HubService
     }
 
     try {
-      const turnEngine = existingThread.agentEngine.startsWith('acp:')
-        ? services.acpBridge
-        : services.piEngine;
-      const result = await turnEngine.startTurn({
-        userId: auth.user.id,
-        threadId: id,
-        text: parsed.data.text,
-        authorName: auth.user.username,
-        mode: parsed.data.mode,
-        model: parsed.data.model,
-      });
+      const result = existingThread.agentEngine.startsWith('acp:')
+        ? await services.acpBridge.startTurn({
+            userId: auth.user.id,
+            threadId: id,
+            text: parsed.data.text,
+            authorName: auth.user.username,
+            mode: parsed.data.mode,
+            model: parsed.data.model,
+          })
+        : await services.piEngine.startTurn({
+            userId: auth.user.id,
+            threadId: id,
+            text: parsed.data.text,
+            authorName: auth.user.username,
+            mode: parsed.data.mode,
+            model: parsed.data.model,
+            ...(parsed.data.attachments !== undefined
+              ? { attachments: parsed.data.attachments }
+              : {}),
+          });
       const thread = await services.store.getThread(auth.user.id, id);
       const response = {
         ok: true,
@@ -536,6 +601,293 @@ export function registerThreadsRoutes(app: FastifyInstance, services: HubService
       }
       if (err instanceof StoreConflictError) {
         return reply.status(err.statusCode).send({ error: err.message });
+      }
+      throw err;
+    }
+  });
+
+  app.post('/api/threads/:id/steer', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const { id } = request.params as { id: string };
+    const parsed = SteerThreadSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ error: parsed.error.issues[0]?.message ?? 'Invalid steer payload' });
+    }
+
+    const existingThread = await services.store.getThread(auth.user.id, id);
+    if (!existingThread) {
+      return reply.status(404).send({ error: 'Thread not found.' });
+    }
+
+    try {
+      if (!existingThread.agentEngine.startsWith('acp:')) {
+        const steerRes = await services.piEngine.steerTurn(
+          auth.user.id,
+          id,
+          parsed.data.text,
+          auth.user.username,
+        );
+        if (steerRes.steered) {
+          return reply.status(202).send({
+            steered: true,
+            event: steerRes.userEvent,
+          });
+        }
+      }
+
+      const turnEngine = existingThread.agentEngine.startsWith('acp:')
+        ? services.acpBridge
+        : services.piEngine;
+      try {
+        const result = await turnEngine.startTurn({
+          userId: auth.user.id,
+          threadId: id,
+          text: parsed.data.text,
+          authorName: auth.user.username,
+        });
+        const thread = await services.store.getThread(auth.user.id, id);
+        return {
+          steered: false,
+          ok: true,
+          runId: result.runId,
+          event: result.userEvent,
+          thread,
+        };
+      } catch (err) {
+        // Handle narrow race where a turn started concurrently between steerTurn and startTurn.
+        if (
+          err instanceof StoreConflictError &&
+          !existingThread.agentEngine.startsWith('acp:') &&
+          !services.eventHub.isPausedAll(auth.user.id)
+        ) {
+          const retrySteer = await services.piEngine.steerTurn(
+            auth.user.id,
+            id,
+            parsed.data.text,
+            auth.user.username,
+          );
+          if (retrySteer.steered) {
+            return reply.status(202).send({
+              steered: true,
+              event: retrySteer.userEvent,
+            });
+          }
+        }
+        throw err;
+      }
+    } catch (err) {
+      if (err instanceof StoreNotFoundError) {
+        return reply.status(404).send({ error: err.message });
+      }
+      if (err instanceof StoreConflictError) {
+        return reply.status(err.statusCode).send({ error: err.message });
+      }
+      throw err;
+    }
+  });
+
+  app.post('/api/threads/:id/fork', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const { id } = request.params as { id: string };
+    const parsed = ForkThreadSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ error: parsed.error.issues[0]?.message ?? 'Invalid fork payload' });
+    }
+
+    const source = await services.store.getThread(auth.user.id, id);
+    if (!source) {
+      return reply.status(404).send({ error: 'Thread not found.' });
+    }
+
+    const allEvents = await services.store.listThreadEvents(auth.user.id, id);
+    const upToSeq = parsed.data.upToSeq;
+    const eventsToCopy = allEvents.filter(
+      (evt) =>
+        FORKABLE_EVENT_TYPES.has(evt.type) &&
+        (upToSeq === undefined || evt.seq <= upToSeq),
+    );
+
+    const forkedTitle = (parsed.data.title ?? `${source.title} (branch)`).slice(0, 200);
+    const createdThread = await services.store.createThread(auth.user.id, {
+      title: forkedTitle || 'New chat (branch)',
+      projectId: source.projectId,
+      environmentId: source.environmentId,
+      environmentLabel: source.environmentLabel,
+      worktreePath: source.worktreePath ?? null,
+      agentEngine: source.agentEngine,
+      model: source.model,
+      mode: source.mode,
+      permissionMode: source.permissionMode,
+    });
+
+    const copiedEvents: ThreadEvent[] = [];
+    for (const evt of eventsToCopy) {
+      const appended = await services.store.appendThreadEvent(
+        auth.user.id,
+        createdThread.id,
+        evt.type,
+        evt.payload as never,
+      );
+      copiedEvents.push(appended);
+    }
+
+    const thread = (await services.store.getThread(auth.user.id, createdThread.id)) ?? createdThread;
+    return reply.status(201).send({ thread, copiedEvents });
+  });
+
+  app.get('/api/threads/:id/file', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const { id } = request.params as { id: string };
+    const parsedQuery = ReadThreadFileQuerySchema.safeParse(request.query ?? {});
+    if (!parsedQuery.success) {
+      return reply
+        .status(400)
+        .send({ error: parsedQuery.error.issues[0]?.message ?? 'Missing or invalid path parameter.' });
+    }
+
+    const thread = await services.store.getThread(auth.user.id, id);
+    if (!thread) {
+      return reply.status(404).send({ error: 'Thread not found.' });
+    }
+    if (!thread.environmentId) {
+      return reply
+        .status(400)
+        .send({ error: 'Thread does not have an attached worker environment.' });
+    }
+
+    const worker = await services.store.getWorker(auth.user.id, thread.environmentId);
+    if (!worker) {
+      return reply.status(404).send({ error: 'Worker environment not found.' });
+    }
+    if (!worker.localPolicy.allowRead || worker.permissions.read === 'off') {
+      return reply.status(403).send({ error: 'Worker read permission is disabled.' });
+    }
+
+    let workspacePath: string | undefined = thread.worktreePath ?? undefined;
+    if (!workspacePath && thread.projectId) {
+      const project = await services.store.getProject(auth.user.id, thread.projectId);
+      if (project?.workspacePath) {
+        workspacePath = project.workspacePath;
+      }
+    }
+
+    const requestedPath = parsedQuery.data.path;
+    try {
+      const env = await services.workerGateway.openRemoteEnv(
+        auth.user.id,
+        thread.environmentId,
+        workspacePath,
+      );
+      try {
+        const isAbs =
+          requestedPath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(requestedPath);
+        let targetPath = requestedPath;
+        if (!isAbs) {
+          const joined = await env.joinPath([env.cwd, requestedPath], BACKGROUND_CONTEXT);
+          if (!joined.ok) {
+            return reply
+              .status(fileErrorStatus(joined.error))
+              .send({ error: joined.error.message });
+          }
+          targetPath = joined.value;
+        }
+
+        let content = '';
+        let truncated = false;
+        let readCompleted = false;
+
+        if (typeof env.openBinaryReader === 'function') {
+          const readerRes = await env.openBinaryReader(
+            targetPath,
+            undefined,
+            BACKGROUND_CONTEXT,
+          );
+          if (readerRes.ok) {
+            try {
+              const chunkRes = await readerRes.value.read(
+                0,
+                MAX_WORKSPACE_FILE_BYTES + 1,
+                BACKGROUND_CONTEXT,
+              );
+              if (!chunkRes.ok) {
+                return reply
+                  .status(fileErrorStatus(chunkRes.error))
+                  .send({ error: chunkRes.error.message });
+              }
+              const bytes = chunkRes.value;
+              if (bytes.byteLength > MAX_WORKSPACE_FILE_BYTES) {
+                truncated = true;
+                content = Buffer.from(bytes.subarray(0, MAX_WORKSPACE_FILE_BYTES)).toString('utf8');
+              } else {
+                content = Buffer.from(bytes).toString('utf8');
+              }
+              readCompleted = true;
+            } finally {
+              await readerRes.value.close(BACKGROUND_CONTEXT).catch(() => undefined);
+            }
+          } else if (readerRes.error.code !== 'not_supported') {
+            return reply
+              .status(fileErrorStatus(readerRes.error))
+              .send({ error: readerRes.error.message });
+          }
+        }
+
+        if (!readCompleted) {
+          const readRes = await env.readTextFile(targetPath, BACKGROUND_CONTEXT);
+          if (!readRes.ok) {
+            return reply
+              .status(fileErrorStatus(readRes.error))
+              .send({ error: readRes.error.message });
+          }
+          const buf = Buffer.from(readRes.value, 'utf8');
+          if (buf.byteLength > MAX_WORKSPACE_FILE_BYTES) {
+            truncated = true;
+            content = buf.subarray(0, MAX_WORKSPACE_FILE_BYTES).toString('utf8');
+          } else {
+            content = readRes.value;
+          }
+        }
+
+        const lineCount = content.length === 0 ? 0 : content.split(/\r?\n/).length;
+        return {
+          path: requestedPath,
+          content,
+          truncated,
+          lineCount,
+        };
+      } finally {
+        await env.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
+      }
+    } catch (err) {
+      if (err instanceof StoreNotFoundError) {
+        return reply.status(404).send({ error: err.message });
+      }
+      if (
+        err instanceof WorkerOfflineError ||
+        err instanceof WorkerPolicyError ||
+        err instanceof WorkerRpcError
+      ) {
+        return reply.status(err.statusCode).send({ error: err.message });
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      if (/outside allowedroots|permission/i.test(message)) {
+        return reply.status(403).send({ error: message });
+      }
+      if (/not found|enoent/i.test(message)) {
+        return reply.status(404).send({ error: message });
       }
       throw err;
     }

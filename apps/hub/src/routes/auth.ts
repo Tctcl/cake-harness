@@ -42,6 +42,8 @@ const LoginSchema = z.object({
 const CreateInviteSchema = z
   .object({
     canUseHubDocker: z.boolean().optional(),
+    monthlyBudgetUsd: z.number().min(0).max(100_000).nullable().optional(),
+    note: z.string().trim().max(240).nullable().optional(),
     expiresInHours: z.number().int().min(1).max(24 * 90).optional(),
     expiresInDays: z.number().int().min(1).max(90).optional(),
   })
@@ -50,6 +52,21 @@ const CreateInviteSchema = z
 const JoinSchema = z.object({
   token: z.string().trim().min(1).max(256),
   username: CredentialsSchema.shape.username,
+  password: CredentialsSchema.shape.password,
+});
+
+const ChangePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(256),
+    newPassword: CredentialsSchema.shape.password.optional(),
+    password: CredentialsSchema.shape.password.optional(),
+  })
+  .refine((d) => Boolean(d.newPassword ?? d.password), {
+    message: 'New password must be at least 8 characters.',
+  });
+
+const ResetPasswordSchema = z.object({
+  token: z.string().trim().min(1).max(256),
   password: CredentialsSchema.shape.password,
 });
 
@@ -66,11 +83,23 @@ export function registerAuthRoutes(app: FastifyInstance, services: HubServices):
       defaultDashMcpName: services.config.defaultDashMcpName,
       defaultDashMcpUrl: services.config.defaultDashMcpUrl,
     };
+    if (auth) {
+      const sharedKeys = await services.store.listHubSharedKeys();
+      return {
+        needsBootstrap: userCount === 0,
+        bootstrapTokenRequired: userCount === 0 && services.config.bootstrapToken !== null,
+        authenticated: true,
+        user: auth.user,
+        assist: auth.assist ?? null,
+        hasHubSharedKey: sharedKeys.some((k) => k.enabled),
+        instance,
+      };
+    }
     return {
       needsBootstrap: userCount === 0,
       bootstrapTokenRequired: userCount === 0 && services.config.bootstrapToken !== null,
-      authenticated: auth !== undefined,
-      user: auth?.user ?? null,
+      authenticated: false,
+      user: null,
       instance,
     };
   });
@@ -141,6 +170,9 @@ export function registerAuthRoutes(app: FastifyInstance, services: HubServices):
     if (!ok) {
       return reply.status(401).send({ error: 'Invalid username or password.' });
     }
+    if (userRow.disabled) {
+      return reply.status(403).send({ error: 'This account has been disabled by an administrator.' });
+    }
 
     const rawToken = generateToken(32);
     const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
@@ -157,6 +189,8 @@ export function registerAuthRoutes(app: FastifyInstance, services: HubServices):
         username: userRow.username,
         isAdmin: userRow.isAdmin,
         canUseHubDocker: userRow.canUseHubDocker,
+        disabled: Boolean(userRow.disabled),
+        monthlyBudgetUsd: userRow.monthlyBudgetUsd ?? null,
         createdAt: userRow.createdAt,
       },
     };
@@ -176,7 +210,87 @@ export function registerAuthRoutes(app: FastifyInstance, services: HubServices):
     if (!auth) {
       return;
     }
-    return { user: auth.user };
+    return { user: auth.user, assist: auth.assist ?? null };
+  });
+
+  app.post('/api/auth/password', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    if (auth.assist?.active) {
+      return reply.status(403).send({
+        error: 'Cannot change password while Admin Assist is active. Use a reset link instead.',
+      });
+    }
+    const parsed = ChangePasswordSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.issues[0]?.message ?? 'Invalid password payload.' });
+    }
+    const nextPassword = parsed.data.newPassword ?? parsed.data.password ?? '';
+    const userRow = await services.store.getUserRowById(auth.user.id);
+    if (!userRow) {
+      return reply.status(404).send({ error: 'User not found.' });
+    }
+    const ok = await verifyPassword(parsed.data.currentPassword, userRow.passwordHash);
+    if (!ok) {
+      return reply.status(401).send({ error: 'Current password is incorrect.' });
+    }
+    const newHash = await hashPassword(nextPassword);
+    await services.store.updateUserPassword(auth.user.id, newHash);
+    return { ok: true };
+  });
+
+  app.post('/api/auth/reset-password', async (request, reply) => {
+    const rate = services.loginRateLimiter.check(request.ip);
+    if (!rate.allowed) {
+      reply.header('Retry-After', String(rate.retryAfterSeconds));
+      return reply.status(429).send({ error: 'Too many password reset attempts. Try again shortly.' });
+    }
+
+    const parsed = ResetPasswordSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.issues[0]?.message ?? 'Invalid reset payload.' });
+    }
+
+    const newHash = await hashPassword(parsed.data.password);
+    try {
+      const user = await services.store.redeemPasswordReset(parsed.data.token, newHash);
+      const rawToken = generateToken(32);
+      const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
+      await services.store.createSession({
+        userId: user.id,
+        tokenHash: sha256Hex(rawToken),
+        expiresAt,
+      });
+      setSessionCookie(request, reply, services.config, rawToken);
+      return { ok: true, user };
+    } catch (err) {
+      if (err instanceof StoreConflictError) {
+        return reply.status(err.statusCode).send({ error: err.message });
+      }
+      throw err;
+    }
+  });
+
+  app.post('/api/auth/sessions/revoke-all', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const targetId = (auth.realAdminUser ?? auth.user).id;
+    const revokedCount = await services.store.deleteSessionsForUser(targetId);
+    clearSessionCookie(request, reply, services.config);
+    return { ok: true, revokedCount };
+  });
+
+  app.get('/api/auth/audit', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const audit = await services.store.listAdminAudit(100, auth.user.id);
+    return { audit };
   });
 
   app.get('/api/invites', async (request, reply) => {
@@ -202,8 +316,10 @@ export function registerAuthRoutes(app: FastifyInstance, services: HubServices):
       (parsed.data?.expiresInDays !== undefined ? parsed.data.expiresInDays * 24 : 72);
     const invite = await services.store.createInvite({
       token: generateToken(32),
-      createdBy: auth.user.id,
+      createdBy: auth.adminUser.id,
       canUseHubDocker: parsed.data?.canUseHubDocker ?? false,
+      monthlyBudgetUsd: parsed.data?.monthlyBudgetUsd,
+      note: parsed.data?.note,
       expiresAt: new Date(Date.now() + hours * 3600 * 1000).toISOString(),
     });
     return reply.status(201).send({ invite });

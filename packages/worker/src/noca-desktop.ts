@@ -10,30 +10,163 @@ import type { ActivityLog, WorkerLocalActivityEntry } from './activity-log.js';
 import type { NocaObserveResponse } from './noca-browser.js';
 import type { WorkerPolicyFile } from './policy.js';
 
+export interface DesktopObservationNode extends NocaObservationNode {
+  automationId?: string;
+  focused?: boolean;
+}
+
+export interface DesktopObservation extends NocaObservation {
+  nodes: DesktopObservationNode[];
+}
+
+export type DesktopObserveResponse =
+  | { ok: true; observation: DesktopObservation }
+  | { ok: false; code: 'POLICY_DENIED' | 'CONTROLLER_ERROR'; error: string };
+
+export interface UiaHelperResponse {
+  ok: boolean;
+  title?: string;
+  nodes?: DesktopObservationNode[];
+  detail?: string;
+  error?: string;
+}
+
+export interface NocaDesktopControllerOptions {
+  platform?: NodeJS.Platform;
+  sendCommand?: (payload: Record<string, unknown>) => Promise<UiaHelperResponse>;
+}
+
 interface UiaPendingCommand {
   resolve: (value: UiaHelperResponse) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
 }
 
-interface UiaHelperResponse {
-  ok: boolean;
-  title?: string;
-  nodes?: NocaObservationNode[];
-  detail?: string;
-  error?: string;
+/**
+ * Escapes Windows Forms `SendKeys` metacharacters (`+`, `^`, `%`, `~`, `(`, `)`, `{`, `}`, `[`, `]`)
+ * in a single pass so literal text can be typed safely without triggering modifier chords or key groups.
+ */
+export function escapeSendKeysText(text: string): string {
+  return text.replace(/[+^%~(){}[\]]/g, (ch) => `{${ch}}`);
 }
 
-const PERSISTENT_UIA_SCRIPT = String.raw`
+export const PERSISTENT_UIA_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class CakeWin32 {
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")]
+  public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")]
+  public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
+  public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+  public const uint MOUSEEVENTF_LEFTUP = 0x0004;
+}
+"@
+
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $winCond = New-Object System.Windows.Automation.PropertyCondition(
   [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
   [System.Windows.Automation.ControlType]::Window
 )
+$interactiveTypes = [System.Windows.Automation.Condition[]]@(
+  (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)),
+  (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
+  (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)),
+  (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)),
+  (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)),
+  (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)),
+  (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Hyperlink)),
+  (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox)),
+  (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ComboBox))
+)
+$interactiveCond = New-Object System.Windows.Automation.OrCondition -ArgumentList (, $interactiveTypes)
+$walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+
+function Get-ForegroundWindowElement {
+  try {
+    $fgHwnd = [CakeWin32]::GetForegroundWindow()
+    if ($fgHwnd -ne [IntPtr]::Zero) {
+      $el = [System.Windows.Automation.AutomationElement]::FromHandle($fgHwnd)
+      if ($null -ne $el) { return $el }
+    }
+  } catch {}
+  try {
+    $cur = [System.Windows.Automation.AutomationElement]::FocusedElement
+    while ($null -ne $cur) {
+      $parent = $walker.GetParent($cur)
+      if ($null -eq $parent -or [System.Windows.Automation.AutomationElement]::Equals($parent, $root)) {
+        return $cur
+      }
+      $cur = $parent
+    }
+  } catch {}
+  return $null
+}
+
+function Convert-RectToBounds($rect) {
+  if ($null -eq $rect -or $rect.IsEmpty -or [double]::IsInfinity($rect.Width) -or [double]::IsNaN($rect.Width)) {
+    return $null
+  }
+  if ($rect.Width -le 0 -or $rect.Height -le 0) {
+    return $null
+  }
+  return @{
+    x = [int]$rect.X
+    y = [int]$rect.Y
+    width = [int]$rect.Width
+    height = [int]$rect.Height
+  }
+}
+
+function Find-MatchingElement($elements, [string]$automationId, [string]$name, [string]$selector) {
+  if ($null -eq $elements) { return $null }
+  $wantedAutoId = if (-not [string]::IsNullOrWhiteSpace($automationId)) { $automationId } else { $selector }
+  $wantedName = if (-not [string]::IsNullOrWhiteSpace($name)) { $name } else { $selector }
+  if (-not [string]::IsNullOrWhiteSpace($wantedAutoId)) {
+    foreach ($el in $elements) {
+      try {
+        if ([string]$el.Current.AutomationId -eq $wantedAutoId) { return $el }
+      } catch {}
+    }
+  }
+  if (-not [string]::IsNullOrWhiteSpace($wantedName)) {
+    foreach ($el in $elements) {
+      try {
+        if ([string]$el.Current.Name -eq $wantedName) { return $el }
+      } catch {}
+    }
+  }
+  return $null
+}
+
+function Find-UiaTarget([string]$scope, [string]$automationId, [string]$name, [string]$selector) {
+  $fgWin = Get-ForegroundWindowElement
+  $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $winCond)
+  if ($scope -eq 'focus') {
+    $m = Find-MatchingElement $windows $automationId $name $selector
+    if ($null -ne $m) { return $m }
+    if ($null -ne $fgWin) {
+      $desc = $fgWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+      $m = Find-MatchingElement $desc $automationId $name $selector
+      if ($null -ne $m) { return $m }
+    }
+    return $null
+  }
+  if ($null -ne $fgWin) {
+    $desc = $fgWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $m = Find-MatchingElement $desc $automationId $name $selector
+    if ($null -ne $m) { return $m }
+  }
+  return (Find-MatchingElement $windows $automationId $name $selector)
+}
+
 [Console]::Out.WriteLine('{"ready":true}')
 [Console]::Out.Flush()
 
@@ -43,48 +176,187 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $req = $line | ConvertFrom-Json
     if ($req.cmd -eq 'observe') {
       $nodes = New-Object System.Collections.Generic.List[object]
+      $fgWin = Get-ForegroundWindowElement
       $focusedTitle = ''
-      try {
-        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
-        if ($null -ne $focused) { $focusedTitle = [string]$focused.Current.Name }
-      } catch {}
+      if ($null -ne $fgWin) {
+        try { $focusedTitle = [string]$fgWin.Current.Name } catch {}
+      }
+      if ([string]::IsNullOrWhiteSpace($focusedTitle)) {
+        try {
+          $focusedEl = [System.Windows.Automation.AutomationElement]::FocusedElement
+          if ($null -ne $focusedEl) { $focusedTitle = [string]$focusedEl.Current.Name }
+        } catch {}
+      }
+
       $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $winCond)
       $idx = 0
+      $winCount = 0
       foreach ($w in $windows) {
-        if ($idx -ge 60) { break }
-        $name = [string]$w.Current.Name
-        if ([string]::IsNullOrWhiteSpace($name)) { continue }
-        $rect = $w.Current.BoundingRectangle
-        $bounds = $null
-        if (-not $rect.IsEmpty -and -not [double]::IsInfinity($rect.Width)) {
-          $bounds = @{ x = [int]$rect.X; y = [int]$rect.Y; width = [int]$rect.Width; height = [int]$rect.Height }
-        }
-        $nodes.Add(@{ index = $idx; role = 'window'; name = $name; bounds = $bounds })
-        $idx++
+        if ($winCount -ge 15) { break }
+        try {
+          if ($w.Current.IsOffscreen) { continue }
+          $name = [string]$w.Current.Name
+          if ([string]::IsNullOrWhiteSpace($name)) { continue }
+          $bounds = Convert-RectToBounds $w.Current.BoundingRectangle
+          $autoId = [string]$w.Current.AutomationId
+          $hasFocus = [bool]$w.Current.HasKeyboardFocus
+          $node = @{
+            index = $idx
+            role = 'window'
+            name = $name
+            automationId = $autoId
+            bounds = $bounds
+            focused = $hasFocus
+          }
+          if (-not [string]::IsNullOrWhiteSpace($autoId)) {
+            $node.selector = $autoId
+          } else {
+            $node.selector = $name
+          }
+          $nodes.Add($node)
+          $idx++
+          $winCount++
+        } catch {}
       }
+
+      if ($null -ne $fgWin) {
+        $descendants = $fgWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, $interactiveCond)
+        $descCount = 0
+        foreach ($el in $descendants) {
+          if ($descCount -ge 60) { break }
+          try {
+            if ($el.Current.IsOffscreen) { continue }
+            $bounds = Convert-RectToBounds $el.Current.BoundingRectangle
+            if ($null -eq $bounds) { continue }
+            $role = ([string]$el.Current.ControlType.ProgrammaticName) -replace '^ControlType\.', ''
+            $name = [string]$el.Current.Name
+            $autoId = [string]$el.Current.AutomationId
+            $hasFocus = [bool]$el.Current.HasKeyboardFocus
+            $node = @{
+              index = $idx
+              role = $role
+              name = $name
+              automationId = $autoId
+              bounds = $bounds
+              focused = $hasFocus
+            }
+            if (-not [string]::IsNullOrWhiteSpace($autoId)) {
+              $node.selector = $autoId
+            } elseif (-not [string]::IsNullOrWhiteSpace($name)) {
+              $node.selector = $name
+            }
+            $nodes.Add($node)
+            $idx++
+            $descCount++
+          } catch {}
+        }
+      }
+
       $out = @{ ok = $true; title = $focusedTitle; nodes = $nodes } | ConvertTo-Json -Compress -Depth 6
       [Console]::Out.WriteLine($out)
       [Console]::Out.Flush()
-    } elseif ($req.cmd -eq 'focus' -or $req.cmd -eq 'click') {
-      $targetName = [string]$req.name
-      $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $winCond)
-      $matched = $null
-      foreach ($w in $windows) {
-        if ([string]$w.Current.Name -eq $targetName) { $matched = $w; break }
-      }
+    } elseif ($req.cmd -eq 'focus') {
+      $automationId = [string]$req.automationId
+      $name = [string]$req.name
+      $selector = [string]$req.selector
+      $matched = Find-UiaTarget 'focus' $automationId $name $selector
       if ($null -eq $matched) {
-        $out = @{ ok = $false; error = "Window not found: $targetName" } | ConvertTo-Json -Compress
+        $label = if (-not [string]::IsNullOrWhiteSpace($name)) { $name } elseif (-not [string]::IsNullOrWhiteSpace($automationId)) { $automationId } else { $selector }
+        $out = @{ ok = $false; error = "Target not found: $label" } | ConvertTo-Json -Compress
         [Console]::Out.WriteLine($out)
         [Console]::Out.Flush()
         continue
       }
       $matched.SetFocus()
-      $out = @{ ok = $true; detail = "Focused $targetName" } | ConvertTo-Json -Compress
+      $label = [string]$matched.Current.Name
+      if ([string]::IsNullOrWhiteSpace($label)) { $label = [string]$matched.Current.AutomationId }
+      $out = @{ ok = $true; detail = "Focused $label" } | ConvertTo-Json -Compress
+      [Console]::Out.WriteLine($out)
+      [Console]::Out.Flush()
+    } elseif ($req.cmd -eq 'click') {
+      $automationId = [string]$req.automationId
+      $name = [string]$req.name
+      $selector = [string]$req.selector
+      $matched = Find-UiaTarget 'click' $automationId $name $selector
+      if ($null -eq $matched) {
+        $label = if (-not [string]::IsNullOrWhiteSpace($name)) { $name } elseif (-not [string]::IsNullOrWhiteSpace($automationId)) { $automationId } else { $selector }
+        $out = @{ ok = $false; error = "Target not found: $label" } | ConvertTo-Json -Compress
+        [Console]::Out.WriteLine($out)
+        [Console]::Out.Flush()
+        continue
+      }
+      $label = [string]$matched.Current.Name
+      if ([string]::IsNullOrWhiteSpace($label)) { $label = [string]$matched.Current.AutomationId }
+      $patternObj = $null
+      $detail = ''
+      if ($matched.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$patternObj)) {
+        ([System.Windows.Automation.InvokePattern]$patternObj).Invoke()
+        $detail = "Invoked $label"
+      } elseif ($matched.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$patternObj)) {
+        ([System.Windows.Automation.SelectionItemPattern]$patternObj).Select()
+        $detail = "Selected $label"
+      } elseif ($matched.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$patternObj)) {
+        ([System.Windows.Automation.TogglePattern]$patternObj).Toggle()
+        $detail = "Toggled $label"
+      } else {
+        $rect = $matched.Current.BoundingRectangle
+        if ($rect.IsEmpty -or [double]::IsInfinity($rect.Width) -or $rect.Width -le 0 -or $rect.Height -le 0) {
+          throw "Target element has no clickable bounds: $label"
+        }
+        $cx = [int]($rect.X + ($rect.Width / 2))
+        $cy = [int]($rect.Y + ($rect.Height / 2))
+        [void][CakeWin32]::SetCursorPos($cx, $cy)
+        [CakeWin32]::mouse_event([CakeWin32]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 30
+        [CakeWin32]::mouse_event([CakeWin32]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+        $detail = "Clicked $label at ($cx,$cy)"
+      }
+      $out = @{ ok = $true; detail = $detail } | ConvertTo-Json -Compress
       [Console]::Out.WriteLine($out)
       [Console]::Out.Flush()
     } elseif ($req.cmd -eq 'type') {
-      [System.Windows.Forms.SendKeys]::SendWait([string]$req.text)
-      $out = @{ ok = $true; detail = 'Typed text' } | ConvertTo-Json -Compress
+      $automationId = [string]$req.automationId
+      $name = [string]$req.name
+      $selector = [string]$req.selector
+      $hasExplicitTarget = (-not [string]::IsNullOrWhiteSpace($automationId)) -or (-not [string]::IsNullOrWhiteSpace($name)) -or (-not [string]::IsNullOrWhiteSpace($selector))
+      $target = $null
+      if ($hasExplicitTarget) {
+        $target = Find-UiaTarget 'click' $automationId $name $selector
+        if ($null -eq $target) {
+          $label = if (-not [string]::IsNullOrWhiteSpace($name)) { $name } elseif (-not [string]::IsNullOrWhiteSpace($automationId)) { $automationId } else { $selector }
+          $out = @{ ok = $false; error = "Target not found: $label" } | ConvertTo-Json -Compress
+          [Console]::Out.WriteLine($out)
+          [Console]::Out.Flush()
+          continue
+        }
+      } else {
+        try { $target = [System.Windows.Automation.AutomationElement]::FocusedElement } catch {}
+      }
+
+      $usedValuePattern = $false
+      if ($null -ne $target) {
+        $valObj = $null
+        if ($target.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$valObj)) {
+          $vp = [System.Windows.Automation.ValuePattern]$valObj
+          if (-not $vp.Current.IsReadOnly) {
+            $vp.SetValue([string]$req.text)
+            $usedValuePattern = $true
+          }
+        }
+      }
+
+      if ($usedValuePattern) {
+        $out = @{ ok = $true; detail = 'Set value via ValuePattern' } | ConvertTo-Json -Compress
+      } else {
+        if ($hasExplicitTarget -and $null -ne $target) {
+          try { $target.SetFocus() } catch {}
+        }
+        $sendText = if ($null -ne $req.escapedText) { [string]$req.escapedText } else { [string]$req.text }
+        if (-not [string]::IsNullOrEmpty($sendText)) {
+          [System.Windows.Forms.SendKeys]::SendWait($sendText)
+        }
+        $out = @{ ok = $true; detail = 'Typed text via SendKeys' } | ConvertTo-Json -Compress
+      }
       [Console]::Out.WriteLine($out)
       [Console]::Out.Flush()
     } elseif ($req.cmd -eq 'key') {
@@ -126,6 +398,7 @@ export class NocaDesktopController {
   private readonly getPolicy: () => WorkerPolicyFile;
   private readonly activityLog: ActivityLog;
   private readonly onActivity: ((entry: WorkerLocalActivityEntry) => void) | undefined;
+  private readonly options: NocaDesktopControllerOptions | undefined;
 
   private proc: ChildProcessWithoutNullStreams | null = null;
   private readyPromise: Promise<void> | null = null;
@@ -133,20 +406,26 @@ export class NocaDesktopController {
   private readonly queue: UiaPendingCommand[] = [];
   private generation = 0;
   private currentStateId: string | null = null;
-  private lastNodes: NocaObservationNode[] = [];
+  private lastNodes: DesktopObservationNode[] = [];
 
   constructor(
     getPolicy: () => WorkerPolicyFile,
     activityLog: ActivityLog,
     onActivity?: (entry: WorkerLocalActivityEntry) => void,
+    options?: NocaDesktopControllerOptions,
   ) {
     this.getPolicy = getPolicy;
     this.activityLog = activityLog;
     this.onActivity = onActivity;
+    this.options = options;
   }
 
   get stateId(): string | null {
     return this.currentStateId;
+  }
+
+  private get platform(): NodeJS.Platform {
+    return this.options?.platform ?? process.platform;
   }
 
   async observe(): Promise<NocaObserveResponse> {
@@ -158,8 +437,8 @@ export class NocaDesktopController {
       return { ok: false, code: 'POLICY_DENIED', error };
     }
 
-    if (process.platform !== 'win32') {
-      const error = `Desktop UIA controller is only supported on Windows (current: ${process.platform})`;
+    if (this.platform !== 'win32') {
+      const error = `Desktop UIA controller is only supported on Windows (current: ${this.platform})`;
       this.recordActivity('desktop', 'observe', error, Date.now() - start, false);
       return { ok: false, code: 'CONTROLLER_ERROR', error };
     }
@@ -179,7 +458,7 @@ export class NocaDesktopController {
       this.currentStateId = stateId;
       this.lastNodes = nodes;
 
-      const observation: NocaObservation = {
+      const observation: DesktopObservation = {
         lane: 'desktop',
         stateId,
         title,
@@ -190,7 +469,7 @@ export class NocaDesktopController {
       this.recordActivity(
         'desktop',
         'observe',
-        `stateId=${stateId} (${nodes.length} windows)`,
+        `stateId=${stateId} (${nodes.length} nodes)`,
         observation.durationMs,
         true,
       );
@@ -217,12 +496,12 @@ export class NocaDesktopController {
       };
     }
 
-    if (process.platform !== 'win32') {
+    if (this.platform !== 'win32') {
       return {
         ok: false,
         code: 'CONTROLLER_ERROR',
         stateId: this.currentStateId ?? '',
-        detail: `Desktop UIA controller is only supported on Windows (current: ${process.platform})`,
+        detail: `Desktop UIA controller is only supported on Windows (current: ${this.platform})`,
         durationMs: Date.now() - start,
       };
     }
@@ -242,7 +521,7 @@ export class NocaDesktopController {
         ok: true,
         code: 'OK',
         stateId: obs.observation.stateId,
-        detail: `Observed ${obs.observation.nodes.length} windows`,
+        detail: `Observed ${obs.observation.nodes.length} nodes`,
         durationMs: Date.now() - start,
         observation: obs.observation,
       };
@@ -264,17 +543,18 @@ export class NocaDesktopController {
     try {
       const cmdPayload: Record<string, unknown> = { cmd: req.action };
       if (req.action === 'focus' || req.action === 'click') {
-        const node =
-          typeof req.targetIndex === 'number'
-            ? this.lastNodes.find((n) => n.index === req.targetIndex)
-            : undefined;
-        const name = node?.name ?? req.selector ?? '';
-        if (!name) {
-          throw new Error(`${req.action} requires targetIndex or selector`);
-        }
-        cmdPayload.name = name;
+        const target = this.resolveTarget(req, true);
+        cmdPayload.automationId = target.automationId;
+        cmdPayload.name = target.name;
+        cmdPayload.selector = target.selector;
       } else if (req.action === 'type') {
-        cmdPayload.text = req.text ?? '';
+        const target = this.resolveTarget(req, false);
+        const rawText = req.text ?? '';
+        cmdPayload.automationId = target.automationId;
+        cmdPayload.name = target.name;
+        cmdPayload.selector = target.selector;
+        cmdPayload.text = rawText;
+        cmdPayload.escapedText = escapeSendKeysText(rawText);
       } else if (req.action === 'key') {
         cmdPayload.key = req.key ?? '{ENTER}';
       } else {
@@ -357,6 +637,26 @@ export class NocaDesktopController {
     this.currentStateId = null;
     this.lastNodes = [];
     return killed;
+  }
+
+  private resolveTarget(
+    req: NocaActionRequest,
+    required: boolean,
+  ): { automationId: string; name: string; selector: string } {
+    let node: DesktopObservationNode | undefined;
+    if (typeof req.targetIndex === 'number') {
+      node = this.lastNodes.find((n) => n.index === req.targetIndex);
+      if (!node) {
+        throw new Error(`No node found at targetIndex ${req.targetIndex}`);
+      }
+    }
+    const automationId = node?.automationId ?? '';
+    const name = node?.name ?? req.selector ?? '';
+    const selector = req.selector ?? node?.selector ?? '';
+    if (required && !automationId && !name && !selector) {
+      throw new Error(`${req.action} requires targetIndex or selector`);
+    }
+    return { automationId, name, selector };
   }
 
   private async ensurePersistentProcess(): Promise<void> {
@@ -442,6 +742,10 @@ export class NocaDesktopController {
   }
 
   private async sendCommand(payload: Record<string, unknown>): Promise<UiaHelperResponse> {
+    if (this.options?.sendCommand) {
+      return this.options.sendCommand(payload);
+    }
+
     await this.ensurePersistentProcess();
     if (!this.proc || this.proc.stdin.destroyed) {
       throw new Error('Persistent UIA process is not available');

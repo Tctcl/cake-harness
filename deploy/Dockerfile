@@ -13,12 +13,13 @@ COPY apps/web/package.json ./apps/web/
 COPY apps/desktop/package.json ./apps/desktop/
 COPY apps/tui/package.json ./apps/tui/
 COPY apps/website/package.json ./apps/website/
-RUN pnpm install --frozen-lockfile --filter @cake/shared --filter @cake/web --filter @cake/hub
+RUN pnpm install --frozen-lockfile --filter @cake/shared --filter @cake/worker --filter @cake/web --filter @cake/hub
 
 COPY packages/shared ./packages/shared
+COPY packages/worker ./packages/worker
 COPY apps/web ./apps/web
 COPY apps/hub ./apps/hub
-RUN pnpm --filter @cake/shared build && pnpm --filter @cake/web build && pnpm --filter @cake/hub build
+RUN pnpm --filter @cake/shared build && pnpm --filter @cake/worker build && pnpm --filter @cake/worker run --if-present bundle && pnpm --filter @cake/web build && pnpm --filter @cake/hub build
 
 FROM base AS prod-deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -41,6 +42,7 @@ ENV NODE_ENV=production \
 
 COPY --chown=node:node --from=prod-deps /app /app
 COPY --chown=node:node --from=builder /app/packages/shared/dist ./packages/shared/dist
+COPY --chown=node:node --from=builder /app/packages/worker/dist/cake-worker-bundle.mjs ./packages/worker/dist/cake-worker-bundle.mjs
 COPY --chown=node:node --from=builder /app/apps/hub/dist ./apps/hub/dist
 COPY --chown=node:node --from=builder /app/apps/web/dist ./apps/web/dist
 

@@ -1,4 +1,5 @@
 import type {
+  AgentMode,
   AnonymizedBenchmarkExport,
   ProjectCostRollup,
   ProjectRecord,
@@ -9,6 +10,51 @@ import type {
   ThreadRecord,
 } from '@cake/shared';
 import type { StoredSubscription, StoredTaskRoute } from '../db/store.js';
+
+export type CostRollupWindow = 'month' | '30d' | 'all';
+
+const SECURITY_AUDIT_RE =
+  /\b(security|auth(?:entication|orization)?|vuln(?:erability|erabilities)?|pentest|cve|owasp|secret(?:s)?|xss|sql\s+injection|sqli|csrf|ssrf)\b/i;
+const PHONE_ACTION_RE =
+  /\b(phone|android|ghosthands|mobile\s+tap|screenshot)\b/i;
+const UI_DESIGN_RE =
+  /\b(css|ui|ux|layout|design(?!\s+doc\b)|landing|component(?:s)?|brand(?:ing)?|tailwind|responsive|theme|palette|typography|styling)\b/i;
+const SYSTEMS_ARCH_RE =
+  /\b(architect(?:ure)?|spec(?:ification)?|schema|migration(?:s)?|database|protocol|design\s+doc|distributed|docker|infra(?:structure)?)\b/i;
+const REPO_SEARCH_RE =
+  /\b(find|search|where\s+is|audit|inventory|list\s+all|scan|explain\s+(?:the\s+)?codebase)\b/i;
+const SMALL_EDIT_RE =
+  /\b(fix\s+typo|typo|rename|small\s+change|one-liner|bump\s+version|tweak)\b/i;
+
+/**
+ * Fast, deterministic prompt classifier mapping user messages + mode to standard
+ * Smart Routing task types.
+ */
+export function classifyTaskType(text: string, mode: AgentMode): StandardTaskType {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return mode === 'build' ? 'small-edit' : 'general-qa';
+  }
+  if (SECURITY_AUDIT_RE.test(trimmed)) {
+    return 'security-audit';
+  }
+  if (PHONE_ACTION_RE.test(trimmed)) {
+    return 'phone-action';
+  }
+  if (UI_DESIGN_RE.test(trimmed)) {
+    return 'ui-design';
+  }
+  if (SYSTEMS_ARCH_RE.test(trimmed)) {
+    return 'systems-architecture';
+  }
+  if (REPO_SEARCH_RE.test(trimmed)) {
+    return 'repo-search';
+  }
+  if (SMALL_EDIT_RE.test(trimmed) || (mode === 'build' && trimmed.length < 120)) {
+    return 'small-edit';
+  }
+  return 'general-qa';
+}
 
 export const STANDARD_TASK_TYPES: ReadonlyArray<{
   readonly taskType: StandardTaskType;
@@ -77,17 +123,60 @@ export function estimateApiEquivalentUsd(run: RunLogEntry): number {
   return Number(usd.toFixed(6));
 }
 
-function matchesSubscriptionEngine(run: RunLogEntry, engineKey: string): boolean {
-  if (run.agent === engineKey) {
+const GOOGLE_ACP_SUB_KEYS = new Set([
+  'acp:google-ai-pro',
+  'acp:google-ai-ultra',
+  'acp:agy',
+  'acp:gemini',
+]);
+
+const OPENCODE_SUB_KEYS = new Set(['opencode-go', 'opencode-go-plus', 'acp:opencode']);
+
+/**
+ * Matches a stored subscription `engineKey` (e.g. `acp:claude-max`, `opencode-go`)
+ * against the normalized runtime `runAgent` / `runModel` recorded in `runs.jsonl`.
+ */
+export function normalizeEngineKeyForSubscription(
+  subEngineKey: string,
+  runAgent: string,
+  runModel: string,
+): boolean {
+  const sub = subEngineKey.trim().toLowerCase();
+  const agent = runAgent.trim().toLowerCase();
+  const model = runModel.trim().toLowerCase();
+
+  if (!sub) {
+    return false;
+  }
+  if (sub === agent) {
+    return true;
+  }
+  if (sub === 'local' && (agent === 'local' || model.startsWith('local'))) {
+    return true;
+  }
+  if ((sub === 'acp:claude' || sub.startsWith('acp:claude-')) && agent === 'acp:claude') {
+    return true;
+  }
+  if ((sub === 'acp:codex' || sub.startsWith('acp:codex-')) && agent === 'acp:codex') {
     return true;
   }
   if (
-    engineKey === 'local' &&
-    (run.agent === 'local' || run.model.toLowerCase().startsWith('local'))
+    (GOOGLE_ACP_SUB_KEYS.has(sub) || sub.startsWith('acp:google-ai-')) &&
+    (agent === 'acp:agy' || agent === 'acp:gemini')
+  ) {
+    return true;
+  }
+  if (
+    OPENCODE_SUB_KEYS.has(sub) &&
+    (agent === 'acp:opencode' || model.startsWith('opencode-go/'))
   ) {
     return true;
   }
   return false;
+}
+
+function matchesSubscriptionEngine(run: RunLogEntry, engineKey: string): boolean {
+  return normalizeEngineKeyForSubscription(engineKey, run.agent, run.model);
 }
 
 /**
@@ -103,8 +192,6 @@ export function computeTaskRoutes(
   for (const ov of overrides) {
     overrideByTask.set(ov.taskType, ov);
   }
-
-  const subKeys = new Set(subscriptions.map((s) => s.engineKey));
 
   const seenTaskTypes = new Set<string>();
   const orderedTaskDefs: Array<{ readonly taskType: string; readonly label: string }> = [];
@@ -198,7 +285,9 @@ export function computeTaskRoutes(
       passRate,
       medianDurationMs: medDuration !== null ? Math.round(medDuration) : null,
       medianCostUsd: medCost !== null ? Number(medCost.toFixed(6)) : null,
-      isSubscription: subKeys.has(agentEngine),
+      isSubscription: subscriptions.some((s) =>
+        normalizeEngineKeyForSubscription(s.engineKey, agentEngine, model),
+      ),
       ...(best ? { recommendedEngine: best.agent, recommendedModel: best.model } : {}),
     };
   });
@@ -251,9 +340,28 @@ export function computeSubscriptions(
   });
 }
 
+function isRunInCostWindow(
+  timestamp: string,
+  window: CostRollupWindow,
+  now: Date,
+): boolean {
+  if (window === 'all') {
+    return true;
+  }
+  if (window === 'month') {
+    const currentMonthPrefix = now.toISOString().slice(0, 7);
+    return timestamp.startsWith(currentMonthPrefix);
+  }
+  const ts = Date.parse(timestamp);
+  const nowMs = now.getTime();
+  const cutoffMs = nowMs - 30 * 24 * 60 * 60 * 1000;
+  return Number.isFinite(ts) && ts >= cutoffMs && ts <= nowMs + 60_000;
+}
+
 /**
  * Computes per-project cost rollups summing direct API spend plus proportionally amortized
- * subscription cost per run. Resolves missing `run.projectId` via `threads`.
+ * subscription cost per run within `window` (`'month' | '30d' | 'all'`, defaulting to `'month'`).
+ * Resolves missing `run.projectId` via `threads`.
  */
 export function computeProjectCostRollup(
   projects: readonly ProjectRecord[],
@@ -261,8 +369,9 @@ export function computeProjectCostRollup(
   runs: readonly RunLogEntry[],
   subscriptions: readonly StoredSubscription[],
   now: Date = new Date(),
+  window: CostRollupWindow = 'month',
 ): ProjectCostRollup[] {
-  const currentMonthPrefix = now.toISOString().slice(0, 7);
+  const windowRuns = runs.filter((r) => isRunInCostWindow(r.timestamp, window, now));
   const threadProjectMap = new Map<string, string | null>();
   for (const thread of threads) {
     threadProjectMap.set(thread.id, thread.projectId);
@@ -273,11 +382,45 @@ export function computeProjectCostRollup(
     projectNames.set(project.id, project.name);
   }
 
-  const computedSubs = computeSubscriptions(subscriptions, runs, now);
+  // Compute per-run amortized subscription cost aligned with the selected window.
   const perRunSubCostByEngine = new Map<string, number>();
-  for (const sub of computedSubs) {
-    if (sub.runsThisMonth > 0 && sub.effectiveCostPerRunUsd !== null) {
-      perRunSubCostByEngine.set(sub.engineKey, sub.effectiveCostPerRunUsd);
+  const perMonthSubCostByEngine = new Map<string, number>();
+  if (window === 'month') {
+    const computedSubs = computeSubscriptions(subscriptions, runs, now);
+    for (const sub of computedSubs) {
+      if (sub.runsThisMonth > 0 && sub.effectiveCostPerRunUsd !== null) {
+        perRunSubCostByEngine.set(sub.engineKey, sub.effectiveCostPerRunUsd);
+      }
+    }
+  } else if (window === '30d') {
+    for (const sub of subscriptions) {
+      const count = windowRuns.filter((r) => matchesSubscriptionEngine(r, sub.engineKey)).length;
+      if (count > 0) {
+        perRunSubCostByEngine.set(
+          sub.engineKey,
+          Number((sub.monthlyCostUsd / count).toFixed(6)),
+        );
+      }
+    }
+  } else {
+    const countsByMonthEngine = new Map<string, number>();
+    for (const run of windowRuns) {
+      const monthKey = /^\d{4}-\d{2}/.test(run.timestamp) ? run.timestamp.slice(0, 7) : 'unknown';
+      for (const sub of subscriptions) {
+        if (matchesSubscriptionEngine(run, sub.engineKey)) {
+          const mapKey = `${monthKey}\0${sub.engineKey}`;
+          countsByMonthEngine.set(mapKey, (countsByMonthEngine.get(mapKey) ?? 0) + 1);
+          break;
+        }
+      }
+    }
+    for (const [mapKey, count] of countsByMonthEngine) {
+      const sepIdx = mapKey.indexOf('\0');
+      const engineKey = mapKey.slice(sepIdx + 1);
+      const sub = subscriptions.find((s) => s.engineKey === engineKey);
+      if (sub && count > 0) {
+        perMonthSubCostByEngine.set(mapKey, Number((sub.monthlyCostUsd / count).toFixed(6)));
+      }
     }
   }
 
@@ -294,7 +437,7 @@ export function computeProjectCostRollup(
     }
   >();
 
-  for (const run of runs) {
+  for (const run of windowRuns) {
     const resolvedProjectId =
       run.projectId !== undefined && run.projectId !== null
         ? run.projectId
@@ -319,15 +462,17 @@ export function computeProjectCostRollup(
     bucket.runs += 1;
     bucket.directApiCostUsd += run.costUsd;
 
-    if (run.timestamp.startsWith(currentMonthPrefix)) {
-      for (const sub of computedSubs) {
-        if (matchesSubscriptionEngine(run, sub.engineKey)) {
-          const perRun = perRunSubCostByEngine.get(sub.engineKey);
-          if (perRun !== undefined) {
-            bucket.amortizedSubCostUsd += perRun;
-          }
-          break;
+    const monthKey = /^\d{4}-\d{2}/.test(run.timestamp) ? run.timestamp.slice(0, 7) : 'unknown';
+    for (const sub of subscriptions) {
+      if (matchesSubscriptionEngine(run, sub.engineKey)) {
+        const perRun =
+          window === 'all'
+            ? perMonthSubCostByEngine.get(`${monthKey}\0${sub.engineKey}`)
+            : perRunSubCostByEngine.get(sub.engineKey);
+        if (perRun !== undefined) {
+          bucket.amortizedSubCostUsd += perRun;
         }
+        break;
       }
     }
 

@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
 import type {
   AgentMode,
   CustomEndpointRecord,
@@ -7,11 +16,13 @@ import type {
   SkillSummary,
   WorkerRecord,
 } from '@cake/shared';
+import type { ImageAttachmentInput } from '../api/client.ts';
 import { getAcpAgentLabel } from '../lib/format.ts';
 import {
   AttachIcon,
   ChevronIcon,
   EnvironmentsIcon,
+  MicIcon,
   SendIcon,
   StopIcon,
   WorktreeIcon,
@@ -109,6 +120,76 @@ export interface ComposerAttachment {
   name: string;
   size: number;
   textPreview?: string | undefined;
+  image?: ImageAttachmentInput | undefined;
+  previewUrl?: string | undefined;
+}
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_IMAGE_COUNT = 4;
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike | undefined;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike | undefined;
+  };
+}
+
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not read file as data URL.'));
+      }
+    };
+    reader.onerror = () => {
+      reject(reader.error ?? new Error('File read error.'));
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export type SlashAction =
@@ -192,6 +273,7 @@ export interface ComposerProps {
   textareaRef?: RefObject<HTMLTextAreaElement | null> | undefined;
   onSlashAction?: ((action: SlashAction) => void) | undefined;
   onSubmit: (attachments: ComposerAttachment[], options?: ComposerSubmitOptions) => void;
+  onSteer?: ((text: string) => Promise<void> | void) | undefined;
   onStop?: (() => void) | undefined;
 }
 
@@ -228,22 +310,123 @@ export function Composer({
   textareaRef,
   onSlashAction,
   onSubmit,
+  onSteer,
   onStop,
 }: ComposerProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const internalTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const activeTextareaRef = textareaRef ?? internalTextareaRef;
   const slashOptionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const dragCounterRef = useRef(0);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const baseDraftRef = useRef('');
+  const latestValueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [isListening, setIsListening] = useState(false);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
+
+  const speechCtor = useMemo(() => getSpeechRecognitionCtor(), []);
+
+  useEffect(() => {
+    latestValueRef.current = value;
+  }, [value]);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore stop errors on unmount.
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
+
+  const stopDictation = (): void => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore stop errors.
+      }
+      recognitionRef.current = null;
+    }
+    setIsListening(false);
+  };
+
+  const toggleDictation = (): void => {
+    if (!speechCtor) {
+      return;
+    }
+    if (isListening) {
+      stopDictation();
+      return;
+    }
+
+    const recognition = new speechCtor();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-US';
+
+    const existing = latestValueRef.current;
+    baseDraftRef.current = existing && !/\s$/.test(existing) ? `${existing} ` : existing;
+    let finalAccumulated = '';
+
+    recognition.onresult = (event: SpeechRecognitionEventLike) => {
+      let interim = '';
+      let nextFinal = finalAccumulated;
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const res = event.results[i];
+        const transcript = res?.[0]?.transcript ?? '';
+        if (!transcript) continue;
+        if (res?.isFinal) {
+          nextFinal += transcript;
+        } else {
+          interim += transcript;
+        }
+      }
+      finalAccumulated = nextFinal;
+      const combined = `${baseDraftRef.current}${finalAccumulated}${interim}`;
+      onChangeRef.current(combined);
+    };
+
+    recognition.onerror = () => {
+      recognitionRef.current = null;
+      setIsListening(false);
+    };
+
+    recognition.onend = () => {
+      recognitionRef.current = null;
+      setIsListening(false);
+    };
+
+    try {
+      recognitionRef.current = recognition;
+      setIsListening(true);
+      recognition.start();
+    } catch {
+      recognitionRef.current = null;
+      setIsListening(false);
+    }
+  };
 
   const placeholder =
     placeholderOverride ??
     (variant === 'start'
       ? 'Ask a question or describe a task'
       : isRunning
-        ? 'Add something while it works'
+        ? onSteer
+          ? 'Steer while it works'
+          : 'Add something while it works'
         : isFailed
           ? 'Tell it what to do next'
           : 'Add something');
@@ -397,6 +580,17 @@ export function Composer({
     el?.scrollIntoView({ block: 'nearest' });
   }, [highlightedIndex, slashMenuOpen]);
 
+  useEffect(() => {
+    const el = activeTextareaRef.current;
+    if (!el) {
+      return;
+    }
+    el.style.height = 'auto';
+    if (el.scrollHeight > 0) {
+      el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+    }
+  }, [value, activeTextareaRef, variant]);
+
   const focusTextareaAtEnd = (): void => {
     window.requestAnimationFrame(() => {
       const el = activeTextareaRef.current;
@@ -452,6 +646,7 @@ export function Composer({
     if (submitting) {
       return;
     }
+    stopDictation();
 
     const modeCommandMatch = SLASH_MODE_PREFIX_RE.exec(value);
     if (modeCommandMatch) {
@@ -493,6 +688,16 @@ export function Composer({
 
     onSubmit(attachments);
     setAttachments([]);
+    setAttachmentError(null);
+  };
+
+  const handleSteerSubmit = (): void => {
+    const trimmed = value.trim();
+    if (!trimmed || submitting || !onSteer) {
+      return;
+    }
+    stopDictation();
+    void onSteer(trimmed);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -526,20 +731,69 @@ export function Composer({
 
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (!isRunning) {
-        handleSubmit();
+      if (isRunning) {
+        if (variant === 'chat' && onSteer && value.trim()) {
+          handleSteerSubmit();
+        }
+        return;
       }
+      handleSubmit();
     }
   };
 
-  const handleFilesSelected = async (files: FileList | null): Promise<void> => {
-    if (!files || files.length === 0) {
+  const processFiles = async (incomingFiles: File[]): Promise<void> => {
+    if (incomingFiles.length === 0) {
       return;
     }
+    setAttachmentError(null);
+    const existingImagesCount = attachments.filter((a) => Boolean(a.image)).length;
+    let addedImagesCount = 0;
+    const errors: string[] = [];
     const next: ComposerAttachment[] = [];
-    for (const file of Array.from(files)) {
+
+    for (const file of incomingFiles) {
+      if (file.type.startsWith('image/')) {
+        if (!ALLOWED_IMAGE_MIME_TYPES.has(file.type)) {
+          errors.push(`${file.name}: only PNG, JPEG, WebP, or GIF images are supported.`);
+          continue;
+        }
+        if (file.size > MAX_IMAGE_BYTES) {
+          errors.push(`${file.name}: image exceeds 4 MiB limit.`);
+          continue;
+        }
+        if (existingImagesCount + addedImagesCount >= MAX_IMAGE_COUNT) {
+          errors.push(`Maximum ${MAX_IMAGE_COUNT} images per message.`);
+          continue;
+        }
+        try {
+          const dataUrl = await readFileAsDataUrl(file);
+          const commaIdx = dataUrl.indexOf(',');
+          const dataBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+          addedImagesCount += 1;
+          next.push({
+            name: file.name || `image-${existingImagesCount + addedImagesCount}.png`,
+            size: file.size,
+            image: {
+              name: file.name || `image-${existingImagesCount + addedImagesCount}.png`,
+              mimeType: file.type,
+              dataBase64,
+            },
+            previewUrl: dataUrl,
+          });
+        } catch {
+          errors.push(`${file.name || 'image'}: could not read image data.`);
+        }
+        continue;
+      }
+
       let textPreview: string | undefined;
-      if (file.size <= 64_000 && (file.type.startsWith('text/') || /\.(md|txt|ts|tsx|js|json|css|html)$/i.test(file.name))) {
+      if (
+        file.size <= 64_000 &&
+        (file.type.startsWith('text/') ||
+          /\.(md|txt|ts|tsx|js|jsx|json|css|html|py|rs|go|sh|sql|log|yml|yaml|toml)$/i.test(
+            file.name,
+          ))
+      ) {
         try {
           textPreview = await file.text();
         } catch {
@@ -548,10 +802,89 @@ export function Composer({
       }
       next.push({ name: file.name, size: file.size, textPreview });
     }
-    setAttachments((prev) => [...prev, ...next]);
+
+    if (next.length > 0) {
+      setAttachments((prev) => [...prev, ...next]);
+    }
+    if (errors.length > 0) {
+      setAttachmentError(errors[0] ?? 'Could not attach file.');
+    }
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
+  };
+
+  const handleFilesSelected = async (files: FileList | null): Promise<void> => {
+    if (!files || files.length === 0) {
+      return;
+    }
+    await processFiles(Array.from(files));
+  };
+
+  const handlePaste = (event: ClipboardEvent<HTMLDivElement>): void => {
+    const clipboard = event.clipboardData;
+    if (!clipboard) {
+      return;
+    }
+    const imageFiles: File[] = [];
+    if (clipboard.items && clipboard.items.length > 0) {
+      for (const item of Array.from(clipboard.items)) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const f = item.getAsFile();
+          if (f) {
+            imageFiles.push(f);
+          }
+        }
+      }
+    } else if (clipboard.files && clipboard.files.length > 0) {
+      for (const f of Array.from(clipboard.files)) {
+        if (f.type.startsWith('image/')) {
+          imageFiles.push(f);
+        }
+      }
+    }
+    if (imageFiles.length > 0) {
+      event.preventDefault();
+      void processFiles(imageFiles);
+    }
+  };
+
+  const handleDragEnter = (event: DragEvent<HTMLDivElement>): void => {
+    if (!event.dataTransfer?.types?.includes('Files')) {
+      return;
+    }
+    event.preventDefault();
+    dragCounterRef.current += 1;
+    setIsDragOver(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>): void => {
+    if (!event.dataTransfer?.types?.includes('Files')) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>): void => {
+    if (!event.dataTransfer?.types?.includes('Files')) {
+      return;
+    }
+    event.preventDefault();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>): void => {
+    dragCounterRef.current = 0;
+    setIsDragOver(false);
+    if (!event.dataTransfer?.files || event.dataTransfer.files.length === 0) {
+      return;
+    }
+    event.preventDefault();
+    void processFiles(Array.from(event.dataTransfer.files));
   };
 
   const pairedWorkers = workers.filter((w) => w.status !== 'revoked');
@@ -597,8 +930,23 @@ export function Composer({
     }
   };
 
+  const composerClasses = [
+    'composer',
+    variant === 'start' ? 'composer--start' : '',
+    isDragOver ? 'composer--dragover' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <div className={variant === 'start' ? 'composer composer--start' : 'composer'}>
+    <div
+      className={composerClasses}
+      onPaste={handlePaste}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       {slashMenuOpen && (
         <div
           className={
@@ -652,6 +1000,62 @@ export function Composer({
         </div>
       )}
 
+      {(attachments.length > 0 || attachmentError) && (
+        <div className="composer__attachments-wrap">
+          {attachments.length > 0 && (
+            <div className="composer__attachments">
+              {attachments.map((file, idx) =>
+                file.previewUrl ? (
+                  <span key={`${file.name}-${idx}`} className="composer__img-chip">
+                    <img
+                      src={file.previewUrl}
+                      alt={file.name}
+                      className="composer__img-thumb"
+                    />
+                    <span className="composer__img-name">{file.name}</span>
+                    <button
+                      type="button"
+                      className="composer__file-remove"
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => {
+                        setAttachmentError(null);
+                        setAttachments((prev) =>
+                          prev.filter((_, itemIdx) => itemIdx !== idx),
+                        );
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ) : (
+                  <span key={`${file.name}-${idx}`} className="composer__file-pill">
+                    <span>{file.name}</span>
+                    <button
+                      type="button"
+                      className="composer__file-remove"
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => {
+                        setAttachmentError(null);
+                        setAttachments((prev) =>
+                          prev.filter((_, itemIdx) => itemIdx !== idx),
+                        );
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ),
+              )}
+            </div>
+          )}
+          {attachmentError && (
+            <div className="composer__attach-error" role="status">
+              {attachmentError}
+            </div>
+          )}
+        </div>
+      )}
+
       <textarea
         ref={activeTextareaRef}
         className="composer__textarea"
@@ -666,31 +1070,12 @@ export function Composer({
         onKeyDown={handleKeyDown}
       />
 
-      {attachments.length > 0 && (
-        <div className="composer__attachments">
-          {attachments.map((file, idx) => (
-            <span key={`${file.name}-${idx}`} className="composer__file-pill">
-              <span>{file.name}</span>
-              <button
-                type="button"
-                className="composer__file-remove"
-                aria-label={`Remove ${file.name}`}
-                onClick={() =>
-                  setAttachments((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))
-                }
-              >
-                ×
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
       <div className="composer__bar">
         <input
           ref={fileInputRef}
           type="file"
           multiple
+          accept="image/png,image/jpeg,image/webp,image/gif,text/*,.md,.ts,.tsx,.js,.jsx,.json,.css,.html,.py,.rs,.go,.sh,.sql,.log,.yml,.yaml,.toml"
           hidden
           onChange={(e) => {
             void handleFilesSelected(e.target.files);
@@ -699,11 +1084,30 @@ export function Composer({
         <button
           type="button"
           className="cake-btn cake-btn--icon"
-          aria-label="Attach a file"
+          aria-label="Attach a file or image"
+          title="Attach file or image (or paste / drag & drop)"
           onClick={() => fileInputRef.current?.click()}
         >
           <AttachIcon />
         </button>
+
+        {speechCtor && (
+          <button
+            type="button"
+            className={
+              isListening
+                ? 'cake-btn cake-btn--icon composer__mic-btn composer__mic-btn--listening'
+                : 'cake-btn cake-btn--icon composer__mic-btn'
+            }
+            aria-pressed={isListening}
+            aria-label={isListening ? 'Stop voice dictation' : 'Start voice dictation'}
+            title={isListening ? 'Stop voice dictation' : 'Voice dictation'}
+            onClick={toggleDictation}
+          >
+            <MicIcon />
+            {isListening && <span className="composer__mic-dot" aria-hidden="true" />}
+          </button>
+        )}
 
         {variant === 'start' && (
           <>
@@ -857,14 +1261,27 @@ export function Composer({
         )}
 
         {variant === 'chat' && isRunning && onStop ? (
-          <button
-            type="button"
-            className="composer__send"
-            aria-label="Stop"
-            onClick={onStop}
-          >
-            <StopIcon />
-          </button>
+          <div className="composer__run-actions">
+            {onSteer && (
+              <button
+                type="button"
+                className="cake-btn cake-btn--sm composer__steer-btn"
+                disabled={submitting || !value.trim()}
+                title="Steer the active run mid-turn (Enter)"
+                onClick={handleSteerSubmit}
+              >
+                Steer
+              </button>
+            )}
+            <button
+              type="button"
+              className="composer__send"
+              aria-label="Stop"
+              onClick={onStop}
+            >
+              <StopIcon />
+            </button>
+          </div>
         ) : (
           <button
             type="button"

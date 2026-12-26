@@ -1,8 +1,18 @@
 export {
+  ACP_INSTALL_SPECS,
   AcpRunner,
+  buildAcpProfileEnv,
   detectLocalAcpAgents,
+  getAcpProfileDir,
+  installAcpAgent,
+  listAcpProfiles,
   resolveAcpSpawnArgs,
+  setAcpProfile,
+  startAcpLogin,
+  validateAcpProfileName,
+  type AcpInstallSpec,
   type AcpRunnerCallbacks,
+  type StartAcpLoginOptions,
 } from './acp-runner.js';
 export {
   ActivityLog,
@@ -68,6 +78,26 @@ export {
   type WorkerMcpServerConfig,
   type WorkerPolicyFile,
 } from './policy.js';
+export {
+  installWorkerService,
+  resolveWindowsLegacyServicePath,
+  resolveWindowsLoopScriptPath,
+  resolveWindowsShimPath,
+  resolveWorkerServicePath,
+  uninstallWorkerService,
+  type WorkerServiceOptions,
+  type WorkerServiceResult,
+} from './service.js';
+export {
+  AUTO_UPDATE_INTERVAL_MS,
+  checkAndApplyWorkerUpdate,
+  computeFileSha256,
+  isStandaloneBundlePath,
+  UPDATE_RESTART_EXIT_CODE,
+  type CheckAndApplyWorkerUpdateOptions,
+  type WorkerBundleMeta,
+  type WorkerUpdateResult,
+} from './updater.js';
 export {
   MAX_CHECK_OUTPUT_BYTES,
   MAX_DIFF_BYTES,

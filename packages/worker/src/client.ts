@@ -5,7 +5,12 @@ import type {
   WorkerToHubMessage,
 } from '@cake/shared';
 import WebSocket from 'ws';
-import { AcpRunner, detectLocalAcpAgents } from './acp-runner.js';
+import {
+  AcpRunner,
+  detectLocalAcpAgents,
+  installAcpAgent,
+  setAcpProfile,
+} from './acp-runner.js';
 import { ActivityLog, type WorkerLocalActivityEntry } from './activity-log.js';
 import {
   computeKeyFingerprint,
@@ -20,6 +25,7 @@ import { NocaDesktopController } from './noca-desktop.js';
 import { PiEnvBridge } from './pi-env-bridge.js';
 import {
   canonicalizePath,
+  isAcpBinaryAllowed,
   loadOrCreatePolicy,
   savePolicy,
   toPolicySummary,
@@ -202,15 +208,23 @@ export class CakeWorkerClient {
       this.activityLog,
       emitActivity,
     );
-    this.acpRunner = new AcpRunner(getEffectivePolicy, this.activityLog, {
-      onRpc: (acpSessionId, jsonRpc) => {
-        this.sendMessage({ type: 'acp_rpc', acpSessionId, jsonRpc });
+    this.acpRunner = new AcpRunner(
+      getEffectivePolicy,
+      this.activityLog,
+      {
+        onRpc: (acpSessionId, jsonRpc) => {
+          this.sendMessage({ type: 'acp_rpc', acpSessionId, jsonRpc });
+        },
+        onClosed: (acpSessionId, reason) => {
+          this.sendMessage({ type: 'acp_closed', acpSessionId, reason });
+        },
+        onActivity: emitActivity,
+        onPolicyChanged: () => {
+          void this.sendPolicyUpdate();
+        },
       },
-      onClosed: (acpSessionId, reason) => {
-        this.sendMessage({ type: 'acp_closed', acpSessionId, reason });
-      },
-      onActivity: emitActivity,
-    });
+      this.stateDir,
+    );
     this.mcpBridge = new McpBridge(getEffectivePolicy, this.activityLog, emitActivity);
     this.snapshots = new ShadowSnapshotManager({
       stateDir: this.stateDir,
@@ -309,7 +323,7 @@ export class CakeWorkerClient {
     this.sendMessage({
       type: 'policy_update',
       localPolicy: toPolicySummary(this.getEffectivePolicy()),
-      acpAgents: detectLocalAcpAgents(),
+      acpAgents: detectLocalAcpAgents(this.stateDir),
       mcpServers,
     });
   }
@@ -331,7 +345,7 @@ export class CakeWorkerClient {
 
     const wsUrl = toWorkerWsUrl(options.hubUrl);
     const mcpServers = await this.mcpBridge.probeServers();
-    const acpAgents = detectLocalAcpAgents();
+    const acpAgents = detectLocalAcpAgents(this.stateDir);
 
     return new Promise<PairWorkerResult>((resolve, reject) => {
       const ws = new WebSocket(wsUrl);
@@ -531,7 +545,7 @@ export class CakeWorkerClient {
 
     const wsUrl = toWorkerWsUrl(hubUrl);
     const mcpServers = await this.mcpBridge.probeServers();
-    const acpAgents = detectLocalAcpAgents();
+    const acpAgents = detectLocalAcpAgents(this.stateDir);
 
     return new Promise((resolve) => {
       const ws = new WebSocket(wsUrl);
@@ -814,7 +828,7 @@ export class CakeWorkerClient {
           });
           return;
         }
-        this.acpRunner.spawnSession(msg.acpSessionId, msg.agentId, msg.cwd);
+        this.acpRunner.spawnSession(msg.acpSessionId, msg.agentId, msg.cwd, msg.profile);
         return;
       }
 
@@ -825,6 +839,189 @@ export class CakeWorkerClient {
 
       case 'acp_kill': {
         this.acpRunner.killSession(msg.acpSessionId, msg.reason ?? 'Killed by Hub');
+        return;
+      }
+
+      case 'acp_install': {
+        if (this.isBlockedByPauseOrRevoke('acp-runner', `acp_install ${msg.agentId}`)) {
+          this.sendMessage({
+            type: 'acp_install_result',
+            requestId: msg.requestId,
+            result: {
+              ok: false,
+              agentId: msg.agentId,
+              error: 'Worker is paused or revoked',
+            },
+          });
+          return;
+        }
+
+        const effectivePolicy = this.getEffectivePolicy();
+        if (!isAcpBinaryAllowed(msg.agentId, effectivePolicy)) {
+          const reason = `ACP agent '${msg.agentId}' is not permitted by worker policy allowedAcpBinaries`;
+          this.recordWorkerActivity('policy', `acp_install ${msg.agentId}`, reason, false);
+          this.sendMessage({
+            type: 'acp_install_result',
+            requestId: msg.requestId,
+            result: { ok: false, agentId: msg.agentId, error: reason },
+          });
+          return;
+        }
+        if (!effectivePolicy.allowShell) {
+          const reason = 'ACP install is disabled by worker policy (allowShell: false)';
+          this.recordWorkerActivity('policy', `acp_install ${msg.agentId}`, reason, false);
+          this.sendMessage({
+            type: 'acp_install_result',
+            requestId: msg.requestId,
+            result: { ok: false, agentId: msg.agentId, error: reason },
+          });
+          return;
+        }
+
+        const startedAt = Date.now();
+        const result = await installAcpAgent(msg.agentId, { stateDir: this.stateDir });
+        this.recordWorkerActivity(
+          'acp',
+          `acp_install ${msg.agentId}`,
+          result.ok ? `installed ${result.installedPath ?? ''}`.trim() : (result.error ?? 'failed'),
+          result.ok,
+          Date.now() - startedAt,
+        );
+        const acpAgents = detectLocalAcpAgents(this.stateDir);
+        this.sendMessage({
+          type: 'acp_install_result',
+          requestId: msg.requestId,
+          result,
+          acpAgents,
+        });
+        if (result.ok) {
+          void this.sendPolicyUpdate();
+        }
+        return;
+      }
+
+      case 'acp_login': {
+        const targetProfile = msg.profile ?? 'default';
+        if (this.isBlockedByPauseOrRevoke('acp-runner', `acp_login ${msg.agentId}`)) {
+          this.sendMessage({
+            type: 'acp_login_result',
+            requestId: msg.requestId,
+            result: {
+              ok: false,
+              agentId: msg.agentId,
+              profile: targetProfile,
+              status: 'failed',
+              error: 'Worker is paused or revoked',
+            },
+          });
+          return;
+        }
+
+        const effectivePolicy = this.getEffectivePolicy();
+        if (!isAcpBinaryAllowed(msg.agentId, effectivePolicy)) {
+          const reason = `ACP agent '${msg.agentId}' is not permitted by worker policy allowedAcpBinaries`;
+          this.recordWorkerActivity('policy', `acp_login ${msg.agentId}`, reason, false);
+          this.sendMessage({
+            type: 'acp_login_result',
+            requestId: msg.requestId,
+            result: {
+              ok: false,
+              agentId: msg.agentId,
+              profile: targetProfile,
+              status: 'failed',
+              error: reason,
+            },
+          });
+          return;
+        }
+
+        const startedAt = Date.now();
+        const result = await this.acpRunner.startLogin(msg.agentId, msg.profile);
+        this.recordWorkerActivity(
+          'acp',
+          `acp_login ${msg.agentId} profile=${result.profile}`,
+          result.ok ? result.status : (result.error ?? 'failed'),
+          result.ok,
+          Date.now() - startedAt,
+        );
+        this.sendMessage({
+          type: 'acp_login_result',
+          requestId: msg.requestId,
+          result,
+          acpAgents: detectLocalAcpAgents(this.stateDir),
+        });
+        return;
+      }
+
+      case 'acp_profile_set': {
+        if (
+          this.isBlockedByPauseOrRevoke(
+            'acp-runner',
+            `acp_profile_set ${msg.agentId} ${msg.profile}`,
+          )
+        ) {
+          this.sendMessage({
+            type: 'acp_profile_result',
+            requestId: msg.requestId,
+            ok: false,
+            error: 'Worker is paused or revoked',
+          });
+          return;
+        }
+
+        const effectivePolicy = this.getEffectivePolicy();
+        if (!isAcpBinaryAllowed(msg.agentId, effectivePolicy)) {
+          const reason = `ACP agent '${msg.agentId}' is not permitted by worker policy allowedAcpBinaries`;
+          this.recordWorkerActivity(
+            'policy',
+            `acp_profile_set ${msg.agentId} ${msg.profile}`,
+            reason,
+            false,
+          );
+          this.sendMessage({
+            type: 'acp_profile_result',
+            requestId: msg.requestId,
+            ok: false,
+            error: reason,
+          });
+          return;
+        }
+
+        try {
+          const acpAgents = setAcpProfile(
+            this.stateDir,
+            msg.agentId,
+            msg.profile,
+            msg.create ?? false,
+          );
+          this.recordWorkerActivity(
+            'acp',
+            `acp_profile_set ${msg.agentId} profile=${msg.profile} create=${Boolean(msg.create)}`,
+            'updated',
+            true,
+          );
+          this.sendMessage({
+            type: 'acp_profile_result',
+            requestId: msg.requestId,
+            ok: true,
+            acpAgents,
+          });
+          void this.sendPolicyUpdate();
+        } catch (err) {
+          const error = err instanceof Error ? err.message : String(err);
+          this.recordWorkerActivity(
+            'acp',
+            `acp_profile_set ${msg.agentId} profile=${msg.profile}`,
+            error,
+            false,
+          );
+          this.sendMessage({
+            type: 'acp_profile_result',
+            requestId: msg.requestId,
+            ok: false,
+            error,
+          });
+        }
         return;
       }
 
@@ -1402,6 +1599,24 @@ export class CakeWorkerClient {
         return;
       }
     }
+  }
+
+  private recordWorkerActivity(
+    kind: WorkerLocalActivityEntry['kind'],
+    details: string,
+    result: string,
+    allowed: boolean,
+    durationMs: number | null = 0,
+  ): void {
+    const entry = this.activityLog.append({
+      agent: 'acp-runner',
+      kind,
+      details,
+      result,
+      durationMs,
+      allowed,
+    });
+    this.sendMessage({ type: 'activity', entry });
   }
 
   private isBlockedByPauseOrRevoke(agent: string, action: string): boolean {

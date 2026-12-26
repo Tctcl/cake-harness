@@ -285,7 +285,7 @@ export const CURATED_SUBSCRIPTION_CATALOG: readonly MarketSubscriptionPlan[] = [
     privacyPosture: 'Google AI Pro / Antigravity consumer plan terms',
     uncensoredFriendly: false,
     tosNote:
-      'Legacy gemini-cli free consumer OAuth sunset June 2026; use agy acp for consumer plans or gemini --acp with paid API key.',
+      'Legacy gemini-cli free consumer OAuth sunset June 2026; use agy acp for consumer plans or gemini --acp with paid API key (tracks both acp:agy and acp:gemini runs).',
     bestRole: '1M-context repo synthesis & Gemini ACP tasks',
     verifiedAt: CATALOG_VERIFIED_AT,
     sourceUrl: 'https://one.google.com/about/google-ai-plans/',

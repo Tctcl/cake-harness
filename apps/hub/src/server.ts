@@ -11,12 +11,15 @@ import { HubStore } from './db/store.js';
 import { EventStreamHub } from './events/stream.js';
 import { KnowledgeTree } from './knowledge/tree.js';
 import { MarketSyncService } from './learning/market-sync.js';
+import { registerAdminRoutes } from './routes/admin.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerSsoRoutes } from './routes/sso.js';
 import { registerArtifactsRoutes } from './routes/artifacts.js';
 import { registerChangesRoutes } from './routes/changes.js';
 import type { HubServices } from './routes/context.js';
 import { registerEndpointsRoutes } from './routes/endpoints.js';
 import { registerEventsRoutes } from './routes/events.js';
+import { registerInstallerRoutes } from './routes/installer.js';
 import { registerKeysRoutes } from './routes/keys.js';
 import { registerLearningRoutes } from './routes/learning.js';
 import { registerMcpRoutes } from './routes/mcp.js';
@@ -30,6 +33,7 @@ import { WebPushService, type PushSender } from './push/web-push.js';
 import { ApprovalGate } from './security/approval-gate.js';
 import { IpRateLimiter } from './security/rate-limit.js';
 import { AcpBridge } from './workers/acp-bridge.js';
+import { CloudEnvManager, type DockerRequestFn } from './workers/cloud-env-manager.js';
 import { WorkerGateway } from './workers/gateway.js';
 
 export interface CreateHubServerOptions {
@@ -46,6 +50,7 @@ export interface CreateHubServerOptions {
   readonly marketFetchFn?: typeof fetch | undefined;
   readonly webFetchFn?: typeof fetch | undefined;
   readonly mcpFetchFn?: typeof fetch | undefined;
+  readonly dockerRequest?: DockerRequestFn | undefined;
 }
 
 export interface HubServerInstance {
@@ -56,6 +61,7 @@ export interface HubServerInstance {
   readonly eventHub: EventStreamHub;
   readonly piEngine: PiEngine;
   readonly workerGateway: WorkerGateway;
+  readonly cloudEnvManager: CloudEnvManager;
   readonly acpBridge: AcpBridge;
   readonly approvalGate: ApprovalGate;
   readonly webPush: WebPushService;
@@ -135,6 +141,10 @@ export async function createHubServer(
     requireZdrAdvisory: config.instanceProfile === 'business',
   });
 
+  const cloudEnvManager = new CloudEnvManager({
+    dockerRequest: options.dockerRequest,
+  });
+
   const acpBridge = new AcpBridge({
     store,
     runsLogger,
@@ -186,6 +196,8 @@ export async function createHubServer(
   }));
 
   registerAuthRoutes(app, services);
+  registerSsoRoutes(app, services);
+  registerAdminRoutes(app, services);
   registerKeysRoutes(app, services);
   registerEndpointsRoutes(app, services);
   registerProjectsRoutes(app, services);
@@ -197,7 +209,8 @@ export async function createHubServer(
   registerLearningRoutes(app, services);
   registerMcpRoutes(app, services);
   registerEventsRoutes(app, services);
-  registerWorkersRoutes(app, services);
+  registerWorkersRoutes(app, services, cloudEnvManager);
+  registerInstallerRoutes(app);
   registerPushRoutes(app, services);
 
   // Serve built SPA if WEB_DIST_DIR exists.
@@ -213,6 +226,7 @@ export async function createHubServer(
       if (
         request.url.startsWith('/api/') ||
         request.url === '/api' ||
+        request.url.startsWith('/downloads/') ||
         request.url.startsWith('/assets/')
       ) {
         return reply.status(404).send({ error: 'Not found' });
@@ -247,6 +261,7 @@ export async function createHubServer(
     eventHub,
     piEngine,
     workerGateway,
+    cloudEnvManager,
     acpBridge,
     approvalGate,
     webPush,

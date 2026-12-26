@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { listRemoteMcpTools } from '../mcp/remote-client.js';
 import { decryptSecret, encryptSecret } from '../security/crypto.js';
+import { signCakeJwt } from '../security/sso-jwt.js';
 import { requireAuth, type HubServices } from './context.js';
 
 const HttpUrlSchema = z
@@ -33,6 +34,15 @@ const UpdateMcpServerSchema = z.object({
   authToken: z.string().max(4096).nullable().optional(),
   enabled: z.boolean().optional(),
 });
+
+const ConnectDashMcpSchema = z
+  .object({
+    url: HttpUrlSchema.optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+  })
+  .optional();
+
+const DASH_MCP_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 function maskLast4(secret: string): string {
   if (secret.length <= 4) {
@@ -167,5 +177,68 @@ export function registerMcpRoutes(app: FastifyInstance, services: HubServices): 
       });
       return { server: updated ?? found.server, tools: [] };
     }
+  });
+
+  app.post('/api/mcp/remote/connect-dash', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const parsed = ConnectDashMcpSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ error: parsed.error.issues[0]?.message ?? 'Invalid Dash MCP connect payload' });
+    }
+
+    const rawUrl = parsed.data?.url ?? services.config.defaultDashMcpUrl;
+    if (!rawUrl) {
+      return reply.status(400).send({ error: 'Dash MCP URL is not configured on this Hub.' });
+    }
+    const urlCheck = HttpUrlSchema.safeParse(rawUrl);
+    if (!urlCheck.success) {
+      return reply
+        .status(400)
+        .send({ error: urlCheck.error.issues[0]?.message ?? 'Invalid Dash MCP URL' });
+    }
+    const url = urlCheck.data;
+    const name = parsed.data?.name ?? services.config.defaultDashMcpName ?? 'Dash';
+
+    const token = signCakeJwt(
+      services.config.masterKey,
+      {
+        sub: auth.user.id,
+        username: auth.user.username,
+        isAdmin: auth.user.isAdmin,
+        aud: 'cake-dash-mcp',
+        scope: 'mcp',
+      },
+      DASH_MCP_TOKEN_TTL_SECONDS,
+    );
+    const encryptedAuthToken = encryptSecret(services.config.masterKey, auth.user.id, token);
+    const last4 = maskLast4(token);
+
+    const existingServers = await services.store.listRemoteMcpServers(auth.user.id);
+    const existing = existingServers.find((item) => item.url === url || item.name === name);
+    const updated = existing
+      ? await services.store.updateRemoteMcpServer(auth.user.id, existing.id, {
+          name,
+          url,
+          enabled: true,
+          encryptedAuthToken,
+          last4,
+        })
+      : undefined;
+    const server =
+      updated ??
+      (await services.store.createRemoteMcpServer(auth.user.id, {
+        name,
+        url,
+        enabled: true,
+        encryptedAuthToken,
+        last4,
+      }));
+
+    return reply.status(201).send({ server });
   });
 }

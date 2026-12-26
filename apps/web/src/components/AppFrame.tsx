@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
-import type { ActiveRunSummary, InstanceInfo, ProjectRecord, ThreadRecord } from '@cake/shared';
+import type {
+  ActiveRunSummary,
+  AdminAssistState,
+  InstanceInfo,
+  ProjectRecord,
+  ThreadRecord,
+} from '@cake/shared';
 import { formatElapsed } from '../lib/format.ts';
 import { BrandMark } from './BrandMark.tsx';
 import {
@@ -9,7 +15,9 @@ import {
   CloseIcon,
   EnvironmentsIcon,
   LearningIcon,
+  OpenBesideIcon,
   PlusIcon,
+  SearchIcon,
   SettingsIcon,
   StartIcon,
 } from './NavIcons.tsx';
@@ -19,6 +27,8 @@ export type ScreenId = 'start' | 'chat' | 'changes' | 'environments' | 'learning
 
 export interface AppFrameProps {
   instanceInfo?: InstanceInfo | null | undefined;
+  assistState?: AdminAssistState | null | undefined;
+  onExitAssist?: (() => Promise<void>) | undefined;
   activeScreen: ScreenId;
   onNavigate: (screen: ScreenId) => void;
   projects: ProjectRecord[];
@@ -36,6 +46,7 @@ export interface AppFrameProps {
   onDismissPauseAllError?: (() => void) | undefined;
   onTogglePauseAll: () => Promise<void>;
   onOpenSettings: () => void;
+  onOpenCommandPalette?: (() => void) | undefined;
   settingsTriggerRef: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
 }
@@ -65,6 +76,8 @@ function renderNavIcon(id: ScreenId, size: number) {
 
 export function AppFrame({
   instanceInfo = null,
+  assistState = null,
+  onExitAssist,
   activeScreen,
   onNavigate,
   projects,
@@ -82,6 +95,7 @@ export function AppFrame({
   onDismissPauseAllError,
   onTogglePauseAll,
   onOpenSettings,
+  onOpenCommandPalette,
   settingsTriggerRef,
   children,
 }: AppFrameProps) {
@@ -96,6 +110,7 @@ export function AppFrame({
   const [showAllChats, setShowAllChats] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
+  const [exitingAssist, setExitingAssist] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -181,12 +196,50 @@ export function AppFrame({
   const brandName = instanceInfo?.name?.trim() || 'Cake';
   const showWordmark = brandName.toLowerCase() === 'cake';
   const isBusinessProfile = instanceInfo?.profile === 'business';
+  const dashOrigin = useMemo(() => {
+    const raw = instanceInfo?.defaultDashMcpUrl;
+    if (!raw) return null;
+    try {
+      return new URL(raw).origin;
+    } catch {
+      return null;
+    }
+  }, [instanceInfo?.defaultDashMcpUrl]);
+
+  const handleExitAssistClick = async (): Promise<void> => {
+    if (!onExitAssist || exitingAssist) return;
+    setExitingAssist(true);
+    try {
+      await onExitAssist();
+    } finally {
+      setExitingAssist(false);
+    }
+  };
 
   const shellClass =
     activeScreen === 'chat' ? 'app-shell app-shell--in-chat' : 'app-shell';
 
   return (
     <div className={shellClass}>
+      {assistState?.active && (
+        <div className="admin-assist-banner" role="status" aria-live="polite">
+          <span className="admin-assist-banner__text">
+            Viewing as <strong>{assistState.targetUsername}</strong> · Admin assist
+          </span>
+          {onExitAssist && (
+            <button
+              type="button"
+              className="cake-btn cake-btn--sm admin-assist-banner__btn"
+              disabled={exitingAssist}
+              onClick={() => {
+                void handleExitAssistClick();
+              }}
+            >
+              {exitingAssist ? 'Exiting…' : 'Exit assist'}
+            </button>
+          )}
+        </div>
+      )}
       <div className="app-body">
         <nav className="sidebar" aria-label="Main">
           <div className="sidebar__brand">
@@ -198,6 +251,19 @@ export function AppFrame({
               <span className="sidebar__brand-badge">Business · ZDR</span>
             )}
           </div>
+
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              className="sidebar__palette-btn"
+              onClick={onOpenCommandPalette}
+              title="Command palette (Ctrl/Cmd + K)"
+            >
+              <SearchIcon size={15} />
+              <span>Quick jump…</span>
+              <kbd className="sidebar__palette-kbd cake-mono">⌘K</kbd>
+            </button>
+          )}
 
           <div className="sidebar__nav">
             {NAV_ITEMS.map((item) => (
@@ -478,6 +544,18 @@ export function AppFrame({
           </div>
 
           <div className="sidebar__footer">
+            {dashOrigin && (
+              <a
+                href={dashOrigin}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="sidebar__nav-item sidebar__dash-link"
+                title={instanceInfo?.defaultDashMcpName ?? 'Dash'}
+              >
+                <OpenBesideIcon size={17} />
+                <span>Open Dash ↗</span>
+              </a>
+            )}
             <button
               ref={settingsTriggerRef}
               type="button"

@@ -32,11 +32,13 @@ type PublicTimelineItem =
       toolName: string;
       argsJson: string;
       output?: string | undefined;
+      liveOutput?: string | undefined;
       isError?: boolean | undefined;
       durationMs?: number | undefined;
     }
   | { kind: 'assistant'; key: string; text: string }
-  | { kind: 'artifact'; key: string; artifactId: string };
+  | { kind: 'artifact'; key: string; artifactId: string }
+  | { kind: 'notice'; key: string; message: string; level: 'info' | 'error' };
 
 function getStoredGuestName(token: string): string {
   try {
@@ -55,12 +57,102 @@ function storeGuestName(token: string, name: string): void {
 }
 
 function mergePublicEvent(existing: ThreadEvent[], incoming: ThreadEvent): ThreadEvent[] {
-  if (existing.some((e) => e.seq === incoming.seq)) {
+  if (incoming.seq <= 0) {
+    if (incoming.type === 'assistant_delta') {
+      const hasFinal = existing.some(
+        (e) =>
+          e.seq > 0 &&
+          e.type === 'assistant_message' &&
+          e.payload.messageId === incoming.payload.messageId,
+      );
+      if (hasFinal) {
+        return existing;
+      }
+      const existingIdx = existing.findIndex(
+        (e) =>
+          e.seq <= 0 &&
+          e.type === 'assistant_delta' &&
+          e.payload.messageId === incoming.payload.messageId,
+      );
+      if (existingIdx !== -1) {
+        const prev = existing[existingIdx];
+        if (prev && prev.type === 'assistant_delta') {
+          const next = [...existing];
+          next[existingIdx] = {
+            ...prev,
+            timestamp: incoming.timestamp,
+            payload: {
+              ...prev.payload,
+              delta: prev.payload.delta + incoming.payload.delta,
+            },
+          };
+          return next;
+        }
+      }
+    } else if (incoming.type === 'tool_output_delta') {
+      const hasResult = existing.some(
+        (e) =>
+          e.seq > 0 &&
+          e.type === 'tool_result' &&
+          e.payload.callId === incoming.payload.toolCallId,
+      );
+      if (hasResult) {
+        return existing;
+      }
+      const existingIdx = existing.findIndex(
+        (e) =>
+          e.seq <= 0 &&
+          e.type === 'tool_output_delta' &&
+          e.payload.toolCallId === incoming.payload.toolCallId,
+      );
+      if (existingIdx !== -1) {
+        const prev = existing[existingIdx];
+        if (prev && prev.type === 'tool_output_delta') {
+          const next = [...existing];
+          next[existingIdx] = {
+            ...prev,
+            timestamp: incoming.timestamp,
+            payload: {
+              ...prev.payload,
+              chunk: prev.payload.chunk + incoming.payload.chunk,
+            },
+          };
+          return next;
+        }
+      }
+    }
+    return [...existing, incoming];
+  }
+
+  const persisted = existing.filter((e) => e.seq > 0);
+  if (persisted.some((e) => e.seq === incoming.seq)) {
     return existing;
   }
-  const next = [...existing, incoming];
-  next.sort((a, b) => a.seq - b.seq);
-  return next;
+  persisted.push(incoming);
+  persisted.sort((a, b) => a.seq - b.seq);
+
+  const ephemeral = existing.filter((e) => {
+    if (e.seq > 0) {
+      return false;
+    }
+    if (incoming.type === 'assistant_message' && e.type === 'assistant_delta') {
+      return e.payload.messageId !== incoming.payload.messageId;
+    }
+    if (
+      (incoming.type === 'run_completed' ||
+        incoming.type === 'run_failed' ||
+        incoming.type === 'run_paused') &&
+      (e.type === 'assistant_delta' || e.type === 'tool_output_delta')
+    ) {
+      return e.payload.runId !== incoming.payload.runId;
+    }
+    if (incoming.type === 'tool_result' && e.type === 'tool_output_delta') {
+      return e.payload.toolCallId !== incoming.payload.callId;
+    }
+    return true;
+  });
+
+  return [...persisted, ...ephemeral];
 }
 
 function applyArtifactEvent(
@@ -267,6 +359,20 @@ export function PublicSharePage({ token }: PublicSharePageProps) {
             argsJson: ev.payload.argsJson,
           });
           break;
+        case 'tool_output_delta': {
+          if (!view.scope.toolCalls) break;
+          const idx = toolByCallId.get(ev.payload.toolCallId);
+          if (idx !== undefined) {
+            const item = built[idx];
+            if (item && item.kind === 'tool' && item.output === undefined) {
+              built[idx] = {
+                ...item,
+                liveOutput: (item.liveOutput ?? '') + ev.payload.chunk,
+              };
+            }
+          }
+          break;
+        }
         case 'tool_result': {
           if (!view.scope.toolCalls) break;
           const idx = toolByCallId.get(ev.payload.callId);
@@ -340,6 +446,15 @@ export function PublicSharePage({ token }: PublicSharePageProps) {
           }
           break;
         }
+        case 'guest_notice': {
+          built.push({
+            kind: 'notice',
+            key: `gn-${ev.seq}-${built.length}`,
+            message: ev.payload.message,
+            level: ev.payload.level === 'error' ? 'error' : 'info',
+          });
+          break;
+        }
         default:
           break;
       }
@@ -357,10 +472,14 @@ export function PublicSharePage({ token }: PublicSharePageProps) {
     return { items: built, unlinkedArtifacts: extraArtifacts };
   }, [view, artifactsById]);
 
-  const latestEventSeq = view?.events[view.events.length - 1]?.seq ?? 0;
+  const latestEventSeq = view?.events.reduce((max, ev) => (ev.seq > max ? ev.seq : max), 0) ?? 0;
   const lastTimelineItem = items[items.length - 1];
   const lastItemTextLength =
     lastTimelineItem && 'text' in lastTimelineItem ? lastTimelineItem.text.length : 0;
+  const liveToolChars = items.reduce(
+    (sum, it) => (it.kind === 'tool' && it.liveOutput ? sum + it.liveOutput.length : sum),
+    0,
+  );
 
   useEffect(() => {
     const el = timelineRef.current;
@@ -369,7 +488,7 @@ export function PublicSharePage({ token }: PublicSharePageProps) {
     if (dist < 180) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [items.length, latestEventSeq, lastItemTextLength]);
+  }, [items.length, latestEventSeq, lastItemTextLength, liveToolChars]);
 
   const handleConfirmName = (): void => {
     const trimmed = displayName.trim();
@@ -509,14 +628,17 @@ export function PublicSharePage({ token }: PublicSharePageProps) {
                 if (item.kind === 'tool') {
                   const verb = formatToolVerb(item.toolName);
                   const target = summarizeToolTarget(item.argsJson);
+                  const isPending = item.output === undefined;
                   const isExpanded = Boolean(expandedTools[item.key]);
+                  const hasLiveOutput = isPending && Boolean(item.liveOutput);
+                  const displayOutput = item.output ?? item.liveOutput;
                   return (
                     <div key={item.key}>
                       <div className="tool-row">
                         <span className="tool-row__verb">{verb}</span>
                         <code className="tool-row__target">{target}</code>
                         <span className="tool-row__right">
-                          {item.output === undefined ? (
+                          {isPending ? (
                             <span>Running</span>
                           ) : item.isError ? (
                             <span style={{ color: 'var(--cake-removed)' }}>Failed</span>
@@ -543,15 +665,40 @@ export function PublicSharePage({ token }: PublicSharePageProps) {
                           )}
                         </span>
                       </div>
-                      {isExpanded && item.output !== undefined && (
-                        <pre className="tool-output-box">{item.output}</pre>
-                      )}
+                      {(hasLiveOutput || (isExpanded && item.output !== undefined)) &&
+                        displayOutput !== undefined && (
+                          <pre
+                            className={
+                              hasLiveOutput
+                                ? 'tool-output-box tool-output-box--live'
+                                : 'tool-output-box'
+                            }
+                          >
+                            {displayOutput}
+                          </pre>
+                        )}
                     </div>
                   );
                 }
 
                 if (item.kind === 'assistant') {
                   return <ProseBlock key={item.key} text={item.text} />;
+                }
+
+                if (item.kind === 'notice') {
+                  return (
+                    <div
+                      key={item.key}
+                      role={item.level === 'error' ? 'alert' : 'status'}
+                      className={
+                        item.level === 'error'
+                          ? 'public-guest-notice public-guest-notice--error'
+                          : 'public-guest-notice'
+                      }
+                    >
+                      {item.message}
+                    </div>
+                  );
                 }
 
                 if (item.kind === 'artifact') {

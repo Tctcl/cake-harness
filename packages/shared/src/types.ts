@@ -23,12 +23,69 @@ export interface UserPublic {
   username: string;
   isAdmin: boolean;
   canUseHubDocker: boolean;
+  disabled?: boolean;
+  monthlyBudgetUsd?: number | null;
+  createdAt: string;
+}
+
+export interface AdminAssistState {
+  active: boolean;
+  realAdminUserId: string;
+  realAdminUsername: string;
+  targetUserId: string;
+  targetUsername: string;
+  startedAt: string;
+}
+
+export interface AdminUserOverview {
+  id: string;
+  username: string;
+  isAdmin: boolean;
+  canUseHubDocker: boolean;
+  disabled: boolean;
+  monthlyBudgetUsd: number | null;
+  createdAt: string;
+  lastActiveAt: string | null;
+  keyCount: number;
+  workerCount: number;
+  onlineWorkerCount: number;
+  monthSpendUsd: number;
+}
+
+export interface AdminAuditEntry {
+  id: string;
+  actorUserId: string;
+  actorUsername: string;
+  targetUserId: string | null;
+  targetUsername: string | null;
+  action: string;
+  detail: string;
+  createdAt: string;
+}
+
+export interface HubSharedKeySummary {
+  id: string;
+  provider: string;
+  label: string;
+  last4: string;
+  enabled: boolean;
+  defaultMonthlyCapUsd: number | null;
+  createdAt: string;
+}
+
+export interface SsoClientSummary {
+  id: string;
+  name: string;
+  redirectUris: string[];
   createdAt: string;
 }
 
 export interface InvitePublic {
   token: string;
   createdBy: string;
+  canUseHubDocker?: boolean;
+  monthlyBudgetUsd?: number | null;
+  note?: string | null;
   expiresAt: string;
   usedBy: string | null;
   usedAt: string | null;
@@ -74,6 +131,9 @@ export interface ThreadRecord {
   mode: AgentMode;
   permissionMode: PermissionMode;
   status: StatusKind;
+  kickstartStep?: 1 | 2 | null;
+  kickstartStep2Engine?: string | null;
+  kickstartStep2Model?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -225,6 +285,22 @@ export type ThreadEvent =
       }
     >
   | ThreadEventEnvelope<
+      'tool_output_delta',
+      {
+        runId: string;
+        toolCallId: string;
+        chunk: string;
+        stream?: 'stdout' | 'stderr';
+      }
+    >
+  | ThreadEventEnvelope<
+      'guest_notice',
+      {
+        message: string;
+        level?: 'info' | 'error';
+      }
+    >
+  | ThreadEventEnvelope<
       'mode_changed',
       {
         previousMode: AgentMode;
@@ -362,6 +438,11 @@ export interface DetectedAcpAgent {
   clientBrokerPermission: boolean;
   supportsMidTurnSteer: boolean;
   note?: string;
+  installable?: boolean;
+  authStatus?: 'unknown' | 'authenticated' | 'unauthenticated';
+  authHint?: string;
+  profiles?: string[];
+  activeProfile?: string;
 }
 
 export interface BridgedMcpServerSummary {
@@ -399,6 +480,8 @@ export interface WorkerRecord {
   permissions: WorkerHubPermissions;
   acpAgents: DetectedAcpAgent[];
   mcpServers: BridgedMcpServerSummary[];
+  dockerContainerId?: string | null;
+  dockerContainerState?: 'running' | 'stopped' | 'creating' | 'error' | null;
   createdAt: string;
   revokedAt: string | null;
 }
@@ -630,6 +713,27 @@ export interface HubDockerStatus {
   enabled: boolean;
   dockerAvailable: boolean;
   canUseHubDocker: boolean;
+  image?: string;
+  activeCount?: number;
+}
+
+export interface AcpLoginChallengeResult {
+  ok: boolean;
+  agentId: AcpAgentId;
+  profile: string;
+  status: 'authenticated' | 'awaiting_browser' | 'failed';
+  authUrl?: string;
+  deviceCode?: string;
+  output?: string;
+  error?: string;
+}
+
+export interface AcpInstallResult {
+  ok: boolean;
+  agentId: AcpAgentId;
+  installedPath?: string;
+  output?: string;
+  error?: string;
 }
 
 // ---------------------------------------------------------------------------

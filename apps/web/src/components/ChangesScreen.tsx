@@ -11,6 +11,7 @@ import type {
 } from '@cake/shared';
 import {
   commitThreadChanges,
+  generateCommitMessage,
   getThreadChanges,
   requestSecondOpinionReview,
   restoreThreadSnapshot,
@@ -38,6 +39,13 @@ export interface ChangesScreenProps {
 function getFileBasename(filePath: string): string {
   const parts = filePath.split(/[/\\]/);
   return parts[parts.length - 1] || filePath;
+}
+
+function getCheckCommandStorageKey(thread: ThreadRecord | null): string | null {
+  if (!thread) return null;
+  return thread.projectId
+    ? `cake:check-cmd:project:${thread.projectId}`
+    : `cake:check-cmd:thread:${thread.id}`;
 }
 
 function formatHunkRange(hunk: DiffHunk): string {
@@ -119,7 +127,9 @@ interface ChangesRailProps {
   files: DiffFileSummary[];
   snapshots: ShadowSnapshotRecord[];
   selectedFilePath: string | null;
+  previewSha: string | null;
   onSelectFile: (filePath: string, index: number) => void;
+  onPreviewTurn: (snap: ShadowSnapshotRecord | null) => void;
   confirmRestoreSha: string | null;
   restoringSha: string | null;
   takingSnapshot: boolean;
@@ -133,7 +143,9 @@ function ChangesRail({
   files,
   snapshots,
   selectedFilePath,
+  previewSha,
   onSelectFile,
+  onPreviewTurn,
   confirmRestoreSha,
   restoringSha,
   takingSnapshot,
@@ -200,17 +212,29 @@ function ChangesRail({
         </div>
 
         <div className="changes-turn-list">
-          <div className="changes-turn-row">
-            <span
-              className="changes-turn-dot changes-turn-dot--current"
-              aria-hidden="true"
-            />
-            <span className="changes-turn-meta">
-              <span className="changes-turn-title">{currentTurnTitle}</span>
-              <span className="changes-turn-sub">
-                Now, {files.length} {files.length === 1 ? 'file' : 'files'}
+          <div
+            className={
+              previewSha === null
+                ? 'changes-turn-row changes-turn-row--previewing'
+                : 'changes-turn-row'
+            }
+          >
+            <button
+              type="button"
+              className="changes-turn-preview-btn"
+              onClick={() => onPreviewTurn(null)}
+            >
+              <span
+                className="changes-turn-dot changes-turn-dot--current"
+                aria-hidden="true"
+              />
+              <span className="changes-turn-meta">
+                <span className="changes-turn-title">{currentTurnTitle}</span>
+                <span className="changes-turn-sub">
+                  Now, {files.length} {files.length === 1 ? 'file' : 'files'}
+                </span>
               </span>
-            </span>
+            </button>
           </div>
 
           {snapshots.map((snap) => {
@@ -221,27 +245,41 @@ function ChangesRail({
                 : snap.sha.slice(0, 7));
             const isConfirming = confirmRestoreSha === snap.sha;
             const isRestoring = restoringSha === snap.sha;
+            const isPreviewing = previewSha === snap.sha;
             const relDate = formatRelativeDate(snap.createdAt) || 'Earlier';
             const hasEventSeq = snap.eventSeq !== null && snap.eventSeq !== undefined;
 
             return (
               <div
                 key={snap.sha}
-                className={
-                  isConfirming
-                    ? 'changes-turn-row changes-turn-row--confirming'
-                    : 'changes-turn-row'
-                }
+                className={[
+                  'changes-turn-row',
+                  isConfirming ? 'changes-turn-row--confirming' : '',
+                  isPreviewing ? 'changes-turn-row--previewing' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
                 <div className="changes-turn-row__top">
-                  <span className="changes-turn-dot" aria-hidden="true" />
-                  <span className="changes-turn-meta">
-                    <span className="changes-turn-title">{title}</span>
-                    <span className="changes-turn-sub">
-                      {relDate}, {snap.changedFilesCount}{' '}
-                      {snap.changedFilesCount === 1 ? 'file' : 'files'}
+                  <button
+                    type="button"
+                    className="changes-turn-preview-btn"
+                    title={
+                      isPreviewing
+                        ? 'Showing diff since this turn (click to return to latest)'
+                        : `Preview diff since ${title}`
+                    }
+                    onClick={() => onPreviewTurn(isPreviewing ? null : snap)}
+                  >
+                    <span className="changes-turn-dot" aria-hidden="true" />
+                    <span className="changes-turn-meta">
+                      <span className="changes-turn-title">{title}</span>
+                      <span className="changes-turn-sub">
+                        {relDate}, {snap.changedFilesCount}{' '}
+                        {snap.changedFilesCount === 1 ? 'file' : 'files'}
+                      </span>
                     </span>
-                  </span>
+                  </button>
                   {!isConfirming && (
                     <button
                       type="button"
@@ -322,9 +360,12 @@ export function ChangesScreen({
 }: ChangesScreenProps) {
   const [changesData, setChangesData] = useState<ThreadChangesResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [previewTurn, setPreviewTurn] = useState<{ sha: string; label: string } | null>(null);
+  const [checkCommand, setCheckCommand] = useState('');
 
   const [runningChecks, setRunningChecks] = useState(false);
   const [requestingReview, setRequestingReview] = useState(false);
@@ -342,6 +383,7 @@ export function ChangesScreen({
 
   const [commitOpen, setCommitOpen] = useState(false);
   const [commitMessage, setCommitMessage] = useState('');
+  const [generatingMessage, setGeneratingMessage] = useState(false);
   const [selectedCommitFiles, setSelectedCommitFiles] = useState<Record<string, boolean>>({});
   const [committing, setCommitting] = useState(false);
   const [commitSuccess, setCommitSuccess] = useState<{ sha: string; summary: string } | null>(
@@ -378,15 +420,23 @@ export function ChangesScreen({
   );
 
   const fetchChanges = useCallback(
-    async (threadId: string, showLoadingSpinner = true): Promise<void> => {
+    async (
+      threadId: string,
+      showLoadingSpinner = true,
+      baseSha?: string,
+    ): Promise<void> => {
       if (showLoadingSpinner) {
         setLoading(true);
+      } else {
+        setRefreshing(true);
       }
       setError(null);
       try {
-        const res = await getThreadChanges(threadId);
+        const res = await getThreadChanges(threadId, baseSha);
         setChangesData(res);
-        onChangesUpdated?.(threadId, res.diff.files.length);
+        if (!baseSha) {
+          onChangesUpdated?.(threadId, res.diff.files.length);
+        }
         setSelectedFilePath((prev) => {
           if (prev && res.diff.files.some((f) => f.path === prev)) {
             return prev;
@@ -397,15 +447,50 @@ export function ChangesScreen({
         setError(err instanceof Error ? err.message : 'Could not load changes.');
       } finally {
         setLoading(false);
+        setRefreshing(false);
       }
     },
     [onChangesUpdated],
   );
 
+  const checkCommandStorageKey = useMemo(
+    () => getCheckCommandStorageKey(activeThread),
+    [activeThread?.id, activeThread?.projectId],
+  );
+
+  useEffect(() => {
+    if (!checkCommandStorageKey) {
+      setCheckCommand('');
+      return;
+    }
+    try {
+      setCheckCommand(window.localStorage.getItem(checkCommandStorageKey) ?? '');
+    } catch {
+      setCheckCommand('');
+    }
+  }, [checkCommandStorageKey]);
+
+  const handleCheckCommandChange = (nextValue: string): void => {
+    setCheckCommand(nextValue);
+    if (!checkCommandStorageKey) {
+      return;
+    }
+    try {
+      if (nextValue.trim()) {
+        window.localStorage.setItem(checkCommandStorageKey, nextValue);
+      } else {
+        window.localStorage.removeItem(checkCommandStorageKey);
+      }
+    } catch {
+      // Ignore storage quota / privacy mode errors.
+    }
+  };
+
   useEffect(() => {
     setConfirmRevertFile(null);
     setConfirmRevertHunkKey(null);
     setConfirmRestoreSha(null);
+    setPreviewTurn(null);
     setCheckOutputOpen(false);
     setCommitOpen(false);
     setCommitSuccess(null);
@@ -471,6 +556,24 @@ export function ChangesScreen({
     }
   };
 
+  const handlePreviewTurn = (snap: ShadowSnapshotRecord | null): void => {
+    if (!activeThread) {
+      return;
+    }
+    if (!snap) {
+      setPreviewTurn(null);
+      void fetchChanges(activeThread.id, true);
+      return;
+    }
+    const label =
+      snap.label ||
+      (snap.turnNumber !== null ? `Turn ${snap.turnNumber}` : snap.sha.slice(0, 7));
+    setPreviewTurn({ sha: snap.sha, label });
+    setConfirmRevertFile(null);
+    setConfirmRevertHunkKey(null);
+    void fetchChanges(activeThread.id, true, snap.sha);
+  };
+
   const handleRunChecks = async (): Promise<void> => {
     if (!activeThread || runningChecks || !canOperate) {
       return;
@@ -478,7 +581,8 @@ export function ChangesScreen({
     setRunningChecks(true);
     setError(null);
     try {
-      const result = await runThreadChecks(activeThread.id);
+      const cmd = checkCommand.trim() || undefined;
+      const result = await runThreadChecks(activeThread.id, cmd);
       setChangesData((prev) => (prev ? { ...prev, lastCheck: result.check } : prev));
       if (!result.check.passed && result.check.output.trim()) {
         setCheckOutputOpen(true);
@@ -500,7 +604,7 @@ export function ChangesScreen({
     try {
       await revertChangedFile(activeThread.id, filePath);
       setConfirmRevertFile(null);
-      await fetchChanges(activeThread.id, false);
+      await fetchChanges(activeThread.id, false, previewTurn?.sha);
     } catch (err) {
       setError(err instanceof Error ? err.message : `Could not revert ${filePath}.`);
     } finally {
@@ -521,7 +625,7 @@ export function ChangesScreen({
     try {
       await revertChangedHunk(activeThread.id, filePath, hunk.patch);
       setConfirmRevertHunkKey(null);
-      await fetchChanges(activeThread.id, false);
+      await fetchChanges(activeThread.id, false, previewTurn?.sha);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not revert hunk.');
     } finally {
@@ -548,6 +652,7 @@ export function ChangesScreen({
         onThreadRewound?.(activeThread.id, rewindToSeq);
       }
       setConfirmRestoreSha(null);
+      setPreviewTurn(null);
       await fetchChanges(activeThread.id, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not restore snapshot.');
@@ -587,6 +692,31 @@ export function ChangesScreen({
   const selectedFilesList = files
     .filter((f) => selectedCommitFiles[f.path] !== false)
     .map((f) => f.path);
+
+  const handleGenerateCommitMessage = async (): Promise<void> => {
+    if (!activeThread || generatingMessage || committing) {
+      return;
+    }
+    setGeneratingMessage(true);
+    setCommitError(null);
+    try {
+      const res = await generateCommitMessage(activeThread.id);
+      if (res.message.trim()) {
+        setCommitMessage(res.message.trim());
+        window.requestAnimationFrame(() => {
+          commitInputRef.current?.focus();
+        });
+      } else {
+        setCommitError('Could not generate a commit message for these changes.');
+      }
+    } catch (err) {
+      setCommitError(
+        err instanceof Error ? err.message : 'Could not generate commit message.',
+      );
+    } finally {
+      setGeneratingMessage(false);
+    }
+  };
 
   const handleCommitSubmit = async (): Promise<void> => {
     if (!activeThread || committing || !commitMessage.trim() || selectedFilesList.length === 0) {
@@ -645,7 +775,9 @@ export function ChangesScreen({
       files={files}
       snapshots={snapshots}
       selectedFilePath={selectedFilePath}
+      previewSha={previewTurn?.sha ?? null}
       onSelectFile={handleSelectFile}
+      onPreviewTurn={handlePreviewTurn}
       confirmRestoreSha={confirmRestoreSha}
       restoringSha={restoringSha}
       takingSnapshot={takingSnapshot}
@@ -703,6 +835,19 @@ export function ChangesScreen({
         </div>
 
         <div className="screen-header__actions desktop-only">
+          {activeThread?.environmentId && (
+            <button
+              type="button"
+              className="cake-btn"
+              disabled={loading || refreshing}
+              onClick={() => {
+                void fetchChanges(activeThread.id, false, previewTurn?.sha);
+              }}
+            >
+              {refreshing && <span className="changes-spinner" aria-hidden="true" />}
+              <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
+            </button>
+          )}
           {onVerifyApp && (
             <button
               type="button"
@@ -773,6 +918,19 @@ export function ChangesScreen({
           {activeThread?.environmentId && (
             <div className="changes-narrow-controls">
               <div className="changes-phone-actions phone-only">
+                {activeThread?.environmentId && (
+                  <button
+                    type="button"
+                    className="cake-btn"
+                    disabled={loading || refreshing}
+                    onClick={() => {
+                      void fetchChanges(activeThread.id, false, previewTurn?.sha);
+                    }}
+                  >
+                    {refreshing && <span className="changes-spinner" aria-hidden="true" />}
+                    <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
+                  </button>
+                )}
                 {onVerifyApp && (
                   <button
                     type="button"
@@ -842,6 +1000,44 @@ export function ChangesScreen({
               {drawerOpen && (
                 <div className="changes-drawer-panel">{railElement}</div>
               )}
+            </div>
+          )}
+
+          {activeThread?.environmentId && (
+            <div className="changes-check-cmd-bar">
+              <label htmlFor="changes-check-cmd-input" className="changes-check-cmd-label">
+                Check command
+              </label>
+              <input
+                id="changes-check-cmd-input"
+                type="text"
+                className="cake-input cake-mono changes-check-cmd-input"
+                placeholder={lastCheck?.command || 'pnpm test / pytest / cargo test'}
+                value={checkCommand}
+                disabled={!canOperate || runningChecks}
+                onChange={(e) => handleCheckCommandChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && canOperate && !runningChecks) {
+                    e.preventDefault();
+                    void handleRunChecks();
+                  }
+                }}
+              />
+            </div>
+          )}
+
+          {previewTurn && (
+            <div className="changes-preview-banner" role="status">
+              <span>
+                Showing diff since <strong>{previewTurn.label}</strong>
+              </span>
+              <button
+                type="button"
+                className="cake-btn cake-btn--sm"
+                onClick={() => handlePreviewTurn(null)}
+              >
+                Back to latest
+              </button>
             </div>
           )}
 
@@ -1126,7 +1322,19 @@ export function ChangesScreen({
                                       <button
                                         type="button"
                                         className="changes-hunk-revert"
-                                        disabled={!canOperate || revertingHunkKey !== null}
+                                        disabled={
+                                          !canOperate ||
+                                          revertingHunkKey !== null ||
+                                          file.status === 'A' ||
+                                          previewTurn !== null
+                                        }
+                                        title={
+                                          file.status === 'A'
+                                            ? 'Untracked / added files cannot revert individual hunks — use Revert file.'
+                                            : previewTurn !== null
+                                              ? 'Return to latest diff to revert individual hunks.'
+                                              : undefined
+                                        }
                                         onClick={() => setConfirmRevertHunkKey(hunkKey)}
                                       >
                                         <RevertIcon size={15} />
@@ -1244,9 +1452,21 @@ export function ChangesScreen({
                   )}
 
                   <div className="auth-field">
-                    <label htmlFor="commit-message-input" className="auth-field__label">
-                      Commit message
-                    </label>
+                    <div className="changes-commit-label-row">
+                      <label htmlFor="commit-message-input" className="auth-field__label">
+                        Commit message
+                      </label>
+                      <button
+                        type="button"
+                        className="cake-btn cake-btn--sm"
+                        disabled={committing || generatingMessage}
+                        onClick={() => {
+                          void handleGenerateCommitMessage();
+                        }}
+                      >
+                        {generatingMessage ? 'Generating…' : 'Generate message'}
+                      </button>
+                    </div>
                     <input
                       ref={commitInputRef}
                       id="commit-message-input"
@@ -1254,7 +1474,7 @@ export function ChangesScreen({
                       className="cake-input"
                       placeholder="Describe what changed"
                       value={commitMessage}
-                      disabled={committing}
+                      disabled={committing || generatingMessage}
                       onChange={(e) => setCommitMessage(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && commitMessage.trim() && selectedFilesList.length > 0) {

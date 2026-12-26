@@ -11,20 +11,31 @@ export interface RecoveryPageOptions {
   currentHubUrl: string;
   unreachableUrl?: string;
   errorDescription?: string;
+  mode?: 'welcome' | 'recovery';
 }
 
+const LOCAL_HUB_URL = 'http://127.0.0.1:3100';
+
 /**
- * Builds an inline `data:text/html` recovery & Hub URL picker page styled in Cake dark espresso.
+ * Builds an inline `data:text/html` welcome, recovery & Hub URL picker page styled in Cake dark espresso.
  */
 export function buildRecoveryPageDataUrl(options: RecoveryPageOptions): string {
-  const safeCurrentUrl = escapeHtml(options.currentHubUrl);
+  const isWelcome = options.mode === 'welcome' && !options.unreachableUrl;
+  const safeCurrentUrl = isWelcome ? '' : escapeHtml(options.currentHubUrl);
   const hasFailure = Boolean(options.unreachableUrl);
-  const heading = hasFailure ? 'Cannot reach Cake Hub' : 'Switch Cake Hub';
-  const subtitle = hasFailure
-    ? `Could not load ${escapeHtml(options.unreachableUrl ?? options.currentHubUrl)}${
-        options.errorDescription ? ` (${escapeHtml(options.errorDescription)})` : ''
-      }. Start your Hub or enter a different Hub URL below.`
-    : 'Enter the URL of the Cake Hub you want this desktop app to connect to.';
+  const heading = isWelcome
+    ? 'Welcome to Cake'
+    : hasFailure
+      ? 'Cannot reach Cake Hub'
+      : 'Switch Cake Hub';
+  const subtitle = isWelcome
+    ? 'Enter your Cake Hub URL to get started (for example https://cake.tctcl.de), or connect to a local Hub running on this machine.'
+    : hasFailure
+      ? `Could not load ${escapeHtml(options.unreachableUrl ?? options.currentHubUrl)}${
+          options.errorDescription ? ` (${escapeHtml(options.errorDescription)})` : ''
+        }. Start your Hub or enter a different Hub URL below.`
+      : 'Enter the URL of the Cake Hub you want this desktop app to connect to.';
+  const placeholder = isWelcome ? 'https://cake.tctcl.de' : LOCAL_HUB_URL;
 
   const html = `<!doctype html>
 <html lang="en">
@@ -158,10 +169,11 @@ export function buildRecoveryPageDataUrl(options: RecoveryPageOptions): string {
     <p>${subtitle}</p>
     <form id="hub-form">
       <label for="hub-url">Hub URL</label>
-      <input id="hub-url" name="hubUrl" type="url" required value="${safeCurrentUrl}" placeholder="http://127.0.0.1:3100" />
+      <input id="hub-url" name="hubUrl" type="url" required value="${safeCurrentUrl}" placeholder="${placeholder}" />
       <div class="actions">
         <button id="connect-btn" class="primary" type="submit">Connect</button>
-        <button id="retry-btn" type="button">Retry</button>
+        ${isWelcome ? '' : '<button id="retry-btn" type="button">Retry</button>'}
+        <button id="local-btn" type="button">Use Local Hub</button>
       </div>
       <div id="status" class="status" role="status" aria-live="polite"></div>
     </form>
@@ -172,23 +184,29 @@ export function buildRecoveryPageDataUrl(options: RecoveryPageOptions): string {
       const input = document.getElementById('hub-url');
       const connectBtn = document.getElementById('connect-btn');
       const retryBtn = document.getElementById('retry-btn');
+      const localBtn = document.getElementById('local-btn');
       const statusEl = document.getElementById('status');
       const initialUrl = ${JSON.stringify(options.currentHubUrl)};
+      const localUrl = ${JSON.stringify(LOCAL_HUB_URL)};
+
+      function setDisabled(disabled) {
+        connectBtn.disabled = disabled;
+        if (retryBtn) retryBtn.disabled = disabled;
+        if (localBtn) localBtn.disabled = disabled;
+      }
 
       async function connectTo(url) {
         if (!window.cakeDesktop || typeof window.cakeDesktop.setHubUrl !== 'function') {
           statusEl.textContent = 'Desktop bridge unavailable.';
           return;
         }
-        connectBtn.disabled = true;
-        retryBtn.disabled = true;
+        setDisabled(true);
         statusEl.textContent = '';
         try {
           await window.cakeDesktop.setHubUrl(url);
         } catch (err) {
           statusEl.textContent = err && err.message ? err.message : 'Could not switch Hub URL.';
-          connectBtn.disabled = false;
-          retryBtn.disabled = false;
+          setDisabled(false);
         }
       }
 
@@ -197,10 +215,19 @@ export function buildRecoveryPageDataUrl(options: RecoveryPageOptions): string {
         void connectTo(input.value);
       });
 
-      retryBtn.addEventListener('click', function () {
-        input.value = initialUrl;
-        void connectTo(initialUrl);
-      });
+      if (retryBtn) {
+        retryBtn.addEventListener('click', function () {
+          input.value = initialUrl;
+          void connectTo(initialUrl);
+        });
+      }
+
+      if (localBtn) {
+        localBtn.addEventListener('click', function () {
+          input.value = localUrl;
+          void connectTo(localUrl);
+        });
+      }
     })();
   </script>
 </body>

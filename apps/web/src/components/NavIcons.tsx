@@ -189,3 +189,21 @@ export function SessionPeopleIcon({ size = 17 }: IconProps) {
     </svg>
   );
 }
+
+export function MicIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <rect x="9" y="3" width="6" height="10" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" />
+    </svg>
+  );
+}
+
+export function SearchIcon({ size = 17 }: IconProps) {
+  return (
+    <svg {...baseProps(size)}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M16.5 16.5L21 21" />
+    </svg>
+  );
+}

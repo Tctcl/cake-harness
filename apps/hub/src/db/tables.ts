@@ -2,7 +2,7 @@ import { bool, defineTable, evolveTable, int, num, opt, str, type RowOf } from '
 
 export const HUB_OWNER = 'hub';
 
-export const UsersColumns = {
+const UsersColumnsV1 = {
   id: str(),
   username: str(),
   passwordHash: str(),
@@ -11,16 +11,26 @@ export const UsersColumns = {
   createdAt: str(),
 } as const;
 
-export const UsersTable = defineTable('users', {
+export const UsersColumns = {
+  ...UsersColumnsV1,
+  disabled: opt(bool()),
+  monthlyBudgetUsd: opt(num()),
+} as const;
+
+const UsersTableV1 = defineTable('users', {
   version: 1,
-  columns: UsersColumns,
+  columns: UsersColumnsV1,
   key: ['id'],
   indexes: {
     by_username: ['username'],
   },
 });
 
-export const InvitesColumns = {
+export const UsersTable = evolveTable(UsersTableV1, (t) =>
+  t.add('disabled', opt(bool())).add('monthlyBudgetUsd', opt(num())),
+);
+
+const InvitesColumnsV1 = {
   token: str(),
   createdBy: str(),
   canUseHubDocker: bool(),
@@ -30,16 +40,26 @@ export const InvitesColumns = {
   createdAt: str(),
 } as const;
 
-export const InvitesTable = defineTable('invites', {
+export const InvitesColumns = {
+  ...InvitesColumnsV1,
+  monthlyBudgetUsd: opt(num()),
+  note: opt(str()),
+} as const;
+
+const InvitesTableV1 = defineTable('invites', {
   version: 1,
-  columns: InvitesColumns,
+  columns: InvitesColumnsV1,
   key: ['token'],
   indexes: {
     by_created_at: ['createdAt'],
   },
 });
 
-export const SessionsColumns = {
+export const InvitesTable = evolveTable(InvitesTableV1, (t) =>
+  t.add('monthlyBudgetUsd', opt(num())).add('note', opt(str())),
+);
+
+const SessionsColumnsV1 = {
   id: str(),
   userId: str(),
   tokenHash: str(),
@@ -47,15 +67,25 @@ export const SessionsColumns = {
   createdAt: str(),
 } as const;
 
-export const SessionsTable = defineTable('sessions', {
+export const SessionsColumns = {
+  ...SessionsColumnsV1,
+  actingAsUserId: opt(str()),
+  assistStartedAt: opt(str()),
+} as const;
+
+const SessionsTableV1 = defineTable('sessions', {
   version: 1,
-  columns: SessionsColumns,
+  columns: SessionsColumnsV1,
   key: ['id'],
   indexes: {
     by_token_hash: ['tokenHash'],
     by_user: ['userId'],
   },
 });
+
+export const SessionsTable = evolveTable(SessionsTableV1, (t) =>
+  t.add('actingAsUserId', opt(str())).add('assistStartedAt', opt(str())),
+);
 
 export const ApiKeysColumns = {
   id: str(),
@@ -151,6 +181,9 @@ const ThreadsColumnsV1 = {
 export const ThreadsColumns = {
   ...ThreadsColumnsV1,
   worktreePath: opt(str()),
+  kickstartStep: opt(num()),
+  kickstartStep2Engine: opt(str()),
+  kickstartStep2Model: opt(str()),
 } as const;
 
 const ThreadsTableV1 = defineTable('threads', {
@@ -163,7 +196,11 @@ const ThreadsTableV1 = defineTable('threads', {
 });
 
 export const ThreadsTable = evolveTable(ThreadsTableV1, (t) =>
-  t.add('worktreePath', opt(str())),
+  t
+    .add('worktreePath', opt(str()))
+    .add('kickstartStep', opt(num()))
+    .add('kickstartStep2Engine', opt(str()))
+    .add('kickstartStep2Model', opt(str())),
 );
 
 export const ThreadDraftsColumns = {
@@ -366,7 +403,7 @@ export const CustomEndpointsTable = defineTable('custom_endpoints', {
   },
 });
 
-export const WorkersColumns = {
+const WorkersColumnsV1 = {
   id: str(),
   userId: str(),
   name: str(),
@@ -385,15 +422,25 @@ export const WorkersColumns = {
   revokedAt: opt(str()),
 } as const;
 
-export const WorkersTable = defineTable('workers', {
+export const WorkersColumns = {
+  ...WorkersColumnsV1,
+  dockerContainerId: opt(str()),
+  dockerContainerState: opt(str()),
+} as const;
+
+const WorkersTableV1 = defineTable('workers', {
   version: 1,
-  columns: WorkersColumns,
+  columns: WorkersColumnsV1,
   key: ['id'],
   indexes: {
     by_user: ['userId'],
     by_user_created: ['userId', 'createdAt'],
   },
 });
+
+export const WorkersTable = evolveTable(WorkersTableV1, (t) =>
+  t.add('dockerContainerId', opt(str())).add('dockerContainerState', opt(str())),
+);
 
 export const WorkerPairingsColumns = {
   id: str(),
@@ -513,6 +560,67 @@ export const RemoteMcpServersTable = defineTable('remote_mcp_servers', {
   },
 });
 
+export const PasswordResetsColumns = {
+  token: str(),
+  userId: str(),
+  createdBy: str(),
+  expiresAt: str(),
+  usedAt: opt(str()),
+  createdAt: str(),
+} as const;
+
+export const PasswordResetsTable = defineTable('password_resets', {
+  version: 1,
+  columns: PasswordResetsColumns,
+  key: ['token'],
+  indexes: {
+    by_user: ['userId'],
+    by_created_at: ['createdAt'],
+  },
+});
+
+export const AdminAuditColumns = {
+  id: str(),
+  actorUserId: str(),
+  actorUsername: str(),
+  targetUserId: opt(str()),
+  targetUsername: opt(str()),
+  action: str(),
+  detail: str(),
+  createdAt: str(),
+} as const;
+
+export const AdminAuditTable = defineTable('admin_audit', {
+  version: 1,
+  columns: AdminAuditColumns,
+  key: ['id'],
+  indexes: {
+    by_created_at: ['createdAt'],
+  },
+});
+
+export const HubSharedKeysColumns = {
+  id: str(),
+  provider: str(),
+  label: str(),
+  encryptedValue: str(),
+  last4: str(),
+  enabled: bool(),
+  defaultMonthlyCapUsd: opt(num()),
+  createdBy: str(),
+  createdAt: str(),
+} as const;
+
+export const HubSharedKeysTable = defineTable('hub_shared_keys', {
+  version: 1,
+  columns: HubSharedKeysColumns,
+  key: ['id'],
+  indexes: {
+    by_provider: ['provider'],
+    by_created_at: ['createdAt'],
+  },
+});
+
 export type UserRow = RowOf<typeof UsersColumns>;
 export type InviteRow = RowOf<typeof InvitesColumns>;
 export type SessionRow = RowOf<typeof SessionsColumns>;
@@ -535,3 +643,6 @@ export type WorkerActivityRow = RowOf<typeof WorkerActivityColumns>;
 export type ArtifactRow = RowOf<typeof ArtifactsColumns>;
 export type ShareLinkRow = RowOf<typeof ShareLinksColumns>;
 export type RemoteMcpServerRow = RowOf<typeof RemoteMcpServersColumns>;
+export type PasswordResetRow = RowOf<typeof PasswordResetsColumns>;
+export type AdminAuditRow = RowOf<typeof AdminAuditColumns>;
+export type HubSharedKeyRow = RowOf<typeof HubSharedKeysColumns>;

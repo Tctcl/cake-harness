@@ -100,6 +100,29 @@ export function registerProjectsRoutes(app: FastifyInstance, services: HubServic
     return { project };
   });
 
+  app.delete('/api/projects/:id', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const { id } = request.params as { id: string };
+    try {
+      const deleted = await services.store.deleteProject(auth.user.id, id);
+      if (!deleted) {
+        return reply.status(404).send({ error: 'Project not found.' });
+      }
+      return { ok: true, deleted: true };
+    } catch (err) {
+      if (err instanceof StoreNotFoundError) {
+        return reply.status(404).send({ error: err.message });
+      }
+      if (err instanceof StoreConflictError) {
+        return reply.status(err.statusCode).send({ error: err.message });
+      }
+      throw err;
+    }
+  });
+
   // ---------------------------------------------------------------------------
   // Shared Projects (project_members)
   // ---------------------------------------------------------------------------
@@ -271,6 +294,9 @@ export function registerProjectsRoutes(app: FastifyInstance, services: HubServic
       model: step1Model,
       mode: 'plan',
       permissionMode: 'ask',
+      kickstartStep: 1,
+      kickstartStep2Engine: step2AgentEngine,
+      kickstartStep2Model: step2Model,
     });
 
     const step1Prompt = [
@@ -368,6 +394,9 @@ export function registerProjectsRoutes(app: FastifyInstance, services: HubServic
       (await services.store.updateThread(auth.user.id, thread.id, {
         agentEngine: step2AgentEngine,
         model: step2Model,
+        kickstartStep: 2,
+        kickstartStep2Engine: step2AgentEngine,
+        kickstartStep2Model: step2Model,
       })) ?? thread;
 
     const step2Prompt = [

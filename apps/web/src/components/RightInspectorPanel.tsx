@@ -14,11 +14,14 @@ import type {
 import {
   getThreadChanges,
   observeWorkerNoca,
+  readThreadFile,
   runThreadChecks,
+  type ThreadFileReadResult,
 } from '../api/client.ts';
 import {
   formatDurationMs,
   formatRelativeDate,
+  formatUsd,
   getAcpAgentLabel,
 } from '../lib/format.ts';
 import { formatToolVerb, summarizeToolTarget } from './chatTimelineShared.tsx';
@@ -210,6 +213,13 @@ export function RightInspectorPanel({
   const [expandedFilePaths, setExpandedFilePaths] = useState<Record<string, boolean>>({});
   const [runningChecks, setRunningChecks] = useState(false);
 
+  // Unmodified #L42 file viewer state
+  const [viewedFile, setViewedFile] = useState<ThreadFileReadResult | null>(null);
+  const [loadingViewedFile, setLoadingViewedFile] = useState(false);
+  const [viewedFileError, setViewedFileError] = useState<string | null>(null);
+  const targetLineRef = useRef<HTMLDivElement | null>(null);
+  const lastFilesRefreshKeyRef = useRef<string | null>(null);
+
   // Agents -> Tool log expanded items
   const [expandedToolKeys, setExpandedToolKeys] = useState<Record<string, boolean>>({});
 
@@ -228,6 +238,9 @@ export function RightInspectorPanel({
     setChanges(null);
     setChangesError(null);
     setExpandedFilePaths({});
+    setViewedFile(null);
+    setViewedFileError(null);
+    lastFilesRefreshKeyRef.current = null;
   }, [thread.id]);
 
   // Load thread changes when Files tab is open on a worker-backed thread
@@ -256,14 +269,104 @@ export function RightInspectorPanel({
     }
   }, [open, activeTab, thread.environmentId, loadFiles]);
 
-  // Auto-expand focused file when present in diff
+  // Auto-refresh Files tab when a new run_completed or tool_result arrives while Files tab is open
+  const filesRefreshKey = useMemo(() => {
+    let lastMatchSeq = 0;
+    let matchCount = 0;
+    for (const ev of events) {
+      if (ev.type === 'run_completed' || ev.type === 'tool_result') {
+        matchCount += 1;
+        if (ev.seq > lastMatchSeq) {
+          lastMatchSeq = ev.seq;
+        }
+      }
+    }
+    return `${thread.id}:${events.length}:${matchCount}:${lastMatchSeq}`;
+  }, [thread.id, events]);
+
   useEffect(() => {
-    if (!focusedFile || !changes) return;
+    if (!open || activeTab !== 'files' || !thread.environmentId) {
+      lastFilesRefreshKeyRef.current = null;
+      return;
+    }
+    if (lastFilesRefreshKeyRef.current === null) {
+      lastFilesRefreshKeyRef.current = filesRefreshKey;
+      return;
+    }
+    if (lastFilesRefreshKeyRef.current !== filesRefreshKey) {
+      lastFilesRefreshKeyRef.current = filesRefreshKey;
+      void loadFiles();
+    }
+  }, [open, activeTab, thread.environmentId, filesRefreshKey, loadFiles]);
+
+  // Auto-expand focused file when present in diff, or read unmodified file via readThreadFile
+  useEffect(() => {
+    if (!focusedFile) {
+      setViewedFile(null);
+      setViewedFileError(null);
+      setLoadingViewedFile(false);
+      return;
+    }
+    if (!open || activeTab !== 'files' || !thread.environmentId) {
+      return;
+    }
+    if (!changes || loadingChanges) {
+      return;
+    }
     const matched = changes.diff.files.find((f) => pathsMatch(f.path, focusedFile.path));
     if (matched) {
       setExpandedFilePaths((prev) => ({ ...prev, [matched.path]: true }));
+      setViewedFile(null);
+      setViewedFileError(null);
+      return;
     }
-  }, [focusedFile, changes]);
+    if (!changes.online) {
+      setViewedFile(null);
+      setViewedFileError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingViewedFile(true);
+    setViewedFileError(null);
+    void readThreadFile(thread.id, focusedFile.path)
+      .then((res) => {
+        if (!cancelled) {
+          setViewedFile(res);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setViewedFile(null);
+          setViewedFileError(
+            err instanceof Error ? err.message : `Could not read ${focusedFile.path}.`,
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingViewedFile(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    focusedFile,
+    open,
+    activeTab,
+    thread.id,
+    thread.environmentId,
+    changes,
+    loadingChanges,
+  ]);
+
+  useEffect(() => {
+    if (focusedFile?.line && targetLineRef.current) {
+      targetLineRef.current.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [focusedFile?.path, focusedFile?.line, viewedFile?.path, expandedFilePaths]);
 
   // Persist width on change
   useEffect(() => {
@@ -324,16 +427,34 @@ export function RightInspectorPanel({
     let userMessages = 0;
     let assistantMessages = 0;
     const assistantMsgIds = new Set<string>();
+    let totalChars = 0;
+    let totalCostUsd = 0;
+    let completedRuns = 0;
 
     for (const ev of events) {
       if (ev.type === 'user_message') {
         userMessages += 1;
-      } else if (ev.type === 'assistant_message' || ev.type === 'assistant_delta') {
+        totalChars += ev.payload.text.length;
+      } else if (ev.type === 'assistant_message') {
+        totalChars += ev.payload.text.length;
         if (!assistantMsgIds.has(ev.payload.messageId)) {
           assistantMsgIds.add(ev.payload.messageId);
           assistantMessages += 1;
         }
+      } else if (ev.type === 'assistant_delta') {
+        if (!assistantMsgIds.has(ev.payload.messageId)) {
+          assistantMsgIds.add(ev.payload.messageId);
+          assistantMessages += 1;
+        }
+      } else if (ev.type === 'thought') {
+        totalChars += ev.payload.text.length;
+      } else if (ev.type === 'run_completed') {
+        completedRuns += 1;
+        if (typeof ev.payload.costUsd === 'number' && Number.isFinite(ev.payload.costUsd)) {
+          totalCostUsd += ev.payload.costUsd;
+        }
       } else if (ev.type === 'plan_proposed') {
+        totalChars += ev.payload.summary.length;
         plan = {
           planId: ev.payload.planId,
           summary: ev.payload.summary,
@@ -347,6 +468,7 @@ export function RightInspectorPanel({
           plan.approved = plan.approved || plan.planId === ev.payload.planId;
         }
       } else if (ev.type === 'tool_call') {
+        totalChars += ev.payload.argsJson.length;
         toolIndexByCallId.set(ev.payload.callId, tools.length);
         tools.push({
           key: `tc-${ev.payload.callId}-${ev.seq}`,
@@ -355,6 +477,7 @@ export function RightInspectorPanel({
           argsJson: ev.payload.argsJson,
         });
       } else if (ev.type === 'tool_result') {
+        totalChars += ev.payload.output.length;
         const idx = toolIndexByCallId.get(ev.payload.callId);
         const existing = idx !== undefined ? tools[idx] : undefined;
         if (idx !== undefined && existing) {
@@ -387,6 +510,9 @@ export function RightInspectorPanel({
         assistantMessages,
         toolCalls: tools.length,
         artifactsCount: artifacts.length,
+        estimatedTokens: Math.round(totalChars / 4),
+        totalCostUsd,
+        completedRuns,
       },
     };
   }, [events, artifacts.length]);
@@ -946,6 +1072,60 @@ export function RightInspectorPanel({
                     </div>
                   )}
 
+                  {focusedFile &&
+                    changes &&
+                    !changes.diff.files.some((f) => pathsMatch(f.path, focusedFile.path)) && (
+                      <div className="inspector-file-viewer">
+                        <div className="inspector-file-viewer__header">
+                          <span className="cake-mono inspector-file-viewer__path">
+                            {viewedFile?.path ?? focusedFile.path}
+                            {focusedFile.line ? `#L${focusedFile.line}` : ''}
+                          </span>
+                          {viewedFile?.truncated && (
+                            <span className="inspector-pill">Truncated</span>
+                          )}
+                        </div>
+                        {loadingViewedFile ? (
+                          <p className="inspector-muted-note" style={{ padding: '10px' }}>
+                            Reading {focusedFile.path}…
+                          </p>
+                        ) : viewedFileError ? (
+                          <div className="auth-error" role="alert" style={{ margin: '8px' }}>
+                            {viewedFileError}
+                          </div>
+                        ) : viewedFile?.binary ? (
+                          <p className="inspector-muted-note" style={{ padding: '10px' }}>
+                            Binary file — preview unavailable.
+                          </p>
+                        ) : viewedFile ? (
+                          <div className="inspector-file-viewer__lines">
+                            {viewedFile.content.replace(/\r\n/g, '\n').split('\n').map((lineText, idx) => {
+                              const lineNum = idx + 1;
+                              const isTarget = focusedFile.line === lineNum;
+                              return (
+                                <div
+                                  key={lineNum}
+                                  ref={isTarget ? targetLineRef : undefined}
+                                  className={
+                                    isTarget
+                                      ? 'inspector-diff-line inspector-diff-line--target inspector-file-viewer__line--target'
+                                      : 'inspector-diff-line'
+                                  }
+                                >
+                                  <span className="inspector-diff-line__num cake-mono">
+                                    {lineNum}
+                                  </span>
+                                  <code className="inspector-diff-line__code">
+                                    {lineText || ' '}
+                                  </code>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+
                   {loadingChanges && !changes ? (
                     <p className="inspector-muted-note">Loading changed files…</p>
                   ) : changes && !changes.online ? (
@@ -1018,6 +1198,7 @@ export function RightInspectorPanel({
                                           return (
                                             <div
                                               key={lIdx}
+                                              ref={isTargetLine ? targetLineRef : undefined}
                                               className={
                                                 line.kind === 'add'
                                                   ? `inspector-diff-line inspector-diff-line--add${isTargetLine ? ' inspector-diff-line--target' : ''}`
@@ -1210,6 +1391,52 @@ export function RightInspectorPanel({
 
           {activeTab === 'context' && (
             <div className="inspector-section-stack">
+              <section className="inspector-card">
+                <div className="inspector-card__header">
+                  <h3 className="inspector-card__title">Context &amp; usage meter</h3>
+                  <span className="inspector-pill cake-tabular">
+                    ~{stats.estimatedTokens.toLocaleString()} tokens
+                  </span>
+                </div>
+                <div className="inspector-meter-wrap" aria-label="Estimated context window usage">
+                  <div className="inspector-meter-track">
+                    <div
+                      className="inspector-meter-fill"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(
+                            stats.estimatedTokens > 0 ? 2 : 0,
+                            Math.round((stats.estimatedTokens / 128_000) * 100),
+                          ),
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="inspector-meter-labels cake-tabular">
+                    <span>~{stats.estimatedTokens.toLocaleString()} est. tokens</span>
+                    <span>128k reference</span>
+                  </div>
+                </div>
+                <dl className="inspector-kv-list">
+                  <div className="inspector-kv-row">
+                    <dt>Engine &amp; model</dt>
+                    <dd>{formatEngineLabel(thread.agentEngine, thread.model)}</dd>
+                  </div>
+                  <div className="inspector-kv-row">
+                    <dt>Tool call count</dt>
+                    <dd className="cake-tabular">{stats.toolCalls}</dd>
+                  </div>
+                  <div className="inspector-kv-row">
+                    <dt>Thread cost summary</dt>
+                    <dd className="cake-tabular">
+                      {formatUsd(stats.totalCostUsd)} ({stats.completedRuns}{' '}
+                      {stats.completedRuns === 1 ? 'run' : 'runs'})
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+
               <section className="inspector-card">
                 <h3 className="inspector-card__title">Chat context</h3>
                 <dl className="inspector-kv-list">

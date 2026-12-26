@@ -1,12 +1,15 @@
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { CakeWorkerClient } from '@cake/worker';
 import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -16,12 +19,24 @@ import {
   type BrowserWindow as BrowserWindowType,
   type Tray as TrayType,
 } from 'electron';
-import type { DesktopStatus, PairLocalWorkerInput, PauseAllResult } from './bridge-types.js';
+import type {
+  DesktopStatus,
+  DesktopUpdateInfo,
+  InstallCliWorkerResult,
+  InstallDesktopUpdateResult,
+  PairLocalWorkerInput,
+  PauseAllResult,
+} from './bridge-types.js';
 import { buildRecoveryPageDataUrl } from './recovery-page.js';
+import { checkForDesktopUpdate, downloadAndLaunchDesktopUpdate } from './updater.js';
 import { isAllowedExternalUrl, isSameHubOrigin, normalizeHubUrl } from './url-utils.js';
+
+const execFileAsync = promisify(execFile);
 
 const DEFAULT_HUB_URL = 'http://127.0.0.1:3100';
 const SMOKE_TIMEOUT_MS = 4_000;
+const UPDATE_STARTUP_DELAY_MS = 5_000;
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1_000;
 
 interface DesktopConfig {
   hubUrl?: string;
@@ -81,6 +96,9 @@ async function main(): Promise<void> {
   let tray: TrayType | null = null;
   let workerConnected = false;
   let smokeSettled = false;
+  let availableUpdate: DesktopUpdateInfo | null = null;
+  let updateCheckInFlight: Promise<DesktopUpdateInfo> | null = null;
+  let updateInstallInFlight = false;
 
   const workerClient = new CakeWorkerClient({
     stateDir,
@@ -107,10 +125,9 @@ async function main(): Promise<void> {
     },
   });
 
-  let hubUrl =
-    configuredHubUrl ??
-    resolveInitialHubUrl(workerClient.getIdentity().hubUrl, undefined) ??
-    DEFAULT_HUB_URL;
+  const workerSavedHubUrl = resolveInitialHubUrl(workerClient.getIdentity().hubUrl, undefined);
+  let hasConfiguredHubUrl = Boolean(configuredHubUrl ?? workerSavedHubUrl);
+  let hubUrl = configuredHubUrl ?? workerSavedHubUrl ?? DEFAULT_HUB_URL;
 
   function getDesktopStatus(): DesktopStatus {
     const id = workerClient.getIdentity();
@@ -145,12 +162,24 @@ async function main(): Promise<void> {
       });
   }
 
+  function showWelcomePage(): void {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return;
+    }
+    const dataUrl = buildRecoveryPageDataUrl({
+      currentHubUrl: DEFAULT_HUB_URL,
+      mode: 'welcome',
+    });
+    void mainWindow.loadURL(dataUrl);
+  }
+
   function showRecoveryPage(unreachableUrl?: string, errorDescription?: string): void {
     if (!mainWindow || mainWindow.isDestroyed()) {
       return;
     }
     const dataUrl = buildRecoveryPageDataUrl({
       currentHubUrl: hubUrl,
+      mode: 'recovery',
       ...(unreachableUrl ? { unreachableUrl } : {}),
       ...(errorDescription ? { errorDescription } : {}),
     });
@@ -233,6 +262,11 @@ async function main(): Promise<void> {
       mainWindow = null;
     });
 
+    if (!hasConfiguredHubUrl) {
+      showWelcomePage();
+      return;
+    }
+
     void mainWindow.loadURL(hubUrl).catch(() => undefined);
   }
 
@@ -259,6 +293,210 @@ async function main(): Promise<void> {
     return { pausedAll: paused, killedCount, hubSynced };
   }
 
+  function resolveWorkerCliAssets(): { bundlePath: string | null; scriptPath: string | null } {
+    const packagedBundle = path.join(process.resourcesPath, 'worker', 'cake-worker.mjs');
+    const devBundle = path.resolve(
+      import.meta.dirname,
+      '../../../packages/worker/dist/cake-worker-bundle.mjs',
+    );
+    const bundlePath = existsSync(packagedBundle)
+      ? packagedBundle
+      : existsSync(devBundle)
+        ? devBundle
+        : null;
+
+    const packagedScript = path.join(process.resourcesPath, 'worker', 'install-worker-cli.ps1');
+    const devScript = path.resolve(import.meta.dirname, '../scripts/install-worker-cli.ps1');
+    const scriptPath = existsSync(packagedScript)
+      ? packagedScript
+      : existsSync(devScript)
+        ? devScript
+        : null;
+
+    return { bundlePath, scriptPath };
+  }
+
+  async function installCliWorker(): Promise<InstallCliWorkerResult> {
+    const { bundlePath, scriptPath } = resolveWorkerCliAssets();
+    if (!bundlePath) {
+      return { ok: false, error: 'Bundled cake-worker.mjs not found' };
+    }
+
+    const binDir = path.join(os.homedir(), '.cake-worker', 'bin');
+
+    try {
+      if (process.platform === 'win32') {
+        if (!scriptPath) {
+          return { ok: false, error: 'install-worker-cli.ps1 not found' };
+        }
+        await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-File',
+            scriptPath,
+            '-SourceBundle',
+            bundlePath,
+          ],
+          { windowsHide: true },
+        );
+        return { ok: true, binDir };
+      }
+
+      const installRoot = path.join(os.homedir(), '.cake-worker');
+      await fs.mkdir(binDir, { recursive: true });
+      await fs.copyFile(bundlePath, path.join(installRoot, 'cake-worker.mjs'));
+      const posixShim = path.join(binDir, 'cake-worker');
+      await fs.writeFile(
+        posixShim,
+        '#!/usr/bin/env sh\nexec node "$(dirname "$0")/../cake-worker.mjs" "$@"\n',
+        'utf8',
+      );
+      await fs.chmod(posixShim, 0o755);
+      return { ok: true, binDir };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async function runCheckForUpdates(): Promise<DesktopUpdateInfo> {
+    if (updateCheckInFlight) {
+      return updateCheckInFlight;
+    }
+    updateCheckInFlight = checkForDesktopUpdate({
+      currentVersion: app.getVersion(),
+      platform: process.platform,
+    })
+      .then((info) => {
+        availableUpdate = info.updateAvailable ? info : null;
+        refreshTrayMenu();
+        return info;
+      })
+      .finally(() => {
+        updateCheckInFlight = null;
+      });
+    return updateCheckInFlight;
+  }
+
+  async function runSilentUpdateCheck(): Promise<void> {
+    try {
+      await runCheckForUpdates();
+    } catch {
+      // Silent background update checks never interrupt the user.
+    }
+  }
+
+  async function installAvailableUpdate(): Promise<InstallDesktopUpdateResult> {
+    if (updateInstallInFlight) {
+      return { ok: false, error: 'Update installation already in progress' };
+    }
+    updateInstallInFlight = true;
+    try {
+      let target = availableUpdate;
+      if (!target || !target.updateAvailable || !target.downloadUrl || !target.assetName) {
+        target = await runCheckForUpdates();
+      }
+      if (!target.updateAvailable || !target.downloadUrl || !target.assetName) {
+        return { ok: false, error: 'No update available' };
+      }
+
+      await downloadAndLaunchDesktopUpdate({
+        downloadUrl: target.downloadUrl,
+        sha256Url: target.sha256Url,
+        assetName: target.assetName,
+      });
+
+      setTimeout(() => {
+        void workerClient
+          .stop()
+          .catch(() => undefined)
+          .finally(() => {
+            tray?.destroy();
+            app.quit();
+          });
+      }, 250);
+
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      updateInstallInFlight = false;
+    }
+  }
+
+  async function handleTrayInstallUpdate(): Promise<void> {
+    const res = await installAvailableUpdate();
+    if (!res.ok) {
+      await dialog.showMessageBox({
+        type: 'error',
+        title: 'Cake Desktop Update',
+        message: 'Could not install desktop update',
+        detail: res.error ?? 'Unknown error',
+      });
+    }
+  }
+
+  async function handleTrayCheckForUpdates(): Promise<void> {
+    try {
+      const info = await runCheckForUpdates();
+      if (info.updateAvailable) {
+        const { response } = await dialog.showMessageBox({
+          type: 'info',
+          title: 'Cake Desktop Update Available',
+          message: `Cake Desktop v${info.latestVersion} is available (current: v${info.currentVersion}).`,
+          ...(info.assetName ? { detail: `Installer: ${info.assetName}` } : {}),
+          buttons: [`Install update (v${info.latestVersion})`, 'Later'],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (response === 0) {
+          await handleTrayInstallUpdate();
+        }
+        return;
+      }
+
+      await dialog.showMessageBox({
+        type: 'info',
+        title: 'Cake Desktop Updates',
+        message: `Cake Desktop is up to date (v${info.currentVersion}).`,
+      });
+    } catch (err) {
+      await dialog.showMessageBox({
+        type: 'error',
+        title: 'Cake Desktop Updates',
+        message: 'Failed to check for updates',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  async function handleTrayInstallCliWorker(): Promise<void> {
+    const res = await installCliWorker();
+    if (res.ok) {
+      await dialog.showMessageBox({
+        type: 'info',
+        title: 'cake-worker CLI',
+        message: 'Installed cake-worker CLI',
+        detail: `Installed to ${res.binDir ?? '~/.cake-worker/bin'}. Open a new terminal to run cake-worker.`,
+      });
+      return;
+    }
+    await dialog.showMessageBox({
+      type: 'error',
+      title: 'cake-worker CLI',
+      message: 'Failed to install cake-worker CLI',
+      detail: res.error ?? 'Unknown error',
+    });
+  }
+
   function refreshTrayMenu(): void {
     if (!tray || tray.isDestroyed()) {
       return;
@@ -269,6 +507,13 @@ async function main(): Promise<void> {
       : status.connected
         ? `Worker Status: Connected (${status.workerId?.slice(0, 8) ?? ''})`
         : 'Worker Status: Reconnecting';
+
+    let openAtLogin = false;
+    try {
+      openAtLogin = app.getLoginItemSettings().openAtLogin;
+    } catch {
+      openAtLogin = false;
+    }
 
     tray.setContextMenu(
       Menu.buildFromTemplate([
@@ -287,12 +532,37 @@ async function main(): Promise<void> {
         {
           label: 'Switch Hub URL...',
           click: () => {
-            app.on('second-instance', () => {
-    openOrFocusWindow();
-  });
-
-  openOrFocusWindow();
+            openOrFocusWindow();
             showRecoveryPage();
+          },
+        },
+        {
+          label: 'Install / Update CLI worker',
+          click: () => void handleTrayInstallCliWorker(),
+        },
+        ...(availableUpdate?.updateAvailable
+          ? [
+              {
+                label: `Install update (v${availableUpdate.latestVersion})`,
+                click: () => void handleTrayInstallUpdate(),
+              },
+            ]
+          : []),
+        {
+          label: 'Check for updates...',
+          click: () => void handleTrayCheckForUpdates(),
+        },
+        {
+          label: 'Open at login',
+          type: 'checkbox',
+          checked: openAtLogin,
+          click: (menuItem) => {
+            try {
+              app.setLoginItemSettings({ openAtLogin: menuItem.checked });
+            } catch {
+              // Ignore unsupported environments
+            }
+            refreshTrayMenu();
           },
         },
         { type: 'separator' },
@@ -320,13 +590,18 @@ async function main(): Promise<void> {
     workerConnected = false;
     if (typeof input.hubUrl === 'string' && input.hubUrl.trim() !== '') {
       hubUrl = normalizeHubUrl(input.hubUrl);
+      hasConfiguredHubUrl = true;
       workerClient.setHubUrl(hubUrl);
       await writeDesktopConfig(configPath, { hubUrl });
     }
+    const rootPath =
+      typeof input.rootPath === 'string' && input.rootPath.trim() !== ''
+        ? input.rootPath.trim()
+        : os.homedir();
     const result = await workerClient.pair({
       hubUrl,
       code: input.code.trim(),
-      rootPath: input.rootPath ?? os.homedir(),
+      rootPath,
       kind: 'pc',
       ...(input.workerName ? { workerName: input.workerName } : {}),
     });
@@ -337,6 +612,18 @@ async function main(): Promise<void> {
       workerFingerprint: result.workerFingerprint,
       hubFingerprint: result.hubFingerprint,
     };
+  });
+
+  ipcMain.handle('cake:pick-folder', async () => {
+    const dialogOptions = { properties: ['openDirectory'] as Array<'openDirectory'> };
+    const result =
+      mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showOpenDialog(mainWindow, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths[0] ?? null;
   });
 
   ipcMain.handle('cake:pause-all', (_event, rawPaused) => {
@@ -352,6 +639,7 @@ async function main(): Promise<void> {
     await workerClient.stop();
     workerConnected = false;
     hubUrl = nextHubUrl;
+    hasConfiguredHubUrl = true;
     workerClient.setHubUrl(hubUrl);
     await writeDesktopConfig(configPath, { hubUrl });
     const id = workerClient.getIdentity();
@@ -360,7 +648,12 @@ async function main(): Promise<void> {
     }
     refreshTrayMenu();
     if (mainWindow && !mainWindow.isDestroyed()) {
-      void mainWindow.loadURL(hubUrl).catch(() => undefined);
+      if (!hasConfiguredHubUrl) {
+      showWelcomePage();
+      return;
+    }
+
+    void mainWindow.loadURL(hubUrl).catch(() => undefined);
     }
     return { hubUrl };
   });
@@ -371,6 +664,12 @@ async function main(): Promise<void> {
     }
     await shell.openExternal(rawUrl.trim());
   });
+
+  ipcMain.handle('cake:check-for-updates', () => runCheckForUpdates());
+
+  ipcMain.handle('cake:install-update', () => installAvailableUpdate());
+
+  ipcMain.handle('cake:install-cli-worker', () => installCliWorker());
 
   if (isSmokeTest) {
     setTimeout(() => {
@@ -397,6 +696,15 @@ async function main(): Promise<void> {
     const id = workerClient.getIdentity();
     if (id.workerId && id.hubPublicKeyPem && (hubUrl || id.hubUrl)) {
       void workerClient.connect().catch(() => undefined);
+    }
+
+    if (process.env.CAKE_DESKTOP_NO_AUTO_UPDATE !== '1') {
+      setTimeout(() => {
+        void runSilentUpdateCheck();
+      }, UPDATE_STARTUP_DELAY_MS).unref();
+      setInterval(() => {
+        void runSilentUpdateCheck();
+      }, UPDATE_CHECK_INTERVAL_MS).unref();
     }
   }
 }

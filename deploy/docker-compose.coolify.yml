@@ -1,4 +1,6 @@
-# Cake as a lean 2-container Coolify resource (zero Docker socket required).
+# Cake as a lean 2-container Coolify resource (zero Docker socket required by default).
+# Optional 1-Click Cloud Envs: enable Compose profile `cloud-envs` + `CAKE_ENABLE_HUB_DOCKER=1`
+# to start a locked-down `socket-proxy` and isolated `cloud-envs` bridge network.
 #
 # Coolify terminates TLS and routes the domain assigned to `app`
 # straight to `app:3100` over the external `coolify` network.
@@ -26,6 +28,28 @@ services:
       retries: 5
       start_period: 10s
 
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    restart: unless-stopped
+    profiles:
+      - cloud-envs
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      CONTAINERS: "1"
+      IMAGES: "1"
+      VOLUMES: "1"
+      NETWORKS: "1"
+      INFO: "1"
+      POST: "1"
+      ALLOW_START: "1"
+      ALLOW_STOP: "1"
+      ALLOW_RESTARTS: "1"
+    networks:
+      default:
+        aliases:
+          - cake-socket-proxy
+
   app:
     build:
       context: .
@@ -48,6 +72,10 @@ services:
       CAKE_SECURE_COOKIES: ${CAKE_SECURE_COOKIES:-1}
       CAKE_VAPID_SUBJECT: ${CAKE_VAPID_SUBJECT:-mailto:admin@example.com}
       CAKE_ENABLE_HUB_DOCKER: ${CAKE_ENABLE_HUB_DOCKER:-0}
+      DOCKER_HOST: ${DOCKER_HOST:-tcp://cake-socket-proxy:2375}
+      CAKE_CLOUD_ENV_IMAGE: ${CAKE_CLOUD_ENV_IMAGE:-ghcr.io/tctcl/cake-harness/cloud-env:latest}
+      CAKE_CLOUD_ENV_NETWORK: ${CAKE_CLOUD_ENV_NETWORK:-cake-cloud-envs}
+      CAKE_INTERNAL_HUB_URL: ${CAKE_INTERNAL_HUB_URL:-http://app:3100}
       CAKE_INSTANCE_NAME: ${CAKE_INSTANCE_NAME:-Cake}
       CAKE_INSTANCE_PROFILE: ${CAKE_INSTANCE_PROFILE:-personal}
       CAKE_DASH_MCP_NAME: ${CAKE_DASH_MCP_NAME:-}
@@ -56,8 +84,11 @@ services:
     volumes:
       - cake_hub_data:/data
     networks:
-      - default
-      - coolify
+      default:
+      coolify:
+      cloud-envs:
+        aliases:
+          - app
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 20s
@@ -69,6 +100,9 @@ networks:
   coolify:
     external: true
     name: ${CAKE_DOCKER_NETWORK:-coolify}
+  cloud-envs:
+    name: ${CAKE_CLOUD_ENV_NETWORK:-cake-cloud-envs}
+    driver: bridge
 
 volumes:
   cake_pg_data:

@@ -83,7 +83,7 @@ function serializeBoundedPayload(
       threadId: payload.threadId,
       title: t,
       body: b,
-      url: `/threads/${encodeURIComponent(payload.threadId)}`,
+      url: `/?screen=chat&thread=${encodeURIComponent(payload.threadId)}`,
       ts,
     });
 

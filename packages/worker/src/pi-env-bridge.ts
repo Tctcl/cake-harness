@@ -1,5 +1,8 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { localDaemon } from '@earendil-works/pi-env';
 import type { ActivityLog, WorkerLocalActivityEntry } from './activity-log.js';
 import {
@@ -28,14 +31,50 @@ interface PiEnvSessionState {
 }
 
 /**
- * Resolves the prebuilt `pi-env` daemon binary from `@earendil-works/pi-env`.
+ * Resolves the prebuilt `pi-env` daemon binary from `@earendil-works/pi-env`,
+ * environment overrides, bundled worker node_modules, `~/.cake-worker/bin`, or PATH.
  */
 export function resolvePiEnvBinary(): string {
-  const binaryPath = localDaemon();
-  if (!existsSync(binaryPath)) {
-    throw new Error(`pi-env binary not found at ${binaryPath}`);
+  const envOverride = process.env.CAKE_PI_ENV_BINARY ?? process.env.PI_ENV_BINARY;
+  if (envOverride && existsSync(envOverride)) {
+    return envOverride;
   }
-  return binaryPath;
+
+  try {
+    const binaryPath = localDaemon();
+    if (existsSync(binaryPath)) {
+      return binaryPath;
+    }
+  } catch {
+    // Ignore when running from a single-file bundle without adjacent @earendil-works/pi-env/bin
+  }
+
+  const plat = process.platform === 'win32' ? 'windows' : process.platform;
+  const exeName = process.platform === 'win32' ? 'pi-env.exe' : 'pi-env';
+  const pkgPlatformDir = `pi-env-${plat}-${process.arch}`;
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    join(moduleDir, '..', 'node_modules', '@earendil-works', 'pi-env', 'bin', pkgPlatformDir, exeName),
+    join(moduleDir, '..', '..', 'node_modules', '@earendil-works', 'pi-env', 'bin', pkgPlatformDir, exeName),
+    join(homedir(), '.cake-worker', 'bin', exeName),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  const pathDirs = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    const candidate = join(dir, exeName);
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  throw new Error(
+    `pi-env binary not found (checked @earendil-works/pi-env, ~/.cake-worker/bin/${exeName}, and PATH)`,
+  );
 }
 
 /**
@@ -48,7 +87,8 @@ export class PiEnvBridge {
   private readonly getPolicy: () => WorkerPolicyFile;
   private readonly activityLog: ActivityLog;
   private readonly callbacks: PiEnvBridgeCallbacks;
-  private readonly binaryPath: string;
+  private readonly explicitBinaryPath: string | undefined;
+  private resolvedBinaryPath: string | undefined;
 
   constructor(
     getPolicy: () => WorkerPolicyFile,
@@ -59,7 +99,8 @@ export class PiEnvBridge {
     this.getPolicy = getPolicy;
     this.activityLog = activityLog;
     this.callbacks = callbacks;
-    this.binaryPath = binaryPath ?? resolvePiEnvBinary();
+    this.explicitBinaryPath = binaryPath;
+    this.resolvedBinaryPath = binaryPath;
   }
 
   get activeSessionCount(): number {
@@ -71,9 +112,29 @@ export class PiEnvBridge {
       this.closeSession(sessionId, 'Replaced by new session');
     }
 
+    let binaryPath = this.explicitBinaryPath ?? this.resolvedBinaryPath;
+    if (!binaryPath) {
+      try {
+        binaryPath = resolvePiEnvBinary();
+        this.resolvedBinaryPath = binaryPath;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.recordActivity({
+          agent: 'pi-env',
+          kind: 'policy',
+          details: `pienv_open ${sessionId}`,
+          result: message,
+          durationMs: 0,
+          allowed: false,
+        });
+        this.callbacks.onClosed(sessionId, message);
+        return;
+      }
+    }
+
     const policy = this.getPolicy();
     const baseCwd = policy.allowedRoots[0] ?? process.cwd();
-    const child = spawn(this.binaryPath, ['serve', '--token', token], {
+    const child = spawn(binaryPath, ['serve', '--token', token], {
       cwd: existsSync(baseCwd) ? baseCwd : process.cwd(),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,

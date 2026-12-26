@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type RefObject } from 'react';
 import type {
   AgentMode,
   CustomEndpointRecord,
+  InstanceInfo,
   ProjectPriority,
   ProjectRecord,
   SkillSummary,
@@ -9,7 +10,7 @@ import type {
   TodaySummary,
   WorkerRecord,
 } from '@cake/shared';
-import { updateProject } from '../api/client.ts';
+import { deleteProject, updateProject, type ImageAttachmentInput } from '../api/client.ts';
 import { formatRelativeDate, formatUsd } from '../lib/format.ts';
 import { BrandMark } from './BrandMark.tsx';
 import {
@@ -76,6 +77,7 @@ function sortProjectsForTriage(projects: ProjectRecord[]): ProjectRecord[] {
 }
 
 export interface StartScreenProps {
+  instanceInfo?: InstanceInfo | null | undefined;
   projects: ProjectRecord[];
   workers: WorkerRecord[];
   customEndpoints?: CustomEndpointRecord[] | undefined;
@@ -90,9 +92,11 @@ export interface StartScreenProps {
   onSelectThread: (threadId: string) => void;
   onDeleteThread?: ((threadId: string) => Promise<void>) | undefined;
   onOpenSettings: (tab?: SettingsTab) => void;
+  onOpenEnvironments?: (() => void) | undefined;
   onOpenKickstart: () => void;
   onOpenLearning?: (() => void) | undefined;
   onProjectUpdated?: ((project: ProjectRecord) => void) | undefined;
+  onDeleteProject?: ((projectId: string) => Promise<void>) | undefined;
   onCreateProject?:
     | ((input: { name: string; status: 'active' | 'parked' }) => Promise<void>)
     | undefined;
@@ -107,10 +111,12 @@ export interface StartScreenProps {
     agentEngine: string;
     model: string;
     mode: AgentMode;
+    attachments?: ImageAttachmentInput[] | undefined;
   }) => Promise<void>;
 }
 
 export function StartScreen({
+  instanceInfo = null,
   projects,
   workers,
   customEndpoints = [],
@@ -125,9 +131,11 @@ export function StartScreen({
   onSelectThread,
   onDeleteThread,
   onOpenSettings,
+  onOpenEnvironments,
   onOpenKickstart,
   onOpenLearning,
   onProjectUpdated,
+  onDeleteProject,
   onCreateProject,
   kickstartTriggerRef,
   mobileSettingsTriggerRef,
@@ -142,6 +150,7 @@ export function StartScreen({
   );
   const [submitting, setSubmitting] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
+  const [needsProviderGuard, setNeedsProviderGuard] = useState(false);
 
   const [showNewProjectForm, setShowNewProjectForm] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
@@ -159,6 +168,8 @@ export function StartScreen({
   const [editNotNow, setEditNotNow] = useState('');
   const [editCommitments, setEditCommitments] = useState('');
   const [savingProject, setSavingProject] = useState(false);
+  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null);
+  const [deletingProject, setDeletingProject] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [chatSearch, setChatSearch] = useState('');
   const [showAllChats, setShowAllChats] = useState(false);
@@ -168,6 +179,22 @@ export function StartScreen({
   useEffect(() => {
     setSelectedModel(resolveAgentModelOption(defaultModelId, customEndpoints));
   }, [defaultModelId, customEndpoints]);
+
+  useEffect(() => {
+    if (hasConfiguredProvider) {
+      setNeedsProviderGuard(false);
+    }
+  }, [hasConfiguredProvider]);
+
+  const dashOrigin = useMemo(() => {
+    const raw = instanceInfo?.defaultDashMcpUrl;
+    if (!raw) return null;
+    try {
+      return new URL(raw).origin;
+    } catch {
+      return null;
+    }
+  }, [instanceInfo?.defaultDashMcpUrl]);
 
   const archivedCount = useMemo(
     () => projects.filter((p) => p.status === 'archived').length,
@@ -213,18 +240,45 @@ export function StartScreen({
   const openEditProject = (project: ProjectRecord): void => {
     if (editingProjectId === project.id) {
       setEditingProjectId(null);
+      setConfirmDeleteProjectId(null);
       setEditError(null);
       return;
     }
     setEditingProjectId(project.id);
+    setConfirmDeleteProjectId(null);
     setEditWorkspacePath(project.workspacePath ?? '');
-    setEditPriority(project.priority ?? '');
+    setEditPriority(
+      project.priority === 'archive' || project.priority === 'delete'
+        ? ''
+        : (project.priority ?? ''),
+    );
     setEditStatus(project.status);
     setEditGoal(project.goal);
     setEditInScopeNow(project.inScopeNow);
     setEditNotNow(project.notNow);
     setEditCommitments(project.commitments ?? '');
     setEditError(null);
+  };
+
+  const handleDeleteEditingProject = async (projectId: string): Promise<void> => {
+    if (deletingProject || savingProject) {
+      return;
+    }
+    setDeletingProject(true);
+    setEditError(null);
+    try {
+      if (onDeleteProject) {
+        await onDeleteProject(projectId);
+      } else {
+        await deleteProject(projectId);
+      }
+      setEditingProjectId(null);
+      setConfirmDeleteProjectId(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Could not delete project.');
+    } finally {
+      setDeletingProject(false);
+    }
   };
 
   const handleSaveProject = async (project: ProjectRecord): Promise<void> => {
@@ -257,6 +311,11 @@ export function StartScreen({
 
   const handleStartBuiltinSkill = async (action: BuiltinStartAction): Promise<void> => {
     if (submitting) {
+      return;
+    }
+    if (!hasConfiguredProvider) {
+      setNeedsProviderGuard(true);
+      setComposerError(null);
       return;
     }
 
@@ -349,9 +408,15 @@ export function StartScreen({
       return;
     }
     const baseText = (options?.textOverride ?? draft).trim();
+    const imageAttachments = attachments
+      .filter((file): file is ComposerAttachment & { image: ImageAttachmentInput } =>
+        Boolean(file.image),
+      )
+      .map((file) => file.image);
+    const nonImageAttachments = attachments.filter((file) => !file.image);
     const attachmentContext =
-      attachments.length > 0
-        ? `\n\nAttached files:\n${attachments
+      nonImageAttachments.length > 0
+        ? `\n\nAttached files:\n${nonImageAttachments
             .map((file) =>
               file.textPreview
                 ? `--- ${file.name} ---\n${file.textPreview}`
@@ -360,8 +425,17 @@ export function StartScreen({
             .join('\n')}`
         : '';
 
-    const fullText = `${baseText}${attachmentContext}`.trim();
+    const combinedText = `${baseText}${attachmentContext}`.trim();
+    const fullText =
+      combinedText ||
+      (imageAttachments.length > 0 ? 'Analyze the attached image(s).' : '');
     if (!fullText) {
+      return;
+    }
+
+    if (!hasConfiguredProvider) {
+      setNeedsProviderGuard(true);
+      setComposerError(null);
       return;
     }
 
@@ -376,6 +450,7 @@ export function StartScreen({
         agentEngine: selectedModel.engine,
         model: selectedModel.model,
         mode: options?.modeOverride ?? mode,
+        ...(imageAttachments.length > 0 ? { attachments: imageAttachments } : {}),
       });
       setDraft('');
       setUseWorktree(false);
@@ -431,32 +506,92 @@ export function StartScreen({
       <div className="start-container">
         <div className="start-phone-bar">
           <BrandMark />
-          <button
-            ref={mobileSettingsTriggerRef}
-            type="button"
-            className="cake-btn cake-btn--icon"
-            aria-label="Settings"
-            onClick={() => onOpenSettings()}
-          >
-            <SettingsIcon size={21} />
-          </button>
+          <div className="start-phone-bar__actions">
+            {dashOrigin && (
+              <a
+                href={dashOrigin}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="cake-btn cake-btn--sm start-phone-dash-link"
+              >
+                Open Dash ↗
+              </a>
+            )}
+            <button
+              ref={mobileSettingsTriggerRef}
+              type="button"
+              className="cake-btn cake-btn--icon"
+              aria-label="Settings"
+              onClick={() => onOpenSettings()}
+            >
+              <SettingsIcon size={21} />
+            </button>
+          </div>
         </div>
 
         <h1 className="start-heading">What needs doing?</h1>
 
-        {!hasConfiguredProvider && (
+        {!hasConfiguredProvider && needsProviderGuard && (
+          <section className="start-onboarding-card start-onboarding-card--guard" role="status">
+            <div className="start-onboarding-card__body">
+              <div className="start-onboarding-card__title">Connect AI to send this message</div>
+              <p className="start-onboarding-card__text">
+                Your message is saved below. Add an API key / OpenCode Go, or pair your computer to
+                run it.
+              </p>
+            </div>
+            <div className="start-onboarding-card__actions">
+              <button
+                type="button"
+                className="cake-btn cake-btn--primary cake-btn--sm"
+                onClick={() => onOpenSettings('keys')}
+              >
+                Add API key / OpenCode Go
+              </button>
+              {onOpenEnvironments && (
+                <button
+                  type="button"
+                  className="cake-btn cake-btn--sm"
+                  onClick={onOpenEnvironments}
+                >
+                  Pair my computer
+                </button>
+              )}
+              <button
+                type="button"
+                className="cake-btn cake-btn--sm"
+                onClick={() => setNeedsProviderGuard(false)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </section>
+        )}
+
+        {!hasConfiguredProvider && !needsProviderGuard && (
           <section className="start-onboarding-card" role="status">
             <p className="start-onboarding-card__text">
-              Connect an AI provider (OpenCode Go, API key, local Ollama, or pair your PC) to send
-              your first message.
+              Connect an AI provider (OpenCode Go, API key, local Ollama, or pair your PC) when
+              you&apos;re ready to chat.
             </p>
-            <button
-              type="button"
-              className="cake-btn cake-btn--primary cake-btn--sm"
-              onClick={() => onOpenSettings('keys')}
-            >
-              Open Settings
-            </button>
+            <div className="start-onboarding-card__actions">
+              <button
+                type="button"
+                className="cake-btn cake-btn--primary cake-btn--sm"
+                onClick={() => onOpenSettings('keys')}
+              >
+                Add API key / OpenCode Go
+              </button>
+              {onOpenEnvironments && (
+                <button
+                  type="button"
+                  className="cake-btn cake-btn--sm"
+                  onClick={onOpenEnvironments}
+                >
+                  Pair my computer
+                </button>
+              )}
+            </div>
           </section>
         )}
 
@@ -502,6 +637,23 @@ export function StartScreen({
           }}
         />
 
+        <div className="start-starter-chips" aria-label="Starter prompts">
+          {[
+            'Help me think through a decision',
+            'Build an interactive page',
+            'Organize my projects',
+          ].map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              className="start-starter-chip"
+              onClick={() => setDraft(prompt)}
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+
         <section className="start-projects" aria-label="Projects">
           <div className="start-projects__header">
             <div className="start-projects__title-row">
@@ -542,16 +694,18 @@ export function StartScreen({
                   <span>New project</span>
                 </button>
               )}
-              <button
-                type="button"
-                className="cake-btn cake-btn--sm start-audit-btn"
-                disabled={submitting}
-                onClick={() => {
-                  void handleAuditProjects();
-                }}
-              >
-                <span>{submitting ? 'Starting audit…' : 'Audit my projects'}</span>
-              </button>
+              {(projects.length > 0 || workers.length > 0) && (
+                <button
+                  type="button"
+                  className="cake-btn cake-btn--sm start-audit-btn"
+                  disabled={submitting}
+                  onClick={() => {
+                    void handleAuditProjects();
+                  }}
+                >
+                  <span>{submitting ? 'Starting audit…' : 'Audit my projects'}</span>
+                </button>
+              )}
               <button
                 ref={kickstartTriggerRef}
                 type="button"
@@ -636,9 +790,25 @@ export function StartScreen({
 
           {visibleProjects.length === 0 ? (
             <p className="start-projects__empty">
-              {archivedCount > 0
-                ? `All ${archivedCount} ${archivedCount === 1 ? 'project is' : 'projects are'} archived.`
-                : 'No projects yet. Kickstart one or click Audit my projects.'}
+              {archivedCount > 0 ? (
+                `All ${archivedCount} ${archivedCount === 1 ? 'project is' : 'projects are'} archived.`
+              ) : (
+                <>
+                  No projects yet. Kickstart one above
+                  {workers.length > 0 ? ' or ' : ', or '}
+                  <button
+                    type="button"
+                    className="start-inline-link"
+                    disabled={submitting}
+                    onClick={() => {
+                      void handleAuditProjects();
+                    }}
+                  >
+                    audit your projects
+                  </button>
+                  .
+                </>
+              )}
             </p>
           ) : (
             <div className="start-projects__grid">
@@ -744,11 +914,6 @@ export function StartScreen({
                                   {opt.label}
                                 </option>
                               ))}
-                              {(editPriority === 'archive' || editPriority === 'delete') && (
-                                <option value={editPriority}>
-                                  {PRIORITY_LABELS[editPriority]}
-                                </option>
-                              )}
                             </select>
                           </label>
 
@@ -831,21 +996,55 @@ export function StartScreen({
                           <button
                             type="submit"
                             className="cake-btn cake-btn--primary cake-btn--sm"
-                            disabled={savingProject}
+                            disabled={savingProject || deletingProject}
                           >
                             {savingProject ? 'Saving…' : 'Save'}
                           </button>
                           <button
                             type="button"
                             className="cake-btn cake-btn--sm"
-                            disabled={savingProject}
+                            disabled={savingProject || deletingProject}
                             onClick={() => {
                               setEditingProjectId(null);
+                              setConfirmDeleteProjectId(null);
                               setEditError(null);
                             }}
                           >
                             Cancel
                           </button>
+                          <div className="start-project-edit__delete-wrap">
+                            {confirmDeleteProjectId === project.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="cake-btn cake-btn--sm cake-btn--danger"
+                                  disabled={deletingProject || savingProject}
+                                  onClick={() => {
+                                    void handleDeleteEditingProject(project.id);
+                                  }}
+                                >
+                                  {deletingProject ? 'Deleting…' : 'Confirm delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="cake-btn cake-btn--sm"
+                                  disabled={deletingProject || savingProject}
+                                  onClick={() => setConfirmDeleteProjectId(null)}
+                                >
+                                  Keep
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="cake-btn cake-btn--sm cake-btn--danger"
+                                disabled={savingProject || deletingProject}
+                                onClick={() => setConfirmDeleteProjectId(project.id)}
+                              >
+                                Delete project
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </form>
                     )}

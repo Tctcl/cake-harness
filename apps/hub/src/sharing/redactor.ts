@@ -9,8 +9,8 @@ import type { PublicShareView, ShareScope, ThreadEvent } from '@cake/shared';
  * - `mode_changed`, `plan_proposed`, `plan_approved`
  * - `run_started`, `run_paused`, `run_resumed`, `run_completed`, `run_failed`
  *
- * ALWAYS includes: `user_message`, `assistant_message`, `assistant_delta`.
- * Conditionally includes `tool_call`/`tool_result` (`scope.toolCalls === true`)
+ * ALWAYS includes: `user_message`, `assistant_message`, `assistant_delta`, `guest_notice`.
+ * Conditionally includes `tool_call`/`tool_result`/`tool_output_delta` (`scope.toolCalls === true`)
  * and `artifact_emitted` (`scope.artifacts === true`).
  */
 export function redactEventsForShare(
@@ -24,10 +24,12 @@ export function redactEventsForShare(
       case 'user_message':
       case 'assistant_message':
       case 'assistant_delta':
+      case 'guest_notice':
         out.push(event);
         break;
       case 'tool_call':
       case 'tool_result':
+      case 'tool_output_delta':
         if (scope.toolCalls === true) {
           out.push(event);
         }

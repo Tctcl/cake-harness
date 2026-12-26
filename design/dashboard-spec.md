@@ -1,6 +1,6 @@
-# `cake-dash` — Self-Evolving Dashboard Frame Template Spec (v3.0)
+# `cake-dash` — Self-Evolving Dashboard Frame Template Spec (v3.1)
 
-> **Status:** Formal Spec v3.0 (2026-12-25 — incorporating Dash Agent review)  
+> **Status:** Formal Spec v3.1 (2026-12-26 — adding Multi-User Workspaces, Cake OAuth2/PKCE SSO & Per-User Module Isolation)  
 > **Distribution:** Separate MIT GitHub **Template Repository (`cake-dash`)** — intended to pair 1:1 with every **Cake v2** instance.  
 > **Core Rule:** **`cake-dash` ships ONLY the locked Core Tooling Frame, the Anti-Slop UI Kit & Theme System, and optional Markdown Module Recipes — ZERO hardcoded domain functionality.** Every instance (your personal **`tctcl`** dash, your company **`writeoff.industries`** dash, or your dad's dash) has Cake build, theme, and continuously evolve its own modules on top of the frame.
 
@@ -227,3 +227,32 @@ Per Cake's **Bridge, don't reinvent** rule, `cake-dash` embeds only lean MIT/Apa
 | **Mail, Calendar & Contacts** | **Wrap via MCP** | **Fastmail** (JMAP + official remote MCP `https://api.fastmail.com/mcp`), **IMAP MCP** (Mailbox.org/Posteo/Hetzner), **`Radicale`** (GPL-3.0 CalDAV/CardDAV + `dav-mcp`) | Ingest via MCP/Event Bus into the Inbox & Commitments module rather than rebuilding an email/CalDAV server. |
 | **Domains & DNS** | **Wrap via Vault Proxy** | **Cloudflare API** (official MCP / REST), **Hetzner DNS API**, **INWX / Porkbun** registrar APIs | Read zones, records, TLS & renewal dates freely; gate DNS mutations (`A`/`AAAA`/`CNAME`/`TXT`/`MX`) through exact-hash approval + auto-sync with `caddy` routes on deploy. |
 | **Commitments, Portfolio Triage, Adaptive Home, Ideas, Cost Rollup** | **Build as Lean Modules** | Custom `cake-dash` modules built & evolved by Cake | Too personal/opinionated for off-the-shelf SaaS — this is where Cake's `"Change this"` self-evolving loop shines. |
+
+---
+
+## 12. Multi-User Workspaces, Cake OAuth2/PKCE SSO & Per-User Module Isolation
+
+Every `cake-dash` instance pairs 1:1 with a Cake v2 Hub and shares **the exact same invite-only user accounts** (Luke, wa1ter, family members, or employees) without maintaining separate passwords or duplicate user tables.
+
+### 12.1 Single Unified Account via Cake OAuth 2.0 + PKCE SSO
+- **Zero Separate Dash Passwords:** `cake-dash` delegates interactive sign-in to its paired Cake Hub over standard OAuth 2.0 Authorization Code + PKCE (`S256`):
+  1. `GET /api/sso/authorize` (`client_id`, `redirect_uri`, `state`, `code_challenge`, `code_challenge_method=S256`, `response_type=code`):
+     - Rejects any `redirect_uri` whose origin is not in `CAKE_SSO_ALLOWED_ORIGINS` / `CAKE_DASH_MCP_URL` (plus `localhost`/`127.0.0.1` in non-production) with `400`.
+     - If the user has no active Cake session, redirects `302` to `/?next=<encoded authorize url>` so they sign in once on Cake.
+     - Once authenticated, issues a 60-second single-use authorization code bound to `{ userId, username, isAdmin, redirectUri, codeChallenge, clientId }`.
+  2. `POST /api/sso/token` (`grant_type=authorization_code`, `code`, `redirect_uri`, `code_verifier`, `client_id?`):
+     - Verifies code existence, expiry, exact `redirect_uri`, and constant-time `SHA256(code_verifier) === code_challenge`, burns the code immediately, and mints a 1-hour HS256 JWT (`iss: 'cake-hub'`, `sub: userId`, `username`, `isAdmin`, `aud`) signed with an HKDF-SHA256 key derived from `CAKE_MASTER_KEY` (`cake-sso-jwt-v1`).
+  3. `GET /api/sso/userinfo` (`Authorization: Bearer <access_token>`):
+     - Verifies the Cake JWT and returns `{ sub, userId, username, isAdmin, instance }`, hydrating the user's Dash session cleanly.
+
+### 12.2 Per-User Module Isolation (`core` + Shared vs. `userId`-Scoped Modules)
+- **Three Visibility Scopes:**
+  1. **Core (`core/`):** Locked frame capabilities (Auth/SSO, Search, Timeline, Budgets, Vault, Safety) available to every authenticated user.
+  2. **Org / Family Shared (`modules/shared/<slug>/`):** Modules explicitly published for the whole instance (e.g. company CRM, shared infra deploys, family calendar) — editable only by admins (`isAdmin: true`).
+  3. **Personal Workspace (`modules/users/<userId>/<slug>/` + `owner_user_id` rows):** Private user-scoped modules and tables. When wa1ter or a family member tells their Cake agent *"add a habit tracker to my dash"*, Cake creates and deploys it exclusively under `modules/users/<userId>/habit-tracker/` (and scopes all `mod_*` rows by `owner_user_id = userId`), leaving every other user's Dash workspace untouched.
+- **Registry Enforcement:** `core/module-registry.ts` loads `shared` modules plus only `modules/users/<currentUserId>/*` for the active request/session, preventing cross-tenant route, search, timeline, or MCP leakage.
+
+### 12.3 Per-User MCP Identity & 1-Click Dash Auto-Connect
+- **1-Click Zero-Copy Connect:** Inside Cake Hub, `POST /api/mcp/remote/connect-dash` (or `POST /api/sso/dash-mcp-token`) mints a 30-day per-user Cake-signed JWT (`aud: 'cake-dash-mcp'`, `sub: userId`, `username`, `isAdmin`, `scope: 'mcp'`) and upserts the user's encrypted Remote MCP server record automatically — zero manual bearer token copy-pasting.
+- **Verified Request Identity:** Every MCP call from Cake arrives with `Authorization: Bearer <cake-dash-mcp-jwt>`. `cake-dash/core/mcp/` verifies the HS256 signature + `aud: 'cake-dash-mcp'` + `exp`, binds the execution context to `claims.sub` (`userId`), and exposes only `core` + `shared` + that user's own `modules/users/<userId>/*` tools and `SEP-1865` views.
+- **Admin Governance (`isAdmin: true`):** Family or company admins (`isAdmin: true` in verified SSO/MCP claims) can inspect, troubleshoot, or assist any user's Dash workspace (`?asUser=<userId>` / admin audit view) with every cross-workspace action recorded in `core_audit_log`.

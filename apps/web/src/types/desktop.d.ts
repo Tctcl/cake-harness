@@ -28,13 +28,30 @@ export interface PauseAllResult {
   hubSynced: boolean;
 }
 
+export interface DesktopUpdateInfo {
+  updateAvailable: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  releaseUrl?: string;
+  assetName?: string;
+  downloadUrl?: string;
+  sha256Url?: string;
+  releaseNotes?: string;
+}
+
 export interface CakeDesktopBridge {
   getDesktopStatus(): Promise<DesktopStatus>;
   pairLocalWorker(input: PairLocalWorkerInput): Promise<PairLocalWorkerResult>;
   pauseAll(paused?: boolean): Promise<PauseAllResult>;
   setHubUrl(hubUrl: string): Promise<{ hubUrl: string }>;
   openExternal(url: string): Promise<void>;
+  pickFolder?: (() => Promise<string | null>) | undefined;
+  checkForUpdates?: (() => Promise<DesktopUpdateInfo>) | undefined;
+  installUpdate?: (() => Promise<{ ok: boolean; error?: string }>) | undefined;
+  installCliWorker?: (() => Promise<{ ok: boolean; binDir?: string; error?: string }>) | undefined;
 }
+
+export type DesktopBridge = CakeDesktopBridge;
 
 declare global {
   interface Window {

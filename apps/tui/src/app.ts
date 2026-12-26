@@ -26,6 +26,7 @@ import type {
   ActiveRunSummary,
   AgentMode,
   ApprovalRecord,
+  CustomEndpointRecord,
   SkillSummary,
   ThreadEvent,
   ThreadRecord,
@@ -34,6 +35,7 @@ import type {
 import {
   normalizeAgentEngine,
   parseModelPatchSpec,
+  resolveWorkerByNameOrId,
   type CakeHubClient,
 } from './client.js';
 import {
@@ -95,10 +97,117 @@ type TranscriptEntry =
   | { kind: 'event'; event: ThreadEvent }
   | { kind: 'notice'; title: string; body: string; isMarkdown?: boolean; isError?: boolean };
 
+export interface ModelPickerOption {
+  id: string;
+  label: string;
+  agentEngine: string;
+  model: string;
+  description: string;
+}
+
+export const DEFAULT_TUI_MODEL_OPTIONS: readonly ModelPickerOption[] = [
+  {
+    id: 'pi:auto',
+    label: 'Pi · Auto',
+    agentEngine: 'pi',
+    model: 'auto',
+    description: 'pi / auto',
+  },
+  {
+    id: 'opencode-go:deepseek-v4.1-flash',
+    label: 'OpenCode Go · DeepSeek V4.1 Flash',
+    agentEngine: 'pi',
+    model: 'opencode-go/deepseek-v4.1-flash',
+    description: 'opencode-go/deepseek-v4.1-flash',
+  },
+  {
+    id: 'pi:claude-sonnet-5-6',
+    label: 'Pi · Claude Sonnet 5.6',
+    agentEngine: 'pi',
+    model: 'anthropic/claude-sonnet-5-6',
+    description: 'anthropic/claude-sonnet-5-6',
+  },
+  {
+    id: 'pi:claude-opus-5-6',
+    label: 'Pi · Claude Opus 5.6',
+    agentEngine: 'pi',
+    model: 'anthropic/claude-opus-5-6',
+    description: 'anthropic/claude-opus-5-6',
+  },
+  {
+    id: 'pi:gpt-5.4',
+    label: 'Pi · GPT-5.4',
+    agentEngine: 'pi',
+    model: 'openai/gpt-5.4',
+    description: 'openai/gpt-5.4',
+  },
+  {
+    id: 'pi:gemini-3.6-flash',
+    label: 'Pi · Gemini 3.6 Flash',
+    agentEngine: 'pi',
+    model: 'google/gemini-3.6-flash',
+    description: 'google/gemini-3.6-flash',
+  },
+  {
+    id: 'pi:deepseek-flash',
+    label: 'Pi · DeepSeek Flash',
+    agentEngine: 'pi',
+    model: 'deepseek/deepseek-flash',
+    description: 'deepseek/deepseek-flash',
+  },
+];
+
+/**
+ * Builds combined `/models` picker options from default Pi/OpenCode Go models,
+ * configured custom endpoints, and detected ACP CLIs on the selected worker.
+ */
+export function buildModelPickerOptions(opts: {
+  endpoints?: readonly CustomEndpointRecord[] | undefined;
+  worker?: WorkerRecord | null | undefined;
+} = {}): ModelPickerOption[] {
+  const options: ModelPickerOption[] = [...DEFAULT_TUI_MODEL_OPTIONS];
+
+  for (const ep of opts.endpoints ?? []) {
+    const prefix = ep.isLocal ? 'Local' : ep.name;
+    for (const model of ep.models) {
+      const trimmed = model.trim();
+      if (!trimmed) {
+        continue;
+      }
+      options.push({
+        id: `endpoint:${ep.id}:${trimmed}`,
+        label: `${prefix} · ${trimmed}`,
+        agentEngine: ep.providerId,
+        model: trimmed,
+        description: `${ep.providerId}/${trimmed}`,
+      });
+    }
+  }
+
+  if (opts.worker) {
+    for (const acp of opts.worker.acpAgents) {
+      if (!acp.available) {
+        continue;
+      }
+      options.push({
+        id: `acp:${acp.id}`,
+        label: `${acp.label || acp.id} (Local CLI)`,
+        agentEngine: `acp:${acp.id}`,
+        model: 'auto',
+        description: `acp:${acp.id} · ${opts.worker.name} [${opts.worker.status}]`,
+      });
+    }
+  }
+
+  return options;
+}
+
 export interface PrintModeOptions {
   client: CakeHubClient;
   prompt: string;
   threadId?: string | undefined;
+  env?: string | undefined;
+  worktree?: boolean | undefined;
   mode?: AgentMode | undefined;
   agentEngine?: string | undefined;
   model?: string | undefined;
@@ -129,7 +238,25 @@ export async function runPrintMode(options: PrintModeOptions): Promise<number> {
       await options.client.updateThread(threadId, { agentEngine: options.agentEngine });
     }
   } else {
+    let environmentId: string | undefined;
+    let environmentLabel: string | undefined;
+    if (options.env !== undefined) {
+      const workers = await options.client.listWorkers();
+      const matched = resolveWorkerByNameOrId(workers, options.env);
+      if (!matched) {
+        stderr.write(`[cake] No paired worker matched "${options.env}".\n`);
+        return 1;
+      }
+      environmentId = matched.id;
+      environmentLabel = matched.name;
+    } else if (options.worktree) {
+      stderr.write('[cake] --worktree requires --env <worker>.\n');
+      return 1;
+    }
+
     const created = await options.client.createThread({
+      ...(environmentId !== undefined ? { environmentId, environmentLabel } : {}),
+      ...(options.worktree ? { useWorktree: true } : {}),
       ...(options.mode !== undefined ? { mode: options.mode } : {}),
       ...(options.agentEngine !== undefined ? { agentEngine: options.agentEngine } : {}),
       ...(options.model !== undefined ? { model: options.model } : {}),
@@ -283,6 +410,8 @@ export async function runPrintMode(options: PrintModeOptions): Promise<number> {
 export interface CakeTuiAppOptions {
   client: CakeHubClient;
   initialThreadId?: string | undefined;
+  initialEnv?: string | undefined;
+  initialWorktree?: boolean | undefined;
   initialMode?: AgentMode | undefined;
   initialAgentEngine?: string | undefined;
   initialModel?: string | undefined;
@@ -321,9 +450,11 @@ export class CakeTuiApp {
 
   #threads: ThreadRecord[] = [];
   #workers: WorkerRecord[] = [];
+  #customEndpoints: CustomEndpointRecord[] = [];
   #skills: SkillSummary[] = [];
   #activeRuns: ActiveRunSummary[] = [];
   #pausedAll = false;
+  #selectedEnvironment: { id: string | null; label: string | null } | null = null;
 
   #currentThread: ThreadRecord | null = null;
   #entries: TranscriptEntry[] = [];
@@ -342,6 +473,8 @@ export class CakeTuiApp {
   #stopped = false;
   #exitCode = 0;
   #resolveDone: ((code: number) => void) | null = null;
+  readonly #initialEnv: string | undefined;
+  readonly #initialWorktree: boolean;
   readonly #initialMode: AgentMode | undefined;
   readonly #initialAgentEngine: string | undefined;
   readonly #initialModel: string | undefined;
@@ -354,6 +487,8 @@ export class CakeTuiApp {
     this.#autoExit = options.autoExit ?? false;
     this.#altScreen = options.altScreen ?? false;
     this.#initialThreadId = options.initialThreadId;
+    this.#initialEnv = options.initialEnv;
+    this.#initialWorktree = options.initialWorktree ?? false;
     this.#initialMode = options.initialMode;
     this.#initialAgentEngine = options.initialAgentEngine;
     this.#initialModel = options.initialModel;
@@ -437,6 +572,13 @@ export class CakeTuiApp {
       }
 
       return await done;
+    } catch (err) {
+      this.#loader.stop();
+      this.#sseAbort?.abort();
+      this.#inputUnsub?.();
+      this.#inputUnsub = null;
+      this.#tui.stop();
+      throw err;
     } finally {
       process.removeListener('SIGINT', onSignal);
       process.removeListener('SIGTERM', onSignal);
@@ -463,13 +605,16 @@ export class CakeTuiApp {
   }
 
   async #bootstrapState(): Promise<void> {
-    const [threads, workers, active, skills] = await Promise.all([
+    const [threads, workers, active, skills, customEndpoints] = await Promise.all([
       this.#client.listThreads().catch(() => [] as ThreadRecord[]),
       this.#client.listWorkers().catch(() => [] as WorkerRecord[]),
       this.#client.getActiveRuns().catch(() => ({ runs: [], pausedAll: false })),
       this.#mini
         ? Promise.resolve([] as SkillSummary[])
         : this.#client.listSkills().catch(() => [] as SkillSummary[]),
+      this.#mini
+        ? Promise.resolve([] as CustomEndpointRecord[])
+        : this.#client.listCustomEndpoints().catch(() => [] as CustomEndpointRecord[]),
     ]);
 
     this.#threads = threads;
@@ -477,11 +622,27 @@ export class CakeTuiApp {
     this.#activeRuns = active.runs;
     this.#pausedAll = active.pausedAll;
     this.#skills = skills;
+    this.#customEndpoints = customEndpoints;
     this.#refreshAutocomplete();
 
-    let targetThreadId = this.#initialThreadId ?? threads[0]?.id;
-    if (!targetThreadId) {
+    let resolvedInitialWorker: WorkerRecord | null = null;
+    if (this.#initialEnv !== undefined) {
+      resolvedInitialWorker = resolveWorkerByNameOrId(workers, this.#initialEnv);
+      if (!resolvedInitialWorker) {
+        throw new Error(`No paired worker matched "${this.#initialEnv}".`);
+      }
+      this.#selectedEnvironment = {
+        id: resolvedInitialWorker.id,
+        label: resolvedInitialWorker.name,
+      };
+    }
+
+    let targetThreadId = this.#initialThreadId;
+    if (!targetThreadId && resolvedInitialWorker) {
       const created = await this.#client.createThread({
+        environmentId: resolvedInitialWorker.id,
+        environmentLabel: resolvedInitialWorker.name,
+        ...(this.#initialWorktree ? { useWorktree: true } : {}),
         ...(this.#initialMode !== undefined ? { mode: this.#initialMode } : {}),
         ...(this.#initialAgentEngine !== undefined
           ? { agentEngine: this.#initialAgentEngine }
@@ -489,17 +650,42 @@ export class CakeTuiApp {
         ...(this.#initialModel !== undefined ? { model: this.#initialModel } : {}),
       });
       targetThreadId = created.thread.id;
-      this.#threads = [created.thread];
+      this.#threads = [created.thread, ...this.#threads];
+    } else if (!targetThreadId) {
+      targetThreadId = threads[0]?.id;
+      if (!targetThreadId) {
+        if (this.#initialWorktree) {
+          throw new Error('--worktree requires --env <worker>.');
+        }
+        const created = await this.#client.createThread({
+          ...(this.#initialMode !== undefined ? { mode: this.#initialMode } : {}),
+          ...(this.#initialAgentEngine !== undefined
+            ? { agentEngine: this.#initialAgentEngine }
+            : {}),
+          ...(this.#initialModel !== undefined ? { model: this.#initialModel } : {}),
+        });
+        targetThreadId = created.thread.id;
+        this.#threads = [created.thread];
+      }
     }
 
     await this.#loadThread(targetThreadId);
 
     if (this.#currentThread) {
       const patch: {
+        environmentId?: string | null;
+        environmentLabel?: string | null;
         mode?: AgentMode;
         agentEngine?: string;
         model?: string;
       } = {};
+      if (
+        resolvedInitialWorker &&
+        this.#currentThread.environmentId !== resolvedInitialWorker.id
+      ) {
+        patch.environmentId = resolvedInitialWorker.id;
+        patch.environmentLabel = resolvedInitialWorker.name;
+      }
       if (this.#initialMode && this.#currentThread.mode !== this.#initialMode) {
         patch.mode = this.#initialMode;
       }
@@ -731,6 +917,11 @@ export class CakeTuiApp {
         mode: event.payload.mode,
         permissionMode: event.payload.permissionMode,
       };
+    } else if (event.type === 'plan_approved' && this.#currentThread) {
+      this.#currentThread = {
+        ...this.#currentThread,
+        mode: event.payload.nextMode,
+      };
     } else if (event.type === 'run_completed') {
       this.#sessionCostUsd += event.payload.costUsd;
       this.#streamingMarkdown.clear();
@@ -894,9 +1085,20 @@ export class CakeTuiApp {
         const lines = [
           ansi.bold(ansi.yellow(`Plan proposed: ${event.payload.summary}`)),
           ...event.payload.steps.map((s, i) => `  ${i + 1}. ${s.title}`),
+          ansi.dim('Run /approve to switch to Build and start'),
         ];
         this.#transcriptContainer.addChild(new Text(lines.join('\n'), 0, 0));
         this.#transcriptContainer.addChild(new Spacer(1));
+        break;
+      }
+      case 'plan_approved': {
+        this.#transcriptContainer.addChild(
+          new TruncatedText(
+            ansi.green(`✓ Plan approved — switched to ${event.payload.nextMode}`),
+            0,
+            0,
+          ),
+        );
         break;
       }
       case 'approval_requested': {
@@ -1143,8 +1345,11 @@ export class CakeTuiApp {
       { name: 'build', description: 'Switch mode to Build' },
       { name: 'new', description: 'Create a new thread', argumentHint: '[title]' },
       { name: 'threads', description: 'Switch active thread' },
+      { name: 'env', description: 'Select or attach paired worker environment', argumentHint: '[worker]' },
+      { name: 'approve', description: 'Approve latest proposed plan & switch to Build' },
       { name: 'agent', description: 'Set thread agent engine', argumentHint: '<engine>' },
       { name: 'model', description: 'Set thread model or engine/model', argumentHint: '<modelId|engine/model|acp:id>' },
+      { name: 'models', description: 'Pick model, custom endpoint, or worker ACP agent' },
       { name: 'diff', description: 'Show workspace unified diff' },
       { name: 'checks', description: 'Run thread workspace checks', argumentHint: '[command]' },
       { name: 'review', description: 'Request second-opinion code review' },
@@ -1321,8 +1526,15 @@ export class CakeTuiApp {
         return;
       }
       case 'new': {
+        const envId =
+          this.#selectedEnvironment?.id ?? this.#currentThread?.environmentId ?? null;
+        const envLabel =
+          this.#selectedEnvironment !== null
+            ? this.#selectedEnvironment.label
+            : (this.#currentThread?.environmentLabel ?? null);
         const created = await this.#client.createThread({
           ...(arg ? { title: arg } : {}),
+          ...(envId !== null ? { environmentId: envId, environmentLabel: envLabel } : {}),
           ...(this.#currentThread
             ? {
                 mode: this.#currentThread.mode,
@@ -1337,6 +1549,18 @@ export class CakeTuiApp {
       }
       case 'threads': {
         await this.#openThreadSwitcher();
+        return;
+      }
+      case 'env': {
+        await this.#handleEnvCommand(arg);
+        return;
+      }
+      case 'approve': {
+        await this.#approveLatestPlan();
+        return;
+      }
+      case 'models': {
+        await this.#openModelsPicker();
         return;
       }
       case 'agent': {
@@ -1452,7 +1676,7 @@ export class CakeTuiApp {
         this.#appendNotice(
           'Cake TUI Commands & Shortcuts',
           [
-            '**Commands:** `/ask`, `/plan`, `/build`, `/new [title]`, `/threads`, `/agent <engine>`, `/model <id|engine/model|acp:id>`, `/diff`, `/checks [cmd]`, `/review`, `/pause`, `/resume`, `/tmux <on|off|layout>`, `/market [refresh]`, `/copy`, `/clear`, `/help`, `/quit`',
+            '**Commands:** `/ask`, `/plan`, `/build`, `/approve`, `/new [title]`, `/threads`, `/env [worker]`, `/agent <engine>`, `/model <id|engine/model|acp:id>`, `/models`, `/diff`, `/checks [cmd]`, `/review`, `/pause`, `/resume`, `/tmux <on|off|layout>`, `/market [refresh]`, `/copy`, `/clear`, `/help`, `/quit`',
             '**Shortcuts:** `Shift+Tab` / `Alt+M` cycle mode · `Alt+P` Pause All · `Ctrl+O` toggle tool/thought details · `Ctrl+T` thread switcher · `Esc` stop active run · `Ctrl+C` quit',
             '**Approvals:** `y` allow once · `s` allow session · `n` deny · `d` toggle details',
           ].join('\n\n'),
@@ -1567,6 +1791,277 @@ export class CakeTuiApp {
       width: '70%',
       minWidth: 40,
       maxHeight: 14,
+    });
+    this.#tui.setFocus(wrapper);
+    this.#tui.requestRender();
+  }
+
+  async #handleEnvCommand(arg: string): Promise<void> {
+    try {
+      this.#workers = await this.#client.listWorkers();
+    } catch {
+      // Fall back to cached workers list.
+    }
+
+    const pairedWorkers = this.#workers.filter((w) => w.status !== 'revoked');
+    const trimmed = arg.trim();
+    if (trimmed) {
+      const lower = trimmed.toLowerCase();
+      if (lower === 'none' || lower === 'hub') {
+        await this.#applyEnvironmentSelection(null);
+        return;
+      }
+      const matched = resolveWorkerByNameOrId(pairedWorkers, trimmed);
+      if (!matched) {
+        const names = pairedWorkers.map((w) => `${w.name} (${w.id})`).join(', ');
+        this.#appendNotice(
+          'Environment not found',
+          `No paired worker matched "${trimmed}".${names ? `\nAvailable: ${names}` : '\nNo paired workers available.'}`,
+          false,
+          true,
+        );
+        return;
+      }
+      await this.#applyEnvironmentSelection(matched);
+      return;
+    }
+
+    if (this.#overlayHandle) {
+      this.#closeOverlay();
+      return;
+    }
+
+    const activeEnvId =
+      this.#currentThread?.environmentId ?? this.#selectedEnvironment?.id ?? null;
+
+    const items: SelectItem[] = [
+      {
+        value: '__none__',
+        label: `${activeEnvId === null ? '● ' : ''}No environment (Hub only)`,
+        description: 'Run on Hub without a paired worker',
+      },
+      ...pairedWorkers.map((w) => {
+        const acps = w.acpAgents.filter((a) => a.available).map((a) => a.id);
+        const acpSummary = acps.length > 0 ? `ACP: ${acps.join(', ')}` : 'ACP: none';
+        return {
+          value: w.id,
+          label: `${activeEnvId === w.id ? '● ' : ''}${w.name} [${w.status}]`,
+          description: `${w.platform} · ${w.rootPath} · ${acpSummary}`,
+        };
+      }),
+    ];
+
+    const list = new SelectList(
+      items,
+      Math.min(12, Math.max(3, items.length)),
+      this.#selectListTheme,
+    );
+    list.onSelect = (item) => {
+      this.#closeOverlay();
+      if (item.value === '__none__') {
+        void this.#applyEnvironmentSelection(null);
+        return;
+      }
+      const worker = pairedWorkers.find((w) => w.id === item.value) ?? null;
+      void this.#applyEnvironmentSelection(worker);
+    };
+    list.onCancel = () => {
+      this.#closeOverlay();
+    };
+
+    const wrapper: Component = {
+      render: (w) => [
+        ansi.bold(ansi.cyan('Select Environment (Enter select, Esc cancel)')),
+        ...list.render(w),
+      ],
+      handleInput: (d) => list.handleInput(d),
+      invalidate: () => list.invalidate(),
+    };
+
+    this.#overlayHandle = this.#tui.showOverlay(wrapper, {
+      anchor: 'center',
+      width: '80%',
+      minWidth: 48,
+      maxHeight: 16,
+    });
+    this.#tui.setFocus(wrapper);
+    this.#tui.requestRender();
+  }
+
+  async #applyEnvironmentSelection(worker: WorkerRecord | null): Promise<void> {
+    const nextId = worker ? worker.id : null;
+    const nextLabel = worker ? worker.name : null;
+    this.#selectedEnvironment = { id: nextId, label: nextLabel };
+
+    if (this.#currentThread) {
+      try {
+        this.#currentThread = await this.#client.updateThread(this.#currentThread.id, {
+          environmentId: nextId,
+          environmentLabel: nextLabel,
+        });
+      } catch (err) {
+        this.#appendNotice(
+          'Environment update failed',
+          err instanceof Error ? err.message : String(err),
+          false,
+          true,
+        );
+        return;
+      }
+    }
+
+    this.#renderChrome();
+    if (worker) {
+      const acps = worker.acpAgents.filter((a) => a.available).map((a) => a.id);
+      const acpInfo = acps.length > 0 ? ` · ACP: ${acps.join(', ')}` : '';
+      this.#appendNotice(
+        'Environment updated',
+        `Attached to ${worker.name} [${worker.status}] (${worker.platform} · ${worker.rootPath}${acpInfo})`,
+      );
+    } else {
+      this.#appendNotice('Environment updated', 'Set environment to No environment (Hub only).');
+    }
+  }
+
+  async #approveLatestPlan(): Promise<void> {
+    if (!this.#currentThread) {
+      return;
+    }
+
+    const approvedPlanIds = new Set<string>();
+    let latestPendingPlanId: string | null = null;
+    for (let i = this.#entries.length - 1; i >= 0; i -= 1) {
+      const entry = this.#entries[i];
+      if (!entry || entry.kind !== 'event') {
+        continue;
+      }
+      if (entry.event.type === 'plan_approved') {
+        approvedPlanIds.add(entry.event.payload.planId);
+      } else if (entry.event.type === 'plan_proposed') {
+        if (!approvedPlanIds.has(entry.event.payload.planId)) {
+          latestPendingPlanId = entry.event.payload.planId;
+        }
+        break;
+      }
+    }
+
+    if (!latestPendingPlanId) {
+      this.#appendNotice('Approve Plan', 'No pending proposed plan found in this thread.');
+      return;
+    }
+
+    try {
+      const res = await this.#client.approvePlan(
+        this.#currentThread.id,
+        latestPendingPlanId,
+      );
+      this.#currentThread = {
+        ...this.#currentThread,
+        mode: res.mode,
+      };
+      this.#renderChrome();
+      this.#appendNotice(
+        'Plan Approved',
+        `Switched to ${res.mode} mode${res.runId ? ` and started run ${res.runId}` : ''}.`,
+      );
+    } catch (err) {
+      this.#appendNotice(
+        'Plan approval failed',
+        err instanceof Error ? err.message : String(err),
+        false,
+        true,
+      );
+    }
+  }
+
+  async #openModelsPicker(): Promise<void> {
+    if (this.#overlayHandle) {
+      this.#closeOverlay();
+      return;
+    }
+
+    const [endpoints, workers] = await Promise.all([
+      this.#client.listCustomEndpoints().catch(() => this.#customEndpoints),
+      this.#client.listWorkers().catch(() => this.#workers),
+    ]);
+    this.#customEndpoints = endpoints;
+    this.#workers = workers;
+
+    const selectedWorkerId =
+      this.#currentThread?.environmentId ?? this.#selectedEnvironment?.id ?? null;
+    const selectedWorker = selectedWorkerId
+      ? (this.#workers.find((w) => w.id === selectedWorkerId && w.status !== 'revoked') ?? null)
+      : null;
+
+    const options = buildModelPickerOptions({
+      endpoints: this.#customEndpoints,
+      worker: selectedWorker,
+    });
+
+    const currentEngine = this.#currentThread?.agentEngine ?? 'pi';
+    const currentModel = this.#currentThread?.model ?? 'auto';
+    const items: SelectItem[] = options.map((opt) => {
+      const isCurrent =
+        opt.agentEngine === currentEngine && opt.model === currentModel;
+      return {
+        value: opt.id,
+        label: `${isCurrent ? '● ' : ''}${opt.label}`,
+        description: opt.description,
+      };
+    });
+
+    const optionById = new Map(options.map((o) => [o.id, o]));
+    const list = new SelectList(
+      items,
+      Math.min(12, Math.max(3, items.length)),
+      this.#selectListTheme,
+    );
+    list.onSelect = (item) => {
+      this.#closeOverlay();
+      const chosen = optionById.get(item.value);
+      if (!chosen || !this.#currentThread) {
+        return;
+      }
+      void this.#client
+        .updateThread(this.#currentThread.id, {
+          agentEngine: chosen.agentEngine,
+          model: chosen.model,
+        })
+        .then((updated) => {
+          this.#currentThread = updated;
+          this.#renderChrome();
+          this.#appendNotice(
+            'Model updated',
+            `Active engine set to ${updated.agentEngine}, model set to ${updated.model}`,
+          );
+        })
+        .catch((err: unknown) => {
+          this.#appendNotice(
+            'Model update failed',
+            err instanceof Error ? err.message : String(err),
+            false,
+            true,
+          );
+        });
+    };
+    list.onCancel = () => {
+      this.#closeOverlay();
+    };
+
+    const wrapper: Component = {
+      render: (w) => [
+        ansi.bold(ansi.cyan('Select Model / Engine (Enter select, Esc cancel)')),
+        ...list.render(w),
+      ],
+      handleInput: (d) => list.handleInput(d),
+      invalidate: () => list.invalidate(),
+    };
+
+    this.#overlayHandle = this.#tui.showOverlay(wrapper, {
+      anchor: 'center',
+      width: '80%',
+      minWidth: 48,
+      maxHeight: 16,
     });
     this.#tui.setFocus(wrapper);
     this.#tui.requestRender();

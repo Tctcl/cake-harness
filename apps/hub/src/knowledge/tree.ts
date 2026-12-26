@@ -214,6 +214,14 @@ interface ParsedScope {
 
 function parseScope(rawScope: string): ParsedScope {
   const trimmed = rawScope.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (trimmed === 'me') {
+    return {
+      scope: 'me',
+      scopeKind: 'me',
+      scopeLabel: 'Personal',
+      lessonDirSegments: ['me', 'lessons'],
+    };
+  }
   if (trimmed === 'global') {
     return {
       scope: 'global',
@@ -225,7 +233,7 @@ function parseScope(rawScope: string): ParsedScope {
   const slashIdx = trimmed.indexOf('/');
   if (slashIdx <= 0) {
     throw new KnowledgePathError(
-      `Invalid scope '${rawScope}'. Expected 'global', 'domain/<name>', 'project/<slug>', or 'app/<name>'.`,
+      `Invalid scope '${rawScope}'. Expected 'me', 'global', 'domain/<name>', 'project/<slug>', or 'app/<name>'.`,
     );
   }
   const kind = trimmed.slice(0, slashIdx);
@@ -660,6 +668,26 @@ export class KnowledgeTree {
     };
   }
 
+  async deleteFile(userId: string, relativePath: string): Promise<boolean> {
+    const { resolvedPath, normalizedRelative } = this.resolvePath(userId, relativePath);
+    if (!normalizedRelative.endsWith('.md')) {
+      throw new KnowledgePathError('Knowledge files must have a .md extension.');
+    }
+    try {
+      const lstat = await fs.lstat(resolvedPath);
+      if (lstat.isSymbolicLink() || !lstat.isFile()) {
+        throw new KnowledgePathError('Target is not a regular knowledge file.');
+      }
+      await fs.unlink(resolvedPath);
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return false;
+      }
+      throw err;
+    }
+  }
+
   async listFiles(userId: string): Promise<KnowledgeFileRecord[]> {
     validateUserIdSegment(userId);
     const userRoot = path.resolve(this.#dataDir, 'knowledge', userId);
@@ -741,6 +769,33 @@ export class KnowledgeTree {
       content: fileContent,
       updatedAt: stat.mtime.toISOString(),
     };
+  }
+
+  async deleteSkill(userId: string, slugOrName: string): Promise<boolean> {
+    validateUserIdSegment(userId);
+    const cleanInput = validateSkillNameInput(slugOrName);
+    const records = await this.#readAllHubSkills(userId);
+    const matched = records.find(
+      (record) => record.slug === cleanInput || record.name === cleanInput,
+    );
+    if (!matched) {
+      return false;
+    }
+    const { resolvedPath } = this.resolvePath(userId, `skills/${matched.slug}/SKILL.md`);
+    const skillDir = path.dirname(resolvedPath);
+    try {
+      const lstat = await fs.lstat(skillDir);
+      if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
+        throw new KnowledgePathError('Target is not a regular skill directory.');
+      }
+      await fs.rm(skillDir, { recursive: true, force: true });
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return false;
+      }
+      throw err;
+    }
   }
 
   async #readAllHubSkills(
@@ -1109,7 +1164,7 @@ export class KnowledgeTree {
       if (lesson.scopeKind === 'domain') {
         return domainScope !== undefined && lesson.scope === domainScope;
       }
-      return lesson.scopeKind === 'global';
+      return lesson.scopeKind === 'global' || lesson.scopeKind === 'me';
     });
 
     const scopePriority = (kind: KnowledgeScopeKind): number => {

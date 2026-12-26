@@ -34,7 +34,7 @@ const CATEGORY_PILLS: Array<{ id: CategoryFilter; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'open-subagents', label: 'OpenCode & Subagents' },
   { id: 'frontier-acp', label: 'Frontier CLIs (Local CLI)' },
-  { id: 'uncensored-zdr', label: 'Uncensored & Zero Data Retention' },
+  { id: 'uncensored-zdr', label: 'Uncensored (High W/10) & ZDR' },
   { id: 'lightspeed', label: 'Lightspeed' },
   { id: 'aggregator', label: 'Aggregators' },
 ];
@@ -98,7 +98,6 @@ function normalizeBaseUrl(url: string): string {
 function isZdrSafePlan(plan: MarketSubscriptionPlan): boolean {
   return (
     plan.category === 'uncensored-zdr' ||
-    plan.uncensoredFriendly ||
     /\bzdr\b|zero data retention|no-retention/i.test(plan.privacyPosture)
   );
 }
@@ -574,7 +573,7 @@ export function LearningMarketSection({
                 <button
                   type="button"
                   aria-pressed={uncensoredOnly}
-                  title="Zero Data Retention (ZDR): provider does not retain prompts or outputs"
+                  title="Low-refusal / uncensored-friendly plans (High W/10)"
                   className={
                     uncensoredOnly
                       ? 'learning-scope-pill learning-scope-pill--active market-toggle-pill'
@@ -582,7 +581,20 @@ export function LearningMarketSection({
                   }
                   onClick={() => setUncensoredOnly((prev) => !prev)}
                 >
-                  Uncensored / Zero Data Retention
+                  Uncensored (High W/10)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={zdrSafeOnly}
+                  title="Zero Data Retention (ZDR): provider does not retain prompts or outputs"
+                  className={
+                    zdrSafeOnly
+                      ? 'learning-scope-pill learning-scope-pill--active market-toggle-pill'
+                      : 'learning-scope-pill market-toggle-pill'
+                  }
+                  onClick={() => setZdrSafeOnly((prev) => !prev)}
+                >
+                  Zero Data Retention (ZDR)
                 </button>
               </div>
             </div>

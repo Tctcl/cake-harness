@@ -379,6 +379,9 @@ export function registerSharingRoutes(app: FastifyInstance, services: HubService
         .send({ error: parsed.error.issues[0]?.message ?? 'Invalid guest message payload' });
     }
 
+    const guestUnavailableMessage =
+      'This shared chat cannot reply right now (no Hub AI provider configured by the owner).';
+
     try {
       // Owner-Sovereign Untrusted Guest Rule: always execute on Hub PiEngine in read-only 'ask'
       // posture without touching workers, approvals, or owner thread mode/YOLO settings.
@@ -389,10 +392,24 @@ export function registerSharingRoutes(app: FastifyInstance, services: HubService
         authorName: `guest:${parsed.data.displayName}`,
         isGuest: true,
       });
+      if (result.failedImmediately) {
+        await services.eventHub.emitThreadEvent(
+          resolved.share.ownerUserId,
+          resolved.share.threadId,
+          'guest_notice',
+          {
+            message: guestUnavailableMessage,
+            level: 'error',
+          },
+        );
+      }
       return reply.status(201).send({
         ok: true,
         runId: result.runId,
         event: result.userEvent,
+        ...(result.failedImmediately
+          ? { failedImmediately: true, notice: guestUnavailableMessage }
+          : {}),
       });
     } catch (err) {
       if (err instanceof StoreNotFoundError) {
@@ -401,7 +418,18 @@ export function registerSharingRoutes(app: FastifyInstance, services: HubService
       if (err instanceof StoreConflictError) {
         return reply.status(err.statusCode).send({ error: err.message });
       }
-      throw err;
+      await services.eventHub
+        .emitThreadEvent(
+          resolved.share.ownerUserId,
+          resolved.share.threadId,
+          'guest_notice',
+          {
+            message: guestUnavailableMessage,
+            level: 'error',
+          },
+        )
+        .catch(() => undefined);
+      return reply.status(503).send({ error: guestUnavailableMessage });
     }
   });
 }

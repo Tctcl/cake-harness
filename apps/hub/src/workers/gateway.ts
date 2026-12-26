@@ -44,6 +44,9 @@ const WS_PING_INTERVAL_MS = 10_000;
 const MAX_MISSED_PONGS = 3;
 const RPC_TIMEOUT_MS = 20_000;
 const CHECKS_RPC_TIMEOUT_MS = 120_000;
+const ACP_INSTALL_RPC_TIMEOUT_MS = 180_000;
+const ACP_LOGIN_RPC_TIMEOUT_MS = 30_000;
+const ACP_PROFILE_RPC_TIMEOUT_MS = 10_000;
 const PAUSE_ACK_TIMEOUT_MS = 2_000;
 const PIENV_OPEN_TIMEOUT_MS = 10_000;
 
@@ -99,6 +102,15 @@ export class WorkerRpcError extends Error {
     this.name = 'WorkerRpcError';
   }
 }
+
+export type AcpInstallResult = Extract<
+  WorkerToHubMessage,
+  { type: 'acp_install_result' }
+>['result'];
+export type AcpLoginChallengeResult = Extract<
+  WorkerToHubMessage,
+  { type: 'acp_login_result' }
+>['result'];
 
 export interface AcpSessionListener {
   onRpc(jsonRpc: unknown): void;
@@ -310,6 +322,14 @@ export class WorkerGateway {
   readonly #identity: HubIdentity;
   readonly #liveWorkers = new Map<string, LiveWorkerConnection>();
   readonly #pendingPairings = new Map<string, PendingPairingSocket>();
+  readonly #autoConfirmCloudPairings = new Map<
+    string,
+    {
+      readonly userId: string;
+      dockerContainerId?: string | null | undefined;
+      dockerContainerState?: WorkerRecord['dockerContainerState'] | undefined;
+    }
+  >();
   readonly #pendingAuths = new WeakMap<WebSocket, PendingAuthChallenge>();
   readonly #lastChecksByThread = new Map<
     string,
@@ -414,12 +434,87 @@ export class WorkerGateway {
   // Pairing & Worker Management (strict userId scoped)
   // ---------------------------------------------------------------------------
 
-  async createPairing(userId: string): Promise<WorkerPairingSession> {
+  async createPairing(
+    userId: string,
+    options?: {
+      readonly autoConfirmCloud?: boolean | undefined;
+      readonly dockerContainerId?: string | null | undefined;
+      readonly dockerContainerState?: WorkerRecord['dockerContainerState'] | undefined;
+    },
+  ): Promise<WorkerPairingSession> {
     const id = `pair_${crypto.randomUUID()}`;
     const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
     const expiresAt = new Date(Date.now() + PAIRING_TTL_MS).toISOString();
     const stored = await this.#store.createWorkerPairing(userId, { id, code, expiresAt });
+    if (options?.autoConfirmCloud) {
+      this.#autoConfirmCloudPairings.set(id, {
+        userId,
+        ...(options.dockerContainerId !== undefined
+          ? { dockerContainerId: options.dockerContainerId }
+          : {}),
+        ...(options.dockerContainerState !== undefined
+          ? { dockerContainerState: options.dockerContainerState }
+          : {}),
+      });
+    }
     return this.#toPairingSession(stored);
+  }
+
+  /**
+   * Marks a pairing session to auto-confirm when a Hub-spawned Cloud Env container
+   * connects with `kind: 'docker'`, and optionally attaches container metadata.
+   */
+  async autoConfirmCloudPairing(
+    userId: string,
+    pairingId: string,
+    meta?: {
+      readonly dockerContainerId?: string | null | undefined;
+      readonly dockerContainerState?: WorkerRecord['dockerContainerState'] | undefined;
+    },
+  ): Promise<void> {
+    const stored = await this.#store.getWorkerPairing(userId, pairingId);
+    if (!stored) {
+      throw new StoreNotFoundError('Pairing session not found.');
+    }
+
+    const existing = this.#autoConfirmCloudPairings.get(pairingId);
+    const merged = {
+      userId,
+      dockerContainerId: meta?.dockerContainerId ?? existing?.dockerContainerId,
+      dockerContainerState: meta?.dockerContainerState ?? existing?.dockerContainerState,
+    };
+    this.#autoConfirmCloudPairings.set(pairingId, merged);
+
+    if (stored.status === 'awaiting_confirm') {
+      await this.confirmPairing(userId, pairingId, true);
+      return;
+    }
+
+    if (
+      stored.status === 'confirmed' &&
+      stored.pendingWorker &&
+      (meta?.dockerContainerId !== undefined || meta?.dockerContainerState !== undefined)
+    ) {
+      const updated = await this.#store.updateWorker(userId, stored.pendingWorker.workerId, {
+        ...(meta.dockerContainerId !== undefined
+          ? { dockerContainerId: meta.dockerContainerId }
+          : {}),
+        ...(meta.dockerContainerState !== undefined
+          ? { dockerContainerState: meta.dockerContainerState }
+          : {}),
+      });
+      if (updated) {
+        const live = this.#liveWorkers.get(updated.id);
+        if (live && live.userId === userId) {
+          live.worker = updated;
+        }
+        await this.#eventHub.broadcastWorkersUpdated(
+          userId,
+          await this.listWorkers(userId, false),
+        );
+      }
+      this.#autoConfirmCloudPairings.delete(pairingId);
+    }
   }
 
   async getPairing(userId: string, pairingId: string): Promise<WorkerPairingSession | undefined> {
@@ -477,6 +572,8 @@ export class WorkerGateway {
 
     const pendingSocket = this.#pendingPairings.get(stored.id);
     this.#pendingPairings.delete(stored.id);
+    const cloudMeta = this.#autoConfirmCloudPairings.get(stored.id);
+    this.#autoConfirmCloudPairings.delete(stored.id);
 
     if (!confirm) {
       const updated = await this.#store.updateWorkerPairing(stored.id, { status: 'rejected' });
@@ -518,6 +615,12 @@ export class WorkerGateway {
       permissions,
       acpAgents: pendingSocket?.acpAgents ?? [],
       mcpServers: pendingSocket?.mcpServers ?? [],
+      ...(cloudMeta?.dockerContainerId !== undefined
+        ? { dockerContainerId: cloudMeta.dockerContainerId }
+        : {}),
+      ...(cloudMeta?.dockerContainerState !== undefined
+        ? { dockerContainerState: cloudMeta.dockerContainerState }
+        : {}),
       createdAt: now,
     });
 
@@ -568,6 +671,33 @@ export class WorkerGateway {
       live.userId === userId &&
       live.ws.readyState === WebSocket.OPEN
     );
+  }
+
+  async renameWorker(userId: string, workerId: string, name: string): Promise<WorkerRecord> {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.length > 80) {
+      throw new StoreConflictError('Worker name must be between 1 and 80 characters.', 400);
+    }
+    const existing = await this.#store.getWorker(userId, workerId);
+    if (!existing) {
+      throw new StoreNotFoundError('Worker not found.');
+    }
+    if (existing.status === 'revoked' || existing.revokedAt !== null) {
+      throw new StoreConflictError('Revoked worker cannot be renamed.', 409);
+    }
+    const updated = await this.#store.updateWorker(userId, workerId, { name: trimmed });
+    if (!updated) {
+      throw new StoreNotFoundError('Worker not found.');
+    }
+    const live = this.#liveWorkers.get(workerId);
+    if (live && live.userId === userId) {
+      live.worker = updated;
+    }
+    await this.#eventHub.broadcastWorkersUpdated(
+      userId,
+      await this.listWorkers(userId, false),
+    );
+    return this.#enrichWorker(updated);
   }
 
   async updateWorkerPermissions(
@@ -1508,6 +1638,119 @@ export class WorkerGateway {
   }
 
   // ---------------------------------------------------------------------------
+  // Managed ACP Agent Install, Login & Profile Management
+  // ---------------------------------------------------------------------------
+
+  async installAcpAgent(
+    userId: string,
+    workerId: string,
+    agentId: AcpAgentId,
+  ): Promise<AcpInstallResult> {
+    const live = await this.#requireLiveWorker(userId, workerId);
+    const requestId = `req_${crypto.randomUUID()}`;
+    const res = await this.#sendRpc<{
+      result: AcpInstallResult;
+      acpAgents?: DetectedAcpAgent[];
+    }>(
+      live,
+      requestId,
+      'acp_install',
+      {
+        type: 'acp_install',
+        requestId,
+        agentId,
+      },
+      ACP_INSTALL_RPC_TIMEOUT_MS,
+    );
+    if (res.acpAgents !== undefined) {
+      await this.#applyRefreshedAcpAgents(userId, live, res.acpAgents);
+    }
+    return res.result;
+  }
+
+  async loginAcpAgent(
+    userId: string,
+    workerId: string,
+    agentId: AcpAgentId,
+    profile?: string,
+  ): Promise<AcpLoginChallengeResult> {
+    const live = await this.#requireLiveWorker(userId, workerId);
+    const requestId = `req_${crypto.randomUUID()}`;
+    const res = await this.#sendRpc<{
+      result: AcpLoginChallengeResult;
+      acpAgents?: DetectedAcpAgent[];
+    }>(
+      live,
+      requestId,
+      'acp_login',
+      {
+        type: 'acp_login',
+        requestId,
+        agentId,
+        ...(profile !== undefined ? { profile } : {}),
+      },
+      ACP_LOGIN_RPC_TIMEOUT_MS,
+    );
+    if (res.acpAgents !== undefined) {
+      await this.#applyRefreshedAcpAgents(userId, live, res.acpAgents);
+    }
+    return res.result;
+  }
+
+  async setAcpProfile(
+    userId: string,
+    workerId: string,
+    agentId: AcpAgentId,
+    profile: string,
+    create?: boolean,
+  ): Promise<{ readonly ok: true; readonly acpAgents: DetectedAcpAgent[] }> {
+    const live = await this.#requireLiveWorker(userId, workerId);
+    const requestId = `req_${crypto.randomUUID()}`;
+    const res = await this.#sendRpc<{
+      ok: boolean;
+      acpAgents?: DetectedAcpAgent[];
+      error?: string;
+    }>(
+      live,
+      requestId,
+      'acp_profile_set',
+      {
+        type: 'acp_profile_set',
+        requestId,
+        agentId,
+        profile,
+        ...(create !== undefined ? { create } : {}),
+      },
+      ACP_PROFILE_RPC_TIMEOUT_MS,
+    );
+    if (res.acpAgents !== undefined) {
+      await this.#applyRefreshedAcpAgents(userId, live, res.acpAgents);
+    }
+    if (!res.ok) {
+      throw new WorkerRpcError(res.error ?? `Failed to switch ACP profile for '${agentId}'.`);
+    }
+    return {
+      ok: true,
+      acpAgents: res.acpAgents ?? live.worker.acpAgents,
+    };
+  }
+
+  async #applyRefreshedAcpAgents(
+    userId: string,
+    live: LiveWorkerConnection,
+    acpAgents: DetectedAcpAgent[],
+  ): Promise<void> {
+    const updated = await this.#store.updateWorker(userId, live.workerId, { acpAgents });
+    if (updated) {
+      live.worker = updated;
+    }
+    await this.#eventHub.broadcastWorkersUpdated(
+      userId,
+      await this.listWorkers(userId, false),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // Internal WebSocket Protocol Handlers
   // ---------------------------------------------------------------------------
 
@@ -1730,6 +1973,12 @@ export class WorkerGateway {
         hubFingerprint: this.#identity.fingerprint,
         workerFingerprint,
       });
+
+      const autoConfirmMeta = this.#autoConfirmCloudPairings.get(pairing.id);
+      if (autoConfirmMeta && autoConfirmMeta.userId === pairing.userId && msg.kind === 'docker') {
+        await this.confirmPairing(pairing.userId, pairing.id, true);
+        return;
+      }
 
       if (updated) {
         this.#eventHub.broadcastPairingUpdated(
@@ -2245,6 +2494,46 @@ export class WorkerGateway {
         if (listener) {
           live.acpSessions.delete(msg.acpSessionId);
           listener.onClosed(msg.reason);
+        }
+        return;
+      }
+
+      case 'acp_install_result': {
+        const pending = live.pendingRpcs.get(msg.requestId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          live.pendingRpcs.delete(msg.requestId);
+          pending.resolve({
+            result: msg.result,
+            ...(msg.acpAgents !== undefined ? { acpAgents: msg.acpAgents } : {}),
+          });
+        }
+        return;
+      }
+
+      case 'acp_login_result': {
+        const pending = live.pendingRpcs.get(msg.requestId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          live.pendingRpcs.delete(msg.requestId);
+          pending.resolve({
+            result: msg.result,
+            ...(msg.acpAgents !== undefined ? { acpAgents: msg.acpAgents } : {}),
+          });
+        }
+        return;
+      }
+
+      case 'acp_profile_result': {
+        const pending = live.pendingRpcs.get(msg.requestId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          live.pendingRpcs.delete(msg.requestId);
+          pending.resolve({
+            ok: msg.ok,
+            ...(msg.acpAgents !== undefined ? { acpAgents: msg.acpAgents } : {}),
+            ...(msg.error !== undefined ? { error: msg.error } : {}),
+          });
         }
         return;
       }

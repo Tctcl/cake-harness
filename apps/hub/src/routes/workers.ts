@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { HubDockerStatus } from '@cake/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { StoreConflictError, StoreNotFoundError } from '../db/store.js';
+import { CloudEnvManager, DockerApiError } from '../workers/cloud-env-manager.js';
 import {
   WorkerOfflineError,
   WorkerPolicyError,
@@ -11,25 +10,50 @@ import {
 } from '../workers/gateway.js';
 import { requireAuth, type HubServices } from './context.js';
 
-const execFileAsync = promisify(execFile);
-
 function isHubDockerEnabled(): boolean {
   const raw = process.env.CAKE_ENABLE_HUB_DOCKER?.trim().toLowerCase();
   return raw === '1' || raw === 'true';
 }
 
-async function probeDockerAvailable(): Promise<boolean> {
-  try {
-    await execFileAsync('docker', ['info'], { timeout: 2500 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const ConfirmPairingSchema = z.object({
   confirm: z.boolean(),
 });
+
+const RenameWorkerSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+});
+
+const AcpAgentIdSchema = z.enum([
+  'opencode',
+  'claude',
+  'gemini',
+  'agy',
+  'codex',
+  'copilot',
+  'grok',
+]);
+
+const AcpInstallSchema = z.object({
+  agentId: AcpAgentIdSchema,
+});
+
+const AcpLoginSchema = z.object({
+  agentId: AcpAgentIdSchema,
+  profile: z.string().trim().min(1).max(64).optional(),
+});
+
+const AcpProfileSchema = z.object({
+  agentId: AcpAgentIdSchema,
+  profile: z.string().trim().min(1).max(64),
+  create: z.boolean().optional(),
+});
+
+const CreateCloudEnvSchema = z
+  .object({
+    name: z.string().trim().min(1).max(60).optional(),
+    preinstallAcp: z.array(AcpAgentIdSchema).max(7).optional(),
+  })
+  .optional();
 
 const PermissionSettingSchema = z.enum(['allow', 'ask', 'off']);
 
@@ -94,10 +118,20 @@ function handleWorkerError(reply: FastifyReply, err: unknown) {
       ...(err.callHash !== undefined ? { callHash: err.callHash } : {}),
     });
   }
+  if (err instanceof DockerApiError) {
+    return reply.status(502).send({
+      error: err.message,
+      code: 'DOCKER_API_ERROR',
+    });
+  }
   throw err;
 }
 
-export function registerWorkersRoutes(app: FastifyInstance, services: HubServices): void {
+export function registerWorkersRoutes(
+  app: FastifyInstance,
+  services: HubServices,
+  cloudEnvManager: CloudEnvManager = new CloudEnvManager(),
+): void {
   app.get('/api/workers', async (request, reply) => {
     const auth = await requireAuth(request, reply, services);
     if (!auth) {
@@ -107,6 +141,30 @@ export function registerWorkersRoutes(app: FastifyInstance, services: HubService
     const includeRevoked = queryObj.includeRevoked === 'true' || queryObj.includeRevoked === '1';
     const workers = await services.workerGateway.listWorkers(auth.user.id, includeRevoked);
     return { workers };
+  });
+
+  app.patch('/api/workers/:id', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const { id } = request.params as { id: string };
+    const parsed = RenameWorkerSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ error: parsed.error.issues[0]?.message ?? 'Invalid worker rename payload' });
+    }
+    try {
+      const worker = await services.workerGateway.renameWorker(
+        auth.user.id,
+        id,
+        parsed.data.name,
+      );
+      return { worker };
+    } catch (err) {
+      return handleWorkerError(reply, err);
+    }
   });
 
   app.post('/api/workers/pair', async (request, reply) => {
@@ -184,12 +242,30 @@ export function registerWorkersRoutes(app: FastifyInstance, services: HubService
     const enabled = isHubDockerEnabled();
     const canUseHubDocker = auth.user.canUseHubDocker;
     const dockerAvailable =
-      enabled && canUseHubDocker ? await probeDockerAvailable() : false;
+      enabled && canUseHubDocker ? await cloudEnvManager.probeAvailable() : false;
+
+    if (!enabled) {
+      const status: HubDockerStatus = {
+        enabled,
+        dockerAvailable,
+        canUseHubDocker,
+      };
+      return status;
+    }
+
+    const workers = await services.workerGateway.listWorkers(auth.user.id, false);
+    const activeCount = workers.filter(
+      (w) =>
+        w.kind === 'docker' &&
+        (w.status === 'online' || w.dockerContainerState === 'running'),
+    ).length;
 
     const status: HubDockerStatus = {
       enabled,
       dockerAvailable,
       canUseHubDocker,
+      image: cloudEnvManager.image,
+      activeCount,
     };
     return status;
   });
@@ -208,21 +284,247 @@ export function registerWorkersRoutes(app: FastifyInstance, services: HubService
     if (!isHubDockerEnabled()) {
       return reply.status(503).send({
         error:
-          'Hub Docker sandbox is disabled on this server (set CAKE_ENABLE_HUB_DOCKER=1 and mount Docker to enable).',
+          'Hub Docker sandbox is disabled on this server (set CAKE_ENABLE_HUB_DOCKER=1 and configure DOCKER_HOST to enable).',
         code: 'DOCKER_DISABLED',
       });
     }
-    const dockerAvailable = await probeDockerAvailable();
+
+    const parsed = CreateCloudEnvSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ error: parsed.error.issues[0]?.message ?? 'Invalid cloud env payload' });
+    }
+
+    const dockerAvailable = await cloudEnvManager.probeAvailable();
     if (!dockerAvailable) {
       return reply.status(503).send({
-        error: 'Docker daemon is not reachable on the Hub host (docker info failed).',
+        error: 'Docker Engine API is not reachable on the Hub host.',
         code: 'DOCKER_UNAVAILABLE',
       });
     }
-    return reply.status(503).send({
-      error: 'Docker sandbox container runtime is not provisioned in this build.',
-      code: 'DOCKER_NOT_PROVISIONED',
+
+    const name = parsed.data?.name ?? 'Cloud Env';
+    const pairing = await services.workerGateway.createPairing(auth.user.id, {
+      autoConfirmCloud: true,
     });
+    const hubInternalUrl =
+      process.env.CAKE_INTERNAL_HUB_URL?.trim() ||
+      process.env.PUBLIC_URL?.trim() ||
+      cloudEnvManager.hubInternalUrl;
+
+    try {
+      const created = await cloudEnvManager.createCloudEnv({
+        userId: auth.user.id,
+        name,
+        hubInternalUrl,
+        pairCode: pairing.code,
+        preinstallAcp: parsed.data?.preinstallAcp,
+      });
+
+      await services.workerGateway.autoConfirmCloudPairing(auth.user.id, pairing.id, {
+        dockerContainerId: created.containerId,
+        dockerContainerState: 'running',
+      });
+
+      return reply.status(201).send({
+        containerId: created.containerId,
+        name,
+        pairingId: pairing.id,
+        state: 'creating',
+      });
+    } catch (err) {
+      return handleWorkerError(reply, err);
+    }
+  });
+
+  app.post('/api/workers/:id/docker/start', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    if (!auth.user.canUseHubDocker) {
+      return reply.status(403).send({
+        error: 'Hub Docker sandbox access is not permitted for this user.',
+        code: 'DOCKER_FORBIDDEN',
+      });
+    }
+    const { id } = request.params as { id: string };
+    const worker = await services.workerGateway.getWorker(auth.user.id, id);
+    if (!worker) {
+      return reply.status(404).send({ error: 'Worker not found.' });
+    }
+    if (worker.kind !== 'docker' || !worker.dockerContainerId) {
+      return reply.status(409).send({
+        error: 'Worker is not a Hub-managed Docker cloud environment.',
+      });
+    }
+    try {
+      await cloudEnvManager.startContainer(worker.dockerContainerId);
+      await services.store.updateWorker(auth.user.id, id, {
+        dockerContainerState: 'running',
+      });
+      await services.eventHub.broadcastWorkersUpdated(
+        auth.user.id,
+        await services.workerGateway.listWorkers(auth.user.id, false),
+      );
+      return { ok: true, containerId: worker.dockerContainerId, state: 'running' };
+    } catch (err) {
+      return handleWorkerError(reply, err);
+    }
+  });
+
+  app.post('/api/workers/:id/docker/stop', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    if (!auth.user.canUseHubDocker) {
+      return reply.status(403).send({
+        error: 'Hub Docker sandbox access is not permitted for this user.',
+        code: 'DOCKER_FORBIDDEN',
+      });
+    }
+    const { id } = request.params as { id: string };
+    const worker = await services.workerGateway.getWorker(auth.user.id, id);
+    if (!worker) {
+      return reply.status(404).send({ error: 'Worker not found.' });
+    }
+    if (worker.kind !== 'docker' || !worker.dockerContainerId) {
+      return reply.status(409).send({
+        error: 'Worker is not a Hub-managed Docker cloud environment.',
+      });
+    }
+    try {
+      await cloudEnvManager.stopContainer(worker.dockerContainerId);
+      await services.store.updateWorker(auth.user.id, id, {
+        dockerContainerState: 'stopped',
+      });
+      await services.eventHub.broadcastWorkersUpdated(
+        auth.user.id,
+        await services.workerGateway.listWorkers(auth.user.id, false),
+      );
+      return { ok: true, containerId: worker.dockerContainerId, state: 'stopped' };
+    } catch (err) {
+      return handleWorkerError(reply, err);
+    }
+  });
+
+  app.delete('/api/workers/:id/docker', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    if (!auth.user.canUseHubDocker) {
+      return reply.status(403).send({
+        error: 'Hub Docker sandbox access is not permitted for this user.',
+        code: 'DOCKER_FORBIDDEN',
+      });
+    }
+    const { id } = request.params as { id: string };
+    const worker = await services.workerGateway.getWorker(auth.user.id, id);
+    if (!worker) {
+      return reply.status(404).send({ error: 'Worker not found.' });
+    }
+    if (worker.kind !== 'docker' || !worker.dockerContainerId) {
+      return reply.status(409).send({
+        error: 'Worker is not a Hub-managed Docker cloud environment.',
+      });
+    }
+    const queryObj = request.query as { deleteVolume?: string };
+    const deleteVolume =
+      queryObj.deleteVolume === '1' || queryObj.deleteVolume === 'true';
+
+    try {
+      await cloudEnvManager.removeContainer(worker.dockerContainerId, deleteVolume);
+      await services.store.updateWorker(auth.user.id, id, {
+        dockerContainerState: 'stopped',
+      });
+      await services.workerGateway.revokeWorker(auth.user.id, id);
+      return {
+        ok: true,
+        containerId: worker.dockerContainerId,
+        deletedVolume: deleteVolume,
+      };
+    } catch (err) {
+      return handleWorkerError(reply, err);
+    }
+  });
+
+  app.post('/api/workers/:id/acp/install', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const { id } = request.params as { id: string };
+    const parsed = AcpInstallSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ error: parsed.error.issues[0]?.message ?? 'Invalid ACP install payload' });
+    }
+    try {
+      const result = await services.workerGateway.installAcpAgent(
+        auth.user.id,
+        id,
+        parsed.data.agentId,
+      );
+      const worker = await services.workerGateway.getWorker(auth.user.id, id);
+      return { result, ...(worker ? { acpAgents: worker.acpAgents } : {}) };
+    } catch (err) {
+      return handleWorkerError(reply, err);
+    }
+  });
+
+  app.post('/api/workers/:id/acp/login', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const { id } = request.params as { id: string };
+    const parsed = AcpLoginSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ error: parsed.error.issues[0]?.message ?? 'Invalid ACP login payload' });
+    }
+    try {
+      const result = await services.workerGateway.loginAcpAgent(
+        auth.user.id,
+        id,
+        parsed.data.agentId,
+        parsed.data.profile,
+      );
+      const worker = await services.workerGateway.getWorker(auth.user.id, id);
+      return { result, ...(worker ? { acpAgents: worker.acpAgents } : {}) };
+    } catch (err) {
+      return handleWorkerError(reply, err);
+    }
+  });
+
+  app.post('/api/workers/:id/acp/profile', async (request, reply) => {
+    const auth = await requireAuth(request, reply, services);
+    if (!auth) {
+      return;
+    }
+    const { id } = request.params as { id: string };
+    const parsed = AcpProfileSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ error: parsed.error.issues[0]?.message ?? 'Invalid ACP profile payload' });
+    }
+    try {
+      return await services.workerGateway.setAcpProfile(
+        auth.user.id,
+        id,
+        parsed.data.agentId,
+        parsed.data.profile,
+        parsed.data.create,
+      );
+    } catch (err) {
+      return handleWorkerError(reply, err);
+    }
   });
 
   app.get('/api/workers/:id/worktrees', async (request, reply) => {

@@ -19,6 +19,7 @@ import { BACKGROUND_CONTEXT, type Context } from '@earendil-works/chord/context'
 import { openNodeSqliteDatabase } from '@earendil-works/chord/sqlite/node';
 import { openPostgresStore } from 'chord-postgres';
 import type {
+  AdminAuditEntry,
   AgentMode,
   ApiKeySummary,
   ApprovalRecord,
@@ -29,6 +30,7 @@ import type {
   BridgedMcpServerSummary,
   CustomEndpointRecord,
   DetectedAcpAgent,
+  HubSharedKeySummary,
   InvitePublic,
   PermissionMode,
   ProjectMemberRecord,
@@ -56,13 +58,16 @@ import type {
   WorkerRecord,
 } from '@cake/shared';
 import {
+  AdminAuditTable,
   ApiKeysTable,
   ApprovalsTable,
   ArtifactsTable,
   CustomEndpointsTable,
   HUB_OWNER,
+  HubSharedKeysTable,
   InvitesTable,
   MutationsTable,
+  PasswordResetsTable,
   ProjectMembersTable,
   ProjectsTable,
   PushSubsTable,
@@ -79,12 +84,15 @@ import {
   WorkerActivityTable,
   WorkerPairingsTable,
   WorkersTable,
+  type AdminAuditRow,
   type ApiKeyRow,
   type ApprovalRow,
   type ArtifactRow,
   type CustomEndpointRow,
+  type HubSharedKeyRow,
   type InviteRow,
   type MutationRow,
+  type PasswordResetRow,
   type ProjectMemberRow,
   type ProjectRow,
   type PushSubRow,
@@ -151,6 +159,9 @@ interface HubTables {
   readonly artifacts: OwnerTable;
   readonly shareLinks: OwnerTable;
   readonly remoteMcpServers: OwnerTable;
+  readonly passwordResets: OwnerTable;
+  readonly adminAudit: OwnerTable;
+  readonly hubSharedKeys: OwnerTable;
 }
 
 const NOOP_FENCE = {
@@ -187,6 +198,8 @@ function toUserPublic(row: UserRow): UserPublic {
     username: row.username,
     isAdmin: row.isAdmin,
     canUseHubDocker: row.canUseHubDocker,
+    disabled: Boolean(row.disabled),
+    monthlyBudgetUsd: row.monthlyBudgetUsd ?? null,
     createdAt: row.createdAt,
   };
 }
@@ -195,9 +208,37 @@ function toInvitePublic(row: InviteRow): InvitePublic {
   return {
     token: row.token,
     createdBy: row.createdBy,
+    canUseHubDocker: row.canUseHubDocker,
+    monthlyBudgetUsd: row.monthlyBudgetUsd ?? null,
+    note: row.note ?? null,
     expiresAt: row.expiresAt,
     usedBy: row.usedBy ?? null,
     usedAt: row.usedAt ?? null,
+    createdAt: row.createdAt,
+  };
+}
+
+function toAdminAuditEntry(row: AdminAuditRow): AdminAuditEntry {
+  return {
+    id: row.id,
+    actorUserId: row.actorUserId,
+    actorUsername: row.actorUsername,
+    targetUserId: row.targetUserId ?? null,
+    targetUsername: row.targetUsername ?? null,
+    action: row.action,
+    detail: row.detail,
+    createdAt: row.createdAt,
+  };
+}
+
+function toHubSharedKeySummary(row: HubSharedKeyRow): HubSharedKeySummary {
+  return {
+    id: row.id,
+    provider: row.provider,
+    label: row.label,
+    last4: row.last4,
+    enabled: row.enabled,
+    defaultMonthlyCapUsd: row.defaultMonthlyCapUsd ?? null,
     createdAt: row.createdAt,
   };
 }
@@ -233,6 +274,8 @@ function toProjectRecord(row: ProjectRow): ProjectRecord {
 }
 
 function toThreadRecord(row: ThreadRow): ThreadRecord {
+  const kickstartStep: 1 | 2 | undefined =
+    row.kickstartStep === 1 || row.kickstartStep === 2 ? row.kickstartStep : undefined;
   return {
     id: row.id,
     userId: row.userId,
@@ -246,6 +289,13 @@ function toThreadRecord(row: ThreadRow): ThreadRecord {
     mode: row.mode as AgentMode,
     permissionMode: row.permissionMode as PermissionMode,
     status: row.status as StatusKind,
+    ...(kickstartStep !== undefined ? { kickstartStep } : {}),
+    ...(row.kickstartStep2Engine !== undefined
+      ? { kickstartStep2Engine: row.kickstartStep2Engine }
+      : {}),
+    ...(row.kickstartStep2Model !== undefined
+      ? { kickstartStep2Model: row.kickstartStep2Model }
+      : {}),
     updatedAt: row.updatedAt,
     createdAt: row.createdAt,
   };
@@ -412,6 +462,15 @@ function toWorkerRecord(row: WorkerRow): WorkerRecord {
     permissions: JSON.parse(row.permissionsJson) as WorkerHubPermissions,
     acpAgents: JSON.parse(row.acpAgentsJson) as DetectedAcpAgent[],
     mcpServers: JSON.parse(row.mcpServersJson) as BridgedMcpServerSummary[],
+    ...(row.dockerContainerId !== undefined
+      ? { dockerContainerId: row.dockerContainerId }
+      : {}),
+    ...(row.dockerContainerState !== undefined
+      ? {
+          dockerContainerState:
+            row.dockerContainerState as NonNullable<WorkerRecord['dockerContainerState']>,
+        }
+      : {}),
     createdAt: row.createdAt,
     revokedAt: row.revokedAt ?? null,
   };
@@ -603,6 +662,9 @@ export class HubStore {
       artifacts: declared.declare(ArtifactsTable),
       shareLinks: declared.declare(ShareLinksTable),
       remoteMcpServers: declared.declare(RemoteMcpServersTable),
+      passwordResets: declared.declare(PasswordResetsTable),
+      adminAudit: declared.declare(AdminAuditTable),
+      hubSharedKeys: declared.declare(HubSharedKeysTable),
     };
     await declared.prepare(context);
 
@@ -693,6 +755,341 @@ export class HubStore {
     return row ? toUserPublic(row as UserRow) : undefined;
   }
 
+  async getUserRowById(
+    userId: string,
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<UserRow | undefined> {
+    const row = await this.chord.read(
+      (exec) => this.#tables.users.get(exec, [userId], context),
+      context,
+    );
+    return row as UserRow | undefined;
+  }
+
+  async listAllUsers(context: Context = BACKGROUND_CONTEXT): Promise<UserPublic[]> {
+    const q = query(UsersTable);
+    const rows = await this.chord.read(
+      (exec) => this.#tables.users.select(exec, q.condition, q.order, 1000, context),
+      context,
+    );
+    return (rows as UserRow[])
+      .map(toUserPublic)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async updateUserAdmin(
+    userId: string,
+    patch: {
+      readonly isAdmin?: boolean | undefined;
+      readonly canUseHubDocker?: boolean | undefined;
+      readonly disabled?: boolean | undefined;
+      readonly monthlyBudgetUsd?: number | null | undefined;
+    },
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<UserPublic | undefined> {
+    let updated: UserPublic | undefined;
+    await this.chord.commit(
+      [
+        {
+          order: 'write',
+          apply: async (step) => {
+            const raw = await this.#tables.users.get(step, [userId], context);
+            const existing = raw as UserRow | undefined;
+            if (!existing) {
+              return [];
+            }
+            const nextMonthlyBudget =
+              patch.monthlyBudgetUsd === undefined
+                ? existing.monthlyBudgetUsd
+                : patch.monthlyBudgetUsd === null
+                  ? undefined
+                  : patch.monthlyBudgetUsd;
+            const nextDisabled =
+              patch.disabled === undefined ? existing.disabled : patch.disabled;
+            const next: UserRow = {
+              id: existing.id,
+              username: existing.username,
+              passwordHash: existing.passwordHash,
+              isAdmin: patch.isAdmin ?? existing.isAdmin,
+              canUseHubDocker: patch.canUseHubDocker ?? existing.canUseHubDocker,
+              ...(nextDisabled !== undefined ? { disabled: nextDisabled } : {}),
+              ...(nextMonthlyBudget !== undefined ? { monthlyBudgetUsd: nextMonthlyBudget } : {}),
+              createdAt: existing.createdAt,
+            };
+            updated = toUserPublic(next);
+            return [await this.#tables.users.put(step, this.#tables.users.encode(next))];
+          },
+        },
+      ],
+      NOOP_FENCE,
+      context,
+    );
+    return updated;
+  }
+
+  async updateUserPassword(
+    userId: string,
+    passwordHash: string,
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<boolean> {
+    let updated = false;
+    await this.chord.commit(
+      [
+        {
+          order: 'write',
+          apply: async (step) => {
+            const raw = await this.#tables.users.get(step, [userId], context);
+            const existing = raw as UserRow | undefined;
+            if (!existing) {
+              return [];
+            }
+            const next: UserRow = {
+              ...existing,
+              passwordHash,
+            };
+            updated = true;
+            return [await this.#tables.users.put(step, this.#tables.users.encode(next))];
+          },
+        },
+      ],
+      NOOP_FENCE,
+      context,
+    );
+    return updated;
+  }
+
+  async deleteSessionsForUser(
+    userId: string,
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<number> {
+    const q = query(SessionsTable).where((t) => eq(t.userId, userId));
+    let deletedCount = 0;
+    await this.chord.commit(
+      [
+        {
+          order: 'write',
+          apply: async (step) => {
+            const rows = (await this.#tables.sessions.select(
+              step,
+              q.condition,
+              q.order,
+              500,
+              context,
+            )) as SessionRow[];
+            const writes = [];
+            for (const row of rows) {
+              const del = await deleteRowInStep(step, this.#tables.sessions, { id: row.id });
+              deletedCount += del.count;
+              writes.push(del);
+            }
+            return writes;
+          },
+        },
+      ],
+      NOOP_FENCE,
+      context,
+    );
+    return deletedCount;
+  }
+
+  async setSessionAssist(
+    sessionId: string,
+    actingAsUserId: string | null,
+    startedAt?: string | null,
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<SessionRow | undefined> {
+    let updated: SessionRow | undefined;
+    await this.chord.commit(
+      [
+        {
+          order: 'write',
+          apply: async (step) => {
+            const raw = await this.#tables.sessions.get(step, [sessionId], context);
+            const existing = raw as SessionRow | undefined;
+            if (!existing) {
+              return [];
+            }
+            const next: SessionRow =
+              actingAsUserId === null
+                ? {
+                    id: existing.id,
+                    userId: existing.userId,
+                    tokenHash: existing.tokenHash,
+                    expiresAt: existing.expiresAt,
+                    createdAt: existing.createdAt,
+                  }
+                : {
+                    id: existing.id,
+                    userId: existing.userId,
+                    tokenHash: existing.tokenHash,
+                    expiresAt: existing.expiresAt,
+                    createdAt: existing.createdAt,
+                    actingAsUserId,
+                    assistStartedAt: startedAt ?? new Date().toISOString(),
+                  };
+            updated = next;
+            return [await this.#tables.sessions.put(step, this.#tables.sessions.encode(next))];
+          },
+        },
+      ],
+      NOOP_FENCE,
+      context,
+    );
+    return updated;
+  }
+
+  async deleteUserAndCleanup(
+    userId: string,
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<boolean> {
+    let deleted = false;
+    await this.chord.commit(
+      [
+        {
+          order: 'write',
+          apply: async (step) => {
+            const raw = await this.#tables.users.get(step, [userId], context);
+            if (!raw) {
+              return [];
+            }
+            const writes = [];
+            const deleteWhere = async <TRow extends Record<string, unknown>>(
+              table: OwnerTable,
+              q: { condition: Parameters<OwnerTable['select']>[1]; order: Parameters<OwnerTable['select']>[2] },
+              keyField: keyof TRow & string,
+            ) => {
+              for (;;) {
+                const rows = (await table.select(
+                  step,
+                  q.condition,
+                  q.order,
+                  500,
+                  context,
+                )) as TRow[];
+                if (rows.length === 0) {
+                  break;
+                }
+                for (const row of rows) {
+                  const keyVal = row[keyField];
+                  if (typeof keyVal === 'string' || typeof keyVal === 'number') {
+                    writes.push(await deleteRowInStep(step, table, { [keyField]: keyVal }));
+                  }
+                }
+                if (rows.length < 500) {
+                  break;
+                }
+              }
+            };
+
+            await deleteWhere<SessionRow>(
+              this.#tables.sessions,
+              query(SessionsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<PasswordResetRow>(
+              this.#tables.passwordResets,
+              query(PasswordResetsTable).where((t) => eq(t.userId, userId)),
+              'token',
+            );
+            await deleteWhere<ApiKeyRow>(
+              this.#tables.apiKeys,
+              query(ApiKeysTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<CustomEndpointRow>(
+              this.#tables.customEndpoints,
+              query(CustomEndpointsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<TaskRouteRow>(
+              this.#tables.taskRoutes,
+              query(TaskRoutesTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<SubscriptionRow>(
+              this.#tables.subscriptions,
+              query(SubscriptionsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<PushSubRow>(
+              this.#tables.pushSubs,
+              query(PushSubsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<RemoteMcpServerRow>(
+              this.#tables.remoteMcpServers,
+              query(RemoteMcpServersTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<ProjectMemberRow>(
+              this.#tables.projectMembers,
+              query(ProjectMembersTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<WorkerPairingRow>(
+              this.#tables.workerPairings,
+              query(WorkerPairingsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<WorkerRow>(
+              this.#tables.workers,
+              query(WorkersTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<ThreadDraftRow>(
+              this.#tables.threadDrafts,
+              query(ThreadDraftsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<ApprovalRow>(
+              this.#tables.approvals,
+              query(ApprovalsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<MutationRow>(
+              this.#tables.mutations,
+              query(MutationsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<ShareLinkRow>(
+              this.#tables.shareLinks,
+              query(ShareLinksTable).where((t) => eq(t.ownerUserId, userId)),
+              'token',
+            );
+            await deleteWhere<ArtifactRow>(
+              this.#tables.artifacts,
+              query(ArtifactsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<ThreadEventRow>(
+              this.#tables.threadEvents,
+              query(ThreadEventsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<ThreadRow>(
+              this.#tables.threads,
+              query(ThreadsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+            await deleteWhere<ProjectRow>(
+              this.#tables.projects,
+              query(ProjectsTable).where((t) => eq(t.userId, userId)),
+              'id',
+            );
+
+            const userDel = await deleteRowInStep(step, this.#tables.users, { id: userId });
+            writes.push(userDel);
+            deleted = userDel.count > 0;
+            return writes;
+          },
+        },
+      ],
+      NOOP_FENCE,
+      context,
+    );
+    return deleted;
+  }
+
   async createSession(
     input: {
       userId: string;
@@ -758,14 +1155,21 @@ export class HubStore {
       token: string;
       createdBy: string;
       canUseHubDocker: boolean;
+      monthlyBudgetUsd?: number | null | undefined;
+      note?: string | null | undefined;
       expiresAt: string;
     },
     context: Context = BACKGROUND_CONTEXT,
   ): Promise<InvitePublic> {
+    const cleanNote = input.note?.trim() || undefined;
     const row: InviteRow = {
       token: input.token,
       createdBy: input.createdBy,
       canUseHubDocker: input.canUseHubDocker,
+      ...(input.monthlyBudgetUsd !== undefined && input.monthlyBudgetUsd !== null
+        ? { monthlyBudgetUsd: input.monthlyBudgetUsd }
+        : {}),
+      ...(cleanNote !== undefined ? { note: cleanNote } : {}),
       expiresAt: input.expiresAt,
       createdAt: new Date().toISOString(),
     };
@@ -844,6 +1248,9 @@ export class HubStore {
               passwordHash: input.passwordHash,
               isAdmin: false,
               canUseHubDocker: invite.canUseHubDocker,
+              ...(invite.monthlyBudgetUsd !== undefined
+                ? { monthlyBudgetUsd: invite.monthlyBudgetUsd }
+                : {}),
               createdAt: now,
             };
             const w1 = await this.#tables.invites.put(step, this.#tables.invites.encode(updatedInvite));
@@ -1349,6 +1756,104 @@ export class HubStore {
     return deletedTotal > 0;
   }
 
+  /**
+   * Owner-only project delete: deletes the project and all project_members rows,
+   * and detaches any threads (setting projectId = null) so chats are preserved.
+   */
+  async deleteProject(
+    userId: string,
+    projectId: string,
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<boolean> {
+    const membersQ = query(ProjectMembersTable).where((t) => eq(t.projectId, projectId));
+    const threadsQ = query(ThreadsTable).where((t) => eq(t.projectId, projectId));
+    const now = new Date().toISOString();
+    let deleted = false;
+
+    await this.chord.commit(
+      [
+        {
+          order: 'write',
+          apply: async (step) => {
+            const rawProj = await this.#tables.projects.get(step, [projectId], context);
+            const project = rawProj as ProjectRow | undefined;
+            if (!project) {
+              return [];
+            }
+            if (project.userId !== userId) {
+              const callerMemberQ = query(ProjectMembersTable).where((t) =>
+                and(eq(t.projectId, projectId), eq(t.userId, userId)),
+              );
+              const callerMembers = await this.#tables.projectMembers.select(
+                step,
+                callerMemberQ.condition,
+                callerMemberQ.order,
+                1,
+                context,
+              );
+              if (callerMembers.length === 0) {
+                return [];
+              }
+              throw new StoreConflictError('Only the project owner can delete this project.', 403);
+            }
+
+            const writes = [];
+
+            for (;;) {
+              const threadRows = (await this.#tables.threads.select(
+                step,
+                threadsQ.condition,
+                threadsQ.order,
+                500,
+                context,
+              )) as ThreadRow[];
+              if (threadRows.length === 0) {
+                break;
+              }
+              for (const threadRow of threadRows) {
+                const { projectId: _removed, ...rest } = threadRow;
+                const detached: ThreadRow = {
+                  ...rest,
+                  updatedAt: now,
+                };
+                writes.push(
+                  await this.#tables.threads.put(step, this.#tables.threads.encode(detached)),
+                );
+              }
+            }
+
+            for (;;) {
+              const memberRows = (await this.#tables.projectMembers.select(
+                step,
+                membersQ.condition,
+                membersQ.order,
+                200,
+                context,
+              )) as ProjectMemberRow[];
+              if (memberRows.length === 0) {
+                break;
+              }
+              for (const memberRow of memberRows) {
+                writes.push(
+                  await deleteRowInStep(step, this.#tables.projectMembers, { id: memberRow.id }),
+                );
+              }
+            }
+
+            const projDel = await deleteRowInStep(step, this.#tables.projects, { id: projectId });
+            writes.push(projDel);
+            deleted = projDel.count > 0;
+            return writes;
+          },
+        },
+      ],
+      NOOP_FENCE,
+      context,
+    );
+
+    return deleted;
+  }
+
   // ---------------------------------------------------------------------------
   // Threads & ThreadEvents (strict userId isolation + atomic monotonic seq)
   // ---------------------------------------------------------------------------
@@ -1357,14 +1862,75 @@ export class HubStore {
     userId: string,
     context: Context = BACKGROUND_CONTEXT,
   ): Promise<ThreadRecord[]> {
-    const q = query(ThreadsTable)
+    const ownedQ = query(ThreadsTable)
       .where((t) => eq(t.userId, userId))
       .orderBy((t) => t.updatedAt, 'desc');
-    const rows = await this.chord.read(
-      (exec) => this.#tables.threads.select(exec, q.condition, q.order, 200, context),
+    const memberQ = query(ProjectMembersTable).where((t) => eq(t.userId, userId));
+    const ownedProjectsQ = query(ProjectsTable).where((t) => eq(t.userId, userId));
+
+    const { ownedThreads, memberships, ownedProjects } = await this.chord.readTransaction(
+      async (exec) => {
+        const threadRows = await this.#tables.threads.select(
+          exec,
+          ownedQ.condition,
+          ownedQ.order,
+          200,
+          context,
+        );
+        const memberRows = await this.#tables.projectMembers.select(
+          exec,
+          memberQ.condition,
+          memberQ.order,
+          200,
+          context,
+        );
+        const projectRows = await this.#tables.projects.select(
+          exec,
+          ownedProjectsQ.condition,
+          ownedProjectsQ.order,
+          200,
+          context,
+        );
+        return {
+          ownedThreads: threadRows as ThreadRow[],
+          memberships: memberRows as ProjectMemberRow[],
+          ownedProjects: projectRows as ProjectRow[],
+        };
+      },
       context,
     );
-    return (rows as ThreadRow[]).map(toThreadRecord);
+
+    const byId = new Map<string, ThreadRecord>();
+    for (const row of ownedThreads) {
+      byId.set(row.id, toThreadRecord(row));
+    }
+
+    const accessibleProjectIds = new Set<string>([
+      ...memberships.map((m) => m.projectId),
+      ...ownedProjects.map((p) => p.id),
+    ]);
+
+    for (const projectId of accessibleProjectIds) {
+      const projThreadsQ = query(ThreadsTable).where((t) => eq(t.projectId, projectId));
+      const projThreads = (await this.chord.read(
+        (exec) =>
+          this.#tables.threads.select(
+            exec,
+            projThreadsQ.condition,
+            projThreadsQ.order,
+            200,
+            context,
+          ),
+        context,
+      )) as ThreadRow[];
+      for (const row of projThreads) {
+        if (!byId.has(row.id)) {
+          byId.set(row.id, toThreadRecord(row));
+        }
+      }
+    }
+
+    return [...byId.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   async getThread(
@@ -1377,10 +1943,19 @@ export class HubStore {
       context,
     );
     const row = raw as ThreadRow | undefined;
-    if (!row || row.userId !== userId) {
+    if (!row) {
       return undefined;
     }
-    return toThreadRecord(row);
+    if (row.userId === userId) {
+      return toThreadRecord(row);
+    }
+    if (row.projectId) {
+      const project = await this.getProject(userId, row.projectId, context);
+      if (project) {
+        return toThreadRecord(row);
+      }
+    }
+    return undefined;
   }
 
   async getThreadWithInternal(
@@ -1414,6 +1989,9 @@ export class HubStore {
       mode?: AgentMode | undefined;
       permissionMode?: PermissionMode | undefined;
       status?: StatusKind | undefined;
+      kickstartStep?: 1 | 2 | null | undefined;
+      kickstartStep2Engine?: string | null | undefined;
+      kickstartStep2Model?: string | null | undefined;
     },
     context: Context = BACKGROUND_CONTEXT,
   ): Promise<ThreadRecord> {
@@ -1432,6 +2010,11 @@ export class HubStore {
       mode: input.mode ?? 'ask',
       permissionMode: input.permissionMode ?? 'ask',
       status: input.status ?? 'finished',
+      ...(input.kickstartStep === 1 || input.kickstartStep === 2
+        ? { kickstartStep: input.kickstartStep }
+        : {}),
+      ...(input.kickstartStep2Engine ? { kickstartStep2Engine: input.kickstartStep2Engine } : {}),
+      ...(input.kickstartStep2Model ? { kickstartStep2Model: input.kickstartStep2Model } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -1454,6 +2037,9 @@ export class HubStore {
       mode?: AgentMode | undefined;
       permissionMode?: PermissionMode | undefined;
       status?: StatusKind | undefined;
+      kickstartStep?: 1 | 2 | null | undefined;
+      kickstartStep2Engine?: string | null | undefined;
+      kickstartStep2Model?: string | null | undefined;
     },
     context: Context = BACKGROUND_CONTEXT,
   ): Promise<ThreadRecord | undefined> {
@@ -1482,6 +2068,24 @@ export class HubStore {
                 : patch.worktreePath === null
                   ? undefined
                   : patch.worktreePath;
+            const nextKickstartStep =
+              patch.kickstartStep === undefined
+                ? existing.kickstartStep
+                : patch.kickstartStep === null
+                  ? undefined
+                  : patch.kickstartStep;
+            const nextKickstartStep2Engine =
+              patch.kickstartStep2Engine === undefined
+                ? existing.kickstartStep2Engine
+                : patch.kickstartStep2Engine === null
+                  ? undefined
+                  : patch.kickstartStep2Engine;
+            const nextKickstartStep2Model =
+              patch.kickstartStep2Model === undefined
+                ? existing.kickstartStep2Model
+                : patch.kickstartStep2Model === null
+                  ? undefined
+                  : patch.kickstartStep2Model;
 
             const next: ThreadRow = {
               id: existing.id,
@@ -1503,6 +2107,13 @@ export class HubStore {
               mode: patch.mode ?? existing.mode,
               permissionMode: patch.permissionMode ?? existing.permissionMode,
               status: patch.status ?? existing.status,
+              ...(nextKickstartStep !== undefined ? { kickstartStep: nextKickstartStep } : {}),
+              ...(nextKickstartStep2Engine !== undefined
+                ? { kickstartStep2Engine: nextKickstartStep2Engine }
+                : {}),
+              ...(nextKickstartStep2Model !== undefined
+                ? { kickstartStep2Model: nextKickstartStep2Model }
+                : {}),
               createdAt: existing.createdAt,
               updatedAt: new Date().toISOString(),
             };
@@ -1700,11 +2311,16 @@ export class HubStore {
     limit = 1000,
     context: Context = BACKGROUND_CONTEXT,
   ): Promise<ThreadEvent[]> {
+    const thread = await this.getThread(userId, threadId, context);
+    if (!thread) {
+      return [];
+    }
+    const ownerUserId = thread.userId;
     const q = query(ThreadEventsTable)
       .where((t) =>
         afterSeq > 0
-          ? and(eq(t.userId, userId), eq(t.threadId, threadId), gt(t.seq, afterSeq))
-          : and(eq(t.userId, userId), eq(t.threadId, threadId)),
+          ? and(eq(t.userId, ownerUserId), eq(t.threadId, threadId), gt(t.seq, afterSeq))
+          : and(eq(t.userId, ownerUserId), eq(t.threadId, threadId)),
       )
       .orderBy((t) => t.seq, 'asc');
     const rows = await this.chord.read(
@@ -2697,6 +3313,8 @@ export class HubStore {
       readonly permissions: WorkerHubPermissions;
       readonly acpAgents: DetectedAcpAgent[];
       readonly mcpServers: BridgedMcpServerSummary[];
+      readonly dockerContainerId?: string | null | undefined;
+      readonly dockerContainerState?: WorkerRecord['dockerContainerState'] | undefined;
       readonly createdAt?: string | undefined;
       readonly revokedAt?: string | null | undefined;
     },
@@ -2718,6 +3336,10 @@ export class HubStore {
       permissionsJson: JSON.stringify(worker.permissions),
       acpAgentsJson: JSON.stringify(worker.acpAgents),
       mcpServersJson: JSON.stringify(worker.mcpServers),
+      ...(worker.dockerContainerId ? { dockerContainerId: worker.dockerContainerId } : {}),
+      ...(worker.dockerContainerState
+        ? { dockerContainerState: worker.dockerContainerState }
+        : {}),
       createdAt: now,
       ...(worker.revokedAt ? { revokedAt: worker.revokedAt } : {}),
     };
@@ -2787,6 +3409,8 @@ export class HubStore {
       readonly permissions?: WorkerHubPermissions | undefined;
       readonly acpAgents?: DetectedAcpAgent[] | undefined;
       readonly mcpServers?: BridgedMcpServerSummary[] | undefined;
+      readonly dockerContainerId?: string | null | undefined;
+      readonly dockerContainerState?: WorkerRecord['dockerContainerState'] | undefined;
       readonly revokedAt?: string | null | undefined;
     },
     context: Context = BACKGROUND_CONTEXT,
@@ -2814,6 +3438,18 @@ export class HubStore {
                 : patch.revokedAt === null
                   ? undefined
                   : patch.revokedAt;
+            const nextDockerContainerId =
+              patch.dockerContainerId === undefined
+                ? existing.dockerContainerId
+                : patch.dockerContainerId === null
+                  ? undefined
+                  : patch.dockerContainerId;
+            const nextDockerContainerState =
+              patch.dockerContainerState === undefined
+                ? existing.dockerContainerState
+                : patch.dockerContainerState === null
+                  ? undefined
+                  : patch.dockerContainerState;
 
             const next: WorkerRow = {
               id: existing.id,
@@ -2842,6 +3478,12 @@ export class HubStore {
                 patch.mcpServers !== undefined
                   ? JSON.stringify(patch.mcpServers)
                   : existing.mcpServersJson,
+              ...(nextDockerContainerId !== undefined
+                ? { dockerContainerId: nextDockerContainerId }
+                : {}),
+              ...(nextDockerContainerState !== undefined
+                ? { dockerContainerState: nextDockerContainerState }
+                : {}),
               createdAt: existing.createdAt,
               ...(nextRevokedAt !== undefined ? { revokedAt: nextRevokedAt } : {}),
             };
@@ -3484,6 +4126,304 @@ export class HubStore {
       context,
     );
     return deleted;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Admin Control Plane: Password Resets, Audit Log, Hub Shared Keys & Spend
+  // ---------------------------------------------------------------------------
+
+  async createPasswordReset(
+    input: {
+      readonly token: string;
+      readonly userId: string;
+      readonly createdBy: string;
+      readonly expiresAt: string;
+    },
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<PasswordResetRow> {
+    const row: PasswordResetRow = {
+      token: input.token,
+      userId: input.userId,
+      createdBy: input.createdBy,
+      expiresAt: input.expiresAt,
+      createdAt: new Date().toISOString(),
+    };
+    await this.chord.commit([putWrite(this.#tables.passwordResets, row)], NOOP_FENCE, context);
+    return row;
+  }
+
+  async redeemPasswordReset(
+    token: string,
+    newPasswordHash: string,
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<UserPublic> {
+    const now = new Date().toISOString();
+    let updatedUser: UserPublic | undefined;
+
+    await this.chord.commit(
+      [
+        {
+          order: 'write',
+          apply: async (step) => {
+            const rawReset = await this.#tables.passwordResets.get(step, [token], context);
+            const reset = rawReset as PasswordResetRow | undefined;
+            if (!reset || reset.usedAt !== undefined || reset.expiresAt <= now) {
+              throw new StoreConflictError('Invalid or expired password reset token.', 400);
+            }
+
+            const rawUser = await this.#tables.users.get(step, [reset.userId], context);
+            const user = rawUser as UserRow | undefined;
+            if (!user) {
+              throw new StoreConflictError('User account no longer exists.', 404);
+            }
+            if (user.disabled) {
+              throw new StoreConflictError('This account has been disabled by an administrator.', 403);
+            }
+
+            const nextReset: PasswordResetRow = { ...reset, usedAt: now };
+            const nextUser: UserRow = { ...user, passwordHash: newPasswordHash };
+            updatedUser = toUserPublic(nextUser);
+
+            const writes = [
+              await this.#tables.passwordResets.put(
+                step,
+                this.#tables.passwordResets.encode(nextReset),
+              ),
+              await this.#tables.users.put(step, this.#tables.users.encode(nextUser)),
+            ];
+
+            const sessionsQ = query(SessionsTable).where((t) => eq(t.userId, user.id));
+            const sessions = (await this.#tables.sessions.select(
+              step,
+              sessionsQ.condition,
+              sessionsQ.order,
+              500,
+              context,
+            )) as SessionRow[];
+            for (const s of sessions) {
+              writes.push(await deleteRowInStep(step, this.#tables.sessions, { id: s.id }));
+            }
+
+            return writes;
+          },
+        },
+      ],
+      NOOP_FENCE,
+      context,
+    );
+
+    if (!updatedUser) {
+      throw new Error('Failed to redeem password reset.');
+    }
+    return updatedUser;
+  }
+
+  async recordAdminAudit(
+    input: {
+      readonly actorUserId: string;
+      readonly actorUsername: string;
+      readonly targetUserId?: string | null | undefined;
+      readonly targetUsername?: string | null | undefined;
+      readonly action: string;
+      readonly detail: string;
+    },
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<AdminAuditEntry> {
+    const row: AdminAuditRow = {
+      id: `aud_${crypto.randomUUID()}`,
+      actorUserId: input.actorUserId,
+      actorUsername: input.actorUsername,
+      ...(input.targetUserId ? { targetUserId: input.targetUserId } : {}),
+      ...(input.targetUsername ? { targetUsername: input.targetUsername } : {}),
+      action: input.action,
+      detail: input.detail,
+      createdAt: new Date().toISOString(),
+    };
+    await this.chord.commit([putWrite(this.#tables.adminAudit, row)], NOOP_FENCE, context);
+    return toAdminAuditEntry(row);
+  }
+
+  async listAdminAudit(
+    limit = 100,
+    targetUserId?: string,
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<AdminAuditEntry[]> {
+    const capped = Math.max(1, Math.min(limit, 500));
+    const q = targetUserId
+      ? query(AdminAuditTable)
+          .where((t) => eq(t.targetUserId, targetUserId))
+          .orderBy((t) => t.createdAt, 'desc')
+      : query(AdminAuditTable).orderBy((t) => t.createdAt, 'desc');
+    const rows = await this.chord.read(
+      (exec) => this.#tables.adminAudit.select(exec, q.condition, q.order, capped, context),
+      context,
+    );
+    return (rows as AdminAuditRow[]).map(toAdminAuditEntry);
+  }
+
+  async listHubSharedKeys(context: Context = BACKGROUND_CONTEXT): Promise<HubSharedKeySummary[]> {
+    const q = query(HubSharedKeysTable).orderBy((t) => t.createdAt, 'desc');
+    const rows = await this.chord.read(
+      (exec) => this.#tables.hubSharedKeys.select(exec, q.condition, q.order, 200, context),
+      context,
+    );
+    return (rows as HubSharedKeyRow[]).map(toHubSharedKeySummary);
+  }
+
+  async upsertHubSharedKey(
+    input: {
+      readonly id?: string | undefined;
+      readonly provider: string;
+      readonly label: string;
+      readonly encryptedValue: string;
+      readonly last4: string;
+      readonly enabled?: boolean | undefined;
+      readonly defaultMonthlyCapUsd?: number | null | undefined;
+      readonly createdBy: string;
+    },
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<HubSharedKeySummary> {
+    const normalizedProvider = input.provider.trim().toLowerCase();
+    const now = new Date().toISOString();
+    let result: HubSharedKeySummary | undefined;
+
+    await this.chord.commit(
+      [
+        {
+          order: 'write',
+          apply: async (step) => {
+            let existing: HubSharedKeyRow | undefined;
+            if (input.id) {
+              const raw = await this.#tables.hubSharedKeys.get(step, [input.id], context);
+              existing = raw as HubSharedKeyRow | undefined;
+            } else {
+              const byProvider = query(HubSharedKeysTable).where((t) =>
+                eq(t.provider, normalizedProvider),
+              );
+              const rows = (await this.#tables.hubSharedKeys.select(
+                step,
+                byProvider.condition,
+                byProvider.order,
+                1,
+                context,
+              )) as HubSharedKeyRow[];
+              existing = rows[0];
+            }
+
+            const nextCap =
+              input.defaultMonthlyCapUsd === undefined
+                ? existing?.defaultMonthlyCapUsd
+                : input.defaultMonthlyCapUsd === null
+                  ? undefined
+                  : input.defaultMonthlyCapUsd;
+
+            const row: HubSharedKeyRow = {
+              id: existing?.id ?? input.id ?? `hsk_${crypto.randomUUID()}`,
+              provider: normalizedProvider,
+              label: input.label,
+              encryptedValue: input.encryptedValue,
+              last4: input.last4,
+              enabled: input.enabled ?? existing?.enabled ?? true,
+              ...(nextCap !== undefined ? { defaultMonthlyCapUsd: nextCap } : {}),
+              createdBy: input.createdBy,
+              createdAt: existing?.createdAt ?? now,
+            };
+            result = toHubSharedKeySummary(row);
+            return [
+              await this.#tables.hubSharedKeys.put(step, this.#tables.hubSharedKeys.encode(row)),
+            ];
+          },
+        },
+      ],
+      NOOP_FENCE,
+      context,
+    );
+
+    if (!result) {
+      throw new Error('Failed to upsert Hub shared key.');
+    }
+    return result;
+  }
+
+  async deleteHubSharedKey(
+    id: string,
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<boolean> {
+    let deleted = false;
+    await this.chord.commit(
+      [
+        {
+          order: 'write',
+          apply: async (step) => {
+            const raw = await this.#tables.hubSharedKeys.get(step, [id], context);
+            if (!raw) {
+              return [];
+            }
+            const res = await deleteRowInStep(step, this.#tables.hubSharedKeys, { id });
+            deleted = res.count > 0;
+            return [res];
+          },
+        },
+      ],
+      NOOP_FENCE,
+      context,
+    );
+    return deleted;
+  }
+
+  async getHubSharedKeyByProvider(
+    provider: string,
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<
+    | {
+        readonly id: string;
+        readonly provider: string;
+        readonly label: string;
+        readonly encryptedValue: string;
+        readonly last4: string;
+        readonly enabled: boolean;
+        readonly defaultMonthlyCapUsd: number | null;
+        readonly createdBy: string;
+        readonly createdAt: string;
+      }
+    | undefined
+  > {
+    const normalizedProvider = provider.trim().toLowerCase();
+    const q = query(HubSharedKeysTable).where((t) => eq(t.provider, normalizedProvider));
+    const rows = (await this.chord.read(
+      (exec) => this.#tables.hubSharedKeys.select(exec, q.condition, q.order, 10, context),
+      context,
+    )) as HubSharedKeyRow[];
+    const match = rows.find((r) => r.enabled) ?? rows[0];
+    if (!match) {
+      return undefined;
+    }
+    return {
+      id: match.id,
+      provider: match.provider,
+      label: match.label,
+      encryptedValue: match.encryptedValue,
+      last4: match.last4,
+      enabled: match.enabled,
+      defaultMonthlyCapUsd: match.defaultMonthlyCapUsd ?? null,
+      createdBy: match.createdBy,
+      createdAt: match.createdAt,
+    };
+  }
+
+  async getUserMonthSpendUsd(
+    userId: string,
+    context: Context = BACKGROUND_CONTEXT,
+  ): Promise<number> {
+    const now = new Date();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0));
+    const sinceIso = new Date(monthStart.getTime() - 1).toISOString();
+    const runs = await this.listRunsSince(userId, sinceIso, context);
+    let total = 0;
+    for (const run of runs) {
+      total += run.costUsd;
+    }
+    return Number(total.toFixed(6));
   }
 }
 

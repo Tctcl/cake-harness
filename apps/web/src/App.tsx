@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ActiveRunSummary,
+  AdminAssistState,
   AgentMode,
   ApprovalRecord,
   CustomEndpointRecord,
@@ -26,7 +27,9 @@ import {
   connectEventStream,
   createProject,
   createThread,
+  deleteProject,
   deleteThread,
+  forkThread,
   getActiveRuns,
   getAuthStatus,
   getThread,
@@ -48,14 +51,20 @@ import {
   saveThreadDraft,
   sendMessage,
   setPauseAll,
+  steerThread,
+  stopAdminAssist,
   stopThread,
+  subscribePush,
   updateProject,
   updateThread,
+  type ImageAttachmentInput,
+  type StreamConnectionStatus,
 } from './api/client.ts';
 import { AppFrame, type ScreenId } from './components/AppFrame.tsx';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import { ChangesScreen } from './components/ChangesScreen.tsx';
 import { ChatScreen, type KickstartPendingState } from './components/ChatScreen.tsx';
+import { CommandPalette } from './components/CommandPalette.tsx';
 import { VERIFY_APP_PROMPT } from './components/Composer.tsx';
 import { EnvironmentsScreen } from './components/EnvironmentsScreen.tsx';
 import { KickstartModal } from './components/KickstartModal.tsx';
@@ -94,14 +103,73 @@ function getInitialInviteToken(): string | null {
   }
 }
 
-function getInitialThreadId(): string | null {
+function getInitialResetToken(): string | null {
   try {
     const params = new URLSearchParams(window.location.search);
-    const thread = params.get('thread');
-    return thread && thread.trim() ? thread.trim() : null;
+    const token = params.get('reset');
+    return token && token.trim() ? token.trim() : null;
   } catch {
     return null;
   }
+}
+
+function getInitialNextSsoPath(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const next = params.get('next');
+    if (
+      next &&
+      next.startsWith('/api/sso/') &&
+      !next.startsWith('//') &&
+      !next.includes('\\')
+    ) {
+      return next;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function extractThreadIdFromUrl(url: URL): string | null {
+  const threadParam = url.searchParams.get('thread');
+  if (threadParam && threadParam.trim()) {
+    return threadParam.trim();
+  }
+  const pathMatch = /^\/threads\/([^/?#]+)/.exec(url.pathname);
+  if (pathMatch && pathMatch[1]) {
+    try {
+      const decoded = decodeURIComponent(pathMatch[1]).trim();
+      return decoded || null;
+    } catch {
+      return pathMatch[1].trim() || null;
+    }
+  }
+  return null;
+}
+
+function getInitialThreadId(): string | null {
+  try {
+    return extractThreadIdFromUrl(new URL(window.location.href));
+  } catch {
+    return null;
+  }
+}
+
+function arrayBufferToBase64Url(buf: ArrayBuffer | null): string {
+  if (!buf) {
+    return '';
+  }
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  for (const b of bytes) {
+    binary += String.fromCharCode(b);
+  }
+  return window
+    .btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
 }
 
 const VALID_SCREENS = new Set<ScreenId>([
@@ -129,12 +197,102 @@ const DRAFT_SYNC_DEBOUNCE_MS = 600;
 const DRAFT_ACTIVE_TYPING_GRACE_MS = 1500;
 
 function mergeEvents(existing: ThreadEvent[], incoming: ThreadEvent): ThreadEvent[] {
-  if (existing.some((e) => e.seq === incoming.seq)) {
+  if (incoming.seq <= 0) {
+    if (incoming.type === 'assistant_delta') {
+      const hasFinal = existing.some(
+        (e) =>
+          e.seq > 0 &&
+          e.type === 'assistant_message' &&
+          e.payload.messageId === incoming.payload.messageId,
+      );
+      if (hasFinal) {
+        return existing;
+      }
+      const existingIdx = existing.findIndex(
+        (e) =>
+          e.seq <= 0 &&
+          e.type === 'assistant_delta' &&
+          e.payload.messageId === incoming.payload.messageId,
+      );
+      if (existingIdx !== -1) {
+        const prev = existing[existingIdx];
+        if (prev && prev.type === 'assistant_delta') {
+          const next = [...existing];
+          next[existingIdx] = {
+            ...prev,
+            timestamp: incoming.timestamp,
+            payload: {
+              ...prev.payload,
+              delta: prev.payload.delta + incoming.payload.delta,
+            },
+          };
+          return next;
+        }
+      }
+    } else if (incoming.type === 'tool_output_delta') {
+      const hasResult = existing.some(
+        (e) =>
+          e.seq > 0 &&
+          e.type === 'tool_result' &&
+          e.payload.callId === incoming.payload.toolCallId,
+      );
+      if (hasResult) {
+        return existing;
+      }
+      const existingIdx = existing.findIndex(
+        (e) =>
+          e.seq <= 0 &&
+          e.type === 'tool_output_delta' &&
+          e.payload.toolCallId === incoming.payload.toolCallId,
+      );
+      if (existingIdx !== -1) {
+        const prev = existing[existingIdx];
+        if (prev && prev.type === 'tool_output_delta') {
+          const next = [...existing];
+          next[existingIdx] = {
+            ...prev,
+            timestamp: incoming.timestamp,
+            payload: {
+              ...prev.payload,
+              chunk: prev.payload.chunk + incoming.payload.chunk,
+            },
+          };
+          return next;
+        }
+      }
+    }
+    return [...existing, incoming];
+  }
+
+  const persisted = existing.filter((e) => e.seq > 0);
+  if (persisted.some((e) => e.seq === incoming.seq)) {
     return existing;
   }
-  const next = [...existing, incoming];
-  next.sort((a, b) => a.seq - b.seq);
-  return next;
+  persisted.push(incoming);
+  persisted.sort((a, b) => a.seq - b.seq);
+
+  const ephemeral = existing.filter((e) => {
+    if (e.seq > 0) {
+      return false;
+    }
+    if (incoming.type === 'assistant_message' && e.type === 'assistant_delta') {
+      return e.payload.messageId !== incoming.payload.messageId;
+    }
+    if (
+      (incoming.type === 'run_completed' ||
+        incoming.type === 'run_failed' ||
+        incoming.type === 'run_paused') &&
+      (e.type === 'assistant_delta' || e.type === 'tool_output_delta')
+    ) {
+      return e.payload.runId !== incoming.payload.runId;
+    }
+    if (incoming.type === 'tool_result' && e.type === 'tool_output_delta') {
+      return e.payload.toolCallId !== incoming.payload.callId;
+    }
+    return true;
+  });
+
+  return [...persisted, ...ephemeral];
 }
 
 function deriveThreadFromEvent(thread: ThreadRecord, event: ThreadEvent): ThreadRecord {
@@ -185,7 +343,11 @@ function AuthenticatedApp() {
   const [bootstrapTokenRequired, setBootstrapTokenRequired] = useState(false);
   const [user, setUser] = useState<UserPublic | null>(null);
   const [instanceInfo, setInstanceInfo] = useState<InstanceInfo | null>(null);
+  const [assistState, setAssistState] = useState<AdminAssistState | null>(null);
+  const [hasHubSharedKey, setHasHubSharedKey] = useState(false);
   const [inviteToken] = useState<string | null>(() => getInitialInviteToken());
+  const [resetToken] = useState<string | null>(() => getInitialResetToken());
+  const [nextSsoPath] = useState<string | null>(() => getInitialNextSsoPath());
   const [initialThreadId] = useState<string | null>(() => getInitialThreadId());
 
   const [activeScreen, setActiveScreen] = useState<ScreenId>(() =>
@@ -218,6 +380,7 @@ function AuthenticatedApp() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(
     undefined,
   );
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [kickstartOpen, setKickstartOpen] = useState(false);
   const [sharesByThread, setSharesByThread] = useState<Record<string, ShareLinkRecord | null>>({});
   const [kickstartPendingByThread, setKickstartPendingByThread] = useState<
@@ -225,6 +388,7 @@ function AuthenticatedApp() {
   >({});
   const [theme, setTheme] = useState<ThemePreference>(() => getStoredTheme());
   const [defaultModelId, setDefaultModelId] = useState<string>(() => getStoredDefaultModel());
+  const [sseReconnecting, setSseReconnecting] = useState(false);
 
   const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mobileSettingsTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -273,9 +437,9 @@ function AuthenticatedApp() {
       }
       try {
         const parsed = new URL(data.url, window.location.origin);
-        const threadParam = parsed.searchParams.get('thread');
-        if (threadParam && threadParam.trim()) {
-          setActiveThreadId(threadParam.trim());
+        const targetThreadId = extractThreadIdFromUrl(parsed);
+        if (targetThreadId) {
+          setActiveThreadId(targetThreadId);
           setActiveScreen('chat');
         }
       } catch {
@@ -419,8 +583,18 @@ function AuthenticatedApp() {
         if (!active) return;
         setNeedsBootstrap(status.needsBootstrap);
         setBootstrapTokenRequired(Boolean(status.bootstrapTokenRequired));
-        setUser(status.authenticated ? status.user : null);
         setInstanceInfo(status.instance ?? null);
+        setAssistState(status.assist ?? null);
+        setHasHubSharedKey(Boolean(status.hasHubSharedKey));
+        if (status.authenticated && status.user) {
+          if (nextSsoPath && nextSsoPath.startsWith('/api/sso/')) {
+            window.location.assign(nextSsoPath);
+            return;
+          }
+          setUser(status.user);
+        } else {
+          setUser(null);
+        }
       })
       .catch(() => {
         if (!active) return;
@@ -432,7 +606,7 @@ function AuthenticatedApp() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [nextSsoPath]);
 
   useEffect(() => {
     if (!user) {
@@ -440,6 +614,46 @@ function AuthenticatedApp() {
     }
     void refreshWorkspace();
   }, [user, refreshWorkspace]);
+
+  useEffect(() => {
+    if (!user) {
+      return;
+    }
+    if (
+      typeof window === 'undefined' ||
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window) ||
+      !('Notification' in window) ||
+      Notification.permission !== 'granted'
+    ) {
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const reg =
+          (await navigator.serviceWorker.getRegistration('/sw.js')) ??
+          (await navigator.serviceWorker.register('/sw.js', { scope: '/' }));
+        await navigator.serviceWorker.ready;
+        if (!active) return;
+        const sub = await reg.pushManager.getSubscription();
+        if (!sub || !active) return;
+        const json = sub.toJSON();
+        const p256dh = json.keys?.p256dh || arrayBufferToBase64Url(sub.getKey('p256dh'));
+        const auth = json.keys?.auth || arrayBufferToBase64Url(sub.getKey('auth'));
+        if (!p256dh || !auth || !active) return;
+        await subscribePush({
+          endpoint: sub.endpoint,
+          keys: { p256dh, auth },
+        });
+      } catch {
+        // Ignore silent push subscription sync failures.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     if (!user || !activeThreadId) {
@@ -453,8 +667,16 @@ function AuthenticatedApp() {
       return;
     }
 
+    setSseReconnecting(false);
     const disconnect = connectEventStream({
       afterSeq: latestSeqRef.current,
+      onStatus: (status: StreamConnectionStatus) => {
+        if (status === 'open') {
+          setSseReconnecting(false);
+        } else if (status === 'reconnecting' || status === 'closed') {
+          setSseReconnecting(true);
+        }
+      },
       onEvent: (event) => {
         if (event.seq > latestSeqRef.current) {
           latestSeqRef.current = event.seq;
@@ -590,7 +812,13 @@ function AuthenticatedApp() {
     if (!events || events.length === 0) {
       return 0;
     }
-    return events[events.length - 1]?.seq ?? 0;
+    let maxSeq = 0;
+    for (const ev of events) {
+      if (ev.seq > maxSeq) {
+        maxSeq = ev.seq;
+      }
+    }
+    return maxSeq;
   };
 
   const handleDraftChange = (threadId: string, value: string): void => {
@@ -693,6 +921,7 @@ function AuthenticatedApp() {
     agentEngine: string;
     model: string;
     mode: AgentMode;
+    attachments?: ImageAttachmentInput[] | undefined;
   }): Promise<void> => {
     const derivedTitle =
       input.title?.trim() || input.text.split('\n')[0]?.slice(0, 64) || 'New chat';
@@ -710,6 +939,7 @@ function AuthenticatedApp() {
       mode: input.mode,
       permissionMode: 'ask',
       initialMessage: input.text,
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       clientMutationId: crypto.randomUUID(),
     });
 
@@ -767,6 +997,17 @@ function AuthenticatedApp() {
     }
   };
 
+  const handleDeleteProject = async (projectId: string): Promise<void> => {
+    await deleteProject(projectId);
+    setProjects((prev) => prev.filter((p) => p.id !== projectId));
+    if (selectedProjectId === projectId) {
+      setSelectedProjectId(null);
+    }
+    setThreads((prev) =>
+      prev.map((t) => (t.projectId === projectId ? { ...t, projectId: null } : t)),
+    );
+  };
+
   const handleTogglePauseAll = async (): Promise<void> => {
     const next = !pausedAll;
     setPausedAll(next);
@@ -790,10 +1031,57 @@ function AuthenticatedApp() {
     setSettingsOpen(true);
   };
 
+  const resetScopedWorkspaceView = (): void => {
+    setSelectedProjectId(null);
+    setActiveThreadId(null);
+    setActiveScreen('start');
+    setThreads([]);
+    setProjects([]);
+    setThreadEvents({});
+    setThreadApprovals({});
+    setDraftsByThread({});
+    setChangedFilesByThread({});
+    setSharesByThread({});
+    setKickstartPendingByThread({});
+    setWorkers([]);
+    setHasApiKeys(false);
+    setWorkspaceLoaded(false);
+  };
+
+  const syncAfterAssistChange = async (): Promise<void> => {
+    resetScopedWorkspaceView();
+    const status = await getAuthStatus();
+    setInstanceInfo(status.instance ?? null);
+    setAssistState(status.assist ?? null);
+    setHasHubSharedKey(Boolean(status.hasHubSharedKey));
+    setUser(status.authenticated ? status.user : null);
+    if (status.authenticated && status.user) {
+      await refreshWorkspace();
+    }
+  };
+
+  const handleStartAssist = async (): Promise<void> => {
+    await syncAfterAssistChange();
+  };
+
+  const handleExitAssist = async (): Promise<void> => {
+    await stopAdminAssist();
+    await syncAfterAssistChange();
+  };
+
+  const handlePauseAllHub = async (): Promise<void> => {
+    setPausedAll(true);
+    const active = await getActiveRuns();
+    setActiveRuns(active.runs);
+    setPausedAll(active.pausedAll);
+  };
+
   const handleLogout = async (): Promise<void> => {
     await logout();
     setSettingsOpen(false);
     setUser(null);
+    setAssistState(null);
+    setHasHubSharedKey(false);
     setThreads([]);
     setProjects([]);
     setActiveThreadId(null);
@@ -844,6 +1132,9 @@ function AuthenticatedApp() {
     }
     try {
       const url = new URL(window.location.href);
+      if (/^\/threads\/[^/?#]+/.test(url.pathname)) {
+        url.pathname = '/';
+      }
       url.searchParams.set('screen', activeScreen);
       if (activeThreadId) {
         url.searchParams.set('thread', activeThreadId);
@@ -863,6 +1154,7 @@ function AuthenticatedApp() {
   const hasConfiguredProvider =
     !workspaceLoaded ||
     hasApiKeys ||
+    hasHubSharedKey ||
     customEndpoints.length > 0 ||
     workers.some((w) => w.status === 'online');
 
@@ -876,19 +1168,98 @@ function AuthenticatedApp() {
         needsBootstrap={needsBootstrap}
         bootstrapTokenRequired={bootstrapTokenRequired}
         initialInviteToken={inviteToken}
+        initialResetToken={resetToken}
+        instanceInfo={instanceInfo}
         onAuthenticated={(authedUser) => {
           setNeedsBootstrap(false);
           setBootstrapTokenRequired(false);
+          if (nextSsoPath && nextSsoPath.startsWith('/api/sso/')) {
+            window.location.assign(nextSsoPath);
+            return;
+          }
           setUser(authedUser);
+          void getAuthStatus()
+            .then((status) => {
+              setAssistState(status.assist ?? null);
+              setHasHubSharedKey(Boolean(status.hasHubSharedKey));
+            })
+            .catch(() => {});
         }}
       />
     );
   }
 
+  const effectiveKickstartPending: KickstartPendingState | null = (() => {
+    if (!currentThread) return null;
+    const localPending = kickstartPendingByThread[currentThread.id];
+    if (currentThread.kickstartStep === 2) {
+      return null;
+    }
+    if (currentThread.kickstartStep === 1 && currentThread.projectId) {
+      return {
+        projectId: currentThread.projectId,
+        step2AgentEngine:
+          currentThread.kickstartStep2Engine ??
+          localPending?.step2AgentEngine ??
+          currentThread.agentEngine,
+        step2Model:
+          currentThread.kickstartStep2Model ??
+          localPending?.step2Model ??
+          currentThread.model,
+      };
+    }
+    return localPending ?? null;
+  })();
+
+  useEffect(() => {
+    if (!user) {
+      return;
+    }
+    const handleGlobalShortcuts = (event: KeyboardEvent): void => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.altKey) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === 'k') {
+        event.preventDefault();
+        setSettingsOpen(false);
+        setKickstartOpen(false);
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (key === 'n' && !event.shiftKey) {
+        event.preventDefault();
+        setCommandPaletteOpen(false);
+        setSettingsOpen(false);
+        setKickstartOpen(false);
+        setActiveScreen('start');
+        return;
+      }
+      if (event.key === ',') {
+        event.preventDefault();
+        setCommandPaletteOpen(false);
+        setKickstartOpen(false);
+        setSettingsInitialTab('account');
+        setSettingsOpen(true);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalShortcuts);
+    return () => window.removeEventListener('keydown', handleGlobalShortcuts);
+  }, [user]);
+
   return (
     <>
+      {sseReconnecting && (
+        <div className="sse-reconnecting-pill" role="status" aria-live="polite">
+          <span className="sse-reconnecting-pill__dot" aria-hidden="true" />
+          <span>Reconnecting…</span>
+        </div>
+      )}
       <AppFrame
         instanceInfo={instanceInfo}
+        assistState={assistState}
+        onExitAssist={handleExitAssist}
         activeScreen={activeScreen}
         onNavigate={(screen) => {
           if (screen === 'chat' && !activeThreadId && threads[0]) {
@@ -911,10 +1282,15 @@ function AuthenticatedApp() {
         onDismissPauseAllError={() => setPauseAllError(null)}
         onTogglePauseAll={handleTogglePauseAll}
         onOpenSettings={() => openSettings()}
+        onOpenCommandPalette={() => {
+          setSettingsOpen(false);
+          setCommandPaletteOpen(true);
+        }}
         settingsTriggerRef={settingsTriggerRef}
       >
         {activeScreen === 'start' && (
           <StartScreen
+            instanceInfo={instanceInfo}
             projects={projects}
             workers={workers}
             customEndpoints={customEndpoints}
@@ -929,9 +1305,11 @@ function AuthenticatedApp() {
             onSelectThread={handleSelectThread}
             onDeleteThread={handleDeleteThread}
             onOpenSettings={openSettings}
+            onOpenEnvironments={() => setActiveScreen('environments')}
             onOpenKickstart={() => setKickstartOpen(true)}
             onOpenLearning={() => setActiveScreen('learning')}
             onProjectUpdated={handleProjectUpdated}
+            onDeleteProject={handleDeleteProject}
             onCreateProject={handleCreateProject}
             kickstartTriggerRef={kickstartTriggerRef}
             mobileSettingsTriggerRef={mobileSettingsTriggerRef}
@@ -956,9 +1334,7 @@ function AuthenticatedApp() {
             pausedAll={pausedAll}
             draft={currentThreadId ? (draftsByThread[currentThreadId] ?? '') : ''}
             threadShare={currentThreadId ? sharesByThread[currentThreadId] : undefined}
-            kickstartPending={
-              currentThreadId ? (kickstartPendingByThread[currentThreadId] ?? null) : null
-            }
+            kickstartPending={effectiveKickstartPending}
             onDraftChange={(value) => {
               if (!currentThreadId) return;
               handleDraftChange(currentThreadId, value);
@@ -967,18 +1343,21 @@ function AuthenticatedApp() {
               setSharesByThread((prev) => ({ ...prev, [threadId]: share }));
             }}
             onStartKickstartStep2={
-              currentThreadId && kickstartPendingByThread[currentThreadId]
+              currentThread && effectiveKickstartPending
                 ? async () => {
-                    const pending = kickstartPendingByThread[currentThreadId];
-                    if (!pending) return;
-                    await kickstartProjectStep2(pending.projectId, {
-                      threadId: currentThreadId,
-                      agentEngine: pending.step2AgentEngine,
-                      model: pending.step2Model,
+                    await kickstartProjectStep2(effectiveKickstartPending.projectId, {
+                      threadId: currentThread.id,
+                      agentEngine: effectiveKickstartPending.step2AgentEngine,
+                      model: effectiveKickstartPending.step2Model,
                     });
+                    setThreads((prev) =>
+                      prev.map((t) =>
+                        t.id === currentThread.id ? { ...t, kickstartStep: 2 } : t,
+                      ),
+                    );
                     setKickstartPendingByThread((prev) => {
                       const next = { ...prev };
-                      delete next[currentThreadId];
+                      delete next[currentThread.id];
                       return next;
                     });
                     void getActiveRuns()
@@ -1037,16 +1416,43 @@ function AuthenticatedApp() {
                 prev.map((t) => (t.id === updated.id ? updated : t)),
               );
             }}
-            onSendMessage={async (text, modeOverride) => {
+            onSendMessage={async (text, modeOverride, attachments) => {
               if (!currentThreadId || !currentThread) return;
               await sendMessage(currentThreadId, {
                 text,
                 mode: modeOverride ?? currentThread.mode,
                 permissionMode: currentThread.permissionMode,
                 model: currentThread.model,
+                ...(attachments?.length ? { attachments } : {}),
                 clientMutationId: crypto.randomUUID(),
               });
               flushDraftReset(currentThreadId);
+            }}
+            onSteerThread={async (steerText) => {
+              if (!currentThreadId) return;
+              await steerThread(currentThreadId, steerText);
+              flushDraftReset(currentThreadId);
+            }}
+            onForkFromSeq={async (seq) => {
+              if (!currentThreadId) return;
+              const forked = await forkThread(currentThreadId, seq);
+              setThreads((prev) => [
+                forked.thread,
+                ...prev.filter((t) => t.id !== forked.thread.id),
+              ]);
+              setThreadEvents((prev) => ({
+                ...prev,
+                [forked.thread.id]: [...forked.events].sort((a, b) => a.seq - b.seq),
+              }));
+              if (forked.approvals) {
+                const approvals = forked.approvals;
+                setThreadApprovals((prev) => ({
+                  ...prev,
+                  [forked.thread.id]: approvals,
+                }));
+              }
+              setActiveThreadId(forked.thread.id);
+              setActiveScreen('chat');
             }}
             onStopThread={async () => {
               if (!currentThreadId) return;
@@ -1232,11 +1638,13 @@ function AuthenticatedApp() {
         initialTab={settingsInitialTab}
         instanceInfo={instanceInfo}
         user={user}
+        assistState={assistState}
         workers={workers}
         projects={projects}
         customEndpoints={customEndpoints}
         onCustomEndpointsChange={setCustomEndpoints}
         onKeysChanged={setHasApiKeys}
+        onHubSharedKeysChanged={setHasHubSharedKey}
         onShareRevoked={(token) => {
           setSharesByThread((prev) => {
             const next = { ...prev };
@@ -1248,6 +1656,9 @@ function AuthenticatedApp() {
             return next;
           });
         }}
+        onStartAssist={handleStartAssist}
+        onExitAssist={handleExitAssist}
+        onPauseAllHub={handlePauseAllHub}
         theme={theme}
         onThemeChange={setTheme}
         defaultModelId={defaultModelId}
@@ -1256,6 +1667,26 @@ function AuthenticatedApp() {
         onClose={() => setSettingsOpen(false)}
         returnFocusRef={settingsTriggerRef}
         fallbackReturnFocusRef={mobileSettingsTriggerRef}
+      />
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        threads={threads}
+        projects={projects}
+        pausedAll={pausedAll}
+        canSeeAdminTab={user.isAdmin || Boolean(assistState?.active)}
+        onNavigate={(screen) => {
+          if (screen === 'chat' && !activeThreadId && threads[0]) {
+            setActiveThreadId(threads[0].id);
+          }
+          setActiveScreen(screen);
+        }}
+        onSelectThread={handleSelectThread}
+        onSelectProject={setSelectedProjectId}
+        onNewChat={() => setActiveScreen('start')}
+        onOpenSettings={(tab) => openSettings(tab)}
+        onTogglePauseAll={handleTogglePauseAll}
       />
     </>
   );

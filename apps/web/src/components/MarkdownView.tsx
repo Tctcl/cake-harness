@@ -418,9 +418,841 @@ function renderInline(
   return nodes;
 }
 
+type HighlightLang =
+  | 'ts'
+  | 'tsx'
+  | 'js'
+  | 'jsx'
+  | 'py'
+  | 'rs'
+  | 'go'
+  | 'sh'
+  | 'bash'
+  | 'json'
+  | 'css'
+  | 'html'
+  | 'sql';
+
+type TokenKind = 'plain' | 'comment' | 'string' | 'keyword' | 'number' | 'type';
+
+interface CodeToken {
+  kind: TokenKind;
+  text: string;
+}
+
+function normalizeHighlightLang(rawLang: string): HighlightLang | null {
+  const clean = rawLang.trim().toLowerCase();
+  switch (clean) {
+    case 'ts':
+    case 'typescript':
+    case 'mts':
+    case 'cts':
+      return 'ts';
+    case 'tsx':
+      return 'tsx';
+    case 'js':
+    case 'javascript':
+    case 'mjs':
+    case 'cjs':
+      return 'js';
+    case 'jsx':
+      return 'jsx';
+    case 'py':
+    case 'python':
+      return 'py';
+    case 'rs':
+    case 'rust':
+      return 'rs';
+    case 'go':
+    case 'golang':
+      return 'go';
+    case 'sh':
+    case 'shell':
+    case 'zsh':
+      return 'sh';
+    case 'bash':
+      return 'bash';
+    case 'json':
+    case 'jsonc':
+      return 'json';
+    case 'css':
+    case 'scss':
+      return 'css';
+    case 'html':
+    case 'xml':
+    case 'svg':
+      return 'html';
+    case 'sql':
+      return 'sql';
+    default:
+      return null;
+  }
+}
+
+const JS_TS_KEYWORDS = new Set([
+  'as',
+  'async',
+  'await',
+  'break',
+  'case',
+  'catch',
+  'class',
+  'const',
+  'continue',
+  'debugger',
+  'default',
+  'delete',
+  'do',
+  'else',
+  'enum',
+  'export',
+  'extends',
+  'false',
+  'finally',
+  'for',
+  'from',
+  'function',
+  'if',
+  'implements',
+  'import',
+  'in',
+  'instanceof',
+  'interface',
+  'let',
+  'new',
+  'null',
+  'of',
+  'package',
+  'private',
+  'protected',
+  'public',
+  'readonly',
+  'return',
+  'satisfies',
+  'static',
+  'super',
+  'switch',
+  'this',
+  'throw',
+  'true',
+  'try',
+  'type',
+  'typeof',
+  'undefined',
+  'var',
+  'void',
+  'while',
+  'with',
+  'yield',
+]);
+
+const JS_TS_TYPES = new Set([
+  'any',
+  'bigint',
+  'boolean',
+  'never',
+  'number',
+  'object',
+  'string',
+  'symbol',
+  'unknown',
+  'Array',
+  'Date',
+  'Error',
+  'Map',
+  'Omit',
+  'Partial',
+  'Pick',
+  'Promise',
+  'Readonly',
+  'Record',
+  'RegExp',
+  'Required',
+  'Set',
+  'ReactNode',
+]);
+
+const PY_KEYWORDS = new Set([
+  'and',
+  'as',
+  'assert',
+  'async',
+  'await',
+  'break',
+  'case',
+  'class',
+  'continue',
+  'def',
+  'del',
+  'elif',
+  'else',
+  'except',
+  'False',
+  'finally',
+  'for',
+  'from',
+  'global',
+  'if',
+  'import',
+  'in',
+  'is',
+  'lambda',
+  'match',
+  'None',
+  'nonlocal',
+  'not',
+  'or',
+  'pass',
+  'raise',
+  'return',
+  'True',
+  'try',
+  'while',
+  'with',
+  'yield',
+]);
+
+const PY_TYPES = new Set([
+  'Any',
+  'Callable',
+  'Dict',
+  'Exception',
+  'Iterable',
+  'List',
+  'Mapping',
+  'Optional',
+  'Sequence',
+  'Set',
+  'Tuple',
+  'Union',
+  'bool',
+  'bytes',
+  'cls',
+  'dict',
+  'float',
+  'int',
+  'list',
+  'object',
+  'self',
+  'set',
+  'str',
+  'tuple',
+]);
+
+const RS_KEYWORDS = new Set([
+  'as',
+  'async',
+  'await',
+  'break',
+  'const',
+  'continue',
+  'crate',
+  'dyn',
+  'else',
+  'enum',
+  'extern',
+  'false',
+  'fn',
+  'for',
+  'if',
+  'impl',
+  'in',
+  'let',
+  'loop',
+  'match',
+  'mod',
+  'move',
+  'mut',
+  'pub',
+  'ref',
+  'return',
+  'self',
+  'Self',
+  'static',
+  'struct',
+  'super',
+  'trait',
+  'true',
+  'type',
+  'unsafe',
+  'use',
+  'where',
+  'while',
+]);
+
+const RS_TYPES = new Set([
+  'bool',
+  'char',
+  'f32',
+  'f64',
+  'i8',
+  'i16',
+  'i32',
+  'i64',
+  'i128',
+  'isize',
+  'str',
+  'u8',
+  'u16',
+  'u32',
+  'u64',
+  'u128',
+  'usize',
+  'Box',
+  'Option',
+  'Result',
+  'String',
+  'Vec',
+]);
+
+const GO_KEYWORDS = new Set([
+  'break',
+  'case',
+  'chan',
+  'const',
+  'continue',
+  'default',
+  'defer',
+  'else',
+  'fallthrough',
+  'false',
+  'for',
+  'func',
+  'go',
+  'goto',
+  'if',
+  'import',
+  'interface',
+  'map',
+  'nil',
+  'package',
+  'range',
+  'return',
+  'select',
+  'struct',
+  'switch',
+  'true',
+  'type',
+  'var',
+]);
+
+const GO_TYPES = new Set([
+  'any',
+  'bool',
+  'byte',
+  'comparable',
+  'complex64',
+  'complex128',
+  'error',
+  'float32',
+  'float64',
+  'int',
+  'int8',
+  'int16',
+  'int32',
+  'int64',
+  'rune',
+  'string',
+  'uint',
+  'uint8',
+  'uint16',
+  'uint32',
+  'uint64',
+  'uintptr',
+]);
+
+const SH_KEYWORDS = new Set([
+  'case',
+  'cd',
+  'do',
+  'done',
+  'echo',
+  'elif',
+  'else',
+  'esac',
+  'exit',
+  'export',
+  'false',
+  'fi',
+  'for',
+  'function',
+  'if',
+  'in',
+  'local',
+  'printf',
+  'readonly',
+  'return',
+  'set',
+  'shift',
+  'source',
+  'test',
+  'then',
+  'true',
+  'unset',
+  'until',
+  'while',
+]);
+
+const SQL_KEYWORDS = new Set([
+  'ALL',
+  'ALTER',
+  'AND',
+  'AS',
+  'ASC',
+  'BEGIN',
+  'BETWEEN',
+  'BY',
+  'CASCADE',
+  'CASE',
+  'COMMIT',
+  'CONSTRAINT',
+  'CREATE',
+  'DEFAULT',
+  'DELETE',
+  'DESC',
+  'DISTINCT',
+  'DROP',
+  'ELSE',
+  'END',
+  'EXISTS',
+  'FALSE',
+  'FOREIGN',
+  'FROM',
+  'GROUP',
+  'HAVING',
+  'IF',
+  'IN',
+  'INDEX',
+  'INNER',
+  'INSERT',
+  'INTO',
+  'IS',
+  'JOIN',
+  'KEY',
+  'LEFT',
+  'LIKE',
+  'LIMIT',
+  'NOT',
+  'NULL',
+  'OFFSET',
+  'ON',
+  'OR',
+  'ORDER',
+  'OUTER',
+  'PRIMARY',
+  'REFERENCES',
+  'RETURNING',
+  'RIGHT',
+  'ROLLBACK',
+  'SELECT',
+  'SET',
+  'TABLE',
+  'THEN',
+  'TRANSACTION',
+  'TRUE',
+  'UNION',
+  'UNIQUE',
+  'UPDATE',
+  'VALUES',
+  'VIEW',
+  'WHEN',
+  'WHERE',
+  'WITH',
+]);
+
+const SQL_TYPES = new Set([
+  'BIGINT',
+  'BOOL',
+  'BOOLEAN',
+  'BYTEA',
+  'CHAR',
+  'DATE',
+  'DECIMAL',
+  'DOUBLE',
+  'FLOAT',
+  'INT',
+  'INTEGER',
+  'JSON',
+  'JSONB',
+  'NUMERIC',
+  'SERIAL',
+  'SMALLINT',
+  'TEXT',
+  'TIMESTAMP',
+  'TIMESTAMPTZ',
+  'UUID',
+  'VARCHAR',
+]);
+
+function pushToken(tokens: CodeToken[], kind: TokenKind, text: string): void {
+  if (!text) return;
+  const last = tokens[tokens.length - 1];
+  if (last && last.kind === 'plain' && kind === 'plain') {
+    last.text += text;
+  } else {
+    tokens.push({ kind, text });
+  }
+}
+
+function scanQuoted(code: string, start: number, quote: string): number {
+  let i = start + quote.length;
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (quote.length === 3) {
+      if (code.startsWith(quote, i)) {
+        return i + 3;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === quote) {
+      return i + 1;
+    }
+    if (quote !== '`' && ch === '\n') {
+      return i;
+    }
+    i += 1;
+  }
+  return code.length;
+}
+
+function isIdentStart(ch: string): boolean {
+  return /[A-Za-z_$]/.test(ch);
+}
+
+function isIdentPart(ch: string): boolean {
+  return /[A-Za-z0-9_$]/.test(ch);
+}
+
+function isDigit(ch: string): boolean {
+  return ch >= '0' && ch <= '9';
+}
+
+function scanNumber(code: string, start: number): number {
+  let i = start;
+  if (code[i] === '0' && (code[i + 1] === 'x' || code[i + 1] === 'X' || code[i + 1] === 'b' || code[i + 1] === 'B' || code[i + 1] === 'o' || code[i + 1] === 'O')) {
+    i += 2;
+    while (i < code.length && /[0-9A-Fa-f_]/.test(code[i] ?? '')) {
+      i += 1;
+    }
+    return i;
+  }
+  while (i < code.length && /[0-9_]/.test(code[i] ?? '')) {
+    i += 1;
+  }
+  if (code[i] === '.' && isDigit(code[i + 1] ?? '')) {
+    i += 1;
+    while (i < code.length && /[0-9_]/.test(code[i] ?? '')) {
+      i += 1;
+    }
+  }
+  if ((code[i] === 'e' || code[i] === 'E') && (isDigit(code[i + 1] ?? '') || code[i + 1] === '+' || code[i + 1] === '-')) {
+    i += 1;
+    if (code[i] === '+' || code[i] === '-') {
+      i += 1;
+    }
+    while (i < code.length && /[0-9_]/.test(code[i] ?? '')) {
+      i += 1;
+    }
+  }
+  return i;
+}
+
+function tokenizeHtml(code: string): CodeToken[] {
+  const tokens: CodeToken[] = [];
+  let i = 0;
+  while (i < code.length) {
+    if (code.startsWith('<!--', i)) {
+      const end = code.indexOf('-->', i + 4);
+      const next = end === -1 ? code.length : end + 3;
+      pushToken(tokens, 'comment', code.slice(i, next));
+      i = next;
+      continue;
+    }
+    if (code[i] === '<') {
+      const closeBracket = code.indexOf('>', i + 1);
+      if (closeBracket === -1) {
+        pushToken(tokens, 'plain', code.slice(i));
+        break;
+      }
+      const tagBody = code.slice(i, closeBracket + 1);
+      const tagMatch = /^(<\/?)([A-Za-z0-9:_-]+)/.exec(tagBody);
+      if (!tagMatch) {
+        pushToken(tokens, 'plain', tagBody);
+        i = closeBracket + 1;
+        continue;
+      }
+      pushToken(tokens, 'plain', tagMatch[1] ?? '<');
+      pushToken(tokens, 'keyword', tagMatch[2] ?? '');
+      let j = tagMatch[0].length;
+      while (j < tagBody.length) {
+        const ch = tagBody[j] ?? '';
+        if (ch === '"' || ch === "'") {
+          const endStr = scanQuoted(tagBody, j, ch);
+          pushToken(tokens, 'string', tagBody.slice(j, endStr));
+          j = endStr;
+          continue;
+        }
+        if (/[A-Za-z_:]/.test(ch)) {
+          let k = j + 1;
+          while (k < tagBody.length && /[A-Za-z0-9_:-]/.test(tagBody[k] ?? '')) {
+            k += 1;
+          }
+          pushToken(tokens, 'type', tagBody.slice(j, k));
+          j = k;
+          continue;
+        }
+        pushToken(tokens, 'plain', ch);
+        j += 1;
+      }
+      i = closeBracket + 1;
+      continue;
+    }
+    pushToken(tokens, 'plain', code[i] ?? '');
+    i += 1;
+  }
+  return tokens;
+}
+
+function tokenizeCode(code: string, rawLang: string): CodeToken[] | null {
+  if (!code || code.length > 50_000) {
+    return null;
+  }
+  const lang = normalizeHighlightLang(rawLang);
+  if (!lang) {
+    return null;
+  }
+  if (lang === 'html') {
+    return tokenizeHtml(code);
+  }
+
+  const tokens: CodeToken[] = [];
+  let i = 0;
+
+  while (i < code.length) {
+    const ch = code[i] ?? '';
+    const next = code[i + 1] ?? '';
+
+    // Comments
+    if ((lang === 'py' || lang === 'sh' || lang === 'bash') && ch === '#') {
+      const nl = code.indexOf('\n', i);
+      const end = nl === -1 ? code.length : nl;
+      pushToken(tokens, 'comment', code.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (lang === 'sql' && ch === '-' && next === '-') {
+      const nl = code.indexOf('\n', i);
+      const end = nl === -1 ? code.length : nl;
+      pushToken(tokens, 'comment', code.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (
+      lang !== 'py' &&
+      lang !== 'sh' &&
+      lang !== 'bash' &&
+      ch === '/' &&
+      next === '/'
+    ) {
+      const nl = code.indexOf('\n', i);
+      const end = nl === -1 ? code.length : nl;
+      pushToken(tokens, 'comment', code.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (
+      (lang === 'ts' ||
+        lang === 'tsx' ||
+        lang === 'js' ||
+        lang === 'jsx' ||
+        lang === 'rs' ||
+        lang === 'go' ||
+        lang === 'css' ||
+        lang === 'sql' ||
+        lang === 'json') &&
+      ch === '/' &&
+      next === '*'
+    ) {
+      const endIdx = code.indexOf('*/', i + 2);
+      const end = endIdx === -1 ? code.length : endIdx + 2;
+      pushToken(tokens, 'comment', code.slice(i, end));
+      i = end;
+      continue;
+    }
+
+    // Python triple-quoted or prefixed strings
+    if (
+      lang === 'py' &&
+      /[frbuFRBU]/.test(ch) &&
+      (next === '"' || next === "'")
+    ) {
+      const quote =
+        code.startsWith(next.repeat(3), i + 1) ? next.repeat(3) : next;
+      const end = scanQuoted(code, i + 1, quote);
+      pushToken(tokens, 'string', code.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (lang === 'py' && (code.startsWith('"""', i) || code.startsWith("'''", i))) {
+      const quote = code.slice(i, i + 3);
+      const end = scanQuoted(code, i, quote);
+      pushToken(tokens, 'string', code.slice(i, end));
+      i = end;
+      continue;
+    }
+
+    // Strings
+    if (ch === '"' || ch === "'" || (ch === '`' && lang !== 'sql' && lang !== 'css' && lang !== 'json')) {
+      if (lang === 'rs' && ch === "'") {
+        // Distinguish Rust char literals ('a', '\n') from lifetime annotations ('a, 'static)
+        const charMatch = /^'(?:\\.|[^'\\\n])'/.exec(code.slice(i, i + 6));
+        if (charMatch) {
+          pushToken(tokens, 'string', charMatch[0]);
+          i += charMatch[0].length;
+          continue;
+        }
+        const lifeMatch = /^'[A-Za-z_][A-Za-z0-9_]*/.exec(code.slice(i));
+        if (lifeMatch) {
+          pushToken(tokens, 'type', lifeMatch[0]);
+          i += lifeMatch[0].length;
+          continue;
+        }
+      }
+      const end = scanQuoted(code, i, ch);
+      const literal = code.slice(i, end);
+      if (lang === 'json' && ch === '"') {
+        let look = end;
+        while (look < code.length && (code[look] === ' ' || code[look] === '\t')) {
+          look += 1;
+        }
+        pushToken(tokens, code[look] === ':' ? 'type' : 'string', literal);
+      } else {
+        pushToken(tokens, 'string', literal);
+      }
+      i = end;
+      continue;
+    }
+
+    // Shell variables ($VAR / ${VAR})
+    if ((lang === 'sh' || lang === 'bash') && ch === '$') {
+      const varMatch = /^\$(?:\{[A-Za-z0-9_:-]+\}|[A-Za-z_][A-Za-z0-9_]*|[0-9?*@#$-])/.exec(
+        code.slice(i),
+      );
+      if (varMatch) {
+        pushToken(tokens, 'type', varMatch[0]);
+        i += varMatch[0].length;
+        continue;
+      }
+    }
+
+    // CSS @rules
+    if (lang === 'css' && ch === '@') {
+      const atMatch = /^@[A-Za-z-]+/.exec(code.slice(i));
+      if (atMatch) {
+        pushToken(tokens, 'keyword', atMatch[0]);
+        i += atMatch[0].length;
+        continue;
+      }
+    }
+
+    // Numbers
+    if (isDigit(ch) && (i === 0 || !isIdentPart(code[i - 1] ?? ''))) {
+      const end = scanNumber(code, i);
+      if (lang === 'css') {
+        let unitEnd = end;
+        while (unitEnd < code.length && /[A-Za-z%]/.test(code[unitEnd] ?? '')) {
+          unitEnd += 1;
+        }
+        pushToken(tokens, 'number', code.slice(i, unitEnd));
+        i = unitEnd;
+      } else {
+        pushToken(tokens, 'number', code.slice(i, end));
+        i = end;
+      }
+      continue;
+    }
+
+    // Identifiers & keywords
+    if (isIdentStart(ch)) {
+      let end = i + 1;
+      while (end < code.length && (isIdentPart(code[end] ?? '') || (lang === 'css' && code[end] === '-'))) {
+        end += 1;
+      }
+      const word = code.slice(i, end);
+      let kind: TokenKind = 'plain';
+
+      if (lang === 'ts' || lang === 'tsx' || lang === 'js' || lang === 'jsx') {
+        if (JS_TS_KEYWORDS.has(word)) {
+          kind = 'keyword';
+        } else if (JS_TS_TYPES.has(word) || (/^[A-Z][A-Za-z0-9_]*$/.test(word) && word.length > 1)) {
+          kind = 'type';
+        }
+      } else if (lang === 'py') {
+        if (PY_KEYWORDS.has(word)) {
+          kind = 'keyword';
+        } else if (PY_TYPES.has(word) || (/^[A-Z][A-Za-z0-9_]*$/.test(word) && word.length > 1)) {
+          kind = 'type';
+        }
+      } else if (lang === 'rs') {
+        if (RS_KEYWORDS.has(word)) {
+          kind = 'keyword';
+        } else if (RS_TYPES.has(word) || (/^[A-Z][A-Za-z0-9_]*$/.test(word) && word.length > 1)) {
+          kind = 'type';
+        }
+      } else if (lang === 'go') {
+        if (GO_KEYWORDS.has(word)) {
+          kind = 'keyword';
+        } else if (GO_TYPES.has(word) || (/^[A-Z][A-Za-z0-9_]*$/.test(word) && word.length > 1)) {
+          kind = 'type';
+        }
+      } else if (lang === 'sh' || lang === 'bash') {
+        if (SH_KEYWORDS.has(word)) {
+          kind = 'keyword';
+        }
+      } else if (lang === 'json') {
+        if (word === 'true' || word === 'false' || word === 'null') {
+          kind = 'keyword';
+        }
+      } else if (lang === 'sql') {
+        const upper = word.toUpperCase();
+        if (SQL_KEYWORDS.has(upper)) {
+          kind = 'keyword';
+        } else if (SQL_TYPES.has(upper)) {
+          kind = 'type';
+        }
+      } else if (lang === 'css') {
+        let look = end;
+        while (look < code.length && (code[look] === ' ' || code[look] === '\t')) {
+          look += 1;
+        }
+        if (code[look] === ':') {
+          kind = 'type';
+        } else if (word === 'important') {
+          kind = 'keyword';
+        }
+      }
+
+      pushToken(tokens, kind, word);
+      i = end;
+      continue;
+    }
+
+    pushToken(tokens, 'plain', ch);
+    i += 1;
+  }
+
+  return tokens;
+}
+
 function CodeBlock({ lang, content }: { lang: string; content: string }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const tokens = useMemo(() => tokenizeCode(content, lang), [content, lang]);
 
   const handleCopy = async (): Promise<void> => {
     setCopyError(null);
@@ -455,7 +1287,19 @@ function CodeBlock({ lang, content }: { lang: string; content: string }) {
         </div>
       </div>
       <pre className="md-code-block__pre">
-        <code>{content}</code>
+        <code>
+          {tokens
+            ? tokens.map((tok, idx) =>
+                tok.kind === 'plain' ? (
+                  <Fragment key={idx}>{tok.text}</Fragment>
+                ) : (
+                  <span key={idx} className={`md-tok-${tok.kind}`}>
+                    {tok.text}
+                  </span>
+                ),
+              )
+            : content}
+        </code>
       </pre>
     </div>
   );

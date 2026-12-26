@@ -28,8 +28,135 @@ const VALID_ACP_AGENTS = new Set<AcpAgentId>([
   'copilot',
   'grok',
 ]);
-const ACP_RPC_TIMEOUT_MS = 120_000;
-const ACP_INIT_TIMEOUT_MS = 20_000;
+const ACP_INIT_TIMEOUT_MS = 30_000;
+const ACP_PROMPT_IDLE_TIMEOUT_MS = 10 * 60_000;
+const ACP_PROMPT_MAX_TIMEOUT_MS = 60 * 60_000;
+const WARM_SESSION_IDLE_TTL_MS = 30 * 60_000;
+const PRIOR_CONTEXT_MAX_TURNS = 6;
+const PRIOR_CONTEXT_MAX_CHARS = 6_000;
+
+class AcpRpcError extends Error {
+  readonly code: number | undefined;
+
+  constructor(message: string, code?: number) {
+    super(message);
+    this.name = 'AcpRpcError';
+    this.code = code;
+  }
+}
+
+function isUnsupportedAcpMethodError(err: unknown): boolean {
+  if (!(err instanceof AcpRpcError)) {
+    return false;
+  }
+  if (err.code === -32601) {
+    return true;
+  }
+  return /method not found|unsupported|not supported|not implemented|unknown method/i.test(
+    err.message,
+  );
+}
+
+function shouldForwardModel(model: string): boolean {
+  const trimmed = model.trim();
+  return trimmed.length > 0 && trimmed !== 'auto' && !trimmed.endsWith('/default');
+}
+
+function estimateTokens(chars: number): number {
+  return chars > 0 ? Math.ceil(chars / 4) : 0;
+}
+
+function readFiniteNumber(obj: Record<string, unknown>, keys: readonly string[]): number | undefined {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+      return val;
+    }
+  }
+  return undefined;
+}
+
+function extractAcpUsage(result: unknown): {
+  tokensIn?: number;
+  tokensOut?: number;
+  tokensCacheRead?: number;
+  costUsd?: number;
+} {
+  if (!result || typeof result !== 'object') {
+    return {};
+  }
+  const rec = result as Record<string, unknown>;
+  const meta =
+    rec._meta && typeof rec._meta === 'object' ? (rec._meta as Record<string, unknown>) : undefined;
+  const usage =
+    rec.usage && typeof rec.usage === 'object'
+      ? (rec.usage as Record<string, unknown>)
+      : meta?.usage && typeof meta.usage === 'object'
+        ? (meta.usage as Record<string, unknown>)
+        : undefined;
+  if (!usage) {
+    return {};
+  }
+  const tokensIn = readFiniteNumber(usage, ['inputTokens', 'input_tokens', 'promptTokens', 'prompt_tokens']);
+  const tokensOut = readFiniteNumber(usage, ['outputTokens', 'output_tokens', 'completionTokens', 'completion_tokens']);
+  const tokensCacheRead = readFiniteNumber(usage, ['cacheReadTokens', 'cache_read_input_tokens', 'cachedTokens']);
+  const costUsd = readFiniteNumber(usage, ['costUsd', 'totalCostUsd', 'total_cost_usd']);
+  return {
+    ...(tokensIn !== undefined ? { tokensIn } : {}),
+    ...(tokensOut !== undefined ? { tokensOut } : {}),
+    ...(tokensCacheRead !== undefined ? { tokensCacheRead } : {}),
+    ...(costUsd !== undefined ? { costUsd } : {}),
+  };
+}
+
+function buildPriorContextSummary(
+  events: readonly ThreadEvent[],
+  beforeSeq: number,
+): string | null {
+  const relevant = events.filter(
+    (
+      e,
+    ): e is Extract<ThreadEvent, { type: 'user_message' | 'assistant_message' }> =>
+      e.seq < beforeSeq &&
+      (e.type === 'user_message' || e.type === 'assistant_message'),
+  );
+  if (relevant.length === 0) {
+    return null;
+  }
+
+  const recent = relevant.slice(-(PRIOR_CONTEXT_MAX_TURNS * 2));
+  const formatted: string[] = [];
+  for (const evt of recent) {
+    const text = evt.payload.text.trim();
+    if (!text) {
+      continue;
+    }
+    const speaker = evt.type === 'user_message' ? 'User' : 'Assistant';
+    formatted.push(`${speaker}: ${text}`);
+  }
+  if (formatted.length === 0) {
+    return null;
+  }
+
+  const selected: string[] = [];
+  let totalChars = 0;
+  for (let i = formatted.length - 1; i >= 0; i -= 1) {
+    const entry = formatted[i]!;
+    const sepLen = selected.length > 0 ? 2 : 0;
+    if (totalChars + sepLen + entry.length <= PRIOR_CONTEXT_MAX_CHARS) {
+      selected.push(entry);
+      totalChars += sepLen + entry.length;
+    } else if (selected.length === 0) {
+      selected.push(`${entry.slice(0, PRIOR_CONTEXT_MAX_CHARS - 3)}...`);
+      break;
+    } else {
+      break;
+    }
+  }
+
+  selected.reverse();
+  return `Prior conversation context:\n${selected.join('\n\n')}`;
+}
 
 export interface AcpBridgeOptions {
   readonly store: HubStore;
@@ -44,14 +171,41 @@ interface PendingJsonRpc {
   readonly method: string;
   readonly resolve: (result: unknown) => void;
   readonly reject: (err: Error) => void;
-  readonly timer: NodeJS.Timeout;
+  timer: NodeJS.Timeout;
+  readonly maxTimer: NodeJS.Timeout | undefined;
+  readonly idleTimeoutMs: number;
+  readonly resetOnActivity: boolean;
+}
+
+interface WarmAcpSession {
+  readonly userId: string;
+  readonly threadId: string;
+  readonly workerId: string;
+  readonly acpSessionId: string;
+  readonly remoteSessionId: string;
+  readonly agentId: AcpAgentId;
+  model: string;
+  mode: AgentMode;
+  readonly cwd: string;
+  nextRpcId: number;
+  idleTimer: NodeJS.Timeout | null;
+  lastUsedAt: number;
+  alive: boolean;
+  activeTurn: ActiveAcpTurnState | null;
+}
+
+interface AcpSessionListenerHolder {
+  activeTurn: ActiveAcpTurnState | null;
+  warm: WarmAcpSession | null;
 }
 
 interface ActiveAcpTurnState {
   readonly runId: string;
-  readonly acpSessionId: string;
+  acpSessionId: string;
   readonly userId: string;
   readonly threadId: string;
+  readonly projectId: string | null;
+  readonly userEventSeq: number;
   readonly workerId: string;
   readonly workerName: string;
   readonly agentEngine: string;
@@ -65,6 +219,14 @@ interface ActiveAcpTurnState {
   remoteSessionId: string | undefined;
   accumulatedText: string;
   pendingThought: string;
+  promptChars: number;
+  thoughtChars: number;
+  toolArgsChars: number;
+  toolResultChars: number;
+  explicitTokensIn: number | undefined;
+  explicitTokensOut: number | undefined;
+  explicitTokensCacheRead: number | undefined;
+  explicitCostUsd: number | undefined;
   readonly toolNamesByCallId: Map<string, string>;
   readonly pendingRpcs: Map<number, PendingJsonRpc>;
   readonly abortController: AbortController;
@@ -158,6 +320,7 @@ export class AcpBridge {
   readonly #approvalGate: ApprovalGate;
   readonly #webPush: WebPushService | undefined;
   readonly #activeTurnsByThread = new Map<string, ActiveAcpTurnState>();
+  readonly #warmSessions = new Map<string, WarmAcpSession>();
   readonly #startingThreads = new Set<string>();
 
   constructor(options: AcpBridgeOptions) {
@@ -174,6 +337,9 @@ export class AcpBridge {
       await this.abortThread(state.userId, state.threadId, 'cancelled').catch(() => undefined);
     }
     this.#activeTurnsByThread.clear();
+    for (const threadId of [...this.#warmSessions.keys()]) {
+      this.#evictWarmSession(threadId, 'hub_closing');
+    }
   }
 
   async startTurn(input: {
@@ -235,6 +401,7 @@ export class AcpBridge {
           runId,
           userId: input.userId,
           threadId: input.threadId,
+          projectId: thread.projectId,
           agentEngine: thread.agentEngine,
           model: effectiveModel,
           mode: effectiveMode,
@@ -250,6 +417,7 @@ export class AcpBridge {
           runId,
           userId: input.userId,
           threadId: input.threadId,
+          projectId: thread.projectId,
           agentEngine: thread.agentEngine,
           model: effectiveModel,
           mode: effectiveMode,
@@ -265,6 +433,7 @@ export class AcpBridge {
           runId,
           userId: input.userId,
           threadId: input.threadId,
+          projectId: thread.projectId,
           agentEngine: thread.agentEngine,
           model: effectiveModel,
           mode: effectiveMode,
@@ -279,6 +448,7 @@ export class AcpBridge {
           runId,
           userId: input.userId,
           threadId: input.threadId,
+          projectId: thread.projectId,
           agentEngine: thread.agentEngine,
           model: effectiveModel,
           mode: effectiveMode,
@@ -293,6 +463,7 @@ export class AcpBridge {
           runId,
           userId: input.userId,
           threadId: input.threadId,
+          projectId: thread.projectId,
           agentEngine: thread.agentEngine,
           model: effectiveModel,
           mode: effectiveMode,
@@ -309,18 +480,40 @@ export class AcpBridge {
         status: 'running',
       });
 
+      const project = thread.projectId
+        ? await this.#store.getProject(input.userId, thread.projectId)
+        : undefined;
+      const cwd = thread.worktreePath ?? project?.workspacePath ?? worker.rootPath;
+
+      const existingWarm = this.#warmSessions.get(input.threadId);
+      const canReuseWarm =
+        existingWarm !== undefined &&
+        existingWarm.alive &&
+        existingWarm.userId === input.userId &&
+        existingWarm.workerId === worker.id &&
+        existingWarm.agentId === agentId &&
+        existingWarm.cwd === cwd;
+
+      if (existingWarm && !canReuseWarm) {
+        this.#evictWarmSession(input.threadId, 'session_replaced');
+      }
+
       let resolveSettled = (): void => {};
       const settledPromise = new Promise<void>((resolve) => {
         resolveSettled = resolve;
       });
 
       const abortController = new AbortController();
-      const acpSessionId = `acp_${crypto.randomUUID()}`;
+      const acpSessionId = canReuseWarm
+        ? existingWarm.acpSessionId
+        : `acp_${crypto.randomUUID()}`;
       const state: ActiveAcpTurnState = {
         runId,
         acpSessionId,
         userId: input.userId,
         threadId: input.threadId,
+        projectId: thread.projectId,
+        userEventSeq: userEvent.seq,
         workerId: worker.id,
         workerName: worker.name,
         agentEngine: thread.agentEngine,
@@ -330,10 +523,18 @@ export class AcpBridge {
         permissionMode: thread.permissionMode,
         startedAtMs: Date.now(),
         assistantMessageId: `msg_${crypto.randomUUID()}`,
-        nextRpcId: 1,
-        remoteSessionId: undefined,
+        nextRpcId: canReuseWarm ? existingWarm.nextRpcId : 1,
+        remoteSessionId: canReuseWarm ? existingWarm.remoteSessionId : undefined,
         accumulatedText: '',
         pendingThought: '',
+        promptChars: input.text.length,
+        thoughtChars: 0,
+        toolArgsChars: 0,
+        toolResultChars: 0,
+        explicitTokensIn: undefined,
+        explicitTokensOut: undefined,
+        explicitTokensCacheRead: undefined,
+        explicitCostUsd: undefined,
         toolNamesByCallId: new Map(),
         pendingRpcs: new Map(),
         abortController,
@@ -365,12 +566,12 @@ export class AcpBridge {
         abortController,
       });
 
-      const project = thread.projectId
-        ? await this.#store.getProject(input.userId, thread.projectId)
-        : undefined;
-      const cwd = thread.worktreePath ?? project?.workspacePath ?? worker.rootPath;
-
-      void this.#executeAcpTurn(state, cwd, input.text);
+      void this.#executeAcpTurn(
+        state,
+        cwd,
+        input.text,
+        canReuseWarm ? existingWarm : undefined,
+      );
 
       return { runId, userEvent, failedImmediately: false };
     } finally {
@@ -385,6 +586,11 @@ export class AcpBridge {
   ): Promise<boolean> {
     const state = this.#activeTurnsByThread.get(threadId);
     if (!state || state.userId !== userId || state.settled) {
+      const warm = this.#warmSessions.get(threadId);
+      if (warm && warm.userId === userId) {
+        this.#evictWarmSession(threadId, reason);
+        return true;
+      }
       return false;
     }
 
@@ -400,6 +606,7 @@ export class AcpBridge {
       });
     }
 
+    this.#evictWarmSession(threadId, reason);
     this.#workerGateway.killAcpSession(state.workerId, state.acpSessionId, reason);
     this.#rejectAllPendingRpcs(state, new Error(`ACP turn ${reason}`));
 
@@ -425,6 +632,11 @@ export class AcpBridge {
     );
     const runIds = matching.map((s) => s.runId);
     await Promise.all(matching.map((s) => this.abortThread(userId, s.threadId, 'paused')));
+    for (const [threadId, warm] of [...this.#warmSessions.entries()]) {
+      if (warm.userId === userId) {
+        this.#evictWarmSession(threadId, 'paused');
+      }
+    }
     return runIds;
   }
 
@@ -432,6 +644,7 @@ export class AcpBridge {
     readonly runId: string;
     readonly userId: string;
     readonly threadId: string;
+    readonly projectId: string | null;
     readonly agentEngine: string;
     readonly model: string;
     readonly mode: AgentMode;
@@ -460,6 +673,7 @@ export class AcpBridge {
       timestamp: new Date().toISOString(),
       threadId: input.threadId,
       userId: input.userId,
+      ...(input.projectId ? { projectId: input.projectId } : {}),
       taskType: input.mode,
       agent: input.agentEngine,
       model: input.model,
@@ -478,76 +692,253 @@ export class AcpBridge {
     return { runId: input.runId, userEvent: input.userEvent, failedImmediately: true };
   }
 
+  #evictWarmSession(threadId: string, reason: string): void {
+    const warm = this.#warmSessions.get(threadId);
+    if (!warm) {
+      return;
+    }
+    this.#warmSessions.delete(threadId);
+    warm.alive = false;
+    warm.activeTurn = null;
+    if (warm.idleTimer) {
+      clearTimeout(warm.idleTimer);
+      warm.idleTimer = null;
+    }
+    this.#workerGateway.killAcpSession(warm.workerId, warm.acpSessionId, reason);
+  }
+
+  #scheduleWarmIdleTimer(warm: WarmAcpSession): void {
+    if (warm.idleTimer) {
+      clearTimeout(warm.idleTimer);
+    }
+    warm.lastUsedAt = Date.now();
+    warm.idleTimer = setTimeout(() => {
+      if (this.#warmSessions.get(warm.threadId) === warm) {
+        this.#evictWarmSession(warm.threadId, 'idle_timeout');
+      }
+    }, WARM_SESSION_IDLE_TTL_MS);
+    warm.idleTimer.unref();
+  }
+
+  async #trySetSessionModel(state: ActiveAcpTurnState, model: string): Promise<void> {
+    if (!state.remoteSessionId || !shouldForwardModel(model)) {
+      return;
+    }
+    try {
+      await this.#sendRpcRequest(
+        state,
+        'session/set_model',
+        { sessionId: state.remoteSessionId, modelId: model },
+        { timeoutMs: ACP_INIT_TIMEOUT_MS },
+      );
+    } catch (err) {
+      if (!isUnsupportedAcpMethodError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  async #trySetSessionMode(state: ActiveAcpTurnState, mode: AgentMode): Promise<void> {
+    if (!state.remoteSessionId) {
+      return;
+    }
+    try {
+      await this.#sendRpcRequest(
+        state,
+        'session/set_mode',
+        { sessionId: state.remoteSessionId, modeId: mode },
+        { timeoutMs: ACP_INIT_TIMEOUT_MS },
+      );
+    } catch (err) {
+      if (!isUnsupportedAcpMethodError(err)) {
+        throw err;
+      }
+    }
+  }
+
   async #executeAcpTurn(
     state: ActiveAcpTurnState,
     cwd: string,
     promptText: string,
+    reusedWarm?: WarmAcpSession,
   ): Promise<void> {
+    let warm: WarmAcpSession | undefined = reusedWarm;
+    let listenerHolder: AcpSessionListenerHolder | undefined;
+    let keepWarm = false;
+
     try {
-      await this.#workerGateway.spawnAcpSession(
-        state.userId,
-        state.workerId,
-        state.acpSessionId,
-        state.agentId,
-        cwd,
-        {
-          onRpc: (jsonRpc) => {
-            state.rpcQueue = state.rpcQueue
-              .then(() => this.#handleIncomingRpc(state, jsonRpc))
-              .catch(() => undefined);
-          },
-          onClosed: (reason) => {
-            this.#rejectAllPendingRpcs(state, new Error(`ACP session closed: ${reason}`));
-          },
-        },
-      );
+      let effectivePromptText = promptText;
 
-      await this.#sendRpcRequest(
-        state,
-        'initialize',
-        {
-          protocolVersion: 1,
-          clientCapabilities: {
-            fs: { readTextFile: false, writeTextFile: false },
-            terminal: false,
-          },
-          clientInfo: {
-            name: 'cake-hub',
-            version: '0.1.0',
-          },
-        },
-        ACP_INIT_TIMEOUT_MS,
-      );
+      if (warm) {
+        if (warm.idleTimer) {
+          clearTimeout(warm.idleTimer);
+          warm.idleTimer = null;
+        }
+        warm.activeTurn = state;
+        state.remoteSessionId = warm.remoteSessionId;
+        state.acpSessionId = warm.acpSessionId;
 
-      const newSessionRes = (await this.#sendRpcRequest(
-        state,
-        'session/new',
-        {
+        if (state.model !== warm.model) {
+          await this.#trySetSessionModel(state, state.model);
+          warm.model = state.model;
+        }
+        if (state.mode !== warm.mode) {
+          await this.#trySetSessionMode(state, state.mode);
+          warm.mode = state.mode;
+        }
+      } else {
+        const priorEvents = await this.#store
+          .listThreadEvents(state.userId, state.threadId)
+          .catch(() => [] as ThreadEvent[]);
+        const priorContext = buildPriorContextSummary(priorEvents, state.userEventSeq);
+        if (priorContext) {
+          effectivePromptText = `${priorContext}\n\nCurrent request:\n${promptText}`;
+        }
+
+        const holder: AcpSessionListenerHolder = {
+          activeTurn: state,
+          warm: null,
+        };
+        listenerHolder = holder;
+
+        await this.#workerGateway.spawnAcpSession(
+          state.userId,
+          state.workerId,
+          state.acpSessionId,
+          state.agentId,
           cwd,
-          mcpServers: [],
-        },
-        ACP_INIT_TIMEOUT_MS,
-      )) as { sessionId?: string } | undefined;
+          {
+            onRpc: (jsonRpc) => {
+              const turn = holder.warm ? holder.warm.activeTurn : holder.activeTurn;
+              if (!turn) {
+                return;
+              }
+              turn.rpcQueue = turn.rpcQueue
+                .then(() => this.#handleIncomingRpc(turn, jsonRpc))
+                .catch(() => undefined);
+            },
+            onClosed: (reason) => {
+              const activeTurn = holder.warm ? holder.warm.activeTurn : holder.activeTurn;
+              if (holder.warm) {
+                holder.warm.alive = false;
+                if (holder.warm.idleTimer) {
+                  clearTimeout(holder.warm.idleTimer);
+                  holder.warm.idleTimer = null;
+                }
+                if (this.#warmSessions.get(state.threadId) === holder.warm) {
+                  this.#warmSessions.delete(state.threadId);
+                }
+              }
+              if (activeTurn) {
+                this.#rejectAllPendingRpcs(
+                  activeTurn,
+                  new Error(`ACP session closed: ${reason}`),
+                );
+              }
+            },
+          },
+        );
 
-      if (!newSessionRes?.sessionId) {
-        throw new Error('ACP session/new did not return a sessionId.');
+        await this.#sendRpcRequest(
+          state,
+          'initialize',
+          {
+            protocolVersion: 1,
+            clientCapabilities: {
+              fs: { readTextFile: false, writeTextFile: false },
+              terminal: false,
+            },
+            clientInfo: {
+              name: 'cake-hub',
+              version: '0.1.0',
+            },
+          },
+          { timeoutMs: ACP_INIT_TIMEOUT_MS },
+        );
+
+        const newSessionRes = (await this.#sendRpcRequest(
+          state,
+          'session/new',
+          {
+            cwd,
+            mcpServers: [],
+          },
+          { timeoutMs: ACP_INIT_TIMEOUT_MS },
+        )) as { sessionId?: string; modes?: { currentModeId?: string } } | undefined;
+
+        if (!newSessionRes?.sessionId) {
+          throw new Error('ACP session/new did not return a sessionId.');
+        }
+        state.remoteSessionId = newSessionRes.sessionId;
+
+        if (shouldForwardModel(state.model)) {
+          await this.#trySetSessionModel(state, state.model);
+        }
+        const initialModeId = newSessionRes.modes?.currentModeId;
+        if (
+          (initialModeId !== undefined && initialModeId !== state.mode) ||
+          state.mode !== 'build'
+        ) {
+          await this.#trySetSessionMode(state, state.mode);
+        }
+
+        warm = {
+          userId: state.userId,
+          threadId: state.threadId,
+          workerId: state.workerId,
+          acpSessionId: state.acpSessionId,
+          remoteSessionId: state.remoteSessionId,
+          agentId: state.agentId,
+          model: state.model,
+          mode: state.mode,
+          cwd,
+          nextRpcId: state.nextRpcId,
+          idleTimer: null,
+          lastUsedAt: Date.now(),
+          alive: true,
+          activeTurn: state,
+        };
+        holder.warm = warm;
+        this.#warmSessions.set(state.threadId, warm);
       }
-      state.remoteSessionId = newSessionRes.sessionId;
+
+      state.promptChars = effectivePromptText.length;
 
       const promptRes = (await this.#sendRpcRequest(
         state,
         'session/prompt',
         {
           sessionId: state.remoteSessionId,
-          prompt: [{ type: 'text', text: promptText }],
+          prompt: [{ type: 'text', text: effectivePromptText }],
         },
-        ACP_RPC_TIMEOUT_MS,
-      )) as { stopReason?: string } | undefined;
+        {
+          timeoutMs: ACP_PROMPT_IDLE_TIMEOUT_MS,
+          maxTimeoutMs: ACP_PROMPT_MAX_TIMEOUT_MS,
+          resetOnActivity: true,
+        },
+      )) as Record<string, unknown> | undefined;
+
+      if (promptRes) {
+        const usage = extractAcpUsage(promptRes);
+        if (usage.tokensIn !== undefined) state.explicitTokensIn = usage.tokensIn;
+        if (usage.tokensOut !== undefined) state.explicitTokensOut = usage.tokensOut;
+        if (usage.tokensCacheRead !== undefined) state.explicitTokensCacheRead = usage.tokensCacheRead;
+        if (usage.costUsd !== undefined) state.explicitCostUsd = usage.costUsd;
+      }
 
       if (state.abortReason !== null || promptRes?.stopReason === 'cancelled') {
         const outcome: RunOutcome = state.abortReason === 'paused' ? 'paused' : 'cancelled';
         await this.#finalizeTurn(state, { outcome, error: undefined });
       } else {
+        if (warm && warm.alive) {
+          keepWarm = true;
+          warm.nextRpcId = state.nextRpcId;
+          warm.activeTurn = null;
+          if (listenerHolder) {
+            listenerHolder.activeTurn = null;
+          }
+          this.#scheduleWarmIdleTimer(warm);
+        }
         await this.#finalizeTurn(state, { outcome: 'pass', error: undefined });
       }
     } catch (err) {
@@ -564,7 +955,23 @@ export class AcpBridge {
       const message = err instanceof Error ? err.message : String(err);
       await this.#finalizeTurn(state, { outcome: 'fail', error: message });
     } finally {
-      this.#workerGateway.killAcpSession(state.workerId, state.acpSessionId, 'turn_finished');
+      if (warm) {
+        warm.activeTurn = null;
+      }
+      if (listenerHolder) {
+        listenerHolder.activeTurn = null;
+      }
+      if (!keepWarm) {
+        if (this.#warmSessions.get(state.threadId) === warm) {
+          this.#evictWarmSession(state.threadId, state.abortReason ?? 'turn_finished');
+        } else {
+          this.#workerGateway.killAcpSession(
+            state.workerId,
+            state.acpSessionId,
+            state.abortReason ?? 'turn_finished',
+          );
+        }
+      }
     }
   }
 
@@ -572,20 +979,64 @@ export class AcpBridge {
     state: ActiveAcpTurnState,
     method: string,
     params: unknown,
-    timeoutMs: number,
+    options: {
+      readonly timeoutMs: number;
+      readonly maxTimeoutMs?: number | undefined;
+      readonly resetOnActivity?: boolean | undefined;
+    },
   ): Promise<unknown> {
     if (state.settled || state.abortReason !== null) {
       return Promise.reject(new Error('ACP turn aborted'));
     }
     const id = state.nextRpcId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        state.pendingRpcs.delete(id);
-        reject(new Error(`ACP request '${method}' timed out after ${timeoutMs}ms.`));
-      }, timeoutMs);
-      timer.unref();
+      const clearTimers = (pending: PendingJsonRpc): void => {
+        clearTimeout(pending.timer);
+        if (pending.maxTimer) {
+          clearTimeout(pending.maxTimer);
+        }
+      };
 
-      state.pendingRpcs.set(id, { method, resolve, reject, timer });
+      const startIdleTimer = (): NodeJS.Timeout => {
+        const t = setTimeout(() => {
+          const entry = state.pendingRpcs.get(id);
+          if (entry) {
+            clearTimers(entry);
+            state.pendingRpcs.delete(id);
+          }
+          reject(new Error(`ACP request '${method}' timed out after ${options.timeoutMs}ms.`));
+        }, options.timeoutMs);
+        t.unref();
+        return t;
+      };
+
+      const maxTimer =
+        options.maxTimeoutMs !== undefined
+          ? setTimeout(() => {
+              const entry = state.pendingRpcs.get(id);
+              if (entry) {
+                clearTimers(entry);
+                state.pendingRpcs.delete(id);
+              }
+              reject(
+                new Error(
+                  `ACP request '${method}' exceeded max duration of ${options.maxTimeoutMs}ms.`,
+                ),
+              );
+            }, options.maxTimeoutMs)
+          : undefined;
+      maxTimer?.unref();
+
+      const pending: PendingJsonRpc = {
+        method,
+        resolve,
+        reject,
+        timer: startIdleTimer(),
+        maxTimer,
+        idleTimeoutMs: options.timeoutMs,
+        resetOnActivity: options.resetOnActivity === true,
+      };
+      state.pendingRpcs.set(id, pending);
 
       const sent = this.#workerGateway.sendAcpRpc(state.workerId, state.acpSessionId, {
         jsonrpc: '2.0',
@@ -594,11 +1045,37 @@ export class AcpBridge {
         params,
       });
       if (!sent) {
-        clearTimeout(timer);
+        clearTimers(pending);
         state.pendingRpcs.delete(id);
         reject(new Error('Worker WebSocket disconnected while sending ACP RPC.'));
       }
     });
+  }
+
+  #resetActivityTimers(state: ActiveAcpTurnState): void {
+    for (const [id, pending] of state.pendingRpcs.entries()) {
+      if (!pending.resetOnActivity) {
+        continue;
+      }
+      clearTimeout(pending.timer);
+      const nextTimer = setTimeout(() => {
+        const entry = state.pendingRpcs.get(id);
+        if (entry) {
+          clearTimeout(entry.timer);
+          if (entry.maxTimer) {
+            clearTimeout(entry.maxTimer);
+          }
+          state.pendingRpcs.delete(id);
+        }
+        pending.reject(
+          new Error(
+            `ACP request '${pending.method}' timed out after ${pending.idleTimeoutMs}ms.`,
+          ),
+        );
+      }, pending.idleTimeoutMs);
+      nextTimer.unref();
+      pending.timer = nextTimer;
+    }
   }
 
   async #handleIncomingRpc(state: ActiveAcpTurnState, jsonRpc: unknown): Promise<void> {
@@ -617,14 +1094,19 @@ export class AcpBridge {
         return;
       }
       clearTimeout(pending.timer);
+      if (pending.maxTimer) {
+        clearTimeout(pending.maxTimer);
+      }
       state.pendingRpcs.delete(msg.id as number);
       if (msg.error && typeof msg.error === 'object') {
         const errObj = msg.error as Record<string, unknown>;
+        const code = typeof errObj.code === 'number' ? errObj.code : undefined;
         pending.reject(
-          new Error(
+          new AcpRpcError(
             typeof errObj.message === 'string'
               ? errObj.message
               : `ACP error (${pending.method})`,
+            code,
           ),
         );
       } else {
@@ -635,6 +1117,7 @@ export class AcpBridge {
 
     // JSON-RPC notification from agent (`session/update`)
     if (msg.method === 'session/update' && msg.id === undefined) {
+      this.#resetActivityTimers(state);
       await this.#handleSessionUpdate(state, msg.params);
       return;
     }
@@ -642,6 +1125,7 @@ export class AcpBridge {
     // JSON-RPC request from agent to client (e.g. `session/request_permission`)
     if (typeof msg.method === 'string' && msg.id !== undefined) {
       if (msg.method === 'session/request_permission') {
+        this.#resetActivityTimers(state);
         void this.#handlePermissionRequest(state, msg.id, msg.params);
         return;
       }
@@ -743,6 +1227,7 @@ export class AcpBridge {
       const chunk = extractTextFromContentBlock(update.content);
       if (chunk) {
         state.pendingThought += chunk;
+        state.thoughtChars += chunk.length;
       }
       return;
     }
@@ -777,6 +1262,7 @@ export class AcpBridge {
         'tool';
       state.toolNamesByCallId.set(callId, toolName);
       const argsJson = JSON.stringify(update.rawInput ?? update.locations ?? {});
+      state.toolArgsChars += argsJson.length;
       await this.#eventHub.emitThreadEvent(state.userId, state.threadId, 'tool_call', {
         runId: state.runId,
         callId,
@@ -797,6 +1283,7 @@ export class AcpBridge {
         state.toolNamesByCallId.get(callId) ??
         (typeof update.title === 'string' ? update.title : 'tool');
       const output = extractToolOutputText(update);
+      state.toolResultChars += output.length;
       await this.#eventHub.emitThreadEvent(state.userId, state.threadId, 'tool_result', {
         runId: state.runId,
         callId,
@@ -804,7 +1291,14 @@ export class AcpBridge {
         output,
         isError: status === 'failed',
       });
+      return;
     }
+
+    const usage = extractAcpUsage(update);
+    if (usage.tokensIn !== undefined) state.explicitTokensIn = usage.tokensIn;
+    if (usage.tokensOut !== undefined) state.explicitTokensOut = usage.tokensOut;
+    if (usage.tokensCacheRead !== undefined) state.explicitTokensCacheRead = usage.tokensCacheRead;
+    if (usage.costUsd !== undefined) state.explicitCostUsd = usage.costUsd;
   }
 
   async #flushPendingThought(state: ActiveAcpTurnState): Promise<void> {
@@ -823,6 +1317,9 @@ export class AcpBridge {
   #rejectAllPendingRpcs(state: ActiveAcpTurnState, err: Error): void {
     for (const [id, pending] of state.pendingRpcs.entries()) {
       clearTimeout(pending.timer);
+      if (pending.maxTimer) {
+        clearTimeout(pending.maxTimer);
+      }
       state.pendingRpcs.delete(id);
       pending.reject(err);
     }
@@ -843,6 +1340,15 @@ export class AcpBridge {
     this.#rejectAllPendingRpcs(state, new Error('ACP turn finalized'));
 
     const durationMs = Math.max(0, Date.now() - state.startedAtMs);
+    const tokensIn =
+      state.explicitTokensIn ?? estimateTokens(state.promptChars + state.toolResultChars);
+    const tokensOut =
+      state.explicitTokensOut ??
+      estimateTokens(
+        state.accumulatedText.length + state.thoughtChars + state.toolArgsChars,
+      );
+    const tokensCacheRead = state.explicitTokensCacheRead ?? 0;
+    const costUsd = state.explicitCostUsd ?? 0;
 
     try {
       await this.#flushPendingThought(state);
@@ -881,7 +1387,7 @@ export class AcpBridge {
           runId: state.runId,
           outcome: summary.outcome,
           durationMs,
-          costUsd: 0,
+          costUsd,
         });
         await this.#store.updateThread(state.userId, state.threadId, { status: 'finished' });
         if (summary.outcome === 'pass') {
@@ -902,16 +1408,17 @@ export class AcpBridge {
         timestamp: new Date().toISOString(),
         threadId: state.threadId,
         userId: state.userId,
+        ...(state.projectId ? { projectId: state.projectId } : {}),
         taskType: state.mode,
         agent: state.agentEngine,
         model: state.model,
         environment: state.workerName,
         mode: state.mode,
         durationMs,
-        tokensIn: 0,
-        tokensCacheRead: 0,
-        tokensOut: 0,
-        costUsd: 0,
+        tokensIn,
+        tokensCacheRead,
+        tokensOut,
+        costUsd,
         outcome: summary.outcome,
         verificationTier: 'unverified',
         verifiedBy: null,
