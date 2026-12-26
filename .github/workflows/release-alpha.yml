@@ -429,8 +429,15 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ matrix.os == 'macos-latest' && secrets.CSC_LINK != '' && 'true' || 'false' }}
         run: |
-          cd apps/desktop
-          pnpm dlx electron-builder --config electron-builder.yml --publish never
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            mkdir -p /c/eb
+            npm install --prefix /c/eb --no-save electron-builder
+            cd apps/desktop
+            /c/eb/node_modules/.bin/electron-builder --config electron-builder.yml --publish never
+          else
+            cd apps/desktop
+            pnpm dlx electron-builder --config electron-builder.yml --publish never
+          fi
 
       - name: Notarize macOS DMG (optional for unsigned Alpha)
         if: matrix.os == 'macos-latest'

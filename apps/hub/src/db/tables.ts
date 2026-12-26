@@ -195,9 +195,12 @@ const ThreadsTableV1 = defineTable('threads', {
   },
 });
 
-export const ThreadsTable = evolveTable(ThreadsTableV1, (t) =>
+const ThreadsTableV2 = evolveTable(ThreadsTableV1, (t) =>
+  t.add('worktreePath', opt(str())),
+);
+
+export const ThreadsTable = evolveTable(ThreadsTableV2, (t) =>
   t
-    .add('worktreePath', opt(str()))
     .add('kickstartStep', opt(num()))
     .add('kickstartStep2Engine', opt(str()))
     .add('kickstartStep2Model', opt(str())),

@@ -1,5 +1,6 @@
 appId: com.cake.desktop
 productName: Cake
+executableName: cake
 icon: ../../design/brand/icon/cake-icon-512.png
 directories:
   output: release
