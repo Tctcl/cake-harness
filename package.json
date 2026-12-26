@@ -8,8 +8,10 @@
     "dev:web": "pnpm --filter @cake/web dev",
     "desktop": "pnpm --filter @cake/desktop start",
     "tui": "pnpm --filter @cake/tui start",
-    "build": "pnpm -r build",
+    "build": "pnpm -r --filter \"!@cake/website\" build",
+    "build:website": "pnpm --filter @cake/website build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test"
+    "test": "pnpm -r --filter \"!@cake/website\" test",
+    "test:website": "pnpm --filter @cake/website test"
   }
 }

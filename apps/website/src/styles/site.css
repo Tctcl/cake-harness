@@ -177,12 +177,17 @@ a:focus-visible,
 
   /* Phones only show the links that open another page. */
   .site-nav__link--section,
-  .site-header__github {
+  .site-header__github.btn {
     display: none;
   }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 560px) {
+  /* The footer has this link too. */
+  .site-nav__link--developers {
+    display: none;
+  }
+
   .site-header__inner {
     gap: 8px;
   }
@@ -471,7 +476,7 @@ a:focus-visible,
 
 @media (max-width: 1024px) {
   .desktop-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -964,7 +969,7 @@ a:focus-visible,
 
 @media (max-width: 900px) {
   .tui-panes {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1678,4 +1683,45 @@ a:focus-visible,
   gap: 14px;
   padding: 80px 20px;
   text-align: center;
+}
+
+.legal-links {
+  display: flex;
+  gap: 18px;
+  padding: 24px 0;
+  font-size: 13.5px;
+  color: var(--cake-ink-muted);
+}
+
+.legal-links a:hover {
+  color: var(--cake-ink);
+  text-decoration: underline;
+}
+
+.not-found + .legal-links {
+  justify-content: center;
+}
+
+.legal-page {
+  max-width: 760px;
+  padding-top: 56px;
+  padding-bottom: 72px;
+  overflow-wrap: anywhere;
+}
+
+.legal-page h2 {
+  margin: 28px 0 6px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.legal-page p:not(.alpha-note) {
+  margin: 0 0 8px;
+  color: var(--cake-ink-2);
+}
+
+.docs-language {
+  padding: 6px 8px;
+  font-size: 14px;
+  color: var(--cake-ink-muted);
 }

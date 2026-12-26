@@ -20,6 +20,8 @@ import {
   PlayIcon,
   TerminalIcon,
 } from './Icons.tsx';
+import { useLanguage, useT } from './Language.tsx';
+import { localPath } from '../lib/language.ts';
 import { site } from '../site.config.ts';
 
 function getThreadDisplayStatus(
@@ -38,6 +40,8 @@ function getThreadDisplayStatus(
 }
 
 export function SurfaceShowcase() {
+  const t = useT();
+  const language = useLanguage();
   const [activeSurface, setActiveSurface] = useState<SurfaceTabId>('desktop');
   const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('files');
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
@@ -53,38 +57,37 @@ export function SurfaceShowcase() {
         <div className="hero-head">
           <div className="hero-eyebrow">
             <CakeStatusSign status={pausedAll ? 'paused' : 'running'} size={13} />
-            <span>Early alpha · Free and open source</span>
+            <span>{t('Early alpha · Free and open source')}</span>
           </div>
 
-          <h1 className="hero-title">One calm AI harness. Everywhere you work.</h1>
+          <h1 className="hero-title">{t('One calm AI harness. Everywhere you work.')}</h1>
 
           <p className="hero-subtitle">
-            Run AI agents on your own server and reach them from your computer, your phone and the
-            terminal. Start a task at your desk and approve the next step from your phone.
+            {t('Run AI agents on your own server and reach them from your computer, your phone and the terminal. Start a task at your desk and approve the next step from your phone.')}
           </p>
 
           <div className="hero-ctas">
             <a href="#download" className="btn btn--primary">
-              <span>Download the alpha</span>
+              <span>{t('Download the alpha')}</span>
               <ArrowRightIcon size={15} />
             </a>
-            <Link href="/docs/" className="btn btn--outline">
-              Read the docs
+            <Link href={localPath(language, '/docs/')} className="btn btn--outline">
+              {t('Read the docs')}
             </Link>
             <a
               href={site.repo}
               className="btn btn--outline"
             >
               <GitHubIcon size={15} />
-              <span>View on GitHub</span>
+              <span>{t('View on GitHub')}</span>
             </a>
           </div>
 
-          <div className="status-legend" aria-label="What the signs mean">
+          <div className="status-legend" aria-label={t('What the signs mean')}>
             {STATUS_LEGEND.map((item) => (
               <span key={item.status} className="status-legend__item">
                 <CakeStatusSign status={item.status} size={13} />
-                <span>{item.label}</span>
+                <span>{t(item.label)}</span>
               </span>
             ))}
           </div>
@@ -92,7 +95,7 @@ export function SurfaceShowcase() {
 
         <div className="showcase-shell">
           <div className="surface-tabs-bar">
-            <div className="surface-tabs" role="tablist" aria-label="Where you use Cake">
+            <div className="surface-tabs" role="tablist" aria-label={t('Where you use Cake')}>
               <button
                 type="button"
                 role="tab"
@@ -101,7 +104,7 @@ export function SurfaceShowcase() {
                 onClick={() => setActiveSurface('desktop')}
               >
                 <MonitorIcon size={15} />
-                <span>Desktop</span>
+                <span>{t('Desktop')}</span>
               </button>
               <button
                 type="button"
@@ -111,7 +114,7 @@ export function SurfaceShowcase() {
                 onClick={() => setActiveSurface('phone')}
               >
                 <PhoneIcon size={15} />
-                <span>Phone</span>
+                <span>{t('Phone')}</span>
               </button>
               <button
                 type="button"
@@ -121,14 +124,14 @@ export function SurfaceShowcase() {
                 onClick={() => setActiveSurface('tui')}
               >
                 <TerminalIcon size={15} />
-                <span>Terminal</span>
+                <span>{t('Terminal')}</span>
               </button>
             </div>
 
             <div className="showcase-sync-note">
               <CakeStatusSign status={activeThreadStatus} size={13} />
               <span>
-                The same chat on all three: <code>fix/approval-hash-replay</code>
+                {t('The same chat on all three:')}{' '}<code>fix/approval-hash-replay</code>
               </span>
               {approval !== 'pending' && (
                 <button
@@ -136,7 +139,7 @@ export function SurfaceShowcase() {
                   className="btn btn--sm btn--outline"
                   onClick={() => setApproval('pending')}
                 >
-                  Ask again
+                  {t('Ask again')}
                 </button>
               )}
             </div>
@@ -152,16 +155,16 @@ export function SurfaceShowcase() {
                     <span className="window-dot" />
                   </div>
                   <div className="window-titlebar__center">
-                    <span>cake-desktop</span>
+                    <span>{t('cake-desktop')}</span>
                     <span>·</span>
-                    <span>hub: cake.example.com</span>
+                    <span>{t('hub: cake.example.com')}</span>
                   </div>
                   <button
                     type="button"
                     className="window-pill"
                     onClick={() => setInspectorOpen((prev) => !prev)}
                   >
-                    {inspectorOpen ? 'Hide Inspector' : 'Open Inspector'}
+                    {inspectorOpen ? t('Hide Inspector') : t('Open Inspector')}
                   </button>
                 </div>
 
@@ -173,9 +176,9 @@ export function SurfaceShowcase() {
                       : { gridTemplateColumns: '224px minmax(0, 1fr)' }
                   }
                 >
-                  <aside className="desktop-sidebar" aria-label="Projects and threads">
+                  <aside className="desktop-sidebar" aria-label={t('Projects and threads')}>
                     <div>
-                      <h2 className="sidebar-group-title">Active threads</h2>
+                      <h2 className="sidebar-group-title">{t('Active threads')}</h2>
                       <div className="thread-list">
                         {DESKTOP_THREADS.map((thread) => {
                           const displayStatus = getThreadDisplayStatus(
@@ -202,10 +205,10 @@ export function SurfaceShowcase() {
                     </div>
 
                     <div>
-                      <h2 className="sidebar-group-title">Connected workers</h2>
+                      <h2 className="sidebar-group-title">{t('Connected workers')}</h2>
                       <div className="inspector-kv">
-                        <span className="inspector-kv__label">Home PC (WSS)</span>
-                        <span className="inspector-kv__val">Online</span>
+                        <span className="inspector-kv__label">{t('Home PC (WSS)')}</span>
+                        <span className="inspector-kv__val">{t('Online')}</span>
                       </div>
                     </div>
                   </aside>
@@ -213,20 +216,19 @@ export function SurfaceShowcase() {
                   <div className="desktop-chat">
                     <div className="chat-stream">
                       <div className="chat-user-msg">
-                        Bind approval replay tokens to exact command SHA-256 hashes and verify on
-                        Home PC.
+                        {t('Bind approval replay tokens to exact command SHA-256 hashes and verify on Home PC.')}
                       </div>
 
                       <div className="chat-agent-turn">
                         <div className="chat-agent-meta">
                           <CakeStatusSign status={activeThreadStatus} size={14} />
-                          <strong>Claude Code (ACP · Home PC)</strong>
+                          <strong>{t('Claude Code (ACP · Home PC)')}</strong>
                           <span>·</span>
-                          <span>Build mode</span>
+                          <span>{t('Build mode')}</span>
                         </div>
 
                         <div className="tool-step-line">
-                          <span>run_tests · pnpm --filter @cake/worker test</span>
+                          <span>{t('run_tests · pnpm --filter @cake/worker test')}</span>
                           <span className="diff-pill">
                             <span className="diff-pill__add">+42</span>
                             <span className="diff-pill__del">-8</span>
@@ -234,9 +236,7 @@ export function SurfaceShowcase() {
                         </div>
 
                         <p className="chat-markdown">
-                          Added canonical payload hashing in <code>approvalGate.ts</code> so
-                          replayed or mutated arguments fail before reaching <code>pi-env</code>.
-                          All 18 worker invariant tests passed.
+                          {t('Added canonical payload hashing in')}{' '}<code>approvalGate.ts</code>{' '}{t('so replayed or mutated arguments fail before reaching')}{' '}<code>pi-env</code>{t('. All 18 worker invariant tests passed.')}
                         </p>
 
                         <div
@@ -247,13 +247,13 @@ export function SurfaceShowcase() {
                               <CakeStatusSign status={activeThreadStatus} size={14} />
                               <span>
                                 {approval === 'pending'
-                                  ? 'Run this on Home PC?'
+                                  ? t('Run this on Home PC?')
                                   : approval === 'allowed'
-                                    ? 'Allowed once on Home PC'
-                                    : 'Denied on Home PC'}
+                                    ? t('Allowed once on Home PC')
+                                    : t('Denied on Home PC')}
                               </span>
                             </span>
-                            <span className="approval-card__hash">callHash: 8f3a…c91b</span>
+                            <span className="approval-card__hash">{t('callHash: 8f3a…c91b')}</span>
                           </div>
 
                           <pre className="approval-card__cmd">
@@ -267,14 +267,14 @@ export function SurfaceShowcase() {
                                 className="btn btn--sm btn--primary"
                                 onClick={() => setApproval('allowed')}
                               >
-                                Allow once
+                                {t('Allow once')}
                               </button>
                               <button
                                 type="button"
                                 className="btn btn--sm btn--outline"
                                 onClick={() => setApproval('denied')}
                               >
-                                Deny
+                                {t('Deny')}
                               </button>
                             </div>
                           )}
@@ -283,14 +283,14 @@ export function SurfaceShowcase() {
                     </div>
 
                     <div className="composer-mock">
-                      <span>What needs doing?</span>
-                      <span>Ask · Plan · Build</span>
+                      <span>{t('What needs doing?')}</span>
+                      <span>{t('Ask · Plan · Build')}</span>
                     </div>
                   </div>
 
                   {inspectorOpen && (
-                    <aside className="desktop-inspector" aria-label="Right inspector sidebar">
-                      <div className="inspector-tabs" role="tablist" aria-label="Inspector views">
+                    <aside className="desktop-inspector" aria-label={t('Right inspector sidebar')}>
+                      <div className="inspector-tabs" role="tablist" aria-label={t('Inspector views')}>
                         <button
                           type="button"
                           role="tab"
@@ -298,7 +298,7 @@ export function SurfaceShowcase() {
                           className={`inspector-tab ${inspectorTab === 'live' ? 'inspector-tab--active' : ''}`}
                           onClick={() => setInspectorTab('live')}
                         >
-                          Live
+                          {t('Live')}
                         </button>
                         <button
                           type="button"
@@ -307,7 +307,7 @@ export function SurfaceShowcase() {
                           className={`inspector-tab ${inspectorTab === 'files' ? 'inspector-tab--active' : ''}`}
                           onClick={() => setInspectorTab('files')}
                         >
-                          Files (+42 -8)
+                          {t('Files (+42 -8)')}
                         </button>
                         <button
                           type="button"
@@ -316,7 +316,7 @@ export function SurfaceShowcase() {
                           className={`inspector-tab ${inspectorTab === 'agents' ? 'inspector-tab--active' : ''}`}
                           onClick={() => setInspectorTab('agents')}
                         >
-                          Agents
+                          {t('Agents')}
                         </button>
                         <button
                           type="button"
@@ -325,7 +325,7 @@ export function SurfaceShowcase() {
                           className={`inspector-tab ${inspectorTab === 'context' ? 'inspector-tab--active' : ''}`}
                           onClick={() => setInspectorTab('context')}
                         >
-                          Context
+                          {t('Context')}
                         </button>
                       </div>
 
@@ -333,16 +333,16 @@ export function SurfaceShowcase() {
                         {inspectorTab === 'live' && (
                           <>
                             <div className="inspector-kv">
-                              <span className="inspector-kv__label">Worker</span>
-                              <span className="inspector-kv__val">home-pc · Ed25519</span>
+                              <span className="inspector-kv__label">{t('Worker')}</span>
+                              <span className="inspector-kv__val">{t('home-pc · Ed25519')}</span>
                             </div>
                             <div className="inspector-kv">
-                              <span className="inspector-kv__label">Shadow snapshot</span>
-                              <span className="inspector-kv__val">turn-07 ready</span>
+                              <span className="inspector-kv__label">{t('Shadow snapshot')}</span>
+                              <span className="inspector-kv__val">{t('turn-07 ready')}</span>
                             </div>
                             <div className="inspector-kv">
-                              <span className="inspector-kv__label">Browser / GUI</span>
-                              <span className="inspector-kv__val">Off</span>
+                              <span className="inspector-kv__label">{t('Browser / GUI')}</span>
+                              <span className="inspector-kv__val">{t('Off')}</span>
                             </div>
                           </>
                         )}
@@ -359,8 +359,8 @@ export function SurfaceShowcase() {
                               </div>
                             ))}
                             <div className="inspector-kv">
-                              <span className="inspector-kv__label">Shadow git</span>
-                              <span className="inspector-kv__val">Undo-first ready</span>
+                              <span className="inspector-kv__label">{t('Shadow git')}</span>
+                              <span className="inspector-kv__val">{t('Undo-first ready')}</span>
                             </div>
                           </>
                         )}
@@ -368,16 +368,16 @@ export function SurfaceShowcase() {
                         {inspectorTab === 'agents' && (
                           <>
                             <div className="inspector-kv">
-                              <span className="inspector-kv__label">Claude Code (ACP)</span>
+                              <span className="inspector-kv__label">{t('Claude Code (ACP)')}</span>
                               <span className="inspector-kv__val">$0.031</span>
                             </div>
                             <div className="inspector-kv">
-                              <span className="inspector-kv__label">DeepSeek V4.1 Flash</span>
+                              <span className="inspector-kv__label">{t('DeepSeek V4.1 Flash')}</span>
                               <span className="inspector-kv__val">$0.004</span>
                             </div>
                             <div className="inspector-kv">
-                              <span className="inspector-kv__label">OpenCode Go pool</span>
-                              <span className="inspector-kv__val">62% used</span>
+                              <span className="inspector-kv__label">{t('OpenCode Go pool')}</span>
+                              <span className="inspector-kv__val">{t('62% used')}</span>
                             </div>
                           </>
                         )}
@@ -385,16 +385,16 @@ export function SurfaceShowcase() {
                         {inspectorTab === 'context' && (
                           <>
                             <div className="inspector-kv">
-                              <span className="inspector-kv__label">KV prompt cache</span>
-                              <span className="inspector-kv__val">92% hit</span>
+                              <span className="inspector-kv__label">{t('KV prompt cache')}</span>
+                              <span className="inspector-kv__val">{t('92% hit')}</span>
                             </div>
                             <div className="inspector-kv">
-                              <span className="inspector-kv__label">Lesson budget</span>
-                              <span className="inspector-kv__val">340 / 500 tok</span>
+                              <span className="inspector-kv__label">{t('Lesson budget')}</span>
+                              <span className="inspector-kv__val">{t('340 / 500 tok')}</span>
                             </div>
                             <div className="inspector-kv">
-                              <span className="inspector-kv__label">Evidence IDs</span>
-                              <span className="inspector-kv__val">chk_18 · obs_4</span>
+                              <span className="inspector-kv__label">{t('Evidence IDs')}</span>
+                              <span className="inspector-kv__val">{t('chk_18 · obs_4')}</span>
                             </div>
                           </>
                         )}
@@ -408,8 +408,8 @@ export function SurfaceShowcase() {
                     <CakeStatusSign status={subagentStatus} size={14} />
                     <span>
                       {pausedAll
-                        ? 'Everything is paused, on every device'
-                        : '2 active · Home PC (Claude Code) & VPS audit (OpenCode Go)'}
+                        ? t('Everything is paused, on every device')
+                        : t('2 active · Home PC (Claude Code) & VPS audit (OpenCode Go)')}
                     </span>
                   </div>
                   <button
@@ -418,7 +418,7 @@ export function SurfaceShowcase() {
                     onClick={() => setPausedAll((prev) => !prev)}
                   >
                     {pausedAll ? <PlayIcon size={14} /> : <PauseIcon size={14} />}
-                    <span>{pausedAll ? 'Resume' : 'Pause All'}</span>
+                    <span>{pausedAll ? t('Resume') : t('Pause All')}</span>
                   </button>
                 </div>
               </div>
@@ -427,23 +427,23 @@ export function SurfaceShowcase() {
 
           {activeSurface === 'phone' && (
             <div className="showcase-stage phone-stage-wrap" key="phone">
-              <div className="phone-frame" aria-label="Cake on a phone, with example data">
+              <div className="phone-frame" aria-label={t('Cake on a phone, with example data')}>
                 <div className="phone-statusbar">
                   <span>9:41</span>
-                  <span>cake.example.com · PWA</span>
+                  <span>{t('cake.example.com · PWA')}</span>
                 </div>
 
                 <div className="phone-header">
                   <div>
-                    <div className="phone-header__title">fix/approval-hash-replay</div>
-                    <div className="phone-header__sub">Home PC · Claude Code (ACP)</div>
+                    <div className="phone-header__title">{t('fix/approval-hash-replay')}</div>
+                    <div className="phone-header__sub">{t('Home PC · Claude Code (ACP)')}</div>
                   </div>
                   <CakeStatusSign status={activeThreadStatus} size={16} />
                 </div>
 
                 <div className="phone-content">
                   <div className="tool-step-line">
-                    <span>18 worker checks passed</span>
+                    <span>{t('18 worker checks passed')}</span>
                     <span className="diff-pill">
                       <span className="diff-pill__add">+42</span>
                       <span className="diff-pill__del">-8</span>
@@ -458,14 +458,14 @@ export function SurfaceShowcase() {
                         <CakeStatusSign status={activeThreadStatus} size={14} />
                         <span>
                           {approval === 'pending'
-                            ? 'Run this on Home PC?'
+                            ? t('Run this on Home PC?')
                             : approval === 'allowed'
-                              ? 'Allowed once on Home PC'
-                              : 'Denied on Home PC'}
+                              ? t('Allowed once on Home PC')
+                              : t('Denied on Home PC')}
                         </span>
                       </span>
                     </div>
-                    <div className="approval-card__hash">callHash: 8f3a…c91b</div>
+                    <div className="approval-card__hash">{t('callHash: 8f3a…c91b')}</div>
                     <pre className="approval-card__cmd">
                       git commit -m &quot;worker: bind exact callHash&quot;
                     </pre>
@@ -477,14 +477,14 @@ export function SurfaceShowcase() {
                           className="btn btn--primary phone-touch-btn"
                           onClick={() => setApproval('allowed')}
                         >
-                          Allow once
+                          {t('Allow once')}
                         </button>
                         <button
                           type="button"
                           className="btn btn--outline phone-touch-btn"
                           onClick={() => setApproval('denied')}
                         >
-                          Deny
+                          {t('Deny')}
                         </button>
                       </div>
                     )}
@@ -494,7 +494,7 @@ export function SurfaceShowcase() {
                 <div className="running-strip">
                   <div className="running-strip__info">
                     <CakeStatusSign status={subagentStatus} size={14} />
-                    <span>{pausedAll ? 'Paused on all devices' : '1 audit running'}</span>
+                    <span>{pausedAll ? t('Paused on all devices') : t('1 audit running')}</span>
                   </div>
                   <button
                     type="button"
@@ -502,32 +502,30 @@ export function SurfaceShowcase() {
                     onClick={() => setPausedAll((prev) => !prev)}
                   >
                     {pausedAll ? <PlayIcon size={14} /> : <PauseIcon size={14} />}
-                    <span>{pausedAll ? 'Resume' : 'Pause All'}</span>
+                    <span>{pausedAll ? t('Resume') : t('Pause All')}</span>
                   </button>
                 </div>
 
-                <nav className="phone-nav" aria-label="Phone navigation">
-                  <span className="phone-nav__item">Start</span>
-                  <span className="phone-nav__item phone-nav__item--active">Chat</span>
-                  <span className="phone-nav__item">Changes</span>
-                  <span className="phone-nav__item">Environments</span>
-                  <span className="phone-nav__item">Learning</span>
+                <nav className="phone-nav" aria-label={t('Phone navigation')}>
+                  <span className="phone-nav__item">{t('Start')}</span>
+                  <span className="phone-nav__item phone-nav__item--active">{t('Chat')}</span>
+                  <span className="phone-nav__item">{t('Changes')}</span>
+                  <span className="phone-nav__item">{t('Environments')}</span>
+                  <span className="phone-nav__item">{t('Learning')}</span>
                 </nav>
               </div>
 
               <div className="phone-aside-notes">
                 <div className="phone-aside-card">
-                  <h3>The same Cake, in your pocket</h3>
+                  <h3>{t('The same Cake, in your pocket')}</h3>
                   <p>
-                    Your phone gets a notification when an agent needs you. You see the exact command and
-                    allow it or say no.
+                    {t('Your phone gets a notification when an agent needs you. You see the exact command and allow it or say no.')}
                   </p>
                 </div>
                 <div className="phone-aside-card">
-                  <h3>Pause All is always there</h3>
+                  <h3>{t('Pause All is always there')}</h3>
                   <p>
-                    One button stops every agent on every machine, and it stays within reach on every
-                    screen.
+                    {t('One button stops every agent on every machine, and it stays within reach on every screen.')}
                   </p>
                 </div>
               </div>
@@ -536,73 +534,73 @@ export function SurfaceShowcase() {
 
           {activeSurface === 'tui' && (
             <div className="showcase-stage" key="tui">
-              <div className="tui-frame" aria-label="Cake in the terminal, with example data">
+              <div className="tui-frame" aria-label={t('Cake in the terminal, with example data')}>
                 <div className="tui-topbar">
-                  <span>psmux · session: cake-main · layout: main-vertical (60/40)</span>
-                  <span>hub: wss://cake.example.com</span>
+                  <span>{t('psmux · session: cake-main · layout: main-vertical (60/40)')}</span>
+                  <span>{t('hub: wss://cake.example.com')}</span>
                 </div>
 
                 <div className="tui-panes">
                   <div className="tui-pane-main">
                     <div>
                       <div className="tui-pane-label">
-                        <strong>[0] cake · fix/approval-hash-replay</strong>
+                        <strong>{t('[0] cake · fix/approval-hash-replay')}</strong>
                         <span className="tui-accent">
-                          {pausedAll ? 'PAUSED' : 'claude-agent-acp · Home PC'}
+                          {pausedAll ? t('PAUSED') : 'claude-agent-acp · Home PC'}
                         </span>
                       </div>
                       <pre className="tui-log">
 {`
-> Bind approval replay tokens to exact command SHA-256 hashes.
+> ${t('Bind approval replay tokens to exact command SHA-256 hashes.')}
 
   [tool] read_file packages/worker/src/approvalGate.ts
   [tool] run_tests pnpm --filter @cake/worker test  `}
-                        <span className="tui-green">+42 -8 · 18/18 passed</span>
+                        <span className="tui-green">+42 -8 · {t('18/18 passed')}</span>
 {`
 
   `}
                         <span className="tui-rose">
                           {approval === 'pending'
-                            ? '◆ [Needs you] Allow once: git commit (callHash 8f3a…c91b) [y/N]'
+                            ? t('◆ [Needs you] Allow once: git commit (callHash 8f3a…c91b) [y/N]')
                             : approval === 'allowed'
-                              ? '● [Allowed] git commit committed on shadow-checked tree'
-                              : '◇ [Denied] command aborted before pi-env spawn'}
+                              ? t('● [Allowed] git commit committed on shadow-checked tree')
+                              : t('◇ [Denied] command aborted before pi-env spawn')}
                         </span>
                       </pre>
                     </div>
 
                     <div className="tui-muted">
-                      cake&gt; type message, /verify, /move, or press Alt+P to pause all
+                      {t('cake> type message, /verify, /move, or press Alt+P to pause all')}
                     </div>
                   </div>
 
                   <div className="tui-pane-right">
                     <div className="tui-mini-pane">
                       <div className="tui-pane-label">
-                        <strong>[1] cake --mini · sec-audit</strong>
+                        <strong>{t('[1] cake --mini · sec-audit')}</strong>
                         <span className={pausedAll ? 'tui-muted' : 'tui-green'}>
-                          {pausedAll ? 'paused' : 'running'}
+                          {pausedAll ? t('paused') : t('running')}
                         </span>
                       </div>
                       <pre className="tui-log">
 {`model: DeepSeek V4.1 Flash · $0.004
 pool : OpenCode Go
-scan : 48 files · 0 leaked secrets
-check: HKDF salt & callHash verified`}
+${t('scan : 48 files · 0 leaked secrets')}
+${t('check: HKDF salt & callHash verified')}`}
                       </pre>
                     </div>
 
                     <div className="tui-mini-pane">
                       <div className="tui-pane-label">
-                        <strong>[2] cake --mini · recipe-import</strong>
+                        <strong>{t('[2] cake --mini · recipe-import')}</strong>
                         <span className={pausedAll ? 'tui-muted' : 'tui-green'}>
-                          {pausedAll ? 'paused' : 'running'}
+                          {pausedAll ? t('paused') : t('running')}
                         </span>
                       </div>
                       <pre className="tui-log">
 {`model: DeepSeek V4.1 Flash · $0.004
 repo : recipe-box
-check: 14/14 import tests passed
+${t('check: 14/14 import tests passed')}
 time : 2m 14s`}
                       </pre>
                     </div>
@@ -611,23 +609,22 @@ time : 2m 14s`}
 
                 <div className="tui-footer">
                   <span>
-                    [1] cake main (60%) · [2-3] --mini subagents (40%) · state synced with Desktop
-                    &amp; Phone
+                    {t('[1] cake main (60%) · [2-3] --mini subagents (40%) · state synced with Desktop & Phone')}
                   </span>
                   <button
                     type="button"
                     className="tui-key-btn"
                     onClick={() => setPausedAll((prev) => !prev)}
                   >
-                    <span className="tui-accent">Alt+P</span>
-                    <span>{pausedAll ? 'Resume All' : 'Pause All'}</span>
+                    <span className="tui-accent">{t('Alt+P')}</span>
+                    <span>{pausedAll ? t('Resume All') : t('Pause All')}</span>
                   </button>
                 </div>
               </div>
             </div>
           )}
           <p className="example-note">
-            A demo with example data. The names, prices and usage numbers are made up.
+            {t('A demo with example data. The names, prices and usage numbers are made up.')}
           </p>
         </div>
       </div>

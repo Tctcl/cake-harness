@@ -10,6 +10,8 @@ const config = {
   trailingSlash: true,
   reactStrictMode: true,
   images: { unoptimized: true },
+  // English and German have their own root layouts, so the 404 page needs its own document.
+  experimental: { globalNotFound: true },
 };
 
 export default withMDX(config);

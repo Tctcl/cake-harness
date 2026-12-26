@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { site } from '../site.config.ts';
 import { CakeMark, CakeWord, GitHubIcon, MoonIcon, SunIcon } from './Icons.tsx';
+import { LanguageLink, useLanguage, useT } from './Language.tsx';
+import { localPath } from '../lib/language.ts';
 
 const SECTIONS = [
   { href: '#surfaces', label: 'Tour' },
@@ -13,6 +15,8 @@ const SECTIONS = [
 ] as const;
 
 export function Header() {
+  const t = useT();
+  const language = useLanguage();
   const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -22,39 +26,40 @@ export function Header() {
   return (
     <header className="site-header">
       <div className="site-container site-header__inner">
-        <a href="#top" className="site-brand" aria-label="Cake home">
+        <a href={localPath(language, '/#top')} className="site-brand" aria-label={t('Cake home')}>
           <CakeMark className="site-brand__mark" size={30} />
           <CakeWord className="site-brand__word" />
         </a>
 
-        <nav className="site-nav" aria-label="Primary">
+        <nav className="site-nav" aria-label={t('Primary')}>
           {SECTIONS.map((item) => (
-            <a key={item.href} href={item.href} className="site-nav__link site-nav__link--section">
-              {item.label}
+            <a key={item.href} href={localPath(language, `/${item.href}`)} className="site-nav__link site-nav__link--section">
+              {t(item.label)}
             </a>
           ))}
-          <Link href="/docs/" className="site-nav__link">
-            Docs
+          <Link href={localPath(language, '/docs/')} className="site-nav__link">
+            {t('Docs')}
           </Link>
-          <a href={site.developers} className="site-nav__link">
-            Developers
+          <a href={site.developers[language]} className="site-nav__link site-nav__link--developers">
+            {t('Developers')}
           </a>
         </nav>
 
         <div className="site-header__actions">
+          <LanguageLink className="site-nav__link" />
           <button
             type="button"
             className="theme-toggle"
             onClick={() => setTheme(dark ? 'light' : 'dark')}
-            aria-label={dark ? 'Use the light theme' : 'Use the dark theme'}
+            aria-label={dark ? t('Use the light theme') : t('Use the dark theme')}
           >
             {dark ? <SunIcon size={15} /> : <MoonIcon size={15} />}
-            <span>{dark ? 'Light' : 'Dark'}</span>
+            <span>{dark ? t('Light') : t('Dark')}</span>
           </button>
 
           <a href={site.repo} className="btn btn--sm btn--primary site-header__github">
             <GitHubIcon size={15} />
-            <span>GitHub</span>
+            <span>{t('GitHub')}</span>
           </a>
         </div>
       </div>

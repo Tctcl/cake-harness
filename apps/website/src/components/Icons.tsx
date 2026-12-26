@@ -1,4 +1,6 @@
+'use client';
 import type { CakeStatus } from '../data/showcaseData.ts';
+import { useT } from './Language.tsx';
 
 interface IconProps {
   readonly className?: string;
@@ -73,11 +75,12 @@ export function CakeStatusSign({
   readonly status: CakeStatus;
   readonly size?: number;
 }) {
+  const t = useT();
   const height = Math.round((size * 24) / 16);
   switch (status) {
     case 'running':
       return (
-        <svg width={size} height={height} viewBox="0 0 16 24" aria-label="Running">
+        <svg width={size} height={height} viewBox="0 0 16 24" role="img" aria-label={t('Running')}>
           <rect x="5.5" y="12" width="5" height="11.5" rx="1.5" fill="var(--cake-wax)" />
           <path
             className="cake-flame"
@@ -88,7 +91,7 @@ export function CakeStatusSign({
       );
     case 'needs-you':
       return (
-        <svg width={size} height={height} viewBox="0 0 16 24" aria-label="Needs you">
+        <svg width={size} height={height} viewBox="0 0 16 24" role="img" aria-label={t('Needs you')}>
           <path
             d="M8 21.5C4.5 19.5 1.2 15 1.2 11.3 1.2 8.7 3.2 7.4 5.2 7.4c1.2 0 2 .3 2.8.8.8-.5 1.6-.8 2.8-.8 2 0 4 1.3 4 3.9 0 3.7-3.3 8.2-6.8 10.2Z"
             fill="var(--cake-strawberry)"
@@ -109,7 +112,7 @@ export function CakeStatusSign({
       );
     case 'paused':
       return (
-        <svg width={size} height={height} viewBox="0 0 16 24" aria-label="Paused">
+        <svg width={size} height={height} viewBox="0 0 16 24" role="img" aria-label={t('Paused')}>
           <rect x="5.5" y="12" width="5" height="11.5" rx="1.5" fill="var(--cake-wax)" />
           <path
             d="M8 10.5c-2.4-2.2 2.4-3.6 0-6s1-2.4.6-3.7"
@@ -122,7 +125,7 @@ export function CakeStatusSign({
       );
     case 'finished':
       return (
-        <svg width={size} height={height} viewBox="0 0 16 24" aria-label="Finished">
+        <svg width={size} height={height} viewBox="0 0 16 24" role="img" aria-label={t('Finished')}>
           <rect x="5.5" y="8" width="5" height="11.5" rx="1.5" fill="var(--cake-wax)" />
           <path
             d="M8 8V5.5"
@@ -134,7 +137,7 @@ export function CakeStatusSign({
       );
     case 'failed':
       return (
-        <svg width={size} height={height} viewBox="0 0 16 24" aria-label="Failed">
+        <svg width={size} height={height} viewBox="0 0 16 24" role="img" aria-label={t('Failed')}>
           <g fill="var(--cake-removed)">
             <rect x="2" y="13" width="4.6" height="10.5" rx="1.4" />
             <g transform="translate(9.3 7.8) rotate(52)">

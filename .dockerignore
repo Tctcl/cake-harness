@@ -5,6 +5,8 @@
 node_modules
 **/node_modules
 **/dist
+**/.next
+**/.source
 *.log
 .env
 deploy/.env

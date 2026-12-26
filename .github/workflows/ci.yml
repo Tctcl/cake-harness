@@ -46,6 +46,11 @@ jobs:
           GIT_COMMITTER_EMAIL: ci@cake.local
         run: pnpm test
 
+      - name: Build and check the website
+        env:
+          SITE_POSTAL_ADDRESS: Example Street 1, 12345 Example City
+        run: pnpm build:website && pnpm test:website
+
       - name: Zero hardcoded hex check (apps/web/src)
         run: |
           node --input-type=module - <<'EOF'

@@ -1,0 +1,23 @@
+{
+  "title": "Anleitung",
+  "pages": [
+    "---Loslegen---",
+    "index",
+    "server",
+    "install-desktop",
+    "first-steps",
+    "---Einrichten---",
+    "models",
+    "connect-computer",
+    "phone",
+    "terminal",
+    "invite",
+    "---Im Alltag---",
+    "safety",
+    "undo",
+    "---Hilfe---",
+    "updating",
+    "troubleshooting",
+    "faq"
+  ]
+}

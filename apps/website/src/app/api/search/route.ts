@@ -3,4 +3,4 @@ import { docs } from '@/lib/source.ts';
 
 export const revalidate = false;
 
-export const { staticGET: GET } = createFromSource(docs, { language: 'english' });
+export const { staticGET: GET } = createFromSource(docs.en, { language: 'english' });
